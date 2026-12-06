@@ -1,4 +1,6 @@
 import type { TranslationSuggestion } from '../translation.js'
+import { DashboardAuthRequiredError } from './types.js'
+import type { AuthenticationState } from './types.js'
 import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
 import type { Dependency } from '../operations/integrity.js'
@@ -31,6 +33,9 @@ export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content
   | { action: 'reply'; threadId: string; content: readonly CommentPart[]; replyToCommentId?: string }
   | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
   | { action: 'resolve' | 'reopen'; threadId: string; version: number }
+
+export interface AdministratorInput { readonly name: string; readonly email: string; readonly password: string }
+export interface AccountSession { readonly token: string; readonly current: boolean; readonly expiresAt: string; readonly userAgent: string | null; readonly ipAddress: string | null; readonly createdAt: string | null }
 
 export class DashboardClient {
   readonly #baseUrl: string
@@ -139,16 +144,55 @@ export class DashboardClient {
         value.deleted === true && value.model === model && value.id === id && isString(value.operationId))
   }
 
-  getBootstrap(signal?: AbortSignal): Promise<DashboardBootstrap> {
-    return this.#request('/bootstrap', signal, isBootstrap)
+  async getBootstrap(signal?: AbortSignal): Promise<DashboardBootstrap> {
+    const result = await this.#request('/bootstrap', signal, (value): value is DashboardBootstrap | { authentication: AuthenticationState; projectInitialized: boolean; setupAvailable: boolean } =>
+      isAuthenticationEnvelope(value) || isBootstrap(value))
+    if ('models' in result) return result
+    throw new DashboardAuthRequiredError(result.authentication, result.projectInitialized, result.setupAvailable)
+  }
+
+  /** Better Auth lives beside the admin API: /api/auth. Cookies are same-origin and HttpOnly; no token is stored by the browser app. */
+  async #auth<T>(path: string, method: 'GET' | 'POST', body?: unknown): Promise<T> {
+    let response: Response
+    try {
+      response = await this.fetcher(`${this.#baseUrl.replace(/\/admin$/, '/auth')}${path}`, {
+        method, headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    } catch { throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
+    const payload: unknown = await response.json().catch(() => undefined)
+    if (!response.ok) throw new DashboardRequestError(response.status, isRecord(payload) && isString(payload.code) ? payload.code : 'HTTP_ERROR', isRecord(payload) && isString(payload.message) ? payload.message : `HTTP ${response.status}`)
+    return payload as T
+  }
+
+  signIn(email: string, password: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password }) }
+  signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
+  requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
+  resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }
+  changePassword(currentPassword: string, newPassword: string): Promise<unknown> { return this.#auth('/change-password', 'POST', { currentPassword, newPassword, revokeOtherSessions: true }) }
+  async listSessions(): Promise<readonly AccountSession[]> {
+    const [sessions, current] = await Promise.all([this.#auth<unknown>('/list-sessions', 'GET'), this.#auth<unknown>('/get-session', 'GET')])
+    const currentToken = isRecord(current) && isRecord(current.session) && isString(current.session.token) ? current.session.token : undefined
+    return (Array.isArray(sessions) ? sessions : []).flatMap(item => isRecord(item) && isString(item.token) && isString(item.expiresAt) ? [{
+      token: item.token, current: item.token === currentToken, expiresAt: item.expiresAt,
+      userAgent: isString(item.userAgent) ? item.userAgent : null, ipAddress: isString(item.ipAddress) ? item.ipAddress : null, createdAt: isString(item.createdAt) ? item.createdAt : null,
+    }] : [])
+  }
+  revokeSession(token: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token }) }
+  revokeOtherSessions(): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', {}) }
+
+  /** Fresh installation: project, first locale and first administrator, authorized by the setup credential. */
+  setupInstallation(input: { readonly projectName: string; readonly locale: ContentLocaleInput; readonly administrator: AdministratorInput }, token: string): Promise<unknown> {
+    return this.#mutation('/setup', 'POST', input, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, { authorization: `Bearer ${token}` })
+  }
+
+  /** Existing initialized project without an administrator. */
+  provisionAdministrator(administrator: AdministratorInput, token: string): Promise<unknown> {
+    return this.#mutation('/setup/administrator', 'POST', { administrator }, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, { authorization: `Bearer ${token}` })
   }
 
   getProjectLocalization(signal?: AbortSignal): Promise<ProjectLocalizationState> {
     return this.#request('/locales', signal, isProjectLocalizationState)
-  }
-
-  initializeProject(input: { readonly projectName: string; readonly locale: ContentLocaleInput }, token: string): Promise<ProjectLocalizationState> {
-    return this.#mutation('/setup', 'POST', input, isProjectLocalizationState, { authorization: `Bearer ${token}` })
   }
 
   registerLocale(input: ContentLocaleInput): Promise<ContentLocale> {
@@ -394,6 +438,8 @@ export class DashboardClient {
       throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
     }
     const body: unknown = await response.json().catch(() => undefined)
+    // A session that ended while the Dashboard is open: let the gate show sign-in again.
+    if (response.status === 401 && isErrorBody(body) && body.error.code === 'UNAUTHENTICATED' && typeof window !== 'undefined') window.dispatchEvent(new Event('tbd-auth-required'))
     if (!response.ok) {
       const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
       throw new DashboardRequestError(response.status, payload.code, payload.message, 'issues' in payload && Array.isArray(payload.issues) ? payload.issues.filter(isFieldIssue) : [],
@@ -548,6 +594,11 @@ function isCheckpointResponse(value: unknown): value is CheckpointResponse {
   const checkpoint = value.checkpoint
   return checkpoint === null || isRecord(checkpoint) && isString(checkpoint.name) && isString(checkpoint.createdAt)
     && (checkpoint.creator === undefined || isString(checkpoint.creator))
+}
+
+function isAuthenticationEnvelope(value: unknown): value is { authentication: AuthenticationState; projectInitialized: boolean; setupAvailable: boolean } {
+  return isRecord(value) && !('models' in value) && isRecord(value.authentication) && isString(value.authentication.status) &&
+    typeof value.authentication.recovery === 'boolean' && typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
 }
 
 function isBootstrap(value: unknown): value is DashboardBootstrap {

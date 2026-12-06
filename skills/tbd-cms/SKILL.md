@@ -2,14 +2,14 @@
 name: tbd-cms
 description: Operate a running TBD-CMS installation (editorial content, locales and translations, publication, references and recovery, declarative configuration) through its local MCP tools or the tbd CLI. Use when asked to create, edit, translate, publish, restore or configure content in a TBD-CMS project, or to inspect its models and locales.
 license: Proprietary
-compatibility: Needs a running TBD-CMS Playground on loopback and either the tbd MCP server or the tbd CLI. Development only; no authentication exists yet.
+compatibility: Needs a running TBD-CMS Playground on loopback and either the tbd MCP server or the tbd CLI. Development only. The Management API requires an administrator session that the CLI and MCP cannot obtain yet.
 ---
 
 # Operating TBD-CMS
 
 TBD-CMS is a code-first headless CMS. Content models are defined in code; you manage **content** and **runtime configuration** (locales, locale policies) through the Management API, exposed as MCP tools (`tbd mcp`) and the `tbd` CLI. Never use the database, the browser UI or direct HTTP.
 
-This skill covers the local development setup only: the target is a loopback Playground, there is no authentication, and production access does not exist yet.
+This skill covers the local development setup only: the target is a loopback Playground, the Management API requires a signed-in administrator, and the CLI and MCP have no credential yet, so protected calls return 401. Report that to the user; never look for a way around it.
 
 ## Ground rules
 

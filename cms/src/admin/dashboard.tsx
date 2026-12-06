@@ -9,7 +9,7 @@ import { ContentHealthRoute, TrashRoute } from './content-integrity-routes.js'
 import { allLocaleOption, isContentLocale, readLocaleSearch, resolveLocaleScope, saveLocalePreference } from './locale-scope.js'
 import { humanize, isRecord } from './dashboard-format.js'
 import { ErrorPanel, NotFound } from './dashboard-states.js'
-import { DashboardClientContext, bootstrapOptions, createDashboardQueryClient, collectionTranslation, documentKey, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from './dashboard-queries.js'
+import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, collectionTranslation, documentKey, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from './dashboard-queries.js'
 import type { CollectionNavigation, DashboardRouteContext, SearchState } from './dashboard-queries.js'
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, MouseEvent, ReactNode } from 'react'
@@ -21,6 +21,7 @@ import { Avatar, Button, Divider, DropdownMenu, clx, Heading, I18nProvider, Icon
 import { DashboardClient } from './client.js'
 import { DashboardErrorBoundary, DashboardRouteError } from './dashboard-error.js'
 import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from './types.js'
+import { DashboardAuthRequiredError } from './types.js'
 import type { RichTextFeatureDefinition } from '../types.js'
 import { RichTextFeatureLoaderContext, RichTextFeaturesContext } from './rich-text-context.js'
 import { LocaleLabel, localeName } from './locale-label.js'
@@ -51,7 +52,8 @@ import { WorkspaceMenuActions } from './workspace-menu-actions.js'
 import { useDashboardProductivity } from './dashboard-productivity.js'
 import type { WorkspaceDestination, WorkspaceNavigationEntry } from './dashboard-productivity.js'
 import { workspacePreferenceScope } from './workspace-preferences.js'
-import { ProjectSetup } from './project-setup.js'
+import { AccountSettings } from './account-settings.js'
+import { AuthenticationFlow } from './authentication-screens.js'
 import { LocalesSettings } from './locales-settings.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from './dashboard-routes.js'
@@ -188,6 +190,7 @@ declare module '@tanstack/react-router' {
 const noExtensions: readonly DashboardExtension[] = []
 const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const noPages: readonly DashboardPage[] = []
+const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', component: AccountSettings }
 const localeSettingsPage: DashboardPage = { id: 'settings-locales', path: '/settings', label: 'Settings', labelKey: 'settings.title', component: LocalesSettings }
 const DashboardConfigurationContext = createContext<{
   home?: ComponentType | undefined
@@ -235,10 +238,17 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const client = useDashboardClient()
   const extensions = useContext(DashboardExtensionsContext)
   const uiPlayground = useContext(UIPlaygroundContext)
-  const bootstrap = useQuery(bootstrapOptions(client))
+  const queryClient = useQueryClient()
+  // A session that ends while the Dashboard is open brings the sign-in screen back instead of failing request by request.
+  useEffect(() => {
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
+    window.addEventListener('tbd-auth-required', refresh)
+    return () => window.removeEventListener('tbd-auth-required', refresh)
+  }, [queryClient])
+  const bootstrap = useQuery({ ...bootstrapOptions(client), retry: (count, error) => !(error instanceof DashboardAuthRequiredError) && count < 3 })
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, localeSettingsPage], [configuration.pages])
+  const pages = useMemo(() => [...configuration.pages, localeSettingsPage, accountPage], [configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])
@@ -251,8 +261,8 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
     uiPlayground: uiPlayground && Boolean(bootstrap.data?.workspaceIdentity),
     extensions: allowed.flatMap(item => item.inspector ? [item.inspector] : []),
   }), [allowed, bootstrap.data?.workspaceIdentity, uiPlayground])
+  if (bootstrap.error instanceof DashboardAuthRequiredError) return <AuthenticationFlow required={bootstrap.error} />
   if (!bootstrap.data || isUnavailableResource(bootstrap.error)) return <BootstrapState error={bootstrap.error} retrying={bootstrap.isFetching} />
-  if (!bootstrap.data.projectInitialized) return <ProjectSetup />
   return <DashboardExtensionsContext.Provider value={allowed}>
     <InspectorExtensionsContext.Provider value={inspectors}>
       <DashboardNavigationContext.Provider value={registry}>
@@ -760,6 +770,8 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
   const { t, i18n } = useTranslation('dashboard')
   const languages = useContext(InterfaceLanguages)
   const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const accountName = useBootstrap().data?.authentication?.account?.name ?? t('preferences.localEditor')
   const trigger = useRef<HTMLButtonElement>(null)
   const openShortcuts = useRef(false)
   const queryPending = useRef(false)
@@ -770,10 +782,10 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         'hover:bg-ui-bg-subtle-hover data-[state=open]:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus',
       )}>
         <span className="flex size-6 items-center justify-center" aria-hidden="true">
-          <Avatar size="xsmall" fallback={t('preferences.localEditor').slice(0, 2)} />
+          <Avatar size="xsmall" fallback={accountName.slice(0, 2)} />
         </span>
         <span className="grid min-w-0">
-          <Text size="xsmall" weight="plus" leading="compact" className="truncate">{t('preferences.localEditor')}</Text>
+          <Text size="xsmall" weight="plus" leading="compact" className="truncate">{accountName}</Text>
         </span>
         <EllipsisHorizontal className="text-ui-fg-muted" aria-hidden="true" />
       </DropdownMenu.Trigger>
@@ -795,11 +807,14 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         else shortcuts.run()
       }}>
       <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
-        <Avatar size="small" variant="rounded" fallback={t('preferences.localEditor').slice(0, 2)} aria-hidden="true" />
+        <Avatar size="small" variant="rounded" fallback={accountName.slice(0, 2)} aria-hidden="true" />
         <div className="min-w-0">
-          <Text size="small" weight="plus" leading="compact" className="truncate">{t('preferences.localEditor')}</Text>
+          <Text size="small" weight="plus" leading="compact" className="truncate">{accountName}</Text>
         </div>
       </div>
+      <DropdownMenu.Separator />
+      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}>{t('account.title')}</Link></DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}>{t('auth.signOut')}</DropdownMenu.Item>
       <DropdownMenu.Separator />
       <DropdownMenu.Item onSelect={() => { openShortcuts.current = true }}>
         {shortcuts.icon && <shortcuts.icon className="me-2 shrink-0 text-ui-fg-subtle" aria-hidden={true} />}{shortcuts.label}

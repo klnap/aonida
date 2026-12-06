@@ -52,6 +52,7 @@ const schemas: Record<string, Schema> = {
     translation: { enum: ['configured', 'unconfigured'], description: 'Wiring only; the provider is never called.' },
     outbox: { type: 'object', description: 'Persisted queue state, not worker health. degraded: terminal failures exist or due deliveries are overdue.', required: ['state'], properties: { state: { enum: ['unconfigured', 'available', 'degraded', 'unavailable'] }, pending: ref('BoundedCount'), claimed: ref('BoundedCount'), accepted: ref('BoundedCount'), skipped: ref('BoundedCount'), rejected: ref('BoundedCount'), exhausted: ref('BoundedCount'), oldestDueSeconds: { type: ['integer', 'null'] } }, additionalProperties: false },
     dispatcher: { const: 'unknown', description: 'A dispatcher is an external process and cannot be observed directly.' },
+    authentication: obj({ schema: { enum: ['available', 'incompatible', 'unavailable'] }, administrator: { enum: ['provisioned', 'unprovisioned', 'unknown'] }, recovery: bool }),
   }) }),
   BoundedCount: obj({ count: int, capped: bool }),
   OutboxStatusResponse: envelope({ outbox: obj({ pending: ref('BoundedCount'), claimed: ref('BoundedCount'), accepted: ref('BoundedCount'), skipped: ref('BoundedCount'), rejected: ref('BoundedCount'), exhausted: ref('BoundedCount'), oldestDueSeconds: { type: ['integer', 'null'] } }) }),
@@ -167,8 +168,9 @@ const operations: readonly Operation[] = [
 ]
 
 const errorStatuses: Readonly<Record<string, string>> = {
+  401: 'No valid session. Sign in at /api/auth/sign-in/email; programmatic credentials are not available yet.',
+  403: 'A valid session without an administrator grant, a non-loopback Host, a cross-origin request, mutations disabled, or production mode.',
   400: 'Invalid input, unknown or duplicate parameter, or an Operation rejection (the error code says which).',
-  403: 'Not a loopback Host, cross-origin request, mutations disabled, or production mode.',
   404: 'Unknown model, document, revision or asset.',
   409: 'Version, policy or updatedAt conflict, or a protected-resource restriction.',
   413: 'Request or upload exceeds its size limit.',
@@ -218,15 +220,17 @@ export function managementOpenApi(): Record<string, unknown> {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'TBD-CMS Management API (local development)',
+      title: 'TBD-CMS Management API (local Playground)',
       version: '1',
-      description: 'Management transport of the local Playground. It is loopback-only, unauthenticated and refuses production mode: it is not a production API and defines no authentication scheme. '
-        + 'Reads accept loopback Host values. Mutations additionally need DASHBOARD_LOCAL_MUTATIONS enabled, a same-origin Origin header and application/json (except uploads). '
+      description: 'Management transport of the local Playground. Every operation requires an authenticated administrator session (cookie issued by Better Auth at /api/auth/sign-in/email) and is additionally restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header and application/json (except uploads). A signed-in account without an administrator grant receives 403. '
+        + 'Loopback and Origin are restrictions, never authentication. The CLI and the local MCP server have no credential yet and receive 401 until scoped agent credentials exist. '
         + 'Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.',
     },
+    security: [{ sessionCookie: [] }],
     servers: [{ url: 'http://127.0.0.1:{port}', variables: { port: { default: '4173' } } }],
     paths,
     components: {
+      securitySchemes: { sessionCookie: { type: 'apiKey', in: 'cookie', name: 'tbd.session_token', description: 'HttpOnly session cookie set by sign-in. Not usable by non-browser clients until agent credentials exist.' } },
       schemas: { ...schemas, ...inputs },
       responses: Object.fromEntries(Object.entries(errorStatuses).map(([code, description]) => [`Error${code}`, { description, content: { 'application/json': { schema: ref('Error') } } }])),
     },

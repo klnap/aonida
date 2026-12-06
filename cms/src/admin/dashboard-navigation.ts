@@ -140,7 +140,7 @@ function resolveDestination(
 }
 
 /** Pages the Dashboard registers itself. Only these may use the reserved segment their route owns; the Dashboard always appends them, so a consumer page with the same id is a duplicate. */
-const builtInPageSegments: Readonly<Record<string, string>> = { 'settings-locales': 'settings' }
+const builtInPageSegments: Readonly<Record<string, string>> = { 'settings-locales': 'settings', 'account-settings': 'account' }
 
 function pageSegment(path: string, errorPath: string, pageId: string): string {
   if (typeof path !== 'string') return configurationError(errorPath, 'page path must be a string.')

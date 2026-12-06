@@ -5,6 +5,7 @@ import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { config } from '../config.js'
 import { createAdminAPI } from './admin-api.js'
+import { createAuthentication } from './authentication.js'
 import { createContentHTTPAPI } from './content-api.js'
 import { createLocalPublicMediaAPI, localPublicMediaPolicy } from './public-media.js'
 
@@ -48,22 +49,37 @@ try {
   console.error(`Dashboard startup failed (${kind}): ${message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|passwd|secret|token)=\S+/gi, '$1=[redacted]')}`)
   process.exit(1)
 }
-// Only this loopback Playground grants access to the explicit local editorial actor.
-const localEditor = { id: 'local:admin', name: 'Admin' } as const
+const dashboardOrigins = [port, 4176].flatMap(candidate => [`http://127.0.0.1:${candidate}`, `http://localhost:${candidate}`])
+const authentication = createAuthentication({
+  databaseUrl,
+  baseURL: process.env.AUTH_BASE_URL ?? `http://127.0.0.1:${port}`,
+  trustedOrigins: [...new Set([...dashboardOrigins, ...(process.env.AUTH_TRUSTED_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean) ?? [])])],
+  secret: process.env.BETTER_AUTH_SECRET,
+  production: false,
+  logger: runtime.logger,
+  ...(process.env.AUTH_TRUSTED_PROXY_HEADER ? { trustedProxyHeader: process.env.AUTH_TRUSTED_PROXY_HEADER } : {}),
+})
 const app = createAdminAPI(runtime, {
   allowLocalEditorialFeed: true,
   allowLocalMutations,
   allowLocalSearch,
   allowQueryPlayground: true,
-  localEditorId: localEditor.id,
-  comments: () => ({
-    actor: localEditor,
-    allows: (_subject, action) => action === 'read' || allowLocalMutations,
-    mentionable: async () => [localEditor],
-  }),
+  authentication,
+  // Comments are attributed to the authenticated administrator, never to a fixed development identity.
+  comments: async request => {
+    const resolved = await authentication.principal(request)
+    if (resolved.status !== 'ok') return undefined
+    const actor = { id: resolved.principal.id, name: resolved.principal.name }
+    return { actor, allows: (_subject, action) => action === 'read' || allowLocalMutations, mentionable: async () => [actor] }
+  },
 })
 // Minimal, unauthenticated probes for the hosting platform. Detailed diagnostics stay on the protected Management API.
-const health = createHealthHandler(() => runtime.ready())
+// Ready also requires a readable authentication schema; an installation awaiting its first administrator is ready.
+const health = createHealthHandler(async () => {
+  const database = await runtime.ready()
+  if (!database.ready) return database
+  return { ready: (await authentication.status()).schema === 'available' }
+})
 app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
 app.route('/', createContentHTTPAPI(runtime))
 if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(runtime))
@@ -93,7 +109,7 @@ const shutdown = async (): Promise<void> => {
   if (closing) return
   closing = true
   server.stop(true)
-  await runtime.close()
+  await Promise.allSettled([runtime.close(), authentication.close()])
 }
 process.on('SIGINT', () => void shutdown())
 process.on('SIGTERM', () => void shutdown())

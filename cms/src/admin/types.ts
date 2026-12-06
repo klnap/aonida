@@ -69,6 +69,7 @@ export interface DashboardModel {
 
 export interface DashboardBootstrap {
   readonly dashboardI18n?: DashboardI18nResources
+  readonly authentication?: AuthenticationState
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
   readonly queryPlayground?: boolean
@@ -210,6 +211,23 @@ export interface DashboardErrorBody {
     readonly errorReason?: import('../errors.js').OperationErrorReason
     readonly issues?: readonly import('../errors.js').FieldIssue[]
     readonly validation?: import('../errors.js').FieldValidation
+  }
+}
+
+/** What a browser needs to know about authentication before any privileged data is available. */
+export interface AuthenticationState {
+  readonly status: 'authenticated' | 'signed-out' | 'setup-required' | 'forbidden' | 'unavailable'
+  /** Password recovery by email is configured. Without it no recovery controls are shown. */
+  readonly recovery: boolean
+  readonly minPasswordLength: number
+  readonly account?: { readonly name: string; readonly email: string }
+}
+
+/** Thrown by the bootstrap request when the browser is not an authenticated administrator. */
+export class DashboardAuthRequiredError extends Error {
+  constructor(readonly state: AuthenticationState, readonly projectInitialized: boolean, readonly setupAvailable: boolean) {
+    super('Authentication is required.')
+    this.name = 'DashboardAuthRequiredError'
   }
 }
 

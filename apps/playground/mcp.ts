@@ -217,6 +217,7 @@ function failure(error: unknown): CallToolResult {
     // Only a lost read can be repeated unchanged; a rejected request needs different input.
     retrySafe: known && error.outcome === 'not_applicable' && (status === undefined || status >= 500),
     ...(outcomeUnknown ? { hint: 'The change may or may not have been applied. Do not retry; read the current state first.' }
+      : status === 401 ? { hint: 'The CMS requires a signed-in administrator. This server has no credential yet; scoped agent credentials are a later milestone. Tell the user instead of retrying.' }
       : status === 409 ? { hint: 'The target changed or a guard refused the change. Read the current state and decide again; do not overwrite blindly.' } : {}),
     ...(known && error.details !== undefined ? { details: error.details } : {}),
   }

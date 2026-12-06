@@ -56,7 +56,14 @@ export interface ManagementProjectResponse {
 /** Bounded operational evidence. See RuntimeDiagnostics for what each state does and does not prove. */
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
-  readonly components: RuntimeDiagnostics
+  readonly components: RuntimeDiagnostics & {
+    /** Authentication readiness. Never lists users, sessions or secrets. */
+    readonly authentication: {
+      readonly schema: 'available' | 'incompatible' | 'unavailable'
+      readonly administrator: 'provisioned' | 'unprovisioned' | 'unknown'
+      readonly recovery: boolean
+    }
+  }
 }
 
 export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }

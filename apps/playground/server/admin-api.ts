@@ -1,6 +1,10 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { attemptLimiter, ProvisioningError } from './authentication.js'
+import type { AdminAuthentication } from './authentication.js'
+import { principalActor } from '@klnap/cms'
+import type { TrustedPrincipal } from '@klnap/cms'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@klnap/cms/media'
@@ -22,8 +26,10 @@ class PayloadTooLargeError extends Error {}
 // One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
 const requestIds = new AsyncLocalStorage<string>()
 let activeLogger: Runtime['logger'] = () => undefined
+// The authenticated administrator of the current request, set once by the gate below. Core never sees a session.
+const principals = new AsyncLocalStorage<TrustedPrincipal>()
 
-export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly localEditorId?: string; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> } = {}): Hono {
+export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
   activeLogger = runtime.logger
   app.use('/api/admin/*', async (context, next) => {
@@ -35,15 +41,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
     throw new Error('DASHBOARD_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
   }
-  const dashboardContext = { source: 'studio' as const, ...(options.localEditorId ? { actor: { type: 'user' as const, id: options.localEditorId } } : {}) }
+  const authentication = options.authentication
+  // The actor is always the authenticated principal. Reading it outside an authenticated request fails closed.
+  const dashboardContext = { source: 'studio' as const, get actor() {
+    const principal = principals.getStore()
+    if (!principal) throw new Error('An authenticated principal is required.')
+    return principalActor(principal)
+  } }
 
   const canPurgeTrash = () => process.env.NODE_ENV !== 'production' && options.allowLocalMutations === true &&
-    Boolean(options.localEditorId && runtime.database?.documents.integrity?.permanentDeletion)
-  const canSearchDashboard = () => process.env.NODE_ENV !== 'production' && options.allowLocalSearch === true && Boolean(options.localEditorId)
-  const editorialFeed = process.env.NODE_ENV !== 'production' && options.allowLocalEditorialFeed === true && options.localEditorId
+    Boolean(runtime.database?.documents.integrity?.permanentDeletion)
+  const canSearchDashboard = () => process.env.NODE_ENV !== 'production' && options.allowLocalSearch === true
+  const editorialFeed = process.env.NODE_ENV !== 'production' && options.allowLocalEditorialFeed === true
     ? runtime.database?.editorialFeed : undefined
 
-  const presetStore = process.env.NODE_ENV !== 'production' && options.allowLocalMutations && options.allowQueryPlayground && options.localEditorId
+  const presetStore = process.env.NODE_ENV !== 'production' && options.allowLocalMutations && options.allowQueryPlayground
     ? runtime.database?.queryPresets : undefined
   const installation = presetStore?.installation().catch(() => undefined)
   const dashboardI18n = resolveDashboardI18n(runtime.config.dashboard?.i18n, runtime.modules.ordered)
@@ -60,12 +72,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     const origin = context.req.header('origin')
     if (context.req.method !== 'GET' && context.req.method !== 'HEAD') {
       const path = new URL(context.req.url).pathname
-      const setupRequest = path === '/api/admin/setup'
+      const setupRequest = path === '/api/admin/setup' || path === '/api/admin/setup/administrator'
       const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
       if (!authorizedSetup && !readOnlyPlanning && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
-      if (authorizedSetup && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
+      if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
@@ -86,16 +98,53 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     await next()
   })
 
+  // Authorization gate. Everything under /api/admin requires an authenticated administrator, except the bootstrap
+  // (which answers only with what a signed-out browser needs) and the token-protected setup routes. A missing session is
+  // 401, a valid session without an administrator grant is 403. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above
+  // only restrict further; none of them grants identity.
+  const publicAdminPaths = new Set(['/api/admin/bootstrap', '/api/admin/setup', '/api/admin/setup/administrator'])
+  app.use('/api/admin/*', async (context, next) => {
+    if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
+    const resolved = await authentication.principal(context.req.raw)
+    if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in to continue. Programmatic credentials for the CLI and MCP are not available yet.')
+    if (resolved.status === 'forbidden') return errorResponse(context, 403, 'FORBIDDEN', 'This account is not authorized to manage the CMS.')
+    if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
+    await principals.run(resolved.principal, next)
+    for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
+  })
+
+  // Better Auth owns /api/auth. Only an allow-list of its routes is reachable (see authentication.ts).
+  app.all('/api/auth/*', async context => {
+    const host = context.req.header('host') ?? ''
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)) return errorResponse(context, 403, 'LOCAL_ONLY', 'The local server only accepts loopback Host values.')
+    const server = context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined
+    return authentication.handle(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
+  })
+
   app.get('/api/admin/bootstrap', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    const project = await runtime.project.get()
+    const resolved = await authentication.principal(context.req.raw)
+    const status = await authentication.status()
+    const authenticationState = {
+      status: status.schema !== 'available' ? 'unavailable' : status.administrator === 'unprovisioned' ? 'setup-required'
+        : resolved.status === 'ok' ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
+      recovery: authentication.recoveryEnabled, minPasswordLength: authentication.minPasswordLength,
+      ...(resolved.status === 'ok' ? { account: { name: resolved.principal.name, email: resolved.principal.email } } : {}),
+    }
+    if (resolved.status !== 'ok') {
+      // Signed-out browsers learn only what the sign-in and setup screens need.
+      return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: setupToken !== undefined && status.administrator === 'unprovisioned', dashboardI18n })
+    }
     const queryPlaygroundScope = await installation
     const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
-    const project = await runtime.project.get()
-    return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized,
-      setupAvailable: !project.initialized && setupToken !== undefined,
-      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(process.env.NODE_ENV !== 'production' && options.localEditorId ? {
-      workspaceIdentity: options.localEditorId,
+    for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
+    return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
+      setupAvailable: false,
+      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(process.env.NODE_ENV !== 'production' ? {
+      workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
-    } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations && options.localEditorId ? { recoveryIdentity: options.localEditorId } : {}) })
+    } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
   })
 
   // Versioned, machine-oriented discovery for trusted local development clients.
@@ -116,7 +165,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
 
   // Protected, bounded and read-only. Public probes are /health/live and /health/ready.
   app.get('/api/admin/management/v1/diagnostics', async context => {
-    try { return context.json({ contractVersion: 1, components: await runtime.diagnostics() } satisfies ManagementDiagnosticsResponse) }
+    try {
+      const [components, status] = await Promise.all([runtime.diagnostics(), authentication.status()])
+      return context.json({ contractVersion: 1, components: { ...components, authentication: { ...status, recovery: authentication.recoveryEnabled } } } satisfies ManagementDiagnosticsResponse)
+    }
     catch (error) { return handleError(context, error) }
   })
 
@@ -760,11 +812,29 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     })
   }
 
+  // First-run provisioning. Authority is the operator-provisioned setup credential, and only until the first
+  // administrator exists: from then on both routes answer 409, so an old token is never ongoing access.
+  const allowSetupAttempt = attemptLimiter(10, 60_000)
+  const setupAdministrator = (value: unknown) => {
+    if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'Provide the administrator name, email and password.')
+    assertKeys(value, ['name', 'email', 'password'])
+    return { name: requiredString(value.name, 'name'), email: requiredString(value.email, 'email'), password: requiredString(value.password, 'password') }
+  }
+  const setupFailure = (context: Parameters<typeof errorResponse>[0], error: unknown) => {
+    if (!(error instanceof ProvisioningError)) return handleError(context, error)
+    return error.code === 'INVALID' ? errorResponse(context, 400, 'INVALID_OPERATION', error.message)
+      : error.code === 'UNAVAILABLE' ? errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', error.message)
+      : errorResponse(context, 409, error.code === 'ALREADY_PROVISIONED' ? 'ADMINISTRATOR_EXISTS' : 'SETUP_BUSY', error.message)
+  }
+  const setupAttemptKey = (context: { env: unknown; req: { raw: Request } }) => (context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined)?.requestIP?.(context.req.raw)?.address ?? 'local'
+
+  // Fresh installation: project, first locale and first administrator.
   app.post('/api/admin/setup', async context => {
     context.header('Cache-Control', 'no-store')
     try {
+      if (!allowSetupAttempt(setupAttemptKey(context))) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['projectName', 'locale'])
+      assertKeys(body, ['projectName', 'locale', 'administrator'])
       if (!isRecord(body.locale)) throw new OperationError('INVALID_LOCALIZATION', 'Choose the initial content locale.')
       assertKeys(body.locale, ['code', 'label', 'direction', 'flag'])
       const locale = {
@@ -773,8 +843,27 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
         ...(body.locale.direction === undefined ? {} : { direction: body.locale.direction as 'ltr' | 'rtl' }),
         ...(body.locale.flag === undefined ? {} : { flag: requiredString(body.locale.flag, 'locale.flag') }),
       }
-      return context.json(await runtime.project.initialize({ projectName: requiredString(body.projectName, 'projectName'), locale }))
-    } catch (error) { return handleError(context, error) }
+      const administrator = setupAdministrator(body.administrator)
+      const projectName = requiredString(body.projectName, 'projectName')
+      // The administrator is validated and locked first; the project is initialized inside that lock. If the account
+      // step then fails, the project stays initialized and the administrator-only route finishes the setup.
+      await authentication.provisionFirstAdministrator(administrator, async () => { await runtime.project.initialize({ projectName, locale }) })
+      return context.json({ provisioned: true })
+    } catch (error) { return setupFailure(context, error) }
+  })
+
+  // Existing initialized project that has no administrator yet: provisions the account without touching project, locales or content.
+  app.post('/api/admin/setup/administrator', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      if (!allowSetupAttempt(setupAttemptKey(context))) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['administrator'])
+      const administrator = setupAdministrator(body.administrator)
+      if (!(await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_NOT_INITIALIZED', 'Initialize the project first.')
+      await authentication.provisionFirstAdministrator(administrator)
+      return context.json({ provisioned: true })
+    } catch (error) { return setupFailure(context, error) }
   })
 
   app.get('/api/admin/locales', async context => {
@@ -880,14 +969,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
 
   app.on(['GET', 'POST'], '/api/admin/query-playground', async context => {
     context.header('Cache-Control', 'private, no-store')
-    if (!presetStore || !options.localEditorId || !await installation) {
+    const actorId = principals.getStore()?.id
+    if (!presetStore || !actorId || !await installation) {
       return errorResponse(context, 404, 'QUERY_PLAYGROUND_UNAVAILABLE', 'Query Playground is unavailable.')
     }
     try {
       if (context.req.method === 'GET') {
         const project = await runtime.project.get()
         return context.json({
-          ...await presetStore.read(options.localEditorId),
+          ...await presetStore.read(actorId),
           schema: publicQuerySchema(runtime.schema, runtime.content.cursorAvailable === true, {
             locales: project.locales.map(locale => locale.code),
             ...(project.defaultLocale === undefined ? {} : { defaultLocale: project.defaultLocale }),
@@ -895,7 +985,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
         })
       }
       const input = await readObjectBody(context.req.raw)
-      return context.json(await presetStore.update(options.localEditorId, current => changePresetLibrary(current, input)))
+      return context.json(await presetStore.update(actorId, current => changePresetLibrary(current, input)))
     } catch (error) {
       if (error instanceof PresetError) return errorResponse(context, error.status, error.code, error.message)
       if (error instanceof PayloadTooLargeError) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')

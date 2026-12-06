@@ -47,7 +47,15 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const published = await cms.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
     await cms.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
-    const app = createAdminAPI(cms, { allowLocalMutations: true })
+    // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
+    const fixtureAuthentication = {
+      recoveryEnabled: false, minPasswordLength: 15,
+      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true } }),
+      handle: async () => new Response(null, { status: 404 }),
+      status: async () => ({ schema: 'available' as const, administrator: 'provisioned' as const }),
+      provisionFirstAdministrator: async () => { throw new Error('Not available in the fixture.') },
+    }
+    const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
     const assets = join(import.meta.dir, '../dist/dashboard/')
     app.get('/dashboard/assets/*', serveStatic({
       root: assets,

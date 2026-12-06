@@ -345,6 +345,7 @@ function helpText(): string {
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
+    `Authentication: the Management API requires an administrator session. The CLI has no credential yet, so requests are answered 401 until scoped agent credentials exist.\n` +
     `MCP: 'mcp' serves a local stdio MCP server for the fixed --url target. It is read-only unless --allow-writes (state-changing tools) or --allow-translation (provider-backed translation) is passed; the Management API still enforces its own switches. Stdout carries protocol messages only. Binary media transfer stays in this CLI.\n` +
     `Operations: 'diagnostics' reports bounded evidence (database, schema, migrations when a manifest is supplied, Outbox queue); 'outbox retry' requeues one terminal delivery with a fresh attempt budget and may deliver it again.\n` +
     `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +
