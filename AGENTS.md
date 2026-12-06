@@ -120,3 +120,10 @@
 - The CMS owns heading anchor identity. Keep anchors separate from internal node IDs, preserve valid surviving anchors, and reserve existing IDs before assigning readable unique anchors within each Rich Text value.
 - Derive the TOC from the selected Rich Text. Never store it separately. The explicit field selection `{ toc: true }` extends the standard Rich Text response and uses the same content, visibility, locale, and publication perspective.
 - Use `data` for public rendering components. Render authoritative heading anchors and let the consumer supply an optional stable `idPrefix` for each instance. Use semantic fragment links so the basic TOC works without client JavaScript.
+
+## Graphify
+
+- Graphify is a local navigation aid, not the source of truth. Setup: `bun run graphify:setup` (needs `uv`, pins `graphifyy` 0.9.104). Build: `bun run graphify:build` (`graphify extract . --code-only`, local AST only, no API key, no cloud). Refresh: `bun run graphify:update`. Query: `bun run graphify:query -- "question"`, `graphify:path -- "A" "B"`, `graphify:explain -- "Symbol"`.
+- For cross-module work: query the graph, find affected symbols and consumers, read the actual source, then change it. Refresh after coherent architectural changes.
+- Treat INFERRED and AMBIGUOUS edges as hints, not proof. Graph communities are not domain boundaries. Do not use the graph alone for cycle detection.
+- Scope lives in `.graphifyignore`. Output in `graphify-out/` stays local and Git-ignored. Never connect Graphify Cloud or a hosted MCP.
