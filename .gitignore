@@ -34,3 +34,6 @@ artifacts/
 # Agent session artifacts
 .codex/
 .claude/
+
+# Local Graphify output
+graphify-out/
