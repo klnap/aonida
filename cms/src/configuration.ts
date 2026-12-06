@@ -18,12 +18,12 @@ export interface CmsConfiguration {
   readonly models?: Readonly<Record<string, { readonly locales?: ModelLocalePolicy }>>
 }
 
-/** Omitted metadata is preserved on an existing locale and inferred for a new one. */
+/** Omitted metadata is preserved on an existing locale and inferred for a new one. `flag: null` explicitly clears a registered flag. */
 export interface ConfigurationLocale {
   readonly code: string
   readonly label?: string
   readonly direction?: 'ltr' | 'rtl'
-  readonly flag?: string
+  readonly flag?: string | null
 }
 
 export type ConfigurationChange =
@@ -123,7 +123,7 @@ export function parseConfiguration(input: unknown): CmsConfiguration {
           code: prepared.code,
           ...(entry.label === undefined ? {} : { label: prepared.label }),
           ...(entry.direction === undefined ? {} : { direction: prepared.direction }),
-          ...(entry.flag === undefined ? {} : { flag: prepared.flag! }),
+          ...(entry.flag === undefined ? {} : { flag: entry.flag === null ? null : prepared.flag! }),
         }
       })
       localization.locales = locales.sort((left, right) => left.code < right.code ? -1 : 1)
@@ -187,7 +187,8 @@ export async function buildPlan(desired: CmsConfiguration, state: ProjectLocaliz
       code: existing.code,
       label: declared.label ?? existing.label,
       direction: declared.direction ?? existing.direction,
-      flag: declared.flag ?? existing.flag,
+      // null clears, omission preserves.
+      flag: declared.flag === null ? undefined : declared.flag ?? existing.flag,
     })
     if (sameLocale(existing, next)) unchanged.push({ kind: 'locale', id: existing.code, description: `Locale ${existing.code} is up to date` })
     else updates.push({ op: 'locale.update', from: existing, locale: next, description: `Update metadata of locale ${existing.code}` })

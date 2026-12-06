@@ -88,7 +88,7 @@ const schemas: Record<string, Schema> = {
   MediaUploadResponse: envelope({ model: str, id: str, file: ref('MediaFileMetadata') }),
   MediaUpdateResponse: envelope({ model: str, id: str, updatedAt: str }),
   MediaDeleteResponse: envelope({ model: str, id: str, deleted: bool }),
-  ConfigurationLocale: obj({ code: str, label: str, direction: { enum: ['ltr', 'rtl'] }, flag: str }, ['code']),
+  ConfigurationLocale: obj({ code: str, label: str, direction: { enum: ['ltr', 'rtl'] }, flag: { type: ['string', 'null'], description: 'Omit to preserve. null clears a registered flag.' } }, ['code']),
   Configuration: { type: 'object', description: 'Portable configuration, format version 1. Present values are managed; absent ones are preserved. Exports are deterministic and always complete. Policy mode all is never expanded to a locale list.', properties: { version: { const: 1 }, localization: obj({ defaultLocale: str, locales: list(ref('ConfigurationLocale')) }, []), models: { type: 'object', additionalProperties: obj({ locales: ref('ModelLocalePolicy') }, []) } }, required: ['version'], additionalProperties: false },
   ConfigurationResponse: envelope({ configuration: ref('Configuration') }),
   ConfigurationChange: { type: 'object', description: 'op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Changes are ordered: register, update, default, then policies.', required: ['op', 'description'], properties: { op: { enum: ['locale.register', 'locale.update', 'default.set', 'model.policy'] }, description: str }, additionalProperties: true },

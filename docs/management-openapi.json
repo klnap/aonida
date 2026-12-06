@@ -4956,7 +4956,11 @@
             ]
           },
           "flag": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to preserve. null clears a registered flag."
           }
         },
         "required": [
