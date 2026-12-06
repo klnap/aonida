@@ -1,21 +1,20 @@
-import { readFile, stat } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { openAsBlob } from 'node:fs'
+import { readFile, rename, rm, stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import process from 'node:process'
 import type {
-  ManagementDocumentListResponse,
-  ManagementDocumentMutationResponse,
-  ManagementDocumentResponse,
-  ManagementLocaleResponse,
-  ManagementLocalesResponse,
-  ManagementModelListResponse,
   ManagementModelLocalePolicyResponse,
-  ManagementModelResponse,
-  ManagementProjectResponse,
 } from '@klnap/cms'
 
 const api = '/api/admin/management/v1'
 const maxInputBytes = 1_048_576
 const maxResponseBytes = 16 * 1_048_576
 const requestTimeoutMs = 15_000
+const transferTimeoutMs = 10 * 60_000
+const maxUploadBytes = 100 * 1_048_576
+const maxDownloadBytes = 1024 * 1_048_576
 
 class CLIError extends Error {
   constructor(
@@ -33,107 +32,144 @@ interface ParsedArguments {
   readonly options: ReadonlyMap<string, string | true>
 }
 
+type Options = ReadonlyMap<string, string | true>
+interface Context { readonly target: URL; readonly args: readonly string[]; readonly options: Options }
+interface Command {
+  readonly usage: string
+  /** Allowed options besides --url and --json. */
+  readonly options?: readonly string[]
+  readonly run: (context: Context) => Promise<unknown>
+}
+
+const documentPath = (c: Context) => `${api}/models/${segment(c.args[0]!)}/documents/${segment(c.args[1]!)}`
+const get = (path: (c: Context) => string, names: readonly string[] = []) => async (c: Context) => request(c.target, 'GET', `${path(c)}${queryString(c.options, names)}`)
+const optional = (options: Options, name: string, key = name) => options.has(name) ? { [key]: optionString(options, name) } : {}
+const version = (options: Options) => ({ expectedVersion: positiveInteger(requiredOption(options, 'version'), 'version') })
+const optionalVersion = (options: Options) => options.has('version') ? { expectedVersion: positiveInteger(optionString(options, 'version'), 'version') } : {}
+const impactToken = (options: Options, required = false) => options.has('impact-token') || required ? { impactToken: requiredOption(options, 'impact-token') } : {}
+
+function editScope(options: Options): Record<string, unknown> {
+  const scope = options.has('scope') ? optionString(options, 'scope') : undefined
+  if (scope !== undefined && scope !== 'shared' && scope !== 'localized') usage('--scope must be shared or localized.')
+  if (scope === 'shared' && options.has('locale')) usage('--scope shared cannot be combined with --locale.')
+  if (scope === 'localized' && !options.has('locale')) usage('--scope localized requires --locale.')
+  return { ...optional(options, 'locale'), ...(scope === undefined ? {} : { scope }) }
+}
+
+const save = (method: 'POST' | 'PATCH' | 'PUT', path: (c: Context) => string, withScope: boolean) => async (c: Context) =>
+  request(c.target, method, path(c), { ...(withScope ? editScope(c.options) : optional(c.options, 'locale')), data: await readJSONInput(requiredOption(c.options, 'file')), ...(withScope ? optionalVersion(c.options) : {}) })
+
+const commands: Record<string, Command> = {
+  'status': { usage: 'status', run: get(() => `${api}/project`) },
+  'diagnostics': { usage: 'diagnostics', run: get(() => `${api}/diagnostics`) },
+  'openapi': { usage: 'openapi', run: get(() => `${api}/openapi.json`) },
+  'models list': { usage: 'models list', run: get(() => `${api}/models`) },
+  'models inspect': { usage: 'models inspect <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}`) },
+  'models locales get': { usage: 'models locales get <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}/locales`) },
+  'models locales set': {
+    usage: 'models locales set <model> (--all | --locales pl,en)', options: ['all', 'locales'],
+    async run(c) {
+      const all = c.options.get('all') === true
+      const selected = c.options.get('locales')
+      if (all === (selected !== undefined)) usage('Use exactly one of --all or --locales pl,en.')
+      const policy = all ? { mode: 'all' } : { mode: 'selected', locales: String(selected).split(',').map(value => value.trim()) }
+      if ('locales' in policy && policy.locales.some(locale => !locale)) usage('--locales must contain non-empty comma-separated locale codes.')
+      const path = `${api}/models/${segment(c.args[0]!)}/locales`
+      const current = await request<ManagementModelLocalePolicyResponse>(c.target, 'GET', path)
+      if (!current.policy) throw new CLIError('The model policy response omitted its current policy.', 'INVALID_RESPONSE', 3, 'not_applicable')
+      return request<ManagementModelLocalePolicyResponse>(c.target, 'PUT', path, { policy, expectedPolicy: current.policy })
+    },
+  },
+  'locales list': { usage: 'locales list', run: get(() => `${api}/locales`) },
+  'locales get': { usage: 'locales get <code>', run: get(c => `${api}/locales/${segment(c.args[0]!)}`) },
+  'locales add': { usage: 'locales add <code> [--label text] [--direction ltr|rtl] [--flag US]', options: ['label', 'direction', 'flag'], run: c => request(c.target, 'POST', `${api}/locales`, localeInput(c.args[0]!, c.options, true)) },
+  'locales update': {
+    usage: 'locales update <code> [--label text] [--direction ltr|rtl] [--flag US|--clear-flag]', options: ['label', 'direction', 'flag', 'clear-flag'],
+    run(c) {
+      const input = localeInput(c.args[0]!, c.options, false)
+      if (Object.keys(input).length === 0) usage('Provide at least one metadata change for locales update.')
+      return request(c.target, 'PUT', `${api}/locales/${segment(c.args[0]!)}`, input)
+    },
+  },
+  'locales set-default': { usage: 'locales set-default <code>', run: c => request(c.target, 'PUT', `${api}/default-locale`, { code: c.args[0] }) },
+  'locales delete': { usage: 'locales delete <code>', run: c => request(c.target, 'DELETE', `${api}/locales/${segment(c.args[0]!)}`, {}) },
+
+  'documents list': { usage: 'documents list <model> [--locale code] [--stage draft|published] [--page n] [--limit n] [--fields a,b] [--where json] [--sort -field,field]', options: ['locale', 'stage', 'page', 'limit', 'fields', 'where', 'sort'], run: get(c => `${api}/models/${segment(c.args[0]!)}/documents`, ['locale', 'stage', 'page', 'limit', 'fields', 'where', 'sort']) },
+  'documents get': { usage: 'documents get <model> <id> [--locale code] [--stage draft|published]', options: ['locale', 'stage'], run: get(documentPath, ['locale', 'stage']) },
+  'documents create': { usage: 'documents create <model> --file document.json [--locale code]', options: ['locale', 'file'], run: save('POST', c => `${api}/models/${segment(c.args[0]!)}/documents`, false) },
+  'documents update': { usage: 'documents update <model> <id> --file patch.json [--version n] [--locale code] [--scope shared|localized]', options: ['locale', 'file', 'version', 'scope'], run: save('PATCH', documentPath, true) },
+  'documents lifecycle': { usage: 'documents lifecycle <model> <id> [--locale code]', options: ['locale'], run: get(c => `${documentPath(c)}/lifecycle`, ['locale']) },
+  'documents localization': { usage: 'documents localization <model> <id> [--stage draft|published]', options: ['stage'], run: get(c => `${documentPath(c)}/localization`, ['stage']) },
+  'documents quality': { usage: 'documents quality <model> <id> [--locale code] [--stage draft|published]', options: ['locale', 'stage'], run: get(c => `${documentPath(c)}/quality`, ['locale', 'stage']) },
+  'documents refs': { usage: 'documents refs <model> <id> --direction incoming|outgoing [--stage draft|published] [--locale code] [--page n]', options: ['direction', 'stage', 'locale', 'page'], run: get(c => `${documentPath(c)}/dependencies`, ['direction', 'stage', 'locale', 'page']) },
+  'documents impact': { usage: 'documents impact <model> <id> --operation publish|publish-all|unpublish|trash|restore [--locale code] [--include-shared true|false]', options: ['operation', 'locale', 'include-shared'], run: c => request(c.target, 'GET', `${documentPath(c)}/impact${queryString(c.options, ['operation', 'locale'], { 'include-shared': 'includeShared' })}`) },
+  'documents publish': {
+    usage: 'documents publish <model> <id> --version n [--locale code] [--include-shared] [--impact-token t]', options: ['locale', 'version', 'include-shared', 'impact-token'],
+    run: c => request(c.target, 'POST', `${documentPath(c)}/publish`, { ...optional(c.options, 'locale'), ...version(c.options), ...(c.options.get('include-shared') === true ? { includeShared: true } : {}), ...impactToken(c.options) }),
+  },
+  'documents publish-all': {
+    usage: 'documents publish-all <model> <id> --version n [--confirm-shared] [--impact-token t]', options: ['version', 'confirm-shared', 'impact-token'],
+    run: c => request(c.target, 'POST', `${documentPath(c)}/publish-all`, { ...version(c.options), ...(c.options.get('confirm-shared') === true ? { confirmShared: true } : {}), ...impactToken(c.options) }),
+  },
+  'documents unpublish': { usage: 'documents unpublish <model> <id> --version n [--locale code] [--impact-token t]', options: ['locale', 'version', 'impact-token'], run: c => request(c.target, 'POST', `${documentPath(c)}/unpublish`, { ...optional(c.options, 'locale'), ...version(c.options), ...impactToken(c.options) }) },
+  'documents discard': { usage: 'documents discard <model> <id> --version n [--locale code] [--include-shared]', options: ['locale', 'version', 'include-shared'], run: c => request(c.target, 'POST', `${documentPath(c)}/discard-draft`, { ...optional(c.options, 'locale'), ...version(c.options), ...(c.options.get('include-shared') === true ? { includeShared: true } : {}) }) },
+  'documents locales create': {
+    usage: 'documents locales create <model> <id> --locale code --file variant.json [--version n]', options: ['locale', 'file', 'version'],
+    async run(c) { return request(c.target, 'POST', `${documentPath(c)}/locales`, { locale: requiredOption(c.options, 'locale'), data: await readJSONInput(requiredOption(c.options, 'file')), ...optionalVersion(c.options) }) },
+  },
+  'documents locales delete': { usage: 'documents locales delete <model> <id> <locale> [--version n]', options: ['version'], run: c => request(c.target, 'DELETE', `${documentPath(c)}/locales/${segment(c.args[2]!)}`, optionalVersion(c.options)) },
+  'documents bulk': {
+    usage: 'documents bulk <preview|execute> <model> --file change.json [--token t] [--confirm-shared]', options: ['file', 'token', 'confirm-shared'],
+    async run(c) {
+      const [step, model] = [c.args[0], c.args[1]]
+      if (step !== 'preview' && step !== 'execute') usage('documents bulk requires preview or execute.')
+      if ((step === 'execute') !== c.options.has('token')) usage('Use --token only with execute, and always supply it there.')
+      const body = await readJSONInput(requiredOption(c.options, 'file'))
+      return request(c.target, 'POST', `${api}/models/${segment(model!)}/collection-changes/${step}`, { ...body, ...optional(c.options, 'token'), ...(c.options.get('confirm-shared') === true ? { confirmShared: true } : {}) })
+    },
+  },
+
+  'singleton get': { usage: 'singleton get <model> [--locale code] [--stage draft|published]', options: ['locale', 'stage'], run: get(c => `${api}/models/${segment(c.args[0]!)}/singleton`, ['locale', 'stage']) },
+  'singleton set': { usage: 'singleton set <model> --file data.json [--version n] [--locale code] [--scope shared|localized]', options: ['locale', 'file', 'version', 'scope'], run: save('PUT', c => `${api}/models/${segment(c.args[0]!)}/singleton`, true) },
+
+  'revisions list': { usage: 'revisions list <model> <id> [--locale code] [--page n] [--limit n]', options: ['locale', 'page', 'limit'], run: get(c => `${documentPath(c)}/revisions`, ['locale', 'page', 'limit']) },
+  'revisions get': { usage: 'revisions get <model> <id> <revisionId>', run: get(c => `${documentPath(c)}/revisions/${segment(c.args[2]!)}`) },
+  'revisions restore': { usage: 'revisions restore <model> <id> <revisionId> --version n [--locale code] [--include-shared]', options: ['locale', 'version', 'include-shared'], run: c => request(c.target, 'POST', `${documentPath(c)}/revisions/${segment(c.args[2]!)}/restore`, { ...optional(c.options, 'locale'), ...version(c.options), ...(c.options.get('include-shared') === true ? { includeShared: true } : {}) }) },
+
+  'trash list': { usage: 'trash list [--model id] [--q text] [--page n]', options: ['model', 'q', 'page'], run: get(() => `${api}/trash`, ['model', 'q', 'page']) },
+  'trash move': { usage: 'trash move <model> <id> --impact-token t [--version n]', options: ['impact-token', 'version'], run: c => request(c.target, 'POST', `${documentPath(c)}/trash`, { ...impactToken(c.options, true), ...optionalVersion(c.options) }) },
+  'trash restore': { usage: 'trash restore <model> <id> --trashed-at timestamp --impact-token t [--version n]', options: ['trashed-at', 'impact-token', 'version'], run: c => request(c.target, 'POST', `${documentPath(c)}/trash/restore`, { trashedAt: requiredOption(c.options, 'trashed-at'), ...impactToken(c.options, true), ...optionalVersion(c.options) }) },
+
+  'media list': { usage: 'media list [--models a,b] [--kinds image,video] [--search text] [--sort -createdAt] [--page n] [--limit n] [--from ts] [--to ts] [--min-bytes n] [--max-bytes n]', options: ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'min-bytes', 'max-bytes'], run: c => request(c.target, 'GET', `${api}/media${queryString(c.options, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to'], { 'min-bytes': 'minBytes', 'max-bytes': 'maxBytes' })}`) },
+  'media get': { usage: 'media get <model> <id>', run: get(c => `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/metadata`) },
+  'media usage': { usage: 'media usage <model> <id> [--page n] [--limit n]', options: ['page', 'limit'], run: get(c => `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/usage`, ['page', 'limit']) },
+  'media update': { usage: 'media update <model> <id> --file data.json --expected-updated-at timestamp', options: ['file', 'expected-updated-at'], async run(c) { return request(c.target, 'PATCH', `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/metadata`, { data: await readJSONInput(requiredOption(c.options, 'file')), expectedUpdatedAt: requiredOption(c.options, 'expected-updated-at') }) } },
+  'media delete': { usage: 'media delete <model> <id>', run: c => request(c.target, 'DELETE', `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}`, {}) },
+  'media upload': { usage: 'media upload <model> <path> [--filename name] [--content-type type] [--kind image|video|audio|file]', options: ['filename', 'content-type', 'kind'], run: uploadMedia },
+  'media download': { usage: 'media download <model> <id> --out path [--force]', options: ['out', 'force'], run: downloadMedia },
+}
+
 async function main(): Promise<void> {
   const parsed = parseArguments(process.argv.slice(2))
   if (parsed.positionals.length === 0 || parsed.positionals[0] === 'help' || parsed.options.has('help')) {
-    process.stdout.write(helpText)
+    process.stdout.write(helpText())
     return
   }
   const target = resolveTarget(parsed.options.get('url'))
-  const [group, action, ...args] = parsed.positionals
-  let result: unknown
-
-  if (group === 'status' && action === undefined) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementProjectResponse>(target, 'GET', `${api}/project`)
-  } else if (group === 'models' && action === 'list' && args.length === 0) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementModelListResponse>(target, 'GET', `${api}/models`)
-  } else if (group === 'models' && action === 'inspect' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementModelResponse>(target, 'GET', `${api}/models/${segment(args[0]!)}`)
-  } else if (group === 'models' && action === 'locales' && args.length === 2 && args[0] === 'get') {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementModelLocalePolicyResponse>(target, 'GET', `${api}/models/${segment(args[1]!)}/locales`)
-  } else if (group === 'models' && action === 'locales' && args.length === 2 && args[0] === 'set') {
-    allowOptions(parsed.options, ['url', 'json', 'all', 'locales'])
-    const all = parsed.options.get('all') === true
-    const selected = parsed.options.get('locales')
-    if (all === (selected !== undefined)) usage('Use exactly one of --all or --locales pl,en.')
-    const policy = all ? { mode: 'all' } : { mode: 'selected', locales: String(selected).split(',').map(value => value.trim()) }
-    if ('locales' in policy && policy.locales.some(locale => !locale)) usage('--locales must contain non-empty comma-separated locale codes.')
-    const model = segment(args[1]!)
-    const current = await request<ManagementModelLocalePolicyResponse>(target, 'GET', `${api}/models/${model}/locales`)
-    if (!current.policy) throw new CLIError('The model policy response omitted its current policy.', 'INVALID_RESPONSE', 3, 'not_applicable')
-    result = await request<ManagementModelLocalePolicyResponse>(target, 'PUT', `${api}/models/${model}/locales`, { policy, expectedPolicy: current.policy })
-  } else if (group === 'locales' && action === 'list' && args.length === 0) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementLocalesResponse>(target, 'GET', `${api}/locales`)
-  } else if (group === 'locales' && action === 'get' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request<ManagementLocaleResponse>(target, 'GET', `${api}/locales/${segment(args[0]!)}`)
-  } else if (group === 'locales' && action === 'add' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json', 'label', 'direction', 'flag'])
-    result = await request(target, 'POST', `${api}/locales`, localeInput(args[0]!, parsed.options, true))
-  } else if (group === 'locales' && action === 'update' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json', 'label', 'direction', 'flag', 'clear-flag'])
-    const input = localeInput(args[0]!, parsed.options, false)
-    delete input.code
-    if (Object.keys(input).length === 0) usage('Provide at least one metadata change for locales update.')
-    result = await request(target, 'PUT', `${api}/locales/${segment(args[0]!)}`, input)
-  } else if (group === 'locales' && action === 'set-default' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request(target, 'PUT', `${api}/default-locale`, { code: args[0] })
-  } else if (group === 'locales' && action === 'delete' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json'])
-    result = await request(target, 'DELETE', `${api}/locales/${segment(args[0]!)}`, {})
-  } else if (group === 'documents' && action === 'list' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json', 'locale', 'stage', 'page', 'limit', 'fields'])
-    const query = queryString(parsed.options, ['locale', 'stage', 'page', 'limit', 'fields'])
-    result = await request<ManagementDocumentListResponse>(target, 'GET', `${api}/models/${segment(args[0]!)}/documents${query}`)
-  } else if (group === 'documents' && action === 'get' && args.length === 2) {
-    allowOptions(parsed.options, ['url', 'json', 'locale', 'stage'])
-    const query = queryString(parsed.options, ['locale', 'stage'])
-    result = await request<ManagementDocumentResponse>(target, 'GET', `${api}/models/${segment(args[0]!)}/documents/${segment(args[1]!)}${query}`)
-  } else if (group === 'documents' && action === 'create' && args.length === 1) {
-    allowOptions(parsed.options, ['url', 'json', 'locale', 'file'])
-    const data = await readJSONInput(requiredOption(parsed.options, 'file'))
-    result = await request<ManagementDocumentMutationResponse>(target, 'POST', `${api}/models/${segment(args[0]!)}/documents`, {
-      ...(parsed.options.has('locale') ? { locale: optionString(parsed.options, 'locale') } : {}), data,
-    })
-  } else if (group === 'documents' && action === 'update' && args.length === 2) {
-    allowOptions(parsed.options, ['url', 'json', 'locale', 'file', 'version', 'scope'])
-    const data = await readJSONInput(requiredOption(parsed.options, 'file'))
-    const scope = parsed.options.has('scope') ? optionString(parsed.options, 'scope') : undefined
-    if (scope !== undefined && scope !== 'shared' && scope !== 'localized') usage('--scope must be shared or localized.')
-    if (scope === 'shared' && parsed.options.has('locale')) usage('--scope shared cannot be combined with --locale.')
-    if (scope === 'localized' && !parsed.options.has('locale')) usage('--scope localized requires --locale.')
-    result = await request<ManagementDocumentMutationResponse>(target, 'PATCH', `${api}/models/${segment(args[0]!)}/documents/${segment(args[1]!)}`, {
-      ...(parsed.options.has('locale') ? { locale: optionString(parsed.options, 'locale') } : {}),
-      data,
-      ...(scope === undefined ? {} : { scope }),
-      ...(parsed.options.has('version') ? { expectedVersion: positiveInteger(optionString(parsed.options, 'version'), 'version') } : {}),
-    })
-  } else if (group === 'documents' && (action === 'publish' || action === 'unpublish') && args.length === 2) {
-    allowOptions(parsed.options, ['url', 'json', 'locale', 'version', ...(action === 'publish' ? ['include-shared'] : [])])
-    const resultBody = {
-      ...(parsed.options.has('locale') ? { locale: optionString(parsed.options, 'locale') } : {}),
-      expectedVersion: positiveInteger(requiredOption(parsed.options, 'version'), 'version'),
-      ...(parsed.options.get('include-shared') === true ? { includeShared: true } : {}),
-    }
-    result = await request<ManagementDocumentMutationResponse>(target, 'POST', `${api}/models/${segment(args[0]!)}/documents/${segment(args[1]!)}/${action}`, resultBody)
-  } else {
-    usage(`Unknown or incomplete command: ${parsed.positionals.join(' ')}`)
-  }
-
-  const json = parsed.options.has('json')
-  process.stdout.write(`${JSON.stringify(result, null, json ? undefined : 2)}\n`)
+  const match = [3, 2, 1].map(length => ({ length, command: commands[parsed.positionals.slice(0, length).join(' ')] })).find(entry => entry.command)
+  const command = match?.command
+  const args = parsed.positionals.slice(match?.length ?? 0)
+  if (!command) usage(`Unknown or incomplete command: ${parsed.positionals.join(' ')}`)
+  if (args.length !== [...command.usage.matchAll(/<[^>]+>/g)].length) usage(`Usage: ${command.usage}`)
+  allowOptions(parsed.options, ['url', 'json', ...(command.options ?? [])])
+  const result = await command.run({ target, args, options: parsed.options })
+  process.stdout.write(`${JSON.stringify(result, null, parsed.options.has('json') ? undefined : 2)}\n`)
 }
 
 function parseArguments(argv: readonly string[]): ParsedArguments {
   const positionals: string[] = []
   const options = new Map<string, string | true>()
-  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared'])
+  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force'])
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) { positionals.push(arg); continue }
@@ -196,9 +232,10 @@ function localeInput(code: string, options: ReadonlyMap<string, string | true>, 
   }
 }
 
-function queryString(options: ReadonlyMap<string, string | true>, names: readonly string[]): string {
+function queryString(options: Options, names: readonly string[], renamed: Readonly<Record<string, string>> = {}): string {
   const query = new URLSearchParams()
   for (const name of names) if (options.has(name)) query.set(name, optionString(options, name))
+  for (const [name, key] of Object.entries(renamed)) if (options.has(name)) query.set(key, optionString(options, name))
   const serialized = query.toString()
   return serialized ? `?${serialized}` : ''
 }
@@ -247,20 +284,29 @@ function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
   return output
 }
 
+interface Transfer { readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
+
 async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown): Promise<T> {
+  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, {}) as Promise<T>
+}
+
+/** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
+async function exchange(target: URL, method: string, path: string, payload: { readonly body?: string }, transfer: Transfer): Promise<unknown> {
   const mutating = method !== 'GET' && method !== 'HEAD'
+  const body = transfer.body ?? payload.body
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), requestTimeoutMs)
+  const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
+  timer.unref()
   let response: Response
   try {
     response = await fetch(new URL(path, target), {
       method,
       headers: {
-        accept: 'application/json',
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        accept: transfer.binary ? '*/*' : 'application/json',
+        ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(mutating ? { origin: target.origin } : {}),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body }),
       signal: controller.signal,
       redirect: 'error',
     })
@@ -269,6 +315,8 @@ async function request<T = unknown>(target: URL, method: string, path: string, b
     throw new CLIError(`Could not complete the request: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3,
       mutating ? 'unknown' : 'not_applicable')
   }
+  // A successful binary download is streamed by the caller under the transfer timeout.
+  if (transfer.binary && response.ok) return response
 
   let text: string
   try { text = await readBounded(response) }
@@ -278,19 +326,61 @@ async function request<T = unknown>(target: URL, method: string, path: string, b
       mutating ? 'unknown' : 'not_applicable', response.status)
   }
   clearTimeout(timer)
-  let payload: unknown
-  try { payload = text.length ? JSON.parse(text) : null }
+  let payloadValue: unknown
+  try { payloadValue = text.length ? JSON.parse(text) : null }
   catch { throw new CLIError(`The server returned a non-JSON response (HTTP ${response.status}).`, 'INVALID_RESPONSE', 3,
     mutating ? 'unknown' : 'not_applicable', response.status) }
   if (!response.ok) {
-    const envelope = typeof payload === 'object' && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>).error : undefined
+    const envelope = typeof payloadValue === 'object' && payloadValue !== null && !Array.isArray(payloadValue) ? (payloadValue as Record<string, unknown>).error : undefined
     const failure = typeof envelope === 'object' && envelope !== null && !Array.isArray(envelope) ? envelope as Record<string, unknown> : {}
     const status = response.status
     throw new CLIError(typeof failure.message === 'string' ? failure.message : `The server rejected the request (HTTP ${status}).`,
       typeof failure.code === 'string' ? failure.code : 'HTTP_ERROR', status >= 500 ? 3 : 1,
       mutating ? (status >= 500 ? 'unknown' : 'rejected') : 'not_applicable', status, failure)
   }
-  return payload as T
+  return payloadValue
+}
+
+async function uploadMedia(c: Context): Promise<unknown> {
+  const path = c.args[1]!
+  let file: Awaited<ReturnType<typeof stat>>
+  try { file = await stat(path) } catch (error) { throw new CLIError(`Could not read the upload file: ${safeMessage(error)}`, 'INPUT_READ_FAILED', 2, 'not_started') }
+  if (!file.isFile()) usage('The upload path must name a regular file.')
+  if (file.size === 0 || file.size > maxUploadBytes) usage('The upload must be between 1 byte and 100 MiB.')
+  const filename = c.options.has('filename') ? optionString(c.options, 'filename') : path.split(/[\\/]/).pop()!
+  const query = new URLSearchParams({ filename, ...(c.options.has('kind') ? { kind: optionString(c.options, 'kind') } : {}) })
+  const blob = await openAsBlob(path, c.options.has('content-type') ? { type: optionString(c.options, 'content-type') } : {})
+  return exchange(c.target, 'POST', `${api}/media/${segment(c.args[0]!)}/upload?${query}`, {}, { body: blob, contentType: blob.type || 'application/octet-stream', timeoutMs: transferTimeoutMs })
+}
+
+async function downloadMedia(c: Context): Promise<unknown> {
+  const out = requiredOption(c.options, 'out')
+  const force = c.options.get('force') === true
+  if (!force && await stat(out).then(() => true, () => false)) usage('The output file exists. Use --force to replace it.')
+  const response = await exchange(c.target, 'GET', `${api}/media/${segment(c.args[0]!)}/${segment(c.args[1]!)}/file?download=1`, {}, { binary: true, timeoutMs: transferTimeoutMs }) as Response
+  const length = Number(response.headers.get('content-length') ?? NaN)
+  if (!response.body || !Number.isSafeInteger(length) || length > maxDownloadBytes) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new CLIError('The file has no safe declared size or exceeds the 1 GiB download limit.', 'INVALID_RESPONSE', 3, 'not_applicable', response.status)
+  }
+  // Write to a sibling temporary file so an interrupted transfer never leaves a truncated target.
+  const partial = `${out}.part`
+  let received = 0
+  try {
+    await pipeline(Readable.fromWeb(response.body as never), async function* (source: AsyncIterable<Uint8Array>) {
+      for await (const chunk of source) {
+        received += chunk.byteLength
+        if (received > length) throw new Error('response is longer than declared')
+        yield chunk
+      }
+    }, createWriteStream(partial, { flags: 'wx' }))
+    if (received !== length) throw new Error('response ended early')
+    await rename(partial, out)
+  } catch (error) {
+    await rm(partial, { force: true })
+    throw new CLIError(`The download failed: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3, 'not_applicable')
+  }
+  return { file: out, bytes: received, contentType: response.headers.get('content-type') }
 }
 
 async function readBounded(response: Response): Promise<string> {
@@ -324,31 +414,18 @@ function usage(message: string): never {
   throw new CLIError(message, 'INVALID_ARGUMENTS', 2, 'not_started')
 }
 
-const helpText = `TBD CMS local development CLI\n\n` +
-  `Usage: bun run --filter @klnap/cms-playground tbd -- <command> --url http://127.0.0.1:4173 [--json]\n` +
-  `Target may instead come from TBD_CMS_URL. Only a loopback Playground origin is accepted.\n\n` +
-  `Commands:\n` +
-  `  status\n` +
-  `  models list\n` +
-  `  models inspect <model>\n` +
-  `  models locales get <model>\n` +
-  `  models locales set <model> (--all | --locales pl,en)\n` +
-  `  locales list\n` +
-  `  locales get <code>\n` +
-  `  locales add <code> [--label text] [--direction ltr|rtl] [--flag US]\n` +
-  `  locales update <code> [--label text] [--direction ltr|rtl] [--flag US|--clear-flag]\n` +
-  `  locales set-default <code>\n` +
-  `  locales delete <code>\n` +
-  `  documents list <model> [--locale code] [--stage draft|published] [--page n] [--limit n] [--fields title,slug]\n` +
-  `  documents get <model> <id> [--locale code] [--stage draft|published]\n` +
-  `  documents create <model> --file document.json [--locale code]\n` +
-  `  documents update <model> <id> --file patch.json [--version n] [--locale code] [--scope shared|localized]\n` +
-  `  documents publish <model> <id> --version n [--locale code] [--include-shared]\n` +
-  `  documents unpublish <model> <id> --version n [--locale code]\n\n` +
-  `Updates to publishing-enabled documents and all publication operations require an expected document version. Conflicts are returned without retry.\n` +
-  `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +
-  `The Playground is local development infrastructure, not an authenticated production Management API.\n` +
-  `Exit codes: 0 success, 1 request rejected, 2 invalid command/input, 3 transport/server/unknown outcome.\n`
+function helpText(): string {
+  return `TBD CMS local development CLI\n\n` +
+    `Usage: bun run --filter @klnap/cms-playground tbd -- <command> --url http://127.0.0.1:4173 [--json]\n` +
+    `Target may instead come from TBD_CMS_URL. Only a loopback Playground origin is accepted.\n\n` +
+    `Commands:\n${Object.values(commands).map(command => `  ${command.usage}`).join('\n')}\n\n` +
+    `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
+    `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
+    `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
+    `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +
+    `The Playground is local development infrastructure, not an authenticated production Management API.\n` +
+    `Exit codes: 0 success, 1 request rejected, 2 invalid command/input, 3 transport/server/unknown outcome.\n`
+}
 
 try { await main() }
 catch (error) {

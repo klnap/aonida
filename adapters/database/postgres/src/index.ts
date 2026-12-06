@@ -832,7 +832,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         if (!model.revisionTable) throw new OperationError('PUBLISHING_DISABLED', `Revisions are not enabled for model "${input.model}".`)
         if (input.locale) await assertLocaleAllowed(makeLocalization(transaction, models), model.model, input.locale)
         await transaction.execute(sql`INSERT INTO ${sql.identifier(model.revisionTable)} (${sql.identifier('id')}, ${sql.identifier('document_id')}, ${sql.identifier('scope')}, ${sql.identifier('locale')}, ${sql.identifier('operation')}, ${sql.identifier('operation_id')}, ${sql.identifier('version')}, ${sql.identifier('snapshot')}, ${sql.identifier('created_at')}) VALUES (${input.id}, ${input.documentId}, ${input.scope}, ${input.locale ?? null}, ${input.operation}, ${input.operationId ?? null}, ${input.version}, ${JSON.stringify(input.snapshot)}, ${input.createdAt})`)
-        const transactionMedia = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(transaction, models) : undefined
+        const transactionMedia = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(transaction, models, extractData) : undefined
         await transactionMedia?.insertRevision(input)
       }))
     },

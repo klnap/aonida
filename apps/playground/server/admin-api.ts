@@ -1,12 +1,12 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { effectiveModelLocales, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
+import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@klnap/cms/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
 import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
@@ -103,23 +103,28 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   })
 
   app.get('/api/admin/management/v1/diagnostics', async context => {
-    context.header('Cache-Control', 'private, no-store')
     try {
-      const project = await runtime.project.get()
+      // Only the project registry read is a real probe; media and Outbox report wiring, not health.
+      let project: Awaited<ReturnType<Runtime['project']['get']>> | undefined
+      if (runtime.database) project = await runtime.project.get().catch(() => undefined)
       const response: ManagementDiagnosticsResponse = {
         contractVersion: 1,
-        process: 'responding',
-        projectInitialized: project.initialized,
-        databaseConfigured: runtime.database !== undefined,
-        projectRegistryRead: runtime.database?.localization ? 'succeeded' : 'unavailable',
-        localizationConfigured: runtime.database?.localization !== undefined,
-        mediaConfigured: runtime.database?.documents.media !== undefined,
-        outboxConfigured: runtime.database?.outbox !== undefined,
-        unavailableChecks: ['migration-status', 'outbox-backlog', 'dispatcher-health'],
+        ...(project ? { projectInitialized: project.initialized } : {}),
+        components: {
+          process: 'available',
+          database: !runtime.database ? 'unconfigured' : project ? 'available' : 'unavailable',
+          media: runtime.database?.documents.media ? 'configured' : 'unconfigured',
+          outbox: runtime.database?.outbox ? 'configured' : 'unconfigured',
+          migrationStatus: 'not_implemented',
+          outboxBacklog: 'not_implemented',
+          dispatcher: 'not_implemented',
+        },
       }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
+
+  app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
 
   app.get('/api/admin/management/v1/models', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -311,7 +316,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       if (!Number.isFinite(Date.parse(expectedUpdatedAt))) throw new OperationError('INVALID_OPERATION', 'expectedUpdatedAt must be a valid timestamp.')
       const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), data: data as Record<string, JsonValue>,
         expectedUpdatedAt, context: dashboardContext })
-      return context.json({ contractVersion: 1, model: model.id, id: document.id, updatedAt: document.updatedAt })
+      return context.json({ contractVersion: 1, model: model.id, id: document.id, updatedAt: document.updatedAt } satisfies ManagementMediaUpdateResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -320,7 +325,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     try {
       await managementBody(context.req.raw, 'mediaDelete')
       const deleted = await runtime.media.delete({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
-      return context.json({ contractVersion: 1, model: context.req.param('model'), id: context.req.param('id'), deleted })
+      return context.json({ contractVersion: 1, model: context.req.param('model'), id: context.req.param('id'), deleted } satisfies ManagementMediaDeleteResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -398,10 +403,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.singleton) throw new OperationError('INVALID_OPERATION', 'This model is a collection.')
-      const { locale, data } = await managementBody(context.req.raw, 'documentCreate')
-      const target = await requestedLocale(model, locale, runtime)
-      // Core handles first-write uniqueness and rejects unversioned updates to existing versioned records.
-      const document = await runtime.api.update({ model: model.id, ...(target ? { locale: target } : {}), data: requireData(data) as Record<string, JsonValue>, context: dashboardContext })
+      const body = await managementBody(context.req.raw, 'documentUpdate')
+      const scope = body.scope
+      if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
+      const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
+      // The first write needs no version. Core rejects an unversioned update once a versioned singleton exists.
+      const expectedVersion = body.expectedVersion
+      const document = await runtime.api.update({ model: model.id, ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
+        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }), context: dashboardContext })
       return context.json({ contractVersion: 1, result: managementMutationResult(model.id, document) } satisfies ManagementDocumentMutationResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -414,7 +423,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage })
       if (!workspace) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document is unavailable.')
-      return context.json({ contractVersion: 1, workspace })
+      return context.json({ contractVersion: 1, workspace } satisfies ManagementDocumentLocalizationResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -425,7 +434,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}) })
-      return context.json({ contractVersion: 1, issues })
+      return context.json({ contractVersion: 1, issues } satisfies ManagementDocumentQualityResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -547,7 +556,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const deleted = await runtime.api.delete({ model: model.id, id: context.req.param('id'), context: dashboardContext,
         impactToken, ...(expectedVersion === undefined ? {} : { expectedVersion }) })
-      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), trashed: deleted })
+      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), trashed: deleted } satisfies ManagementDocumentTrashResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -607,7 +616,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const deleted = await runtime.api.deleteLocale({ model: model.id, id: context.req.param('id'), locale: locale!, context: dashboardContext,
         ...(expectedVersion === undefined ? {} : { expectedVersion }) })
-      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), locale, deleted })
+      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), locale, deleted } satisfies ManagementLocaleVariantDeleteResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -635,7 +644,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const model = requireModel(models, context.req.param('model'))
       const input = await managementBody(context.req.raw, 'documentPublishAll')
       const result = await runtime.api.publishAll({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
-      return context.json({ contractVersion: 1, result })
+      return context.json({ contractVersion: 1, result } satisfies ManagementPublishAllResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -671,6 +680,18 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       } catch (error) { return handleError(context, error) }
     })
   }
+
+  app.post('/api/admin/management/v1/models/:model/collection-changes/:step', async context => {
+    try {
+      const step = context.req.param('step')
+      if (step !== 'preview' && step !== 'execute') return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Unknown collection operation.')
+      const model = requireModel(models, context.req.param('model'))
+      const body = await managementBody(context.req.raw, 'collectionChange')
+      // Same reviewed-token flow as the Dashboard: execute only accepts the token issued by its own preview.
+      const result = await changeCollection(model, body as unknown as Record<string, unknown>, step === 'execute')
+      return context.json({ contractVersion: 1, ...result } satisfies ManagementCollectionChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
 
   app.post('/api/admin/setup', async context => {
     context.header('Cache-Control', 'no-store')

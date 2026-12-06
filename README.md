@@ -418,21 +418,43 @@ The Local API validates input through the compiled field schema, applies static 
 
 ## Programmatic management in the local Playground
 
-The trusted server-side Local API is the authoritative programmatic domain interface. The Playground exposes a focused machine-oriented subset at `/api/admin/management/v1` for project/model discovery, locales and model locale policies, documents, and explicit publication. These routes call the same `runtime.project` and `runtime.api` operations as the Dashboard. Schema discovery describes the compiled schema; server validation remains authoritative. Model capabilities describe supported schema behavior, not caller permissions.
+The trusted server-side Local API is the authoritative programmatic domain interface. The Playground exposes a machine-oriented subset at `/api/admin/management/v1`. Every route calls the same `runtime.project`, `runtime.api` or `runtime.media` operation as the Dashboard, so validation, version guards, locale policies, reference integrity, activity and Outbox effects are identical. Schema discovery describes the compiled schema; server validation remains authoritative. Model capabilities describe supported schema behavior, not caller permissions.
 
-Use the Bun-first local CLI:
+| Area | Operations |
+|---|---|
+| Project | status and locale registry, diagnostics, compiled models and focused model schema, OpenAPI description |
+| Localization | locale list, get, add, update, default, delete; model locale policy get, set, reset (expected-policy guarded) |
+| Documents | list with `where`, `sort`, `fields`, `locale`, `stage`; get; create; update (shared or localized scope); singleton get and save; localization workspace; quality; lifecycle |
+| Locale variants | explicit create and delete |
+| Publication | publish or unpublish one locale; `publish-all` for every changed locale; discard draft; impact preview |
+| Bulk | `collection-changes/preview` then `/execute` (up to 50 documents, signed review token) |
+| References | incoming and outgoing dependencies, impact preview |
+| History and recovery | revision list, get, restore into the draft; Trash list, move and restore |
+| Media | catalog, metadata, usage, streamed upload and download, metadata update guarded by `expectedUpdatedAt`, delete |
+
+Not exposed: permanent Trash deletion, purge, Outbox controls, arbitrary SQL, and Saved Views. Saved Views are browser-local, actor-scoped presentation preferences stored in `localStorage`; the server owns no Saved View resource, so they are not a missing server capability and have no endpoint or migration. There is no duplicate or copy operation in the product, so the API has none.
+
+Consequential operations are explicit. Publishing every variant is `publish-all`, never a side effect of an update. Trash and restore need the `impactToken` returned by the impact preview, and Core rejects a blocked or changed impact. Versioned writes need `expectedVersion`; a stale version returns 409 and is never retried. Failures use `{ error: { code, message, ... } }`; successes carry `contractVersion: 1`.
+
+Machine-readable contract: `GET /api/admin/management/v1/openapi.json` serves an OpenAPI 3.1 description built by `managementOpenApi()` from the same `managementInputSchemas` that validate requests at runtime. The committed copy is `docs/management-openapi.json`; regenerate it with `bun run management:openapi`. It documents the local development API only, has no security scheme, and describes core-owned structures (documents, revisions, impact) by their stable members. A future MCP adapter can reuse `managementInputSchemas`, `validateManagementInput` and the response types exported from `@klnap/cms`.
+
+`GET /diagnostics` reports `available` or `unavailable` only for the project registry read. Media and Outbox report `configured` or `unconfigured`, which is wiring and not health. Migration status, Outbox backlog and dispatcher state are `not_implemented`; they belong to the operational foundation task.
+
+Use the Bun-first local CLI (`--help` lists every command):
 
 ```sh
 bun run --filter @klnap/cms-playground tbd -- status --url http://127.0.0.1:4173 --json
 bun run --filter @klnap/cms-playground tbd -- models inspect articles --url http://127.0.0.1:4173
-bun run --filter @klnap/cms-playground tbd -- locales get pl --url http://127.0.0.1:4173 --json
-bun run --filter @klnap/cms-playground tbd -- documents list articles --fields title,slug --limit 20 --url http://127.0.0.1:4173 --json
+bun run --filter @klnap/cms-playground tbd -- documents list articles --where '{"title":{"contains":"cms"}}' --sort -updatedAt --fields title,slug --url http://127.0.0.1:4173 --json
 bun run --filter @klnap/cms-playground tbd -- documents update articles doc_... --file patch.json --version 7 --locale pl --url http://127.0.0.1:4173 --json
+bun run --filter @klnap/cms-playground tbd -- documents impact articles doc_... --operation trash --url http://127.0.0.1:4173
+bun run --filter @klnap/cms-playground tbd -- media upload media ./hero.jpg --url http://127.0.0.1:4173
+bun run --filter @klnap/cms-playground tbd -- media download media doc_... --out ./hero.jpg --url http://127.0.0.1:4173
 ```
 
-Other supported local workflows include `locales add de --label German`, `models locales set pages --locales pl,en`, `models locales set museum-objects --all`, and explicit `documents publish museum-objects doc_... --locale de --version 8`. These are examples only; mutation commands were not run as part of this source change.
+Other workflows include `locales add de --label German`, `models locales set pages --locales pl,en`, `singleton set settings --file data.json`, `documents publish museum-objects doc_... --locale de --version 8`, `revisions restore ...` and `trash move ...`. These are examples only; mutation commands were not run as part of this source change.
 
-`--url` is required unless `TBD_CMS_URL` is set and must be an explicit `http://127.0.0.1:<port>` origin. The CLI has no database access and does not start another CMS runtime. It emits JSON results to stdout and structured diagnostics to stderr; updates to publishing-enabled documents and publication operations require an expected version. `documents update` also accepts `--scope shared` or `--scope localized` (localized scope requires `--locale`). The CLI does not retry conflicts and reports a transport failure during a mutation as an unknown outcome. Inspect the resource before retrying. It never prompts, and `--file -` accepts piped JSON but refuses an interactive terminal.
+`--url` is required unless `TBD_CMS_URL` is set and must be an explicit `http://127.0.0.1:<port>` origin. The CLI has no database access and does not start another CMS runtime. It emits JSON results to stdout and structured diagnostics to stderr. JSON input is limited to 1 MiB; uploads stream a file of at most 100 MiB and downloads stream to `--out` through a temporary file, with a 1 GiB limit. It does not retry conflicts and reports a transport failure during a mutation as an unknown outcome. Inspect the resource before retrying. It never prompts, and `--file -` accepts piped JSON but refuses an interactive terminal.
 
 This CLI and HTTP surface target only the explicitly local Playground, which binds loopback, restricts the dedicated local database, refuses production mode, and honors `DASHBOARD_LOCAL_MUTATIONS=0`. They are not authenticated production Management API access. Do not expose them over a network or treat loopback and same-origin checks as user or agent authentication. Production CLI, integrations, and MCP require the future Authentication and access-control boundary. The Content API remains the separate published-content delivery interface. See [the management and schema discovery contract](docs/architecture/foundation.md#operations-engine-and-local-api).
 

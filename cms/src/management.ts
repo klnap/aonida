@@ -2,10 +2,11 @@ import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
 import type { ContentLocaleInput } from './localization.js'
-import type { LifecycleMetadata, LocalDocument, Where } from './operations/types.js'
+import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from './operations/types.js'
 import type { RevisionDocument, RevisionFindResult } from './operations/types.js'
 import type { Dependency } from './operations/integrity.js'
-import type { ImpactResult, TrashEntry } from './operations/integrity-types.js'
+import type { ImpactResult, IntegrityIssue, TrashEntry } from './operations/integrity-types.js'
+import type { CollectionChangeRecord } from './admin/collection-types.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'
@@ -43,17 +44,26 @@ export interface ManagementProjectResponse {
   readonly capabilities: readonly ManagementCapability[]
 }
 
-/** Read-only process/configuration facts. This does not claim database or delivery health. */
+/**
+ * Bounded runtime facts. `available` and `unavailable` come from an actual read in this request;
+ * `configured` and `unconfigured` only describe wiring and are not evidence of health.
+ */
+export type ManagementComponentStatus = 'available' | 'unavailable' | 'configured' | 'unconfigured' | 'not_implemented'
+
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
-  readonly process: 'responding'
-  readonly projectInitialized: boolean
-  readonly databaseConfigured: boolean
-  readonly projectRegistryRead: 'succeeded' | 'unavailable'
-  readonly localizationConfigured: boolean
-  readonly mediaConfigured: boolean
-  readonly outboxConfigured: boolean
-  readonly unavailableChecks: readonly ['migration-status', 'outbox-backlog', 'dispatcher-health']
+  /** Absent when the project registry could not be read. */
+  readonly projectInitialized?: boolean
+  readonly components: {
+    readonly process: 'available'
+    /** Verified by reading the project registry. */
+    readonly database: Extract<ManagementComponentStatus, 'available' | 'unavailable' | 'unconfigured'>
+    readonly media: Extract<ManagementComponentStatus, 'configured' | 'unconfigured'>
+    readonly outbox: Extract<ManagementComponentStatus, 'configured' | 'unconfigured'>
+    readonly migrationStatus: 'not_implemented'
+    readonly outboxBacklog: 'not_implemented'
+    readonly dispatcher: 'not_implemented'
+  }
 }
 
 export interface ManagementLocalesResponse {
@@ -330,6 +340,7 @@ type ManagementInputMap = {
   documentDeleteLocale: { readonly expectedVersion?: number }
   mediaUpdate: ManagementMediaUpdateInput
   mediaDelete: Record<string, never>
+  collectionChange: ManagementCollectionChangeInput
 }
 export type ManagementInputName = keyof ManagementInputMap
 
@@ -363,6 +374,7 @@ export const managementInputSchemas = {
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
+  collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },
 } as const satisfies Readonly<Record<ManagementInputName, Readonly<Record<string, unknown>>>>
 
 /** Validate request wrappers shared by HTTP and developer clients; model field validation stays in Core. */
@@ -456,6 +468,57 @@ export interface ManagementDocumentMutationResult {
 export interface ManagementDocumentMutationResponse {
   readonly contractVersion: 1
   readonly result: ManagementDocumentMutationResult
+}
+
+export interface ManagementDocumentLocalizationResponse {
+  readonly contractVersion: 1
+  readonly workspace: LocalizationWorkspace
+}
+
+export interface ManagementDocumentQualityResponse {
+  readonly contractVersion: 1
+  readonly issues: readonly IntegrityIssue[]
+}
+
+export interface ManagementPublishAllResponse {
+  readonly contractVersion: 1
+  readonly result: PublishAllResult
+}
+
+export interface ManagementDocumentTrashResponse {
+  readonly contractVersion: 1
+  readonly model: string
+  readonly id: string
+  readonly trashed: boolean
+}
+
+export interface ManagementLocaleVariantDeleteResponse {
+  readonly contractVersion: 1
+  readonly model: string
+  readonly id: string
+  readonly locale: string | undefined
+  readonly deleted: boolean
+}
+
+export interface ManagementMediaDeleteResponse {
+  readonly contractVersion: 1
+  readonly model: string
+  readonly id: string
+  readonly deleted: boolean
+}
+
+export interface ManagementCollectionChangeInput {
+  /** Distinct logical document IDs. Core enforces the batch limit and validates the change. */
+  readonly ids: readonly string[]
+  readonly change: Readonly<Record<string, JsonValue>>
+  readonly token?: string
+  readonly confirmShared?: boolean
+}
+
+export interface ManagementCollectionChangeResponse {
+  readonly contractVersion: 1
+  readonly token?: string
+  readonly records: readonly CollectionChangeRecord[]
 }
 
 export function managementProjectSummary(project: ProjectLocalizationState): ManagementProjectSummary {
