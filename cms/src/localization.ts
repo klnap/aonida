@@ -139,51 +139,84 @@ export interface ModelLocalePolicyEntry extends ModelLocalePolicyResult {
   readonly model: string
 }
 
-export function createProjectAPI(database: DatabaseAdapter | undefined, options: {
-  readonly protectedLocales?: readonly string[]
-  readonly models?: readonly CompiledModel[]
-} = {}): ProjectAPI {
-  const protectedLocales = new Set((options.protectedLocales ?? []).map(canonicalLocaleCode))
-  const models = new Map((options.models ?? []).map(model => [model.id, model]))
-  const requireLocalization = () => {
-    if (!database?.localization) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
-    return database.localization
+const requireRepository = (tx: DatabaseTransaction) => {
+  if (!tx.localization) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
+  return tx.localization
+}
+
+const initializedState = async (tx: DatabaseTransaction): Promise<ProjectLocalizationState> => {
+  const state = await requireRepository(tx).read()
+  if (!state.initialized || !state.defaultLocale || !state.projectName) {
+    throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project and register its first content locale before using localized content.')
   }
-  const mutate = <T>(run: (transaction: DatabaseTransaction) => Promise<T>) => {
-    if (!database) throw new OperationError('DATABASE_ADAPTER_ERROR', 'Project settings require a configured database adapter.')
-    return database.transaction(run)
-  }
-  const initialized = async (tx: DatabaseTransaction): Promise<ProjectLocalizationState> => {
-    const state = await tx.localization?.read()
-    if (!state) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
-    if (!state.initialized || !state.defaultLocale || !state.projectName) {
-      throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project and register its first content locale before using localized content.')
-    }
-    return state
-  }
-  const appendChange = async (tx: DatabaseTransaction, change: {
-    operation: 'registered' | 'updated' | 'default-changed' | 'removed' | 'model-policy-changed'
-    locale?: string
-    previousDefaultLocale?: string
-    defaultLocale: string
-    model?: string
-  }) => {
-    if (!tx.outbox) return
-    await tx.outbox.append([{
-      specversion: '1.0', id: crypto.randomUUID(), source: tx.outbox.source,
-      type: 'tbd.cms.localization.changed.v1', time: new Date().toISOString(), subject: 'localization', data: change,
-    }])
-  }
-  const setModelLocalePolicy = async (modelId: string, requested: ModelLocalePolicy, expected: ModelLocalePolicy): Promise<ModelLocalePolicyResult> => {
-    const model = requirePolicyModel(modelId, models)
-    const policy = prepareModelLocalePolicy(requested)
-    const expectedPolicy = prepareModelLocalePolicy(expected)
-    return mutate(async tx => {
-      const repository = tx.localization
-      if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide model locale policy persistence.')
+  return state
+}
+
+const appendChange = async (tx: DatabaseTransaction, change: {
+  operation: 'registered' | 'updated' | 'default-changed' | 'removed' | 'model-policy-changed'
+  locale?: string
+  previousDefaultLocale?: string
+  defaultLocale: string
+  model?: string
+}) => {
+  if (!tx.outbox) return
+  await tx.outbox.append([{
+    specversion: '1.0', id: crypto.randomUUID(), source: tx.outbox.source,
+    type: 'tbd.cms.localization.changed.v1', time: new Date().toISOString(), subject: 'localization', data: change,
+  }])
+}
+
+/**
+ * Transaction-level project mutations. The public ProjectAPI wraps each in its own transaction and
+ * declarative configuration apply runs several in one, so every caller shares the same locks, checks and Outbox effects.
+ */
+export function projectTransactions(models: ReadonlyMap<string, CompiledModel>) {
+  return {
+    async registerLocale(tx: DatabaseTransaction, locale: ContentLocale): Promise<ContentLocale> {
+      const repository = requireRepository(tx)
+      await repository.lockConfiguration(true)
+      const state = await initializedState(tx)
+      if (state.locales.some(existing => existing.code === locale.code)) throw new OperationError('DUPLICATE_LOCALE', `Locale "${locale.code}" is already registered.`)
+      await repository.register(locale)
+      await appendChange(tx, { operation: 'registered', locale: locale.code, defaultLocale: state.defaultLocale! })
+      return locale
+    },
+    async updateLocale(tx: DatabaseTransaction, input: ContentLocaleInput): Promise<ContentLocale> {
+      const code = canonicalLocaleCode(input.code)
+      const repository = requireRepository(tx)
+      await repository.lockConfiguration(true)
+      const state = await initializedState(tx)
+      const previous = state.locales.find(existing => existing.code === code)
+      if (!previous) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
+      const locale = prepareContentLocale({
+        code,
+        label: input.label === undefined ? previous.label : input.label,
+        direction: input.direction === undefined ? previous.direction : input.direction,
+        flag: input.flag === null ? undefined : input.flag === undefined ? previous.flag : input.flag,
+      })
+      if (sameLocale(previous, locale)) return previous
+      await repository.update(locale)
+      await appendChange(tx, { operation: 'updated', locale: locale.code, defaultLocale: state.defaultLocale! })
+      return locale
+    },
+    async setDefaultLocale(tx: DatabaseTransaction, code: string): Promise<ProjectLocalizationState> {
+      const repository = requireRepository(tx)
+      await repository.lockConfiguration(true)
+      const state = await initializedState(tx)
+      if (!state.locales.some(locale => locale.code === code)) throw new OperationError('DEFAULT_LOCALE_REQUIRED', `Default locale "${code}" must already be registered.`)
+      if (state.defaultLocale === code) return state
+      await repository.setDefault(code)
+      await appendChange(tx, { operation: 'default-changed', ...(state.defaultLocale ? { previousDefaultLocale: state.defaultLocale } : {}), defaultLocale: code })
+      return repository.read()
+    },
+    async setModelLocalePolicy(tx: DatabaseTransaction, modelId: string, requested: ModelLocalePolicy, expected: ModelLocalePolicy): Promise<ModelLocalePolicyResult> {
+      const model = requirePolicyModel(modelId, models)
+      const policy = prepareModelLocalePolicy(requested)
+      const expectedPolicy = prepareModelLocalePolicy(expected)
+      const repository = requireRepository(tx)
       await repository.lockConfiguration(false)
       await repository.lockModelLocalePolicy(model.id, true)
-      const state = await initialized(tx)
+      const state = await initializedState(tx)
       const nextPolicy = validateModelLocalePolicy(policy, state)
       const previous = modelLocalePolicy(model.id, state)
       if (!sameModelLocalePolicy(previous, expectedPolicy)) {
@@ -206,8 +239,27 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
         await appendChange(tx, { operation: 'model-policy-changed', model: model.id, defaultLocale: state.defaultLocale! })
       }
       return { policy: nextPolicy, effectiveLocales: nextLocales }
-    })
+    },
   }
+}
+
+export function createProjectAPI(database: DatabaseAdapter | undefined, options: {
+  readonly protectedLocales?: readonly string[]
+  readonly models?: readonly CompiledModel[]
+} = {}): ProjectAPI {
+  const protectedLocales = new Set((options.protectedLocales ?? []).map(canonicalLocaleCode))
+  const models = new Map((options.models ?? []).map(model => [model.id, model]))
+  const transactions = projectTransactions(models)
+  const requireLocalization = () => {
+    if (!database?.localization) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
+    return database.localization
+  }
+  const mutate = <T>(run: (transaction: DatabaseTransaction) => Promise<T>) => {
+    if (!database) throw new OperationError('DATABASE_ADAPTER_ERROR', 'Project settings require a configured database adapter.')
+    return database.transaction(run)
+  }
+  const setModelLocalePolicy = (modelId: string, requested: ModelLocalePolicy, expected: ModelLocalePolicy) =>
+    mutate(tx => transactions.setModelLocalePolicy(tx, modelId, requested, expected))
   return {
     async get() {
       return requireLocalization().read()
@@ -218,60 +270,22 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
     },
     async registerLocale(input) {
       const locale = prepareContentLocale(input)
-      return mutate(async tx => {
-        const repository = tx.localization
-        if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
-        await repository.lockConfiguration(true)
-        const state = await initialized(tx)
-        if (state.locales.some(existing => existing.code === locale.code)) throw new OperationError('DUPLICATE_LOCALE', `Locale "${locale.code}" is already registered.`)
-        await repository.register(locale)
-        await appendChange(tx, { operation: 'registered', locale: locale.code, defaultLocale: state.defaultLocale! })
-        return locale
-      })
+      return mutate(tx => transactions.registerLocale(tx, locale))
     },
     async updateLocale(input) {
-      const code = canonicalLocaleCode(input.code)
-      return mutate(async tx => {
-        const repository = tx.localization
-        if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
-        await repository.lockConfiguration(true)
-        const state = await initialized(tx)
-        const previous = state.locales.find(existing => existing.code === code)
-        if (!previous) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
-        const locale = prepareContentLocale({
-          code,
-          label: input.label === undefined ? previous.label : input.label,
-          direction: input.direction === undefined ? previous.direction : input.direction,
-          flag: input.flag === null ? undefined : input.flag === undefined ? previous.flag : input.flag,
-        })
-        if (sameLocale(previous, locale)) return previous
-        await repository.update(locale)
-        await appendChange(tx, { operation: 'updated', locale: locale.code, defaultLocale: state.defaultLocale! })
-        return locale
-      })
+      return mutate(tx => transactions.updateLocale(tx, input))
     },
     async setDefaultLocale(input) {
       const code = canonicalLocaleCode(input)
-      return mutate(async tx => {
-        const repository = tx.localization
-        if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
-        await repository.lockConfiguration(true)
-        const state = await initialized(tx)
-        if (!state.locales.some(locale => locale.code === code)) throw new OperationError('DEFAULT_LOCALE_REQUIRED', `Default locale "${code}" must already be registered.`)
-        if (state.defaultLocale === code) return state
-        await repository.setDefault(code)
-        await appendChange(tx, { operation: 'default-changed', ...(state.defaultLocale ? { previousDefaultLocale: state.defaultLocale } : {}), defaultLocale: code })
-        return repository.read()
-      })
+      return mutate(tx => transactions.setDefaultLocale(tx, code))
     },
     async deleteLocale(input) {
       const code = canonicalLocaleCode(input)
       if (protectedLocales.has(code)) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is configured as the Translation Drift source and cannot be deleted.`)
       await mutate(async tx => {
-        const repository = tx.localization
-        if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the project locale registry.')
+        const repository = requireRepository(tx)
         await repository.lockConfiguration(true)
-        const state = await initialized(tx)
+        const state = await initializedState(tx)
         if (!state.locales.some(locale => locale.code === code)) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
         if (state.defaultLocale === code) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The default locale cannot be deleted. Change the default locale first.')
         if (state.locales.length <= 1) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The final registered locale cannot be deleted.')
@@ -310,7 +324,7 @@ function requirePolicyModel(modelId: string, models: ReadonlyMap<string, Compile
   return model
 }
 
-function prepareModelLocalePolicy(value: ModelLocalePolicy): ModelLocalePolicy {
+export function prepareModelLocalePolicy(value: ModelLocalePolicy): ModelLocalePolicy {
   if (!value || typeof value !== 'object' || (value.mode !== 'all' && value.mode !== 'selected')) {
     throw new OperationError('INVALID_LOCALIZATION', 'Model locale policy must use the All locales or Selected locales mode.')
   }
@@ -334,12 +348,12 @@ function validateModelLocalePolicy(policy: ModelLocalePolicy, state: ProjectLoca
   return policy
 }
 
-function sameModelLocalePolicy(left: ModelLocalePolicy, right: ModelLocalePolicy): boolean {
+export function sameModelLocalePolicy(left: ModelLocalePolicy, right: ModelLocalePolicy): boolean {
   return left.mode === right.mode && (left.mode === 'all' || right.mode === 'selected' &&
     left.locales.length === right.locales.length && left.locales.every((locale, index) => locale === right.locales[index]))
 }
 
-function modelLocaleUsageLabel(usage: 'working-content' | 'published-content' | 'revision-history' | 'editorial-comments' | 'media-associations'): string {
+export function modelLocaleUsageLabel(usage: 'working-content' | 'published-content' | 'revision-history' | 'editorial-comments' | 'media-associations'): string {
   switch (usage) {
     case 'working-content': return 'working content'
     case 'published-content': return 'published content'
@@ -368,7 +382,7 @@ export async function backfillLegacyLocalization(database: DatabaseAdapter | und
   await initializeProject(database, { projectName: input.projectName ?? 'TBD-CMS', defaultLocale, locales }, true)
 }
 
-function sameLocale(left: ContentLocale, right: ContentLocale): boolean {
+export function sameLocale(left: ContentLocale, right: ContentLocale): boolean {
   return left.code === right.code && left.label === right.label && left.direction === right.direction && left.flag === right.flag
 }
 

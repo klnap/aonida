@@ -1,10 +1,13 @@
 import { createWriteStream } from 'node:fs'
 import { openAsBlob } from 'node:fs'
-import { readFile, rename, rm, stat } from 'node:fs/promises'
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import process from 'node:process'
 import type {
+  ManagementConfigurationApplyResponse,
+  ManagementConfigurationPlanResponse,
+  ManagementConfigurationResponse,
   ManagementModelLocalePolicyResponse,
 } from '@klnap/cms'
 
@@ -63,6 +66,16 @@ const commands: Record<string, Command> = {
   'status': { usage: 'status', run: get(() => `${api}/project`) },
   'diagnostics': { usage: 'diagnostics', run: get(() => `${api}/diagnostics`) },
   'openapi': { usage: 'openapi', run: get(() => `${api}/openapi.json`) },
+  'config export': { usage: 'config export [--output cms.json] [--overwrite]', options: ['output', 'overwrite'], async run(c) { return emit(c, (await request<ManagementConfigurationResponse>(c.target, 'GET', `${api}/configuration`)).configuration) } },
+  'config plan': {
+    usage: 'config plan --file cms.json [--output plan.json] [--overwrite]', options: ['file', 'output', 'overwrite'],
+    async run(c) {
+      const { plan } = await request<ManagementConfigurationPlanResponse>(c.target, 'POST', `${api}/configuration/plan`, { configuration: await readJSONInput(requiredOption(c.options, 'file')) })
+      return emit(c, plan, { eligible: plan.eligible, changesRequired: plan.changesRequired, changes: plan.changes.map(change => change.description), blockers: plan.blockers.map(blocker => blocker.message) })
+    },
+  },
+  'config apply': { usage: 'config apply --file plan.json', options: ['file'], async run(c) { return (await request<ManagementConfigurationApplyResponse>(c.target, 'POST', `${api}/configuration/apply`, { plan: await readJSONInput(requiredOption(c.options, 'file')) })).result } },
+
   'models list': { usage: 'models list', run: get(() => `${api}/models`) },
   'models inspect': { usage: 'models inspect <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}`) },
   'models locales get': { usage: 'models locales get <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}/locales`) },
@@ -169,7 +182,7 @@ async function main(): Promise<void> {
 function parseArguments(argv: readonly string[]): ParsedArguments {
   const positionals: string[] = []
   const options = new Map<string, string | true>()
-  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force'])
+  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force', 'overwrite'])
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) { positionals.push(arg); continue }
@@ -292,7 +305,9 @@ async function request<T = unknown>(target: URL, method: string, path: string, b
 
 /** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
 async function exchange(target: URL, method: string, path: string, payload: { readonly body?: string }, transfer: Transfer): Promise<unknown> {
-  const mutating = method !== 'GET' && method !== 'HEAD'
+  const sendsOrigin = method !== 'GET' && method !== 'HEAD'
+  // Planning is a POST only to carry its body; it persists nothing, so a lost response is not an unknown mutation.
+  const mutating = sendsOrigin && !path.endsWith('/configuration/plan')
   const body = transfer.body ?? payload.body
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
@@ -304,7 +319,7 @@ async function exchange(target: URL, method: string, path: string, payload: { re
       headers: {
         accept: transfer.binary ? '*/*' : 'application/json',
         ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(mutating ? { origin: target.origin } : {}),
+        ...(sendsOrigin ? { origin: target.origin } : {}),
       },
       ...(body === undefined ? {} : { body }),
       signal: controller.signal,
@@ -339,6 +354,19 @@ async function exchange(target: URL, method: string, path: string, payload: { re
       mutating ? (status >= 500 ? 'unknown' : 'rejected') : 'not_applicable', status, failure)
   }
   return payloadValue
+}
+
+/** With --output the artifact goes to the file and stdout stays a small JSON summary. An existing file is never replaced implicitly. */
+async function emit(c: Context, value: unknown, summary: Record<string, unknown> = {}): Promise<unknown> {
+  if (!c.options.has('output')) return value
+  const path = optionString(c.options, 'output')
+  const text = `${JSON.stringify(value, null, 2)}\n`
+  try { await writeFile(path, text, { flag: c.options.get('overwrite') === true ? 'w' : 'wx' }) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') usage('The output file exists. Use --overwrite to replace it.')
+    throw new CLIError(`Could not write the output file: ${safeMessage(error)}`, 'OUTPUT_WRITE_FAILED', 2, 'not_applicable')
+  }
+  return { output: path, bytes: Buffer.byteLength(text), ...summary }
 }
 
 async function uploadMedia(c: Context): Promise<unknown> {
@@ -422,6 +450,7 @@ function helpText(): string {
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
+    `Configuration: 'config export' writes the portable runtime configuration; 'config plan' compares a configuration file with the target and writes a project-specific plan (read-only); 'config apply' applies a reviewed plan atomically. A changed target rejects the plan (replan). Locales are never deleted. --output refuses to replace a file without --overwrite.\n` +
     `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +
     `The Playground is local development infrastructure, not an authenticated production Management API.\n` +
     `Exit codes: 0 success, 1 request rejected, 2 invalid command/input, 3 transport/server/unknown outcome.\n`

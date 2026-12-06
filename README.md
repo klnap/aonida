@@ -454,6 +454,39 @@ bun run --filter @klnap/cms-playground tbd -- media download media doc_... --out
 
 Other workflows include `locales add de --label German`, `models locales set pages --locales pl,en`, `singleton set settings --file data.json`, `documents publish museum-objects doc_... --locale de --version 8`, `revisions restore ...` and `trash move ...`. These are examples only; mutation commands were not run as part of this source change.
 
+### Declarative configuration: export, plan, apply
+
+Runtime configuration is database-backed and stays administrator-editable. A configuration file is an explicit input, never a second authority: nothing reconciles the database against it. The format (JSON, `"version": 1`) manages only registered locales and their metadata, the global default locale, and per-model locale policies. Content schemas, documents, publication, revisions, media, users, credentials, environment and Saved Views are out of scope.
+
+```json
+{
+  "version": 1,
+  "localization": {
+    "defaultLocale": "pl",
+    "locales": [{ "code": "pl", "label": "Polish" }, { "code": "en" }, { "code": "de", "label": "German" }]
+  },
+  "models": {
+    "pages": { "locales": { "mode": "selected", "locales": ["pl", "en"] } },
+    "museum-objects": { "locales": { "mode": "all" } }
+  }
+}
+```
+
+```sh
+tbd config export --output museum.json --url http://127.0.0.1:4173
+tbd config plan --file museum.json --output plan.json --url http://127.0.0.1:4173
+tbd config apply --file plan.json --url http://127.0.0.1:4173
+```
+
+- **Ownership:** only values present in the file are managed. An absent locale, default or model policy is preserved; omission never deletes or resets. `"mode": "all"` resets a model to dynamic All and is never expanded to a list. Selected replaces the model's set. Omitted locale metadata is preserved on an existing locale and inferred for a new one. Locale deletion is not part of apply; use `locales delete`.
+- **Export** (`GET /configuration`, `runtime.project.exportConfiguration()`) reads one transaction snapshot and returns every locale (sorted by code), the default, and every localized model's policy (sorted by ID), without timestamps or identities, so Git diffs show real changes.
+- **Plan** (`POST /configuration/plan`, `planConfiguration()`) is read-only and stores nothing. It orders changes by domain invariants: register locales, update metadata, change the default, then model policies, so a policy or default may name a locale registered earlier in the same plan. Unknown or non-localized models, unregistered locales and policies that would exclude a locale with protected data are reported as `blockers` and the plan is not `eligible`. A plan is bound to the target by project name and `initializedAt`; that is the only installation identity the project has, so it is not a globally unique key.
+- **Apply** (`POST /configuration/apply`, `applyConfiguration()`) treats the plan as untrusted. It rejects a plan whose `digest` no longer matches (hand edits), takes the project lock, checks the target, recomputes the changes from the embedded configuration and the current state, and rejects with 409 unless they equal the planned ones. Each planned change records the value it expects, so a concurrent administrator edit of any resource the plan touches, or of one it left unchanged, forces a new plan. The recomputed changes then run through the same project operations as the locale endpoints inside one transaction, with their locks, protected-locale checks and Outbox events; any failure rolls back everything. An unchanged plan returns `no-op` and writes nothing. Apply never publishes, translates, creates variants or rewrites documents. Lost responses are not retried: export and plan again.
+- An uninitialized project is rejected; use the protected first-run setup, which still selects the first locale.
+- Planning is read-only, so it stays available when `DASHBOARD_LOCAL_MUTATIONS=0`. All three operations share the local development boundary described above and need the future authentication layer before any production exposure.
+
+Future acceptance (Task 4) should verify against the database: deterministic repeated export, portability between two installations, no-op plans writing nothing, rollback with no committed Outbox event after an induced mid-plan failure, stale plans under concurrent administrator and document edits, protected-locale rejection, CLI file behavior, and OpenAPI correspondence.
+
 `--url` is required unless `TBD_CMS_URL` is set and must be an explicit `http://127.0.0.1:<port>` origin. The CLI has no database access and does not start another CMS runtime. It emits JSON results to stdout and structured diagnostics to stderr. JSON input is limited to 1 MiB; uploads stream a file of at most 100 MiB and downloads stream to `--out` through a temporary file, with a 1 GiB limit. It does not retry conflicts and reports a transport failure during a mutation as an unknown outcome. Inspect the resource before retrying. It never prompts, and `--file -` accepts piped JSON but refuses an interactive terminal.
 
 This CLI and HTTP surface target only the explicitly local Playground, which binds loopback, restricts the dedicated local database, refuses production mode, and honors `DASHBOARD_LOCAL_MUTATIONS=0`. They are not authenticated production Management API access. Do not expose them over a network or treat loopback and same-origin checks as user or agent authentication. Production CLI, integrations, and MCP require the future Authentication and access-control boundary. The Content API remains the separate published-content delivery interface. See [the management and schema discovery contract](docs/architecture/foundation.md#operations-engine-and-local-api).

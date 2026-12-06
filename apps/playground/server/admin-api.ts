@@ -6,7 +6,7 @@ import { mediaKinds, mediaSorts } from '@klnap/cms/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
 import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
@@ -52,7 +52,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const setupRequest = path === '/api/admin/setup'
       const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
-      if (!authorizedSetup && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
+      const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
+      if (!authorizedSetup && !readOnlyPlanning && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
       if (authorizedSetup && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -144,6 +145,27 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       if (!model) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', `Model "${context.req.param('model')}" does not exist.`)
       const response: ManagementModelResponse = { contractVersion: 1, model }
       return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/configuration', async context => {
+    try {
+      return context.json({ contractVersion: 1, configuration: await runtime.project.exportConfiguration() } satisfies ManagementConfigurationResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  // Read-only: compares and describes, persists nothing.
+  app.post('/api/admin/management/v1/configuration/plan', async context => {
+    try {
+      const { configuration } = await managementBody(context.req.raw, 'configurationPlan')
+      return context.json({ contractVersion: 1, plan: await runtime.project.planConfiguration(configuration) } satisfies ManagementConfigurationPlanResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/configuration/apply', async context => {
+    try {
+      const { plan } = await managementBody(context.req.raw, 'configurationApply')
+      return context.json({ contractVersion: 1, result: await runtime.project.applyConfiguration(plan) } satisfies ManagementConfigurationApplyResponse)
     } catch (error) { return handleError(context, error) }
   })
 

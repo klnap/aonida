@@ -16,9 +16,12 @@ import type { ContentSearchInput, ContentSearchResult } from './search.js'
 import { createContentAPI } from './content/index.js'
 import type { ContentAPI } from './content/index.js'
 import { backfillLegacyLocalization, createProjectAPI } from './localization.js'
+import { createConfigurationAPI } from './configuration.js'
+import type { ConfigurationAPI } from './configuration.js'
+export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export { managementOpenApi } from './management-openapi.js'
 export { managementCapabilities, managementInputSchemas, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, managementProjectSummary, validateManagementInput } from './management.js'
-export type { ManagementCapability, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementComponentStatus, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+export type { ManagementCapability, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementComponentStatus, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { OperationError } from './errors.js'
 import type { ProjectAPI } from './localization.js'
 
@@ -68,7 +71,7 @@ export interface Runtime {
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
   readonly database?: DatabaseAdapter
-  readonly project: ProjectAPI
+  readonly project: ProjectAPI & ConfigurationAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
   close(): Promise<void>
@@ -93,10 +96,10 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   let withTransaction: RunLocalTransaction
   let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
   let content: ContentAPI
-  let project: ProjectAPI
+  let project: ProjectAPI & ConfigurationAPI
   try {
     database = config.database ? await config.database.initialize(schema) : undefined
-    project = createProjectAPI(database, { models: schema.models, protectedLocales: schema.translationDrift ? [schema.translationDrift.sourceLocale] : [] })
+    project = { ...createProjectAPI(database, { models: schema.models, protectedLocales: schema.translationDrift ? [schema.translationDrift.sourceLocale] : [] }), ...createConfigurationAPI(database, schema.models) }
     if (config.localization) await backfillLegacyLocalization(database, {
       ...(config.initialization?.projectName ? { projectName: config.initialization.projectName } : {}),
       locales: config.localization.locales,

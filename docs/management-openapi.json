@@ -227,6 +227,160 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/configuration": {
+      "get": {
+        "operationId": "exportConfiguration",
+        "summary": "Portable runtime configuration: locale registry, default locale and every localized model policy.",
+        "tags": [
+          "configuration"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/configuration/plan": {
+      "post": {
+        "operationId": "planConfiguration",
+        "summary": "Compare a desired configuration with this project. Read-only; nothing is stored.",
+        "description": "Persists nothing, so it stays available when local mutations are disabled. A plan binds to this project and to the current values of the resources it changes.",
+        "tags": [
+          "configuration"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationPlanInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationPlanResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/configuration/apply": {
+      "post": {
+        "operationId": "applyConfiguration",
+        "summary": "Apply a reviewed plan atomically.",
+        "description": "One transaction through the same project operations as the locale endpoints, including their Outbox effects. The plan is recomputed in the transaction: 409 when the target changed since planning, 400 when the plan was edited, blocked or belongs to another project. Never deletes locales, publishes or touches documents. Not retried on an unknown outcome: export and plan again.",
+        "tags": [
+          "configuration"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationApplyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationApplyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/locales": {
       "get": {
         "operationId": "listLocales",
@@ -4786,6 +4940,276 @@
         ],
         "additionalProperties": false
       },
+      "ConfigurationLocale": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "ltr",
+              "rtl"
+            ]
+          },
+          "flag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "Configuration": {
+        "type": "object",
+        "description": "Portable configuration, format version 1. Present values are managed; absent ones are preserved. Exports are deterministic and always complete. Policy mode all is never expanded to a locale list.",
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "localization": {
+            "type": "object",
+            "properties": {
+              "defaultLocale": {
+                "type": "string"
+              },
+              "locales": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConfigurationLocale"
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "models": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "locales": {
+                  "$ref": "#/components/schemas/ModelLocalePolicy"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigurationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "configuration": {
+            "$ref": "#/components/schemas/Configuration"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "configuration"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigurationChange": {
+        "type": "object",
+        "description": "op is locale.register (locale), locale.update (from, locale), default.set (from, to) or model.policy (model, from, to). Changes are ordered: register, update, default, then policies.",
+        "required": [
+          "op",
+          "description"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "locale.register",
+              "locale.update",
+              "default.set",
+              "model.policy"
+            ]
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "ConfigurationPlan": {
+        "type": "object",
+        "description": "Portable, project-specific, read-only comparison. digest is an integrity check against hand edits, not a signature or credential.",
+        "required": [
+          "planVersion",
+          "configurationVersion",
+          "target",
+          "desired",
+          "changes",
+          "unchanged",
+          "blockers",
+          "changesRequired",
+          "eligible",
+          "digest"
+        ],
+        "properties": {
+          "planVersion": {
+            "const": 1
+          },
+          "configurationVersion": {
+            "const": 1
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "projectName": {
+                "type": "string"
+              },
+              "initializedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "projectName",
+              "initializedAt"
+            ],
+            "additionalProperties": false
+          },
+          "desired": {
+            "$ref": "#/components/schemas/Configuration"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigurationChange"
+            }
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "locale",
+                    "default",
+                    "model"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "description"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "locale": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "changesRequired": {
+            "type": "boolean"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConfigurationPlanResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ConfigurationPlan"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigurationApplyResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "applied",
+                  "no-op"
+                ]
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConfigurationChange"
+                }
+              },
+              "configuration": {
+                "$ref": "#/components/schemas/Configuration"
+              }
+            },
+            "required": [
+              "status",
+              "changes",
+              "configuration"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "result"
+        ],
+        "additionalProperties": false
+      },
       "OpenApiDocument": {
         "type": "object",
         "additionalProperties": true
@@ -5232,6 +5656,32 @@
       "MediaDeleteInput": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      },
+      "ConfigurationPlanInput": {
+        "type": "object",
+        "properties": {
+          "configuration": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "configuration"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigurationApplyInput": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "plan"
+        ],
         "additionalProperties": false
       },
       "CollectionChangeInput": {

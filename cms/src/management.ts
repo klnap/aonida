@@ -10,6 +10,7 @@ import type { CollectionChangeRecord } from './admin/collection-types.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'
+import type { CmsConfiguration, ConfigurationApplyResult, ConfigurationPlan } from './configuration.js'
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue, LocalizationMode, LogicalDataType } from './types.js'
 
 export type ManagementText = string | Readonly<Record<string, string>>
@@ -25,6 +26,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
+  'configuration.export', 'configuration.plan', 'configuration.apply',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
 ] as const
 export type ManagementCapability = typeof managementCapabilities[number]
@@ -341,6 +343,8 @@ type ManagementInputMap = {
   mediaUpdate: ManagementMediaUpdateInput
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
+  configurationPlan: ManagementConfigurationPlanInput
+  configurationApply: ManagementConfigurationApplyInput
 }
 export type ManagementInputName = keyof ManagementInputMap
 
@@ -374,6 +378,8 @@ export const managementInputSchemas = {
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
+  configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
+  configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },
   collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },
 } as const satisfies Readonly<Record<ManagementInputName, Readonly<Record<string, unknown>>>>
 
@@ -505,6 +511,31 @@ export interface ManagementMediaDeleteResponse {
   readonly model: string
   readonly id: string
   readonly deleted: boolean
+}
+
+export interface ManagementConfigurationResponse {
+  readonly contractVersion: 1
+  readonly configuration: CmsConfiguration
+}
+
+export interface ManagementConfigurationPlanInput {
+  /** Portable configuration (format version 1). Core validates its structure and meaning. */
+  readonly configuration: Readonly<Record<string, JsonValue>>
+}
+
+export interface ManagementConfigurationPlanResponse {
+  readonly contractVersion: 1
+  readonly plan: ConfigurationPlan
+}
+
+export interface ManagementConfigurationApplyInput {
+  /** A plan produced by the plan operation for this project. It is untrusted and recomputed. */
+  readonly plan: Readonly<Record<string, JsonValue>>
+}
+
+export interface ManagementConfigurationApplyResponse {
+  readonly contractVersion: 1
+  readonly result: ConfigurationApplyResult
 }
 
 export interface ManagementCollectionChangeInput {
