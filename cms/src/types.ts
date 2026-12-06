@@ -6,6 +6,8 @@ export type LocalizationMode = 'none' | 'field' | 'document'
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
 
 export interface FieldAdminConfig {
+  /** Set to false to exclude this field from provider translation. Shared, unique and slug fields are always excluded. */
+  readonly translate?: false
   /** Stable display order among sibling fields. Ties retain schema declaration order. */
   readonly order?: number
   /** Presentation-only section shared by sibling fields with the same id. */
@@ -368,6 +370,8 @@ export interface Config {
   readonly storage?: readonly import('./storage/types.js').StorageAdapter[]
   readonly defaultStorage?: string
   readonly contentAPI?: ContentAPIOptions
+  /** Optional provider-neutral translation. Credentials belong to the adapter and never leave server code. */
+  readonly translation?: import('./translation.js').TranslationConfig
 }
 
 export interface ContentAPIOptions {

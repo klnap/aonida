@@ -78,6 +78,8 @@ export interface DashboardBootstrap {
   readonly recoveryIdentity?: string
   readonly mutationsAllowed?: boolean
   readonly permanentDeletionAllowed?: boolean
+  /** A translation adapter is configured and local mutations are allowed. Reveals nothing else about the adapter. */
+  readonly translationAvailable?: boolean
   readonly comments?: boolean
   readonly project: ProjectLocalizationState
   readonly projectInitialized: boolean

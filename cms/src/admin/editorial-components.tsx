@@ -22,7 +22,7 @@ export function PageHeading({ title, subtitle, titleActions, actions }: { title:
 
 export const editorialMenuDensity = "p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
 
-export function FieldActions({ label, onHistory, onReview, onUseDefault, triggerRef, onComments, unresolvedComments, onCopyLink, onCopyValue, onPasteValue, onFocus, onUndo, onRedo, copyFromLocales }: {
+export function FieldActions({ label, onHistory, onReview, onUseDefault, triggerRef, onComments, unresolvedComments, onCopyLink, onCopyValue, onPasteValue, onFocus, onUndo, onRedo, copyFromLocales, translateFromLocales }: {
   label: string
   onHistory?: (() => void) | undefined
   onReview?: (() => void) | undefined
@@ -37,12 +37,13 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
   onUndo?: (() => void) | undefined
   onRedo?: (() => void) | undefined
   copyFromLocales?: readonly { locale: string; label: string; onSelect(): void }[] | undefined
+  translateFromLocales?: readonly { locale: string; label: string; onSelect(): void }[] | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const fallbackTrigger = useRef<HTMLButtonElement>(null)
   const trigger = triggerRef ?? fallbackTrigger
   const hasReviewActions = Boolean(onComments || onHistory || onReview)
-  const hasFieldActions = Boolean(onFocus || onCopyLink || onCopyValue || onPasteValue || onUndo || onRedo || onUseDefault || copyFromLocales?.length)
+  const hasFieldActions = Boolean(onFocus || onCopyLink || onCopyValue || onPasteValue || onUndo || onRedo || onUseDefault || copyFromLocales?.length || translateFromLocales?.length)
   if (!hasReviewActions && !hasFieldActions) return null
   return <DropdownMenu>
     <Tooltip content={t('editor.fields.actions')}>
@@ -73,6 +74,12 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
           <DropdownMenu.SubMenuTrigger><GlobeEurope className="me-2 shrink-0" aria-hidden="true" />{t('localization.copyFromLocale')}</DropdownMenu.SubMenuTrigger>
           <DropdownMenu.SubMenuContent className={editorialMenuDensity}>
             {copyFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}>{source.label}</DropdownMenu.Item>)}
+          </DropdownMenu.SubMenuContent>
+        </DropdownMenu.SubMenu>}
+        {Boolean(translateFromLocales?.length) && <DropdownMenu.SubMenu>
+          <DropdownMenu.SubMenuTrigger><Language className="me-2 shrink-0" aria-hidden="true" />{t('localization.translateFromLocale')}</DropdownMenu.SubMenuTrigger>
+          <DropdownMenu.SubMenuContent className={editorialMenuDensity}>
+            {translateFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}>{source.label}</DropdownMenu.Item>)}
           </DropdownMenu.SubMenuContent>
         </DropdownMenu.SubMenu>}
         {onUndo && <DropdownMenu.Item onSelect={onUndo}><ArrowUturnLeft className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.undoPaste')}</DropdownMenu.Item>}

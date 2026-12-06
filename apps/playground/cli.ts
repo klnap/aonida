@@ -9,12 +9,14 @@ import type {
   ManagementConfigurationPlanResponse,
   ManagementConfigurationResponse,
   ManagementModelLocalePolicyResponse,
+  ManagementTranslationResponse,
 } from '@klnap/cms'
 
 const api = '/api/admin/management/v1'
 const maxInputBytes = 1_048_576
 const maxResponseBytes = 16 * 1_048_576
 const requestTimeoutMs = 15_000
+const translationTimeoutMs = 5 * 60_000
 const transferTimeoutMs = 10 * 60_000
 const maxUploadBytes = 100 * 1_048_576
 const maxDownloadBytes = 1024 * 1_048_576
@@ -75,6 +77,11 @@ const commands: Record<string, Command> = {
     },
   },
   'config apply': { usage: 'config apply --file plan.json', options: ['file'], async run(c) { return (await request<ManagementConfigurationApplyResponse>(c.target, 'POST', `${api}/configuration/apply`, { plan: await readJSONInput(requiredOption(c.options, 'file')) })).result } },
+
+  'translation status': { usage: 'translation status', run: get(() => `${api}/translation`) },
+  'translation field': { usage: 'translation field <model> <id> --field name --from locale --to locale [--replace-existing] [--output suggestion.json] [--overwrite]', options: ['field', 'from', 'to', 'replace-existing', 'output', 'overwrite'], run: c => translate(c, 'field') },
+  'translation document': { usage: 'translation document <model> <id> --from locale --to locale [--replace-existing] [--output suggestion.json] [--overwrite]', options: ['from', 'to', 'replace-existing', 'output', 'overwrite'], run: c => translate(c, 'document') },
+  'translation missing': { usage: 'translation missing <model> <id> --from locale --to locale [--output suggestion.json] [--overwrite]', options: ['from', 'to', 'output', 'overwrite'], run: c => translate(c, 'missing') },
 
   'models list': { usage: 'models list', run: get(() => `${api}/models`) },
   'models inspect': { usage: 'models inspect <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}`) },
@@ -182,7 +189,7 @@ async function main(): Promise<void> {
 function parseArguments(argv: readonly string[]): ParsedArguments {
   const positionals: string[] = []
   const options = new Map<string, string | true>()
-  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force', 'overwrite'])
+  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force', 'overwrite', 'replace-existing'])
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) { positionals.push(arg); continue }
@@ -300,7 +307,7 @@ function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
 interface Transfer { readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
 
 async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown): Promise<T> {
-  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, {}) as Promise<T>
+  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, path.includes('/translation/') ? { timeoutMs: translationTimeoutMs } : {}) as Promise<T>
 }
 
 /** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
@@ -308,6 +315,7 @@ async function exchange(target: URL, method: string, path: string, payload: { re
   const sendsOrigin = method !== 'GET' && method !== 'HEAD'
   // Planning is a POST only to carry its body; it persists nothing, so a lost response is not an unknown mutation.
   const mutating = sendsOrigin && !path.endsWith('/configuration/plan')
+  // A lost translation response may still have been billed, so it is reported like an unknown mutation and never retried.
   const body = transfer.body ?? payload.body
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
@@ -367,6 +375,14 @@ async function emit(c: Context, value: unknown, summary: Record<string, unknown>
     throw new CLIError(`Could not write the output file: ${safeMessage(error)}`, 'OUTPUT_WRITE_FAILED', 2, 'not_applicable')
   }
   return { output: path, bytes: Buffer.byteLength(text), ...summary }
+}
+
+/** Suggestion only: nothing is saved or published. Save accepted values with documents update --scope localized. */
+async function translate(c: Context, mode: 'field' | 'document' | 'missing'): Promise<unknown> {
+  const body = { sourceLocale: requiredOption(c.options, 'from'), targetLocale: requiredOption(c.options, 'to'),
+    ...(mode === 'field' ? { field: requiredOption(c.options, 'field') } : {}), ...(c.options.get('replace-existing') === true ? { overwrite: true } : {}) }
+  const { suggestion } = await request<ManagementTranslationResponse>(c.target, 'POST', `${documentPath(c)}/translation/${mode}`, body)
+  return emit(c, suggestion, { version: suggestion.version, targetExists: suggestion.targetExists, proposed: suggestion.fields.filter(item => item.status === 'proposed').map(item => item.field), skipped: suggestion.fields.filter(item => item.status === 'skipped').map(item => `${item.field}: ${item.reason}`) })
 }
 
 async function uploadMedia(c: Context): Promise<unknown> {
@@ -450,6 +466,7 @@ function helpText(): string {
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
+    `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +
     `Configuration: 'config export' writes the portable runtime configuration; 'config plan' compares a configuration file with the target and writes a project-specific plan (read-only); 'config apply' applies a reviewed plan atomically. A changed target rejects the plan (replan). Locales are never deleted. --output refuses to replace a file without --overwrite.\n` +
     `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +
     `The Playground is local development infrastructure, not an authenticated production Management API.\n` +

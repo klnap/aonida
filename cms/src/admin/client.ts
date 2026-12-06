@@ -1,3 +1,4 @@
+import type { TranslationSuggestion } from '../translation.js'
 import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
 import type { Dependency } from '../operations/integrity.js'
@@ -315,6 +316,12 @@ export class DashboardClient {
       (value): value is { reviewed: true } => isRecord(value) && value.reviewed === true)
   }
 
+  /** Requests a suggestion. Nothing is saved; the caller decides what to apply. */
+  translate(model: string, id: string, input: { mode: 'field' | 'document' | 'missing'; field?: string; sourceLocale: string; targetLocale: string; overwrite?: boolean }): Promise<TranslationSuggestion> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translate`, 'POST', input,
+      (value): value is TranslationSuggestion => isRecord(value) && isString(value.id) && Array.isArray(value.fields) && isRecord(value.values) && typeof value.targetExists === 'boolean')
+  }
+
   lifecycleAction(model: string, id: string, action: 'publish' | 'unpublish' | 'discard', input: { locale?: string; expectedVersion?: number; includeShared?: boolean; impactToken?: string }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/${action}`, 'POST', input, isDocumentResult)
   }
@@ -556,6 +563,7 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     (value.recoveryIdentity === undefined || isString(value.recoveryIdentity)) &&
     (value.mutationsAllowed === undefined || typeof value.mutationsAllowed === 'boolean') &&
     (value.permanentDeletionAllowed === undefined || typeof value.permanentDeletionAllowed === 'boolean') &&
+    (value.translationAvailable === undefined || typeof value.translationAvailable === 'boolean') &&
     typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean' &&
     value.projectInitialized === project.initialized && (!value.projectInitialized || !value.setupAvailable) &&
     Array.isArray(value.locales) && value.locales.every(isString) && value.locales.length === project.locales.length &&

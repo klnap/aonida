@@ -14,7 +14,8 @@ import { Controller, FormProvider, useController, useFieldArray, useForm, useFor
 import type { Control, FieldValues, Path } from 'react-hook-form'
 import { useBlocker, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { bootstrapKey } from './dashboard-queries.js'
+import { bootstrapKey, useBootstrap } from './dashboard-queries.js'
+import { TranslateDocumentControl } from './translation-dialog.js'
 import { CommentsDrawer, commentQueryKey, documentCommentTarget, parseCommentLink } from './comments-drawer.js'
 import type { CommentTarget } from './comments-drawer.js'
 import { commentAnchorKey } from '../comments/types.js'
@@ -1463,6 +1464,8 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
   const headingPrefix = useId()
   const { errors } = useFormState()
   const { filter, hiddenLocales } = filters
+  const features = useRichTextFeatures()
+  const loadFeatures = useRichTextFeatureLoader()
   const anchor = workspace.locales.findIndex(item => item.locale === (singleLocale ?? referenceLocale))
   const render = (field: DashboardField, path: string, inherited: readonly WorkspaceCondition[] = []): ReactNode => {
     const condition = field.admin?.condition
@@ -1498,8 +1501,12 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
     </Container>
   }
 
-  return <SchemaFieldTabs model={model} active={activeTab} onChange={onTabChange} errors={errors}
-    renderField={field => render(field, field.name)} />
+  const prepareValue = async (field: DashboardField, value: unknown) => withTemporaryStructureIds(field, await prepareEditorialValue(field, value, { features, loadFeatures }))
+  return <>
+    <div className="flex justify-end py-1 empty:hidden"><TranslateDocumentControl workspace={workspace} model={model} client={client} metadata={metadata} singleLocale={singleLocale} readOnly={readOnly || Boolean(disabled)} prepareValue={prepareValue} /></div>
+    <SchemaFieldTabs model={model} active={activeTab} onChange={onTabChange} errors={errors}
+      renderField={field => render(field, field.name)} />
+  </>
 }
 
 function WorkspaceFieldGroup({ field, path, readOnly, variantCount, comments, anchor, children }: {
@@ -1656,6 +1663,49 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       toast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('localization.copyFailed'))
     } finally { copyInFlight.current = false }
   }
+  const translationAvailable = useBootstrap().data?.translationAvailable === true
+  const translateInFlight = useRef(false)
+  const translateFromLocale = async (sourceLocale: string) => {
+    if (translateInFlight.current || copyDisabled.current || !translationAvailable) return
+    const sourceIndex = workspace.locales.findIndex(item => item.locale === sourceLocale)
+    if (sourceIndex < 0 || sourceLocale === variant.locale) return
+    const sourceName = `translations.l${sourceIndex}.${path}`
+    // The provider sees saved content, so unsaved edits to either side must be saved first.
+    if (form.getFieldState(sourceName as Path<FieldValues>).isDirty || form.getFieldState(name as Path<FieldValues>).isDirty) {
+      toast.info(uiMessage('localization.translateSaveFirst'))
+      return
+    }
+    const sourceSnapshot = stable(form.getValues(sourceName))
+    const targetSnapshot = stable(form.getValues(name))
+    const replace = hasValue
+    if (replace && !await prompt(t => ({
+      title: t('localization.translateOverwriteTitle', { field: label }),
+      description: t('localization.translateOverwriteDescription', { source: localeName(sourceLocale, metadata), target: language }),
+      confirmText: t('localization.translateFromLocale'), cancelText: t('common.actions.cancel'),
+    }))) return
+    translateInFlight.current = true
+    try {
+      const suggestion = await client.translate(model.id, workspace.id, { mode: 'field', field: field.name, sourceLocale, targetLocale: variant.locale, ...(replace ? { overwrite: true } : {}) })
+      // A late answer is applied only to the exact field state it was requested for.
+      if (!copyMounted.current || copyDisabled.current || stable(form.getValues(sourceName)) !== sourceSnapshot || stable(form.getValues(name)) !== targetSnapshot ||
+        (workspace.version !== undefined && suggestion.version !== undefined && suggestion.version !== workspace.version)) {
+        toast.info(uiMessage('localization.translateStale'))
+        return
+      }
+      const proposed = suggestion.values[field.name]
+      if (proposed === undefined) { toast.info(uiMessage('localization.translateNothing')); return }
+      const prepared = await prepareEditorialValue(field, proposed, { features, loadFeatures })
+      if (!copyMounted.current || copyDisabled.current || stable(form.getValues(name)) !== targetSnapshot) { toast.info(uiMessage('localization.translateStale')); return }
+      form.setValue(name, withTemporaryStructureIds(field, prepared), { shouldDirty: true, shouldValidate: true })
+      toast.success(uiMessage('localization.translateAdded', { source: localeName(sourceLocale, metadata) }))
+    } catch (error) {
+      toast.error(error instanceof Error ? error : uiMessage("errors.unexpected"))
+    } finally { translateInFlight.current = false }
+  }
+  const translateFromLocales = translationAvailable && !readOnly && !disabled && field.localized && !path.includes('.') && variant.values !== null
+    ? workspace.locales.flatMap(source => source.locale !== variant.locale && source.values !== null && valueAt(source.values, path) !== undefined
+      ? [{ locale: source.locale, label: localeName(source.locale, metadata), onSelect: () => { void translateFromLocale(source.locale) } }] : [])
+    : undefined
   const copyFromLocales = !readOnly && !disabled && field.localized
     ? workspace.locales.flatMap((source, sourceIndex) => {
       if (source.locale === variant.locale) return []
@@ -1688,6 +1738,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
         onUseDefault: !readOnly && !disabled && !hasValue && field.defaultValue !== undefined
           ? () => form.setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true }) : undefined,
         copyFromLocales,
+        translateFromLocales,
       }} onFieldHistory={onFieldHistory ? (fieldPath, localized, _locale, identity) => onFieldHistory(fieldPath, localized, variant.locale, identity) : undefined} />}
     {review && reviewState && <TranslationReview field={field} path={path} variant={variant} workspace={workspace} state={reviewState} renderValue={renderValue}
       model={model} client={client} metadata={metadata} flush={flush} onClose={() => setReview(false)} onRestoreFocus={event => {

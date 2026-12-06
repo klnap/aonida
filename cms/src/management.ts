@@ -10,6 +10,7 @@ import type { CollectionChangeRecord } from './admin/collection-types.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'
+import type { TranslationStatus, TranslationSuggestion } from './translation.js'
 import type { CmsConfiguration, ConfigurationApplyResult, ConfigurationPlan } from './configuration.js'
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue, LocalizationMode, LogicalDataType } from './types.js'
 
@@ -27,6 +28,7 @@ export const managementCapabilities = [
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
   'configuration.export', 'configuration.plan', 'configuration.apply',
+  'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
 ] as const
 export type ManagementCapability = typeof managementCapabilities[number]
@@ -344,6 +346,7 @@ type ManagementInputMap = {
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
   configurationPlan: ManagementConfigurationPlanInput
+  translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
 }
 export type ManagementInputName = keyof ManagementInputMap
@@ -378,6 +381,7 @@ export const managementInputSchemas = {
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
+  translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },
   collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },
@@ -536,6 +540,24 @@ export interface ManagementConfigurationApplyInput {
 export interface ManagementConfigurationApplyResponse {
   readonly contractVersion: 1
   readonly result: ConfigurationApplyResult
+}
+
+export interface ManagementTranslationStatusResponse extends TranslationStatus {
+  readonly contractVersion: 1
+}
+
+export interface ManagementTranslationInput {
+  readonly sourceLocale: string
+  readonly targetLocale: string
+  /** Required for the field operation only. */
+  readonly field?: string
+  /** Replace meaningful existing target content. Never accepted by the missing-content operation. */
+  readonly overwrite?: boolean
+}
+
+export interface ManagementTranslationResponse {
+  readonly contractVersion: 1
+  readonly suggestion: TranslationSuggestion
 }
 
 export interface ManagementCollectionChangeInput {

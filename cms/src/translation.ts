@@ -1,0 +1,374 @@
+import { OperationError } from './errors.js'
+import { canonicalLocaleCode, effectiveModelLocales } from './localization.js'
+import { canonicalJson } from './configuration.js'
+import type { CompiledField, CompiledModel, CompiledSchema } from './schema.js'
+import type { ProjectAPI } from './localization.js'
+import type { LocalAPI } from './operations/types.js'
+import type { JsonValue } from './types.js'
+
+/** One text fragment. The id is opaque and only meaningful inside one operation. */
+export interface TranslationUnit {
+  readonly id: string
+  readonly text: string
+  /** Plain text of the surrounding paragraph, for rich text fragments only. Never an instruction. */
+  readonly context?: string
+}
+
+export interface TranslationRequest {
+  readonly sourceLocale: string
+  readonly targetLocale: string
+  readonly units: readonly TranslationUnit[]
+  /** Aborted on timeout or caller cancellation. Honoring it is up to the adapter. */
+  readonly signal: AbortSignal
+}
+
+export interface TranslationResult {
+  /** Exactly one entry per requested unit id. */
+  readonly units: readonly { readonly id: string; readonly text: string }[]
+}
+
+/**
+ * Developer-implemented bridge to a translation provider. Credentials stay inside the adapter,
+ * the adapter returns text only, and the CMS decides what is written.
+ */
+export interface TranslationAdapter {
+  translate(request: TranslationRequest): Promise<TranslationResult>
+}
+
+export interface TranslationLimits {
+  /** Default 100. */
+  readonly maxUnitsPerRequest?: number
+  /** Default 20000 characters of unit text per provider call. */
+  readonly maxCharactersPerRequest?: number
+  /** Default 200000. Larger operations are rejected before any provider call. */
+  readonly maxCharactersPerOperation?: number
+  /** Per provider call, default 60000. */
+  readonly timeoutMs?: number
+}
+
+export interface TranslationConfig extends TranslationLimits {
+  readonly adapter: TranslationAdapter
+}
+
+export type TranslationSkipReason = 'existing-target' | 'empty-source' | 'excluded' | 'unsupported' | 'no-translatable-text'
+
+export interface TranslationFieldResult {
+  readonly field: string
+  readonly status: 'proposed' | 'skipped'
+  readonly reason?: TranslationSkipReason
+  /** Present for proposed fields. */
+  readonly source?: JsonValue
+  readonly current?: JsonValue
+  readonly proposed?: JsonValue
+}
+
+/** A suggestion changes nothing. Save `values` through the ordinary guarded update (scope localized). */
+export interface TranslationSuggestion {
+  readonly model: string
+  readonly id: string
+  readonly sourceLocale: string
+  readonly targetLocale: string
+  /** Document version the suggestion was based on; pass it as expectedVersion when saving. */
+  readonly version?: number
+  /** False means the target variant must first be created explicitly. */
+  readonly targetExists: boolean
+  readonly fields: readonly TranslationFieldResult[]
+  /** Complete localized values for the proposed fields only. */
+  readonly values: Readonly<Record<string, JsonValue>>
+  readonly usage: { readonly units: number; readonly characters: number; readonly requests: number }
+}
+
+export interface TranslationStatus {
+  readonly available: boolean
+  readonly limits?: Required<TranslationLimits>
+}
+
+export interface TranslationTarget {
+  readonly model: string
+  readonly id: string
+  readonly sourceLocale: string
+  readonly targetLocale: string
+  readonly signal?: AbortSignal
+}
+
+export interface TranslationAPI {
+  status(): TranslationStatus
+  translateField(input: TranslationTarget & { readonly field: string; readonly overwrite?: boolean }): Promise<TranslationSuggestion>
+  translateDocument(input: TranslationTarget & { readonly overwrite?: boolean }): Promise<TranslationSuggestion>
+  /** Only values missing from the target; meaningful existing content is never replaced. */
+  translateMissing(input: TranslationTarget): Promise<TranslationSuggestion>
+}
+
+const defaults: Required<TranslationLimits> = { maxUnitsPerRequest: 100, maxCharactersPerRequest: 20_000, maxCharactersPerOperation: 200_000, timeoutMs: 60_000 }
+
+type Record_ = Record<string, JsonValue>
+const isRecord = (value: unknown): value is Record_ => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+interface Operation {
+  readonly units: TranslationUnit[]
+  readonly apply: ((text: string) => void)[]
+  readonly overwrite: boolean
+  characters: number
+}
+
+export function createTranslationAPI(options: {
+  readonly config: TranslationConfig | undefined
+  readonly schema: CompiledSchema
+  readonly project: ProjectAPI
+  readonly api: Pick<LocalAPI, 'getLocalization'>
+}): TranslationAPI {
+  const { config, schema, project, api } = options
+  const limits: Required<TranslationLimits> = { ...defaults, ...Object.fromEntries(Object.entries(config ?? {}).filter(([key, value]) => key in defaults && value !== undefined)) }
+  const models = new Map(schema.models.map(model => [model.id, model]))
+
+  async function run(input: TranslationTarget, select: (model: CompiledModel) => readonly CompiledField[], overwrite: boolean): Promise<TranslationSuggestion> {
+    if (!config) throw new OperationError('TRANSLATION_UNAVAILABLE', 'No translation adapter is configured for this project.')
+    const model = models.get(input.model)
+    if (!model) throw new OperationError('OPERATION_NOT_FOUND', `Model "${input.model}" does not exist.`)
+    if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" is not localized.`)
+    const sourceLocale = canonicalLocaleCode(input.sourceLocale)
+    const targetLocale = canonicalLocaleCode(input.targetLocale)
+    if (sourceLocale === targetLocale) throw new OperationError('INVALID_LOCALIZATION', 'Source and target locales must differ.')
+    const state = await project.get()
+    if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before translating content.')
+    const allowed = effectiveModelLocales(model, state)
+    for (const locale of [sourceLocale, targetLocale]) {
+      if (!allowed.includes(locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not available for model "${model.id}".`, { errorReason: 'localeNotSupported' })
+    }
+
+    const read = async () => {
+      const workspace = await api.getLocalization({ model: model.id, id: input.id, stage: 'draft', includeReviews: false })
+      if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'The requested document does not exist.')
+      const source = workspace.locales.find(variant => variant.locale === sourceLocale)?.values
+      const target = workspace.locales.find(variant => variant.locale === targetLocale)?.values ?? null
+      return { workspace, source, target }
+    }
+    const before = await read()
+    if (!before.source) throw new OperationError('INVALID_OPERATION', `The source locale "${sourceLocale}" has no working content to translate.`)
+
+    const operation: Operation = { units: [], apply: [], overwrite, characters: 0 }
+    const fields: TranslationFieldResult[] = []
+    const values: Record_ = {}
+    for (const field of select(model)) {
+      const source = before.source[field.name]
+      const current = before.target?.[field.name]
+      const outcome = plan(field, source, current, operation, value => { values[field.name] = value })
+      fields.push(outcome === 'proposed'
+        ? { field: field.name, status: 'proposed', source: source as JsonValue, ...(current === undefined ? {} : { current }), proposed: values[field.name]! }
+        : { field: field.name, status: 'skipped', reason: outcome })
+    }
+    if (operation.characters > limits.maxCharactersPerOperation) {
+      throw new OperationError('INVALID_OPERATION', `This translation exceeds the ${limits.maxCharactersPerOperation} character limit. Translate fewer fields.`)
+    }
+
+    // No database transaction or lock is open here: the provider call may be slow.
+    const translated = await translateUnits(config.adapter, operation.units, sourceLocale, targetLocale, limits, input.signal)
+    operation.apply.forEach((apply, index) => apply(translated.texts[index]!))
+    // Proposed values hold the translated text now; copy the final snapshots into the response.
+    const final = fields.map(item => item.status === 'proposed' ? { ...item, proposed: values[item.field]! } : item)
+
+    const after = await read()
+    const touched = final.filter(item => item.status === 'proposed').map(item => item.field)
+    const basis = (snapshot: typeof before) => canonicalJson([snapshot.workspace.version, touched.map(name => [snapshot.source?.[name], snapshot.target?.[name], snapshot.target === null])])
+    if (basis(before) !== basis(after)) {
+      throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed while it was being translated. Nothing was applied; request the translation again.', { errorReason: 'documentChanged' })
+    }
+    return {
+      model: model.id, id: input.id, sourceLocale, targetLocale,
+      ...(before.workspace.version === undefined ? {} : { version: before.workspace.version }),
+      targetExists: before.target !== null, fields: final, values,
+      usage: { units: operation.units.length, characters: operation.characters, requests: translated.requests },
+    }
+  }
+
+  return {
+    status: () => config ? { available: true, limits } : { available: false },
+    translateField(input) {
+      return run(input, model => {
+        const field = model.fields.find(candidate => candidate.name === input.field)
+        if (!field) throw new OperationError('INVALID_OPERATION', `Field "${input.field}" does not exist on model "${model.id}".`)
+        if (!field.localized) throw new OperationError('INVALID_OPERATION', `Field "${field.name}" is Shared and is never translated.`)
+        return [field]
+      }, input.overwrite === true)
+    },
+    translateDocument: input => run(input, model => model.fields.filter(field => field.localized || field.type === 'group'), input.overwrite === true),
+    translateMissing: input => run(input, model => model.fields.filter(field => field.localized || field.type === 'group'), false),
+  }
+}
+
+/** Slugs and unique values identify content, and an explicit opt-out is respected. */
+function excluded(field: CompiledField): boolean {
+  return field.admin?.translate === false || field.unique || field.name === 'slug'
+}
+
+const hasText = (value: string) => value.trim().length > 0
+
+/** Meaningful content: non-blank text, rich text with text or a non-paragraph node, a non-empty list. */
+function hasContent(field: CompiledField, value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (field.type === 'text' || field.type === 'textarea') return typeof value === 'string' && hasText(value)
+  if (field.type === 'richText') return richTextHasContent(value)
+  if (field.type === 'array' || field.type === 'blocks') return Array.isArray(value) && value.length > 0
+  return true
+}
+
+function richTextHasContent(node: unknown): boolean {
+  if (!isRecord(node)) return false
+  if (node.type === 'text') return typeof node.text === 'string' && hasText(node.text)
+  if (node.type !== 'doc' && node.type !== 'paragraph') return true
+  return Array.isArray(node.content) && node.content.some(richTextHasContent)
+}
+
+/** Decides one field, registering its text units. Returns 'proposed' after calling assign with the value to be filled in. */
+function plan(field: CompiledField, source: unknown, target: unknown, operation: Operation, assign: (value: JsonValue) => void): 'proposed' | TranslationSkipReason {
+  if (excluded(field)) return 'excluded'
+  if (field.type === 'group') {
+    const result: Record_ = isRecord(target) ? structuredClone(target) : {}
+    const src = isRecord(source) ? source : {}
+    const outcomes = (field.fields ?? []).filter(child => child.localized).map(child =>
+      plan(child, src[child.name], isRecord(target) ? target[child.name] : undefined, operation, value => { result[child.name] = value }))
+    if (!outcomes.includes('proposed')) return outcomes.find(outcome => outcome === 'existing-target') ?? outcomes[0] ?? 'no-translatable-text'
+    assign(result)
+    return 'proposed'
+  }
+  if (!['text', 'textarea', 'richText', 'array', 'blocks'].includes(field.type)) return field.type === 'json' || field.type === 'assetUsage' ? 'unsupported' : 'no-translatable-text'
+  if (!field.localized) return 'excluded'
+  if (!hasContent(field, source)) return 'empty-source'
+  if (hasContent(field, target) && !operation.overwrite) return 'existing-target'
+
+  const mark = { units: operation.units.length, apply: operation.apply.length, characters: operation.characters }
+  const staged: { value?: JsonValue; committed: boolean } = { committed: false }
+  build(field, source as JsonValue, operation, value => { staged.value = value; if (staged.committed) assign(value) })
+  if (operation.units.length === mark.units) {
+    operation.apply.length = mark.apply
+    operation.characters = mark.characters
+    return 'no-translatable-text'
+  }
+  staged.committed = true
+  assign(staged.value as JsonValue)
+  return 'proposed'
+}
+
+/** Copies the source structure, identities and non-text values, and registers every translatable string. */
+function build(field: CompiledField, value: JsonValue, operation: Operation, assign: (value: JsonValue) => void): void {
+  if (value === null || value === undefined) { assign(value); return }
+  if (field.type === 'text' || field.type === 'textarea') {
+    if (typeof value !== 'string' || excluded(field) || !hasText(value)) { assign(value); return }
+    const lead = /^\s*/.exec(value)![0]
+    const trail = /\s*$/.exec(value.slice(lead.length))![0]
+    register(operation, value.trim(), undefined, text => assign(`${lead}${text}${trail}`))
+    assign(value)
+    return
+  }
+  if (field.type === 'richText') { assign(buildRichText(value, operation)); return }
+  if (field.type === 'group' && isRecord(value)) {
+    const result: Record_ = {}
+    for (const child of field.fields ?? []) if (child.localized && value[child.name] !== undefined) build(child, value[child.name]!, operation, next => { result[child.name] = next })
+    assign(result)
+    return
+  }
+  if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
+    assign(value.map(item => {
+      if (!isRecord(item)) return item
+      // Stable item and block identities and the block type are copied, never regenerated.
+      const result: Record_ = { ...(item.id === undefined ? {} : { id: item.id }), ...(field.type === 'blocks' ? { type: item.type! } : {}) }
+      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields ?? [] : field.fields ?? []
+      for (const child of children) if (item[child.name] !== undefined) build(child, item[child.name]!, operation, next => { result[child.name] = next })
+      return result
+    }))
+    return
+  }
+  assign(structuredClone(value))
+}
+
+function register(operation: Operation, text: string, context: string | undefined, apply: (text: string) => void): void {
+  operation.units.push({ id: `u${operation.units.length + 1}`, text, ...(context ? { context } : {}) })
+  operation.apply.push(apply)
+  operation.characters += text.length
+}
+
+/** Translates only text nodes. Structure, marks, attributes (links, references, media) and node IDs are copied unchanged. */
+function buildRichText(value: JsonValue, operation: Operation): JsonValue {
+  const clone = structuredClone(value)
+  const visit = (node: unknown, parent: Record_ | undefined): void => {
+    if (!isRecord(node)) return
+    if (node.type === 'heading' && isRecord(node.attrs) && 'anchor' in node.attrs) {
+      // Anchors are derived from heading text; the CMS regenerates a readable one for the target.
+      const { anchor: _anchor, ...attrs } = node.attrs
+      node.attrs = attrs
+    }
+    if (node.type === 'codeBlock') return
+    if (node.type === 'text') {
+      const marks = Array.isArray(node.marks) ? node.marks : []
+      if (typeof node.text !== 'string' || !hasText(node.text) || marks.some(mark => isRecord(mark) && mark.type === 'code')) return
+      const text = node.text
+      const lead = /^\s*/.exec(text)![0]
+      const trail = /\s*$/.exec(text.slice(lead.length))![0]
+      const siblings = parent && Array.isArray(parent.content) ? parent.content : []
+      const context = siblings.map(child => isRecord(child) && typeof child.text === 'string' ? child.text : '').join('').slice(0, 400)
+      register(operation, text.trim(), context.trim() === text.trim() ? undefined : context, translated => { node.text = `${lead}${translated}${trail}` })
+      return
+    }
+    if (Array.isArray(node.content)) for (const child of node.content) visit(child, node)
+  }
+  visit(clone, undefined)
+  return clone
+}
+
+async function translateUnits(adapter: TranslationAdapter, units: readonly TranslationUnit[], sourceLocale: string, targetLocale: string, limits: Required<TranslationLimits>, signal?: AbortSignal): Promise<{ texts: string[]; requests: number }> {
+  const texts: string[] = []
+  let requests = 0
+  for (let start = 0; start < units.length;) {
+    // Sequential, bounded batches; a unit larger than the batch limit still travels alone.
+    let end = start
+    let characters = 0
+    while (end < units.length && end - start < limits.maxUnitsPerRequest && (end === start || characters + units[end]!.text.length <= limits.maxCharactersPerRequest)) characters += units[end++]!.text.length
+    const batch = units.slice(start, end)
+    texts.push(...await callAdapter(adapter, batch, sourceLocale, targetLocale, limits.timeoutMs, signal))
+    requests++
+    start = end
+  }
+  return { texts, requests }
+}
+
+async function callAdapter(adapter: TranslationAdapter, batch: readonly TranslationUnit[], sourceLocale: string, targetLocale: string, timeoutMs: number, caller?: AbortSignal): Promise<string[]> {
+  if (caller?.aborted) throw new OperationError('TRANSLATION_FAILED', 'The translation was cancelled before it started.')
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  caller?.addEventListener('abort', abort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    // Provider messages can contain content or credentials, so only the failure kind is reported.
+    const result = await Promise.race([
+      adapter.translate({ sourceLocale, targetLocale, units: batch, signal: controller.signal }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new OperationError('TRANSLATION_FAILED', `The translation provider did not respond within ${timeoutMs} ms. The request may still have been processed by the provider.`)) }, timeoutMs) }),
+      new Promise<never>((_, reject) => caller?.addEventListener('abort', () => reject(new OperationError('TRANSLATION_FAILED', 'The translation was cancelled. The provider may still process the request.')), { once: true })),
+    ])
+    return validateResult(batch, result)
+  } catch (error) {
+    if (error instanceof OperationError) throw error
+    throw new OperationError('TRANSLATION_FAILED', 'The translation provider failed.')
+  } finally {
+    clearTimeout(timer)
+    caller?.removeEventListener('abort', abort)
+  }
+}
+
+/** Provider output is untrusted: ids must match exactly and every text must be a bounded non-empty string. */
+function validateResult(batch: readonly TranslationUnit[], result: unknown): string[] {
+  const bad = (message: string): never => { throw new OperationError('TRANSLATION_FAILED', `The translation provider returned an invalid result: ${message}.`) }
+  if (!isRecord(result) || !Array.isArray(result.units) || result.units.length !== batch.length) return bad('unit count does not match the request')
+  const byId = new Map<string, string>()
+  for (const entry of result.units as unknown[]) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.text !== 'string') return bad('malformed unit')
+    if (byId.has(entry.id)) return bad('duplicate unit')
+    byId.set(entry.id, entry.text)
+  }
+  return batch.map(unit => {
+    const text = byId.get(unit.id)
+    if (text === undefined) return bad('missing unit')
+    if (!hasText(text)) return bad('empty translation')
+    if (text.length > Math.min(unit.text.length * 8 + 200, 100_000)) return bad('oversized translation')
+    return text.trim()
+  })
+}

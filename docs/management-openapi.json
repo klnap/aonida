@@ -381,6 +381,277 @@
         "x-mutates": true
       }
     },
+    "/api/admin/management/v1/translation": {
+      "get": {
+        "operationId": "getTranslationStatus",
+        "summary": "Whether a translation adapter is configured, and its call limits. Makes no provider call and reveals no adapter details.",
+        "tags": [
+          "translation"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/models/{model}/documents/{id}/translation/field": {
+      "post": {
+        "operationId": "translateField",
+        "summary": "Suggest a translation of one localized field from the source into the target locale.",
+        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion).",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/models/{model}/documents/{id}/translation/document": {
+      "post": {
+        "operationId": "translateDocument",
+        "summary": "Suggest translations for every eligible localized field.",
+        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated.",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/models/{model}/documents/{id}/translation/missing": {
+      "post": {
+        "operationId": "translateMissing",
+        "summary": "Suggest translations only for values missing from the target.",
+        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced.",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/locales": {
       "get": {
         "operationId": "listLocales",
@@ -5214,6 +5485,161 @@
         ],
         "additionalProperties": false
       },
+      "TranslationStatusResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "maxUnitsPerRequest": {
+                "type": "integer"
+              },
+              "maxCharactersPerRequest": {
+                "type": "integer"
+              },
+              "maxCharactersPerOperation": {
+                "type": "integer"
+              },
+              "timeoutMs": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "maxUnitsPerRequest",
+              "maxCharactersPerRequest",
+              "maxCharactersPerOperation",
+              "timeoutMs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "available"
+        ],
+        "additionalProperties": false
+      },
+      "TranslationSuggestion": {
+        "type": "object",
+        "description": "Changes nothing. values holds complete localized values for the proposed fields only; save them with an ordinary guarded update.",
+        "required": [
+          "model",
+          "id",
+          "sourceLocale",
+          "targetLocale",
+          "targetExists",
+          "fields",
+          "values",
+          "usage"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "sourceLocale": {
+            "type": "string"
+          },
+          "targetLocale": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "targetExists": {
+            "type": "boolean",
+            "description": "false: create the target variant explicitly first."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "field",
+                "status"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "proposed",
+                    "skipped"
+                  ]
+                },
+                "reason": {
+                  "enum": [
+                    "existing-target",
+                    "empty-source",
+                    "excluded",
+                    "unsupported",
+                    "no-translatable-text"
+                  ]
+                },
+                "source": {
+                  "description": "Any JSON value."
+                },
+                "current": {
+                  "description": "Any JSON value."
+                },
+                "proposed": {
+                  "description": "Any JSON value."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "values": {
+            "$ref": "#/components/schemas/JsonObject"
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "integer"
+              },
+              "characters": {
+                "type": "integer"
+              },
+              "requests": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "units",
+              "characters",
+              "requests"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "TranslationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/TranslationSuggestion"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "suggestion"
+        ],
+        "additionalProperties": false
+      },
       "OpenApiDocument": {
         "type": "object",
         "additionalProperties": true
@@ -5660,6 +6086,34 @@
       "MediaDeleteInput": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      },
+      "TranslationInput": {
+        "type": "object",
+        "properties": {
+          "sourceLocale": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 128
+          },
+          "targetLocale": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 128
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sourceLocale",
+          "targetLocale"
+        ],
         "additionalProperties": false
       },
       "ConfigurationPlanInput": {

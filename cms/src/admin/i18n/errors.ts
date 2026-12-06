@@ -83,6 +83,8 @@ const messages = {
   HTTP_ERROR: 'errors.requestFailed',
   ORIGIN_REQUIRED: 'errors.originRejected',
   UNSUPPORTED_DATABASE_CAPABILITY: 'errors.methodUnavailable',
+  TRANSLATION_UNAVAILABLE: 'errors.translationUnavailable',
+  TRANSLATION_FAILED: 'errors.translationFailed',
 } as const satisfies Record<ErrorCode, Key> & Record<string, Key>
 
 export type StandaloneMessageKey = {

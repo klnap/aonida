@@ -6,7 +6,7 @@ import { mediaKinds, mediaSorts } from '@klnap/cms/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
 import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
@@ -84,7 +84,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(process.env.NODE_ENV !== 'production' && options.localEditorId ? {
       workspaceIdentity: options.localEditorId,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
-    } : {}), mutationsAllowed: options.allowLocalMutations === true, permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations && options.localEditorId ? { recoveryIdentity: options.localEditorId } : {}) })
+    } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations && options.localEditorId ? { recoveryIdentity: options.localEditorId } : {}) })
   })
 
   // Versioned, machine-oriented discovery for trusted local development clients.
@@ -168,6 +168,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       return context.json({ contractVersion: 1, result: await runtime.project.applyConfiguration(plan) } satisfies ManagementConfigurationApplyResponse)
     } catch (error) { return handleError(context, error) }
   })
+
+  // Availability only: no provider call, no adapter details.
+  app.get('/api/admin/management/v1/translation', context => context.json({ contractVersion: 1, ...runtime.translation.status() } satisfies ManagementTranslationStatusResponse))
 
   app.get('/api/admin/management/v1/locales', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -714,6 +717,24 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       return context.json({ contractVersion: 1, ...result } satisfies ManagementCollectionChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
+
+  // Provider-backed generation sends editorial content to the configured provider and may incur cost.
+  // It is a POST under the ordinary mutation switch and origin checks, and it persists nothing.
+  for (const mode of ['field', 'document', 'missing'] as const) {
+    app.post(`/api/admin/management/v1/models/:model/documents/:id/translation/${mode}`, async context => {
+      try {
+        const model = requireModel(models, context.req.param('model'))
+        const body = await managementBody(context.req.raw, 'translation')
+        if (mode === 'field' ? body.field === undefined : body.field !== undefined) throw new OperationError('INVALID_OPERATION', mode === 'field' ? 'field is required.' : 'field is only accepted by the field operation.')
+        if (mode === 'missing' && body.overwrite !== undefined) throw new OperationError('INVALID_OPERATION', 'overwrite is not accepted when translating missing content.')
+        const target = { model: model.id, id: context.req.param('id'), sourceLocale: body.sourceLocale, targetLocale: body.targetLocale, signal: context.req.raw.signal }
+        const suggestion = mode === 'field' ? await runtime.translation.translateField({ ...target, field: body.field!, ...(body.overwrite === undefined ? {} : { overwrite: body.overwrite }) })
+          : mode === 'document' ? await runtime.translation.translateDocument({ ...target, ...(body.overwrite === undefined ? {} : { overwrite: body.overwrite }) })
+          : await runtime.translation.translateMissing(target)
+        return context.json({ contractVersion: 1, suggestion } satisfies ManagementTranslationResponse)
+      } catch (error) { return handleError(context, error) }
+    })
+  }
 
   app.post('/api/admin/setup', async context => {
     context.header('Cache-Control', 'no-store')
@@ -1358,6 +1379,23 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     }
   })
 
+  // Dashboard translation: a suggestion only. It persists nothing; the editor applies it to unsaved form state.
+  app.post('/api/admin/models/:model/documents/:id/translate', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['mode', 'field', 'sourceLocale', 'targetLocale', 'overwrite'])
+      if (body.overwrite !== undefined && typeof body.overwrite !== 'boolean') throw new OperationError('INVALID_OPERATION', 'overwrite must be a boolean.')
+      const target = { model: model.id, id: context.req.param('id'), sourceLocale: requiredString(body.sourceLocale, 'sourceLocale'), targetLocale: requiredString(body.targetLocale, 'targetLocale'), signal: context.req.raw.signal }
+      const overwrite = body.overwrite === true ? { overwrite: true } : {}
+      if (body.mode === 'field') return context.json(await runtime.translation.translateField({ ...target, field: requiredString(body.field, 'field'), ...overwrite }))
+      if (body.field !== undefined) throw new OperationError('INVALID_OPERATION', 'field is only accepted for field translation.')
+      if (body.mode === 'document') return context.json(await runtime.translation.translateDocument({ ...target, ...overwrite }))
+      if (body.mode === 'missing' && body.overwrite === undefined) return context.json(await runtime.translation.translateMissing(target))
+      throw new OperationError('INVALID_OPERATION', 'mode must be field, document or missing; missing does not accept overwrite.')
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.post('/api/admin/models/:model/documents', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -1980,8 +2018,8 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   }
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
-  const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR'
-  const status = error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
+  const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR' || error.code === 'TRANSLATION_UNAVAILABLE'
+  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
   const database = error.code.startsWith('DATABASE_')
   if (status >= 500) logDashboardFailure(error.code, error)
   return context.json({ error: operationErrorBody(error, database) }, status)

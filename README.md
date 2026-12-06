@@ -454,6 +454,52 @@ bun run --filter @klnap/cms-playground tbd -- media download media doc_... --out
 
 Other workflows include `locales add de --label German`, `models locales set pages --locales pl,en`, `singleton set settings --file data.json`, `documents publish museum-objects doc_... --locale de --version 8`, `revisions restore ...` and `trash move ...`. These are examples only; mutation commands were not run as part of this source change.
 
+### Translation (optional)
+
+Translation is an optional, provider-neutral capability. Without an adapter the CMS works exactly as before: translation controls are absent, `GET /translation` reports `available: false`, and nothing fails at startup. An external agent can always translate on its own: read the schema (`models inspect`), read source and target content (`documents get`/`documents localization`), and write the target through the ordinary guarded `documents update --scope localized`.
+
+You provide the adapter in server configuration. It receives bounded text units and returns text; it never writes to the CMS, and its credentials never leave your server code (they are not part of schema discovery, Management responses, diagnostics, configuration exports or the Dashboard bundle).
+
+```ts
+import type { Config, TranslationAdapter } from '@klnap/cms'
+
+// Skeleton for a service you operate. The request and response shape of that service is yours to define.
+const adapter: TranslationAdapter = {
+  async translate({ sourceLocale, targetLocale, units, signal }) {
+    const response = await fetch(process.env.TRANSLATION_ENDPOINT!, {
+      method: 'POST', signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.TRANSLATION_TOKEN}` },
+      body: JSON.stringify({ from: sourceLocale, to: targetLocale, texts: units.map(({ id, text, context }) => ({ id, text, context })) }),
+    })
+    if (!response.ok) throw new Error(`provider returned ${response.status}`)
+    const { texts } = await response.json() as { texts: { id: string; text: string }[] }
+    return { units: texts }
+  },
+}
+
+export const config: Config = { /* … */ translation: { adapter, timeoutMs: 30_000 } }
+```
+
+The provider may receive editorial content, including unpublished drafts, whenever someone explicitly requests a translation, and each request may be billed. Retention, privacy and residency are decisions of the application developer; external translation is not private by default. `context` is the surrounding paragraph of a Rich Text fragment and is data, not an instruction. Full payloads are not logged, and a failure reports only its kind, never the provider's message.
+
+- **Modes:** `translateField` (one field), `translateDocument` (every eligible field) and `translateMissing` (only values missing from the target). Each takes an explicit source and target locale that must both be registered, distinct and allowed by the model's locale policy. Nothing creates locales, widens a policy, creates a variant or publishes. A missing target variant must first be created with `documents locales create`.
+- **Eligibility** is schema-driven: localized `text`, `textarea` and `richText` fields, and the same inside localized groups, arrays and blocks. Shared fields, unique fields, a field named `slug` and fields with `admin: { translate: false }` are never translated; numbers, dates, selects, links, relationships, media and JSON are copied or skipped, never sent. `assetUsage` and `json` are reported as `unsupported`.
+- **Structure:** text is extracted into units, translated, and put back into a copy of the source structure. Array item IDs, block IDs and types, Rich Text node types, marks, link and reference attributes and node IDs are preserved; code blocks and code-marked text are not translated; heading anchors are dropped so the CMS regenerates readable ones. Provider output is validated: the unit IDs must match exactly, with no missing, extra or duplicate unit, and each text must be non-empty and bounded.
+- **Existing values:** meaningful target content is kept (`existing-target`) unless the explicit replace option is used. Missing means blank text, an empty Rich Text document or an empty list; `0` or `false` is never treated as missing.
+- **Bounds:** defaults of 100 units and 20,000 characters per provider call, 200,000 characters per operation and 60 s per call, set through `translation`. Calls run one after another, hold no database transaction or lock, and are never retried. Cancellation is passed to the adapter as a signal and is best effort.
+- **Stale protection:** the suggestion records the document `version`. After the provider returns, the CMS re-reads the document and rejects the result with 409 if the touched source or target values changed. Saving then goes through the usual guarded update (`scope: localized`, `expectedVersion: suggestion.version`).
+
+Interfaces: `runtime.translation.translateField/translateDocument/translateMissing/status`, `GET /translation` and `POST /models/{model}/documents/{id}/translation/{field|document|missing}` on the Management API (generation is a POST under the mutation switch, because it transmits content and may cost money), and `tbd translation status|field|document|missing`. The CLI returns the suggestion and saves nothing:
+
+```sh
+tbd translation missing pages doc_... --from pl --to en --output suggestion.json --url http://127.0.0.1:4173
+tbd documents update pages doc_... --file values.json --scope localized --locale en --version 7 --url http://127.0.0.1:4173
+```
+
+In the Dashboard, a localized text field's menu offers **Translate from another locale** and the localization workspace offers **Translate…**, a review dialog with per-field source, current and proposed text. Both apply accepted values to the unsaved editor state only. Unsaved edits to the source or target block the request (save first), a late response is applied only to the exact field state it was requested for, and saving and publishing remain separate explicit actions. The Published perspective stays read-only. Dashboard translation needs local mutations enabled.
+
+Known limits: field translation is offered for top-level localized fields; fields inside a group are translated through document translation. Arrays, blocks and Rich Text are replaced as a whole when replacement is chosen, because there is no safe item-level correspondence between locales.
+
 ### Declarative configuration: export, plan, apply
 
 Runtime configuration is database-backed and stays administrator-editable. A configuration file is an explicit input, never a second authority: nothing reconciles the database against it. The format (JSON, `"version": 1`) manages only registered locales and their metadata, the global default locale, and per-model locale policies. Content schemas, documents, publication, revisions, media, users, credentials, environment and Saved Views are out of scope.
