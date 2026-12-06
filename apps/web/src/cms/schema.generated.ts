@@ -276,6 +276,28 @@ export type ContentSchema = CheckSchema<{
           "filterable": false,
           "filter": [],
           "sort": false
+        },
+        {
+          "name": "websiteLocales",
+          "type": "text",
+          "dataType": "string",
+          "localized": false,
+          "required": false,
+          "nullable": true,
+          "filterable": false,
+          "filter": [],
+          "sort": false
+        },
+        {
+          "name": "defaultWebsiteLocale",
+          "type": "text",
+          "dataType": "string",
+          "localized": false,
+          "required": false,
+          "nullable": true,
+          "filterable": false,
+          "filter": [],
+          "sort": false
         }
       ],
       "search": false,

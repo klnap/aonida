@@ -3,6 +3,10 @@ import 'server-only'
 /**
  * Application-owned configuration. Website locales are separate from the CMS locale registry and from
  * each model's locale policy: a locale is served only when all three allow it.
+ *
+ * `locales` and `defaultLocale` are the deployment fallback and the prerender sample. At runtime the website
+ * reads its exposed locales from the published site-settings singleton (`websiteLocales`,
+ * `defaultWebsiteLocale`), so an administrator can expose a registered locale without a redeploy.
  */
 export interface WebsiteConfig {
   readonly url: string
@@ -12,7 +16,7 @@ export interface WebsiteConfig {
   readonly defaultLocale: string
 }
 
-function canonical(value: string): string {
+export function canonical(value: string): string {
   const [locale] = Intl.getCanonicalLocales(value.trim())
   if (!locale) throw new Error(`Invalid locale "${value}".`)
   return locale
@@ -32,4 +36,13 @@ export function websiteConfig(): WebsiteConfig {
   const defaultLocale = canonical(process.env.WEBSITE_DEFAULT_LOCALE ?? locales[0]!)
   if (!locales.includes(defaultLocale)) throw new Error('WEBSITE_DEFAULT_LOCALE must be one of WEBSITE_LOCALES.')
   return cached = { url: parsed.origin, namespace, locales, defaultLocale }
+}
+
+/** Parses a comma-separated locale list from content. Malformed entries are dropped, never repaired. */
+export function parseLocaleList(raw: string | null | undefined): string[] {
+  const locales: string[] = []
+  for (const part of (raw ?? '').split(',').slice(0, 50)) {
+    try { const locale = canonical(part); if (!locales.includes(locale)) locales.push(locale) } catch { /* ignore */ }
+  }
+  return locales
 }

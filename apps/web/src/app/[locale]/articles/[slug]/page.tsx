@@ -27,7 +27,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const localization = await getLocalization(namespace)
   // Alternates only for exposed website locales where this document has a published translation.
   const languages: Record<string, string> = {}
-  for (const locale of alternateLocales(localization, 'articles')) {
+  for (const locale of await alternateLocales(localization, 'articles')) {
     const slug = locale === found.locale ? found.article.slug : await getArticleSlug(namespace, locale, found.article.id)
     if (slug) languages[locale] = `/${locale}/articles/${encodeURIComponent(slug)}`
   }

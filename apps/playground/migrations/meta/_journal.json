@@ -162,6 +162,13 @@
       "when": 1796587092499,
       "tag": "0022_rename_settings_model",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796588707665,
+      "tag": "0023_site_settings_website_locales",
+      "breakpoints": true
     }
   ]
 }

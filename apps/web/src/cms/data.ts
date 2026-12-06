@@ -2,6 +2,7 @@ import 'server-only'
 import { cacheLife, cacheTag } from 'next/cache'
 import { cache } from './cache'
 import { cms, fetchLocalization, upstream } from './client'
+import { canonical, parseLocaleList } from './config'
 
 /*
  * Published content only: the Content API serves the published snapshot unless a verified draft grant is
@@ -19,6 +20,23 @@ export async function getLocalization(ns: string) {
   cacheLife('cmsLocalization')
   cacheTag(cache.tags.localization({ ns }))
   return fetchLocalization()
+}
+
+/**
+ * Locales the website exposes, owned by the application and edited in the published site-settings singleton.
+ * An unset or empty list falls back to the deployment configuration. Exposure is only half the story: a locale is
+ * served when it is also registered in the CMS and supported by the model being rendered.
+ */
+export async function getWebsiteLocales(ns: string, fallback: readonly string[], fallbackDefault: string) {
+  'use cache'
+  cacheLife('cmsContent')
+  cacheTag(cache.tags.modelLocale({ ns, model: 'site-settings', locale: 'shared' }))
+  const settings = await upstream(() => cms().singleton({ singleton: 'site-settings', select: { websiteLocales: true, defaultWebsiteLocale: true } }))
+  const locales = parseLocaleList(settings?.websiteLocales)
+  if (!locales.length) return { locales: [...fallback], defaultLocale: fallbackDefault }
+  let preferred: string | undefined
+  try { preferred = settings?.defaultWebsiteLocale ? canonical(settings.defaultWebsiteLocale) : undefined } catch { preferred = undefined }
+  return { locales, defaultLocale: preferred && locales.includes(preferred) ? preferred : locales[0]! }
 }
 
 export async function getSiteSettings(ns: string) {

@@ -10,6 +10,9 @@ export const localizationChanged = 'tbd.cms.localization.changed.v1'
 
 const identity = v.object({ slug: v.optional(v.string()) })
 
+/** Models whose content gates routing (exposed website locales): every change expires immediately, never stale-while-revalidate. */
+const immediateModels = new Set(['site-settings'])
+
 /**
  * One definition feeds both sides: the cached data functions tag with `cache.tags`, and the revalidation
  * route maps events with the same helpers, so tag strings are never written twice. `ns` is the CMS
@@ -48,7 +51,7 @@ export const cache = defineCache({
       const locale = data.locale ?? 'shared'
       const dependents = [tags.model({ ns, model }), tags.modelLocale({ ns, model, locale }), tags.document({ ns, model, id }), tags.documentLocale({ ns, model, id, locale })]
       const slugChanged = data.before?.slug !== data.after?.slug
-      if (data.change === 'updated' && !slugChanged) {
+      if (data.change === 'updated' && !slugChanged && !immediateModels.has(model)) {
         return { operations: dependents.map(tag => ({ layer: 'staleWhileRevalidate', value: tag })) }
       }
       // Old and new lookups: a changed slug must stop resolving the old one and start resolving the new one.
