@@ -84,9 +84,9 @@ try {
   const englishAfterUpdate = await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en' })
   const articleCount = await runtime.api.count({ model: 'articles', locale: 'pl' })
 
-  const settingsBefore = await runtime.api.get({ model: 'settings' })
-  const settings = await runtime.api.update({ model: 'settings', data: { siteName: `Dashboard ${suffix}` } })
-  const settingsAfter = await runtime.api.get({ model: 'settings' })
+  const settingsBefore = await runtime.api.get({ model: 'site-settings' })
+  const settings = await runtime.api.update({ model: 'site-settings', data: { siteName: `Dashboard ${suffix}` } })
+  const settingsAfter = await runtime.api.get({ model: 'site-settings' })
 
   console.log(JSON.stringify({
     created: { category, article, english, page },
@@ -99,7 +99,7 @@ try {
   const removedPage = await runtime.api.delete({ model: 'pages', id: page.id })
   const removedArticle = await runtime.api.delete({ model: 'articles', id: article.id })
   const removedCategory = await runtime.api.delete({ model: 'categories', id: category.id })
-  if (settings.id) await runtime.api.delete({ model: 'settings', id: settings.id })
+  if (settings.id) await runtime.api.delete({ model: 'site-settings', id: settings.id })
   console.log(JSON.stringify({ cleanup: { removedLocale, removedPage, removedArticle, removedCategory } }, null, 2))
 } finally {
   await runtime.close()

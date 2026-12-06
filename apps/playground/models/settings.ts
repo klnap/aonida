@@ -1,7 +1,7 @@
 import type { Singleton } from '@klnap/cms'
 
 export const Settings: Singleton = {
-  id: 'settings',
+  id: 'site-settings',
   content: { public: true },
   singleton: true,
   publishing: true,

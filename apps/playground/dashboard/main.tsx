@@ -22,7 +22,7 @@ const modelIcons = {
   assets: Images,
   downloads: ArrowDownTray,
   'example-records': SquaresPlus,
-  settings: CogSixTooth,
+  'site-settings': CogSixTooth,
 }
 
 const ExampleHome = lazy(() => import('./navigation-example.js').then(module => ({ default: module.ExampleHome })))
@@ -47,7 +47,7 @@ const singleSidebar = {
     { destination: { model: 'pages' } },
     { destination: { system: 'media' } },
     { destination: { model: 'assets' }, children: [{ destination: { model: 'downloads' } }] },
-    { destination: { model: 'settings' } },
+    { destination: { model: 'site-settings' } },
     { destination: { system: 'health' } },
     { destination: { system: 'trash' } },
     { destination: { model: 'example-records' } },
@@ -62,7 +62,7 @@ const sectionSidebar = {
       { destination: { page: 'editorial-overview' } },
       { id: 'editorial-articles', destination: { model: 'articles' }, children: [{ destination: { model: 'categories' } }] },
       { destination: { model: 'pages' } },
-      { label: 'Workspace', children: [{ destination: { model: 'settings' } }, { destination: { system: 'health' } }, { destination: { system: 'trash' } }] },
+      { label: 'Workspace', children: [{ destination: { model: 'site-settings' } }, { destination: { system: 'health' } }, { destination: { system: 'trash' } }] },
       { destination: { model: 'example-records' } },
       { destination: { extension: 'example', route: 'reference' } },
     ] },

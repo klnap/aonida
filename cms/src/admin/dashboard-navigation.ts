@@ -139,14 +139,17 @@ function resolveDestination(
   return configurationError(path, 'expected exactly one registered destination kind.')
 }
 
-function pageSegment(path: string, errorPath: string): string {
+/** Pages the Dashboard registers itself. Only these may use the reserved segment their route owns; the Dashboard always appends them, so a consumer page with the same id is a duplicate. */
+const builtInPageSegments: Readonly<Record<string, string>> = { 'settings-locales': 'settings' }
+
+function pageSegment(path: string, errorPath: string, pageId: string): string {
   if (typeof path !== 'string') return configurationError(errorPath, 'page path must be a string.')
   if (!path.startsWith('/')) return configurationError(errorPath, 'page path must start with a slash, for example "/analytics".')
   const segment = path.slice(1)
   if (!dashboardSegmentPattern.test(segment) || segment.includes('/') || segment === '.' || segment === '..') {
     return configurationError(errorPath, 'page path must contain exactly one safe static segment, for example "/analytics".')
   }
-  if (isDashboardReservedSegment(segment)) return configurationError(errorPath, `path segment "${segment}" is owned by a built-in Dashboard route.`)
+  if (isDashboardReservedSegment(segment) && builtInPageSegments[pageId] !== segment) return configurationError(errorPath, `path segment "${segment}" is owned by a built-in Dashboard route.`)
   return segment
 }
 
@@ -222,7 +225,7 @@ export function compileDashboardNavigation(input: CompileDashboardNavigationInpu
   for (const [index, page] of (input.pages ?? []).entries()) {
     if (!page || typeof page !== 'object' || typeof page.id !== 'string' || !stableIdPattern.test(page.id) || !isComponent(page.component)) configurationError(`pages[${index}]`, 'a page requires a stable id and React component.')
     if (pageMap.has(page.id)) configurationError(`pages[${index}].id`, `duplicate page id "${page.id}".`)
-    const segment = pageSegment(page.path, `pages[${index}].path`)
+    const segment = pageSegment(page.path, `pages[${index}].path`, page.id)
     const existingModel = modelSegments.get(segment.toLowerCase())
     if (existingModel) configurationError(`pages[${index}].path`, `path collides with model route "${existingModel.id}".`)
     if (pageSegments.has(segment.toLowerCase())) configurationError(`pages[${index}].path`, `path collides with page "${pageSegments.get(segment.toLowerCase())}".`)

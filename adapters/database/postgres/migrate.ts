@@ -7,15 +7,13 @@ import config from '../../../apps/playground/drizzle.config.js'
 
 const migrationLock = 94071331
 const pool = postgres(config.dbCredentials.url, { max: 1, connect_timeout: 10 })
-let reserved: Awaited<ReturnType<typeof pool.reserve>> | undefined
 let locked = false
 let failed = false
 let failure: unknown
 
 try {
-  reserved = await pool.reserve()
-  const database = drizzle(reserved)
-  // Pin the session lock and Drizzle migrator to the same PostgreSQL connection.
+  // max: 1 pins the session lock and the Drizzle migrator to the same PostgreSQL connection.
+  const database = drizzle(pool)
   await database.execute(sql`SELECT pg_advisory_lock(${migrationLock})`)
   locked = true
   await migrate(database, { migrationsFolder: resolve(import.meta.dir, '../../../apps/playground/migrations') })
@@ -24,11 +22,10 @@ try {
   failure = error
 } finally {
   try {
-    if (locked && reserved) await drizzle(reserved).execute(sql`SELECT pg_advisory_unlock(${migrationLock})`)
+    if (locked) await drizzle(pool).execute(sql`SELECT pg_advisory_unlock(${migrationLock})`)
   } catch (error) {
     if (!failed) { failed = true; failure = error }
   } finally {
-    reserved?.release()
     try { await pool.end({ timeout: 5 }) }
     catch (error) { if (!failed) { failed = true; failure = error } }
   }

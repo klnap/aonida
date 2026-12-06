@@ -94,8 +94,8 @@ try {
     await runtime.api.create({ model: 'example-records', data: { name: 'Example module record' } })
   }
 
-  const settings = await runtime.api.get({ model: 'settings' })
-  await runtime.api.update({ model: 'settings', ...(settings?.version !== undefined ? { expectedVersion: settings.version } : {}), data: { siteName: settings?.siteName ?? 'Dashboard' } })
+  const settings = await runtime.api.get({ model: 'site-settings' })
+  await runtime.api.update({ model: 'site-settings', ...(settings?.version !== undefined ? { expectedVersion: settings.version } : {}), data: { siteName: settings?.siteName ?? 'Dashboard' } })
 
   await seedMedia(runtime)
 
