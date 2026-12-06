@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { OperationError } from '@klnap/cms'
 import type { OutboxEvent } from '@klnap/cms/database'
+import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@klnap/cms/database'
+import type { Logger } from '@klnap/cms'
 
 type Execute = (query: SQL) => PromiseLike<unknown>
 type Outcome = 'accepted' | 'skipped' | 'rejected' | 'failed' | 'unknown'
@@ -10,6 +12,8 @@ const maximumDispatchTimeoutMs = outboxLeaseMs - 60_000
 const defaultDispatchTimeoutMs = 30_000
 
 export interface PostgresOutboxOptions {
+  /** Optional structured log for delivery failures. Entries carry ids, targets and safe codes only, never payloads. */
+  readonly logger?: Logger
   readonly source: string
   readonly targets: readonly string[]
   /** Maximum time the processor waits for one target. Must leave acknowledgement time inside the six-minute lease. */
@@ -152,8 +156,70 @@ export function postgresOutbox(execute: Execute, options: PostgresOutboxOptions)
         `)) as unknown[]
         if (recorded.length) summary[status === 'pending' ? 'retrying' : status]++
         else summary.leaseLost++
+        if (outcome !== 'accepted' && outcome !== 'skipped') {
+          options.logger?.({ level: status === 'pending' ? 'warn' : 'error', component: 'outbox', event: recorded.length ? `delivery.${status === 'pending' ? 'retrying' : status}` : 'delivery.lease-lost',
+            eventId: claim.event.id, target: claim.target, attempt: claim.attempts, ...(errorCode ? { code: errorCode } : {}), ...(httpStatus ? { httpStatus } : {}) })
+        }
       }
       return summary
+    },
+    async status(): Promise<OutboxStatus> {
+      const bound = 10_001
+      const count = (condition: SQL) => sql`(SELECT count(*)::int FROM (SELECT 1 FROM content_outbox_delivery WHERE ${condition} LIMIT ${bound}) AS bounded)`
+      const [row] = await outboxOperation('read outbox status', () => execute(sql`
+        SELECT ${count(sql`status = 'pending'`)} AS pending,
+          ${count(sql`status = 'pending' AND lease_until > clock_timestamp()`)} AS claimed,
+          ${count(sql`status = 'accepted'`)} AS accepted, ${count(sql`status = 'skipped'`)} AS skipped,
+          ${count(sql`status = 'rejected'`)} AS rejected, ${count(sql`status = 'exhausted'`)} AS exhausted,
+          (SELECT EXTRACT(EPOCH FROM clock_timestamp() - min(available_at))::float FROM content_outbox_delivery
+            WHERE status = 'pending' AND available_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())) AS oldest_due
+      `)) as Record<string, number | null>[]
+      const bounded = (value: number | null | undefined) => ({ count: Math.min(Number(value ?? 0), bound - 1), capped: Number(value ?? 0) >= bound })
+      return {
+        pending: bounded(row?.pending), claimed: bounded(row?.claimed), accepted: bounded(row?.accepted), skipped: bounded(row?.skipped),
+        rejected: bounded(row?.rejected), exhausted: bounded(row?.exhausted),
+        oldestDueSeconds: row?.oldest_due === null || row?.oldest_due === undefined ? null : Math.max(0, Math.floor(Number(row.oldest_due))),
+      }
+    },
+    async failures({ page = 1, limit = 20 }: { page?: number; limit?: number } = {}): Promise<OutboxFailurePage> {
+      if (!Number.isInteger(page) || page < 1 || page > 1000 || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new RangeError('Outbox failures page must be 1-1000 and limit 1-50')
+      const rows = await outboxOperation('list outbox failures', () => execute(sql`
+        SELECT d.event_id, d.target, d.status, d.attempts, d.last_outcome, d.last_error_code, d.last_http_status, d.finished_at,
+          e.event->>'type' AS event_type, e.event->>'subject' AS subject
+        FROM content_outbox_delivery d JOIN content_outbox_event e ON e.id = d.event_id
+        WHERE d.status IN ('rejected', 'exhausted')
+        ORDER BY d.finished_at DESC NULLS LAST, d.event_id, d.target
+        LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
+      `)) as Record<string, unknown>[]
+      return {
+        page, limit, hasMore: rows.length > limit,
+        failures: rows.slice(0, limit).map(row => ({
+          eventId: String(row.event_id), target: String(row.target), status: row.status as 'rejected' | 'exhausted', attempts: Number(row.attempts),
+          eventType: typeof row.event_type === 'string' ? row.event_type : null, subject: typeof row.subject === 'string' ? row.subject : null,
+          lastOutcome: typeof row.last_outcome === 'string' ? row.last_outcome : null, lastErrorCode: typeof row.last_error_code === 'string' ? row.last_error_code : null,
+          lastHttpStatus: row.last_http_status === null || row.last_http_status === undefined ? null : Number(row.last_http_status),
+          finishedAt: row.finished_at instanceof Date ? row.finished_at.toISOString() : typeof row.finished_at === 'string' ? row.finished_at : null,
+        })),
+      }
+    },
+    async retry({ eventId, target }: { eventId: string; target: string }): Promise<OutboxRetryResult> {
+      if (!/^[0-9a-f-]{36}$/i.test(eventId) || !/^[\w.-]{1,80}$/.test(target)) throw new RangeError('Invalid outbox event or target')
+      // Only a terminal delivery with no lease is requeued, in one statement, so an active claim or a successful
+      // delivery can never be touched. The event identity is unchanged (receivers deduplicate on source and id);
+      // attempts restart at zero for a fresh bounded budget; last_* keep the previous diagnosis until the next attempt.
+      const requeued = await outboxOperation('retry outbox delivery', () => execute(sql`
+        UPDATE content_outbox_delivery
+        SET status = 'pending', attempts = 0, available_at = clock_timestamp(), finished_at = NULL, lease_token = NULL, lease_until = NULL
+        WHERE event_id = ${eventId}::uuid AND target = ${target} AND status IN ('rejected', 'exhausted') AND lease_token IS NULL
+        RETURNING event_id
+      `)) as unknown[]
+      if (requeued.length) {
+        options.logger?.({ level: 'info', component: 'outbox', event: 'delivery.manual-retry', eventId, target })
+        return { retried: true }
+      }
+      const [existing] = await outboxOperation('inspect outbox delivery', () => execute(sql`SELECT status, lease_until > clock_timestamp() AS leased FROM content_outbox_delivery WHERE event_id = ${eventId}::uuid AND target = ${target}`)) as { status: string; leased: boolean | null }[]
+      if (!existing) return { retried: false, reason: 'not-found' }
+      return { retried: false, reason: existing.status === 'pending' && existing.leased ? 'active' : 'not-terminal' }
     },
     async prune() {
       const removed = await outboxOperation('prune completed events', () => execute(sql`

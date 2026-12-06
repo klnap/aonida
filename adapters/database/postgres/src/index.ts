@@ -19,6 +19,7 @@ import type {
   CompiledField,
   CompiledSchema,
   DatabaseAdapter,
+  MigrationStatus,
   StoredTrashEntry,
   DatabaseAdapterConfig,
   DatabaseCapabilities,
@@ -47,6 +48,8 @@ import type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSche
 export interface PostgresOptions {
   readonly url: string
   readonly outbox?: PostgresOutboxOptions
+  /** The application's migration folder (containing meta/_journal.json). Only used to report migration status; the adapter never applies migrations. */
+  readonly migrations?: { readonly folder: string }
   readonly maxConnections?: number
   readonly connectTimeoutSeconds?: number
   /** Optional query-count hook. Receives no SQL text or parameters. */
@@ -98,7 +101,16 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     capabilities,
     documents,
     localization,
-    ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune } } : {}),
+    ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
+    operations: {
+      async ping() {
+        await safeOperation('check database availability', () => db.transaction(async tx => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          await tx.execute(sql`SELECT 1`)
+        }))
+      },
+      migrationStatus: () => readMigrationStatus(db, options.migrations?.folder),
+    },
     queryPresets: {
       async installation() {
         const [row] = await db.execute(sql`SELECT id FROM query_playground_installation`)
@@ -189,6 +201,34 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
       catch (error) { throw databaseError(error, 'close connection') }
     },
   }
+}
+
+async function readMigrationStatus(db: { execute(query: SQL): PromiseLike<unknown> }, folder: string | undefined): Promise<MigrationStatus> {
+  if (!folder) return { state: 'unavailable', detail: 'No migration manifest was provided to the adapter.' }
+  let journal: number[]
+  try {
+    const { readFile } = await import('node:fs/promises')
+    const parsed = JSON.parse(await readFile(`${folder}/meta/_journal.json`, 'utf8')) as { entries?: { when?: unknown }[] }
+    journal = (parsed.entries ?? []).map(entry => entry.when).filter((when): when is number => typeof when === 'number')
+  } catch { return { state: 'unavailable', detail: 'The migration manifest could not be read.' } }
+  let applied: number[]
+  try {
+    const rows = await db.execute(sql`SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY created_at LIMIT 10000`) as { created_at: string | number }[]
+    applied = rows.map(row => Number(row.created_at))
+  } catch (error) {
+    // No history table at all means nothing has been applied yet.
+    if (typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { cause?: { code?: string } }).cause?.code === '42P01')) applied = []
+    else return { state: 'unavailable', detail: 'The migration history could not be read.' }
+  }
+  const known = new Set(journal)
+  const done = new Set(applied)
+  if (applied.some(when => !known.has(when))) return { state: 'incompatible', applied: applied.length, detail: 'The database records migrations that are not in the application manifest.' }
+  const missing = journal.filter(when => !done.has(when))
+  if (!missing.length) return { state: 'up-to-date', applied: applied.length, pending: 0 }
+  const newest = Math.max(0, ...applied)
+  // Drizzle only applies entries newer than the latest recorded one, so an older missing entry would never run.
+  if (missing.some(when => when < newest)) return { state: 'incompatible', applied: applied.length, pending: missing.length, detail: 'A migration older than the latest applied one is missing from the history.' }
+  return { state: 'pending', applied: applied.length, pending: missing.length }
 }
 
 function observeQueries(executor: Executor, onQuery?: () => void): Executor {

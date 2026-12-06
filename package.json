@@ -12,7 +12,7 @@
     "dashboard": "bun run --filter @klnap/cms generate-icon-catalog && bun run --filter @klnap/cms generate-typography-catalog && bun run --filter @klnap/cms-playground dashboard",
     "dashboard:serve": "bun run --filter @klnap/cms build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground dashboard:serve",
     "db:up": "bun run --filter @klnap/cms-playground db:up",
-    "db:schema": "bun run --filter @klnap/cms build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/database-postgres generate-schema",
+    "db:schema": "bun run --filter @klnap/cms-playground db:schema",
     "db:generate": "bun run db:schema && bun run --filter @klnap/database-postgres generate-migration",
     "db:migrate": "bun run --filter @klnap/database-postgres migrate",
     "db:seed": "bun run --filter @klnap/cms-playground db:seed",

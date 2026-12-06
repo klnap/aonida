@@ -10,6 +10,8 @@ import type { CollectionChangeRecord } from './admin/collection-types.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'
+import type { RuntimeDiagnostics } from './health.js'
+import type { OutboxFailurePage, OutboxStatus } from './database/types.js'
 import { managementInputSchemas } from './management-contracts.js'
 export { managementInputSchemas }
 import type { TranslationStatus, TranslationSuggestion } from './translation.js'
@@ -29,6 +31,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
+  'outbox.status', 'outbox.failures', 'outbox.retry',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -50,27 +53,15 @@ export interface ManagementProjectResponse {
   readonly capabilities: readonly ManagementCapability[]
 }
 
-/**
- * Bounded runtime facts. `available` and `unavailable` come from an actual read in this request;
- * `configured` and `unconfigured` only describe wiring and are not evidence of health.
- */
-export type ManagementComponentStatus = 'available' | 'unavailable' | 'configured' | 'unconfigured' | 'not_implemented'
-
+/** Bounded operational evidence. See RuntimeDiagnostics for what each state does and does not prove. */
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
-  /** Absent when the project registry could not be read. */
-  readonly projectInitialized?: boolean
-  readonly components: {
-    readonly process: 'available'
-    /** Verified by reading the project registry. */
-    readonly database: Extract<ManagementComponentStatus, 'available' | 'unavailable' | 'unconfigured'>
-    readonly media: Extract<ManagementComponentStatus, 'configured' | 'unconfigured'>
-    readonly outbox: Extract<ManagementComponentStatus, 'configured' | 'unconfigured'>
-    readonly migrationStatus: 'not_implemented'
-    readonly outboxBacklog: 'not_implemented'
-    readonly dispatcher: 'not_implemented'
-  }
+  readonly components: RuntimeDiagnostics
 }
+
+export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }
+export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
+export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; readonly retried: true; readonly eventId: string; readonly target: string }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -348,6 +339,7 @@ type ManagementInputMap = {
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
   configurationPlan: ManagementConfigurationPlanInput
+  outboxRetry: { readonly eventId: string; readonly target: string }
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
 }

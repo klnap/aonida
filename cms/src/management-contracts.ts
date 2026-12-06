@@ -32,6 +32,7 @@ export const managementInputSchemas = {
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
+  outboxRetry: { type: 'object', properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, target: { type: 'string', pattern: '^[\\w.-]{1,80}$' } }, required: ['eventId', 'target'], additionalProperties: false },
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },
   collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },

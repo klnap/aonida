@@ -1,7 +1,7 @@
 import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { fileURLToPath } from 'node:url'
-import { createRuntime } from '@klnap/cms'
+import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { config } from '../config.js'
 import { createAdminAPI } from './admin-api.js'
@@ -41,10 +41,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('DASHBO
 const publicMediaUrl = localPublicMediaPolicy(port, process.env.DASHBOARD_PUBLIC_MEDIA_IDS)
 let runtime: Awaited<ReturnType<typeof createRuntime>>
 try {
-  runtime = await createRuntime({ ...config, ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}), database: postgres({ url: databaseUrl, maxConnections: 2 }) })
+  runtime = await createRuntime({ ...config, ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}), logger: jsonLogger(), database: postgres({ url: databaseUrl, maxConnections: 2, migrations: { folder: fileURLToPath(new URL('../migrations', import.meta.url)) } }) })
 } catch (error) {
   const message = error instanceof Error ? error.message : 'Unknown startup error.'
-  console.error(`Dashboard could not connect to its local database: ${message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|passwd|secret|token)=\S+/gi, '$1=[redacted]')}`)
+  const kind = error instanceof Error && 'code' in error && error.code === 'DATABASE_MIGRATION_ERROR' ? 'schema unavailable or incompatible (apply the migrations explicitly with bun run db:migrate)' : 'could not connect or start'
+  console.error(`Dashboard startup failed (${kind}): ${message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|passwd|secret|token)=\S+/gi, '$1=[redacted]')}`)
   process.exit(1)
 }
 // Only this loopback Playground grants access to the explicit local editorial actor.
@@ -61,6 +62,9 @@ const app = createAdminAPI(runtime, {
     mentionable: async () => [localEditor],
   }),
 })
+// Minimal, unauthenticated probes for the hosting platform. Detailed diagnostics stay on the protected Management API.
+const health = createHealthHandler(() => runtime.ready())
+app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
 app.route('/', createContentHTTPAPI(runtime))
 if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(runtime))
 const assets = fileURLToPath(new URL('../dist/dashboard/', import.meta.url))

@@ -267,6 +267,19 @@ export interface DatabaseAdapter {
       accepted: number; skipped: number; rejected: number; retrying: number; exhausted: number; leaseLost: number
     }>
     prune(): Promise<number>
+    /** Persisted queue state from bounded queries. It says nothing about whether a worker is running. */
+    status(): Promise<OutboxStatus>
+    /** Terminal deliveries (permanently rejected or out of attempts), newest first, without payloads. */
+    failures(input?: { readonly page?: number; readonly limit?: number }): Promise<OutboxFailurePage>
+    /** Explicitly requeue one terminal delivery with a fresh attempt budget. Never touches active or successful deliveries. */
+    retry(input: { readonly eventId: string; readonly target: string }): Promise<OutboxRetryResult>
+  }
+  /** Bounded, read-only operational probes. */
+  readonly operations?: {
+    /** Rejects when the database cannot answer a trivial query within its bound. */
+    ping(): Promise<void>
+    /** Compares the application's migration manifest with the recorded history. Unavailable when no manifest was supplied. */
+    migrationStatus(): Promise<MigrationStatus>
   }
   readonly queryPresets?: import('../content/query-presets.js').PresetStore
   readonly content?: import('../content/database.js').ContentDatabase
@@ -278,6 +291,47 @@ export interface DatabaseAdapter {
   readonly localization?: LocalizationDatabaseOperations
   close(): Promise<void>
 }
+
+export interface MigrationStatus {
+  readonly state: 'up-to-date' | 'pending' | 'incompatible' | 'unavailable'
+  readonly applied?: number
+  readonly pending?: number
+  readonly detail?: string
+}
+
+/** A count that stops at a bound so inspecting a large queue stays cheap. */
+export interface BoundedCount { readonly count: number; readonly capped: boolean }
+
+export interface OutboxStatus {
+  readonly pending: BoundedCount
+  /** Pending deliveries whose lease is currently held by a processor. */
+  readonly claimed: BoundedCount
+  readonly accepted: BoundedCount
+  readonly skipped: BoundedCount
+  readonly rejected: BoundedCount
+  readonly exhausted: BoundedCount
+  /** Age of the oldest pending delivery that is already due, or null when none is due. */
+  readonly oldestDueSeconds: number | null
+}
+
+export interface OutboxFailure {
+  readonly eventId: string
+  readonly target: string
+  readonly status: 'rejected' | 'exhausted'
+  readonly attempts: number
+  readonly eventType: string | null
+  readonly subject: string | null
+  readonly lastOutcome: string | null
+  readonly lastErrorCode: string | null
+  readonly lastHttpStatus: number | null
+  readonly finishedAt: string | null
+}
+
+export interface OutboxFailurePage { readonly failures: readonly OutboxFailure[]; readonly page: number; readonly limit: number; readonly hasMore: boolean }
+
+export type OutboxRetryResult =
+  | { readonly retried: true }
+  | { readonly retried: false; readonly reason: 'not-found' | 'not-terminal' | 'active' }
 
 export interface DatabaseAdapterConfig {
   readonly id: string

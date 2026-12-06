@@ -59,7 +59,7 @@
     "/api/admin/management/v1/diagnostics": {
       "get": {
         "operationId": "getDiagnostics",
-        "summary": "Bounded runtime status. available/unavailable come from a real read; configured only describes wiring.",
+        "summary": "Bounded, read-only operational evidence: database, schema, project, migrations, storage and translation wiring, Outbox queue. configured/unconfigured describe wiring only.",
         "tags": [
           "diagnostics"
         ],
@@ -620,6 +620,168 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TranslationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/outbox": {
+      "get": {
+        "operationId": "getOutboxStatus",
+        "summary": "Persisted Outbox queue counts (bounded) and the age of the oldest due delivery.",
+        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured.",
+        "tags": [
+          "outbox"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/outbox/failures": {
+      "get": {
+        "operationId": "listOutboxFailures",
+        "summary": "Terminal deliveries (rejected or exhausted), newest first, without payloads.",
+        "tags": [
+          "outbox"
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxFailuresResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/outbox/retry": {
+      "post": {
+        "operationId": "retryOutboxDelivery",
+        "summary": "Requeue one terminal delivery.",
+        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once.",
+        "tags": [
+          "outbox"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutboxRetryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxRetryResponse"
                 }
               }
             }
@@ -3961,9 +4123,6 @@
           "contractVersion": {
             "const": 1
           },
-          "projectInitialized": {
-            "type": "boolean"
-          },
           "components": {
             "type": "object",
             "properties": {
@@ -3977,35 +4136,119 @@
                   "unconfigured"
                 ]
               },
-              "media": {
+              "schema": {
+                "enum": [
+                  "available",
+                  "incompatible",
+                  "unavailable",
+                  "unknown"
+                ],
+                "description": "From reading the project registry; incompatible means a required table or column is missing."
+              },
+              "project": {
+                "enum": [
+                  "initialized",
+                  "uninitialized",
+                  "unknown"
+                ]
+              },
+              "migrations": {
+                "type": "object",
+                "description": "Needs the application migration manifest; state unavailable when it was not supplied.",
+                "required": [
+                  "state"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "up-to-date",
+                      "pending",
+                      "incompatible",
+                      "unavailable"
+                    ]
+                  },
+                  "applied": {
+                    "type": "integer"
+                  },
+                  "pending": {
+                    "type": "integer"
+                  },
+                  "detail": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "storage": {
                 "enum": [
                   "configured",
                   "unconfigured"
-                ]
+                ],
+                "description": "Wiring only; availability is not probed."
+              },
+              "translation": {
+                "enum": [
+                  "configured",
+                  "unconfigured"
+                ],
+                "description": "Wiring only; the provider is never called."
               },
               "outbox": {
-                "enum": [
-                  "configured",
-                  "unconfigured"
-                ]
-              },
-              "migrationStatus": {
-                "const": "not_implemented"
-              },
-              "outboxBacklog": {
-                "const": "not_implemented"
+                "type": "object",
+                "description": "Persisted queue state, not worker health. degraded: terminal failures exist or due deliveries are overdue.",
+                "required": [
+                  "state"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "unconfigured",
+                      "available",
+                      "degraded",
+                      "unavailable"
+                    ]
+                  },
+                  "pending": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "claimed": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "accepted": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "skipped": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "rejected": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "exhausted": {
+                    "$ref": "#/components/schemas/BoundedCount"
+                  },
+                  "oldestDueSeconds": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false
               },
               "dispatcher": {
-                "const": "not_implemented"
+                "const": "unknown",
+                "description": "A dispatcher is an external process and cannot be observed directly."
               }
             },
             "required": [
               "process",
               "database",
-              "media",
+              "schema",
+              "project",
+              "migrations",
+              "storage",
+              "translation",
               "outbox",
-              "migrationStatus",
-              "outboxBacklog",
               "dispatcher"
             ],
             "additionalProperties": false
@@ -4014,6 +4257,195 @@
         "required": [
           "contractVersion",
           "components"
+        ],
+        "additionalProperties": false
+      },
+      "BoundedCount": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "capped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "count",
+          "capped"
+        ],
+        "additionalProperties": false
+      },
+      "OutboxStatusResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "outbox": {
+            "type": "object",
+            "properties": {
+              "pending": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "claimed": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "accepted": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "skipped": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "rejected": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "exhausted": {
+                "$ref": "#/components/schemas/BoundedCount"
+              },
+              "oldestDueSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "pending",
+              "claimed",
+              "accepted",
+              "skipped",
+              "rejected",
+              "exhausted",
+              "oldestDueSeconds"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "contractVersion",
+          "outbox"
+        ],
+        "additionalProperties": false
+      },
+      "OutboxFailuresResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "eventId": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "rejected",
+                    "exhausted"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "eventType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lastOutcome": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lastErrorCode": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lastHttpStatus": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "finishedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "eventId",
+                "target",
+                "status",
+                "attempts",
+                "eventType",
+                "subject",
+                "lastOutcome",
+                "lastErrorCode",
+                "lastHttpStatus",
+                "finishedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "failures",
+          "page",
+          "limit",
+          "hasMore"
+        ],
+        "additionalProperties": false
+      },
+      "OutboxRetryResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "retried": {
+            "const": true
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "retried",
+          "eventId",
+          "target"
         ],
         "additionalProperties": false
       },
@@ -6121,6 +6553,24 @@
         "required": [
           "sourceLocale",
           "targetLocale"
+        ],
+        "additionalProperties": false
+      },
+      "OutboxRetryInput": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F-]{36}$"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^[\\w.-]{1,80}$"
+          }
+        },
+        "required": [
+          "eventId",
+          "target"
         ],
         "additionalProperties": false
       },

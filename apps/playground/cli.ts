@@ -69,6 +69,9 @@ const commands: Record<string, Command> = {
   'translation document': { usage: 'translation document <model> <id> --from locale --to locale [--replace-existing] [--output suggestion.json] [--overwrite]', options: ['from', 'to', 'replace-existing', 'output', 'overwrite'], run: c => translate(c, 'document') },
   'translation missing': { usage: 'translation missing <model> <id> --from locale --to locale [--output suggestion.json] [--overwrite]', options: ['from', 'to', 'output', 'overwrite'], run: c => translate(c, 'missing') },
 
+  'outbox status': { usage: 'outbox status', run: get(() => `${api}/outbox`) },
+  'outbox failures': { usage: 'outbox failures [--page n] [--limit n]', options: ['page', 'limit'], run: get(() => `${api}/outbox/failures`, ['page', 'limit']) },
+  'outbox retry': { usage: 'outbox retry --id event-id --target name', options: ['id', 'target'], run: c => request(c.target, 'POST', `${api}/outbox/retry`, { eventId: requiredOption(c.options, 'id'), target: requiredOption(c.options, 'target') }) },
   'models list': { usage: 'models list', run: get(() => `${api}/models`) },
   'models inspect': { usage: 'models inspect <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}`) },
   'models locales get': { usage: 'models locales get <model>', run: get(c => `${api}/models/${segment(c.args[0]!)}/locales`) },
@@ -343,6 +346,7 @@ function helpText(): string {
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
     `MCP: 'mcp' serves a local stdio MCP server for the fixed --url target. It is read-only unless --allow-writes (state-changing tools) or --allow-translation (provider-backed translation) is passed; the Management API still enforces its own switches. Stdout carries protocol messages only. Binary media transfer stays in this CLI.\n` +
+    `Operations: 'diagnostics' reports bounded evidence (database, schema, migrations when a manifest is supplied, Outbox queue); 'outbox retry' requeues one terminal delivery with a fresh attempt budget and may deliver it again.\n` +
     `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +
     `Configuration: 'config export' writes the portable runtime configuration; 'config plan' compares a configuration file with the target and writes a project-specific plan (read-only); 'config apply' applies a reviewed plan atomically. A changed target rejects the plan (replan). Locales are never deleted. --output refuses to replace a file without --overwrite.\n` +
     `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +

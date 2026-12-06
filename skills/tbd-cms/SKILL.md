@@ -49,6 +49,10 @@ Not available through MCP: permanent deletion (nowhere), media upload/download (
 
 Only on explicit instruction: `tbd_inspect_document` (version, per-locale status) → optionally `tbd_preview_impact` (`publish`) → `tbd_publish` for one locale, or `tbd_publish_all_locales` only when the user wants every changed locale live (shared changes need `confirmShared`). Verify with `tbd_get_document` `stage: published`.
 
+## Operations
+
+`tbd_get_project` includes bounded diagnostics (`database`, `schema`, `migrations`, `outbox`). `unknown` and `unavailable` mean not determined, not healthy. Migrations, Outbox retry and backups are operator actions through the `tbd` CLI and database tools, never something to run from an editorial task.
+
 ## Websites
 
 The Next.js example (`apps/web`) shows how a site consumes published content and receives cache invalidation. Saving drafts never changes what a site shows; only explicit publication does, and cached pages refresh after the Outbox delivers the event (a short delay is normal).

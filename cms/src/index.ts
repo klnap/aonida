@@ -18,13 +18,20 @@ import type { ContentAPI } from './content/index.js'
 import { backfillLegacyLocalization, createProjectAPI } from './localization.js'
 import { createConfigurationAPI } from './configuration.js'
 import { createTranslationAPI } from './translation.js'
+import { checkReadiness, collectDiagnostics } from './health.js'
+import type { Readiness, RuntimeDiagnostics } from './health.js'
+import type { Logger } from './logging.js'
 import type { TranslationAPI } from './translation.js'
 import type { ConfigurationAPI } from './configuration.js'
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
+export { createHealthHandler } from './health.js'
+export type { Readiness, RuntimeDiagnostics } from './health.js'
+export { jsonLogger } from './logging.js'
+export type { LogEntry, Logger } from './logging.js'
 export { managementOpenApi } from './management-openapi.js'
 export { managementCapabilities, managementInputSchemas, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, managementProjectSummary, validateManagementInput } from './management.js'
-export type { ManagementCapability, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementComponentStatus, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+export type { ManagementCapability, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { OperationError } from './errors.js'
 import type { ProjectAPI } from './localization.js'
 
@@ -78,6 +85,19 @@ export interface Runtime {
   readonly translation: TranslationAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
+  /** Application-supplied structured logger; silent when none was configured. */
+  readonly logger: Logger
+  /** Aborted as soon as `close()` begins. Pass it to `database.outbox.process({ signal })` so shutdown stops new deliveries. */
+  readonly signal: AbortSignal
+  /** Bounded readiness evidence: database reachable and schema readable. An uninitialized project is ready for first-run setup. */
+  ready(): Promise<Readiness>
+  /** Bounded, read-only operational evidence for protected diagnostics. */
+  diagnostics(): Promise<RuntimeDiagnostics>
+  /**
+   * Stops new outbox work, then closes the database connections this runtime opened. Safe to call more than once.
+   * In-flight deliveries are left leased and are recovered by the lease expiry, so their outcomes stay uncertain, never lost.
+   * The runtime installs no process signal handlers; the hosting application decides when to call it.
+   */
   close(): Promise<void>
 }
 
@@ -148,6 +168,11 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const storage: readonly StorageAdapter[] = needsLocal && !configured.some(adapter => adapter.id === 'local')
     ? [...configured, localStorage()]
     : configured.length ? configured : uploadEnabled ? [localStorage()] : []
+  const logger: Logger = config.logger ?? (() => undefined)
+  const lifecycle = new AbortController()
+  let closing: Promise<void> | undefined
+  const health = { database, storageConfigured: storage.length > 0, translationConfigured: config.translation !== undefined }
+  logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
   const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI)
   cleanupMedia = cleanup
   return {
@@ -165,7 +190,19 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
     ...(database ? { database } : {}),
-    async close() { await database?.close() },
+    logger,
+    signal: lifecycle.signal,
+    ready: () => checkReadiness(health),
+    diagnostics: () => collectDiagnostics(health),
+    close() {
+      closing ??= (async () => {
+        const started = Date.now()
+        lifecycle.abort()
+        try { await database?.close() }
+        finally { logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started }) }
+      })()
+      return closing
+    },
   }
 }
 

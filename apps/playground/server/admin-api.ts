@@ -1,12 +1,13 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@klnap/cms/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
 import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
@@ -18,8 +19,18 @@ import type { CommentAccess } from './comments.js'
 
 class PayloadTooLargeError extends Error {}
 
+// One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
+const requestIds = new AsyncLocalStorage<string>()
+let activeLogger: Runtime['logger'] = () => undefined
+
 export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly localEditorId?: string; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> } = {}): Hono {
   const app = new Hono()
+  activeLogger = runtime.logger
+  app.use('/api/admin/*', async (context, next) => {
+    const requestId = crypto.randomUUID()
+    context.header('X-Request-Id', requestId)
+    await requestIds.run(requestId, next)
+  })
   const setupToken = process.env.DASHBOARD_SETUP_TOKEN
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
     throw new Error('DASHBOARD_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
@@ -103,29 +114,42 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     } catch (error) { return handleError(context, error) }
   })
 
+  // Protected, bounded and read-only. Public probes are /health/live and /health/ready.
   app.get('/api/admin/management/v1/diagnostics', async context => {
-    try {
-      // Only the project registry read is a real probe; media and Outbox report wiring, not health.
-      let project: Awaited<ReturnType<Runtime['project']['get']>> | undefined
-      if (runtime.database) project = await runtime.project.get().catch(() => undefined)
-      const response: ManagementDiagnosticsResponse = {
-        contractVersion: 1,
-        ...(project ? { projectInitialized: project.initialized } : {}),
-        components: {
-          process: 'available',
-          database: !runtime.database ? 'unconfigured' : project ? 'available' : 'unavailable',
-          media: runtime.database?.documents.media ? 'configured' : 'unconfigured',
-          outbox: runtime.database?.outbox ? 'configured' : 'unconfigured',
-          migrationStatus: 'not_implemented',
-          outboxBacklog: 'not_implemented',
-          dispatcher: 'not_implemented',
-        },
-      }
-      return context.json(response)
-    } catch (error) { return handleError(context, error) }
+    try { return context.json({ contractVersion: 1, components: await runtime.diagnostics() } satisfies ManagementDiagnosticsResponse) }
+    catch (error) { return handleError(context, error) }
   })
 
-  app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
+  const outboxOf = () => {
+    const outbox = runtime.database?.outbox
+    if (!outbox) throw new OperationError('OPERATION_NOT_FOUND', 'The Transactional Outbox is not configured for this runtime.')
+    return outbox
+  }
+  app.get('/api/admin/management/v1/outbox', async context => {
+    try { return context.json({ contractVersion: 1, outbox: await outboxOf().status() } satisfies ManagementOutboxStatusResponse) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/outbox/failures', async context => {
+    try {
+      const params = requireSearch(context.req.url, ['page', 'limit'])
+      const page = parseInteger(params.get('page'), 1, 'page')
+      const limit = parseInteger(params.get('limit'), 20, 'limit')
+      if (page > 1000 || limit > 50) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000 and limit at most 50.')
+      return context.json({ contractVersion: 1, ...await outboxOf().failures({ page, limit }) } satisfies ManagementOutboxFailuresResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  // Explicit operator action on one terminal delivery. Active and successful deliveries are refused.
+  app.post('/api/admin/management/v1/outbox/retry', async context => {
+    try {
+      const { eventId, target } = await managementBody(context.req.raw, 'outboxRetry')
+      const result = await outboxOf().retry({ eventId, target })
+      if (!result.retried) {
+        return result.reason === 'not-found' ? errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such delivery.')
+          : errorResponse(context, 409, 'CONCURRENCY_CONFLICT', result.reason === 'active' ? 'The delivery is being processed. Check its state again later.' : 'Only a permanently rejected or exhausted delivery can be retried.')
+      }
+      return context.json({ contractVersion: 1, retried: true, eventId, target } satisfies ManagementOutboxRetryResponse)
+    } catch (error) { return handleError(context, error) }
+  })
 
   app.get('/api/admin/management/v1/models', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -2014,7 +2038,7 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   if (error instanceof OperationError && error.code === 'UPLOAD_TOO_LARGE') return context.json({ error: operationErrorBody(error) }, 413)
   if (!(error instanceof OperationError)) {
     logDashboardFailure('INTERNAL_ERROR', error)
-    return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The Dashboard request failed.' } }, 500)
+    return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The Dashboard request failed.', requestId: requestIds.getStore() } }, 500)
   }
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
@@ -2026,9 +2050,10 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
 }
 
 function logDashboardFailure(code: string, error: unknown): void {
-  // Exception messages can carry storage credentials, document values or SQL parameters.
-  const frames = error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 12) : undefined
-  console.error('Dashboard request failed', { code, frames })
+  // Exception messages can carry storage credentials, document values or SQL parameters, so only the code and stack frames are logged.
+  const frames = error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 12).join(' | ') : undefined
+  const requestId = requestIds.getStore()
+  activeLogger({ level: 'error', component: 'management-api', event: 'request.failed', code, ...(requestId ? { requestId } : {}), ...(frames ? { frames } : {}) })
 }
 
 function operationErrorBody(error: OperationError, database = false) {

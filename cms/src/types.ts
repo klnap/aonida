@@ -372,6 +372,8 @@ export interface Config {
   readonly contentAPI?: ContentAPIOptions
   /** Optional provider-neutral translation. Credentials belong to the adapter and never leave server code. */
   readonly translation?: import('./translation.js').TranslationConfig
+  /** Structured operational log. The CMS never logs secrets, documents or connection strings. */
+  readonly logger?: import('./logging.js').Logger
 }
 
 export interface ContentAPIOptions {

@@ -1,6 +1,12 @@
 export type {
   DatabaseAdapter,
   DatabaseAdapterConfig,
+  BoundedCount,
+  MigrationStatus,
+  OutboxFailure,
+  OutboxFailurePage,
+  OutboxRetryResult,
+  OutboxStatus,
   DatabaseCapabilities,
   ContentLocale,
   LocalizationDatabaseOperations,
