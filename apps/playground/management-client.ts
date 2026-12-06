@@ -1,0 +1,141 @@
+import process from 'node:process'
+
+/** Management API client shared by the developer CLI and the local MCP server. It has no process-level side effects. */
+export const managementApi = '/api/admin/management/v1'
+const maxResponseBytes = 16 * 1_048_576
+const requestTimeoutMs = 15_000
+const translationTimeoutMs = 5 * 60_000
+export const transferTimeoutMs = 10 * 60_000
+
+/** `outcome: 'unknown'` means a mutation may or may not have been applied; never retry it before inspecting state. */
+export class ManagementClientError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly exitCode: number,
+    readonly outcome: 'not_started' | 'rejected' | 'unknown' | 'not_applicable',
+    readonly status?: number,
+    readonly details?: unknown,
+  ) { super(message) }
+}
+
+
+export function invalidArguments(message: string): never {
+  throw new ManagementClientError(message, 'INVALID_ARGUMENTS', 2, 'not_started')
+}
+
+/** Accepts only an explicit loopback Playground origin. Redirects are refused by the exchange. */
+export function resolveManagementTarget(option: string | undefined): URL {
+  const value = option ?? process.env.TBD_CMS_URL
+  if (!value) invalidArguments('Choose an explicit local target with --url http://127.0.0.1:4173 or set TBD_CMS_URL.')
+  let target: URL
+  try { target = new URL(value!) } catch { invalidArguments('--url must be an absolute URL.') }
+  if (target!.protocol !== 'http:' || target!.hostname !== '127.0.0.1' || target!.username || target!.password ||
+      target!.pathname !== '/' || target!.search || target!.hash || !target!.port) {
+    invalidArguments('The development tools only accept an explicit http://127.0.0.1:<port> Playground origin without credentials or a path.')
+  }
+  const port = Number(target!.port)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) invalidArguments('--url must contain a valid TCP port.')
+  return target!
+}
+
+export function segment(value: string): string { return encodeURIComponent(value) }
+
+export function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
+  const output = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength }
+  return output
+}
+
+export interface Transfer { readonly signal?: AbortSignal; readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
+
+export async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, { ...(path.includes('/translation/') ? { timeoutMs: translationTimeoutMs } : {}), ...(signal ? { signal } : {}) }) as Promise<T>
+}
+
+/** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
+export async function exchange(target: URL, method: string, path: string, payload: { readonly body?: string }, transfer: Transfer): Promise<unknown> {
+  const sendsOrigin = method !== 'GET' && method !== 'HEAD'
+  // Planning is a POST only to carry its body; it persists nothing, so a lost response is not an unknown mutation.
+  const mutating = sendsOrigin && !path.endsWith('/configuration/plan')
+  // A lost translation response may still have been billed, so it is reported like an unknown mutation and never retried.
+  const body = transfer.body ?? payload.body
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
+  timer.unref()
+  // Caller cancellation (for example an MCP host) aborts the exchange; a mutation then reports an unknown outcome.
+  if (transfer.signal?.aborted) controller.abort()
+  else transfer.signal?.addEventListener('abort', () => controller.abort(), { once: true })
+  let response: Response
+  try {
+    response = await fetch(new URL(path, target), {
+      method,
+      headers: {
+        accept: transfer.binary ? '*/*' : 'application/json',
+        ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(sendsOrigin ? { origin: target.origin } : {}),
+      },
+      ...(body === undefined ? {} : { body }),
+      signal: controller.signal,
+      redirect: 'error',
+    })
+  } catch (error) {
+    clearTimeout(timer)
+    throw new ManagementClientError(`Could not complete the request: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3,
+      mutating ? 'unknown' : 'not_applicable')
+  }
+  // A successful binary download is streamed by the caller under the transfer timeout.
+  if (transfer.binary && response.ok) return response
+
+  let text: string
+  try { text = await readBounded(response) }
+  catch (error) {
+    clearTimeout(timer)
+    throw new ManagementClientError(`The response could not be read safely: ${safeMessage(error)}`, 'INVALID_RESPONSE', 3,
+      mutating ? 'unknown' : 'not_applicable', response.status)
+  }
+  clearTimeout(timer)
+  let payloadValue: unknown
+  try { payloadValue = text.length ? JSON.parse(text) : null }
+  catch { throw new ManagementClientError(`The server returned a non-JSON response (HTTP ${response.status}).`, 'INVALID_RESPONSE', 3,
+    mutating ? 'unknown' : 'not_applicable', response.status) }
+  if (!response.ok) {
+    const envelope = typeof payloadValue === 'object' && payloadValue !== null && !Array.isArray(payloadValue) ? (payloadValue as Record<string, unknown>).error : undefined
+    const failure = typeof envelope === 'object' && envelope !== null && !Array.isArray(envelope) ? envelope as Record<string, unknown> : {}
+    const status = response.status
+    throw new ManagementClientError(typeof failure.message === 'string' ? failure.message : `The server rejected the request (HTTP ${status}).`,
+      typeof failure.code === 'string' ? failure.code : 'HTTP_ERROR', status >= 500 ? 3 : 1,
+      mutating ? (status >= 500 ? 'unknown' : 'rejected') : 'not_applicable', status, failure)
+  }
+  return payloadValue
+}
+
+async function readBounded(response: Response): Promise<string> {
+  const length = response.headers.get('content-length')
+  if (length && /^\d+$/.test(length) && Number(length) > maxResponseBytes) throw new Error('response exceeds the 16 MiB limit')
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxResponseBytes) {
+        await reader.cancel()
+        throw new Error('response exceeds the 16 MiB limit')
+      }
+      chunks.push(value)
+    }
+  } finally { reader.releaseLock() }
+  return new TextDecoder('utf-8', { fatal: true }).decode(concat(chunks, total))
+}
+
+export function safeMessage(error: unknown): string {
+  if (!(error instanceof Error)) return 'network or filesystem failure'
+  return error.name === 'AbortError' ? 'request timed out' : error.message.slice(0, 300)
+}
+
+

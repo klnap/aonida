@@ -75,7 +75,11 @@
       "types": "./dist/ui/dashboard.d.ts",
       "import": "./dist/ui/dashboard.js"
     },
-    "./ui/styles.css": "./dist/ui/styles.css"
+    "./ui/styles.css": "./dist/ui/styles.css",
+    "./management-contracts": {
+      "types": "./dist/management-contracts.d.ts",
+      "import": "./dist/management-contracts.js"
+    }
   },
   "peerDependencies": {
     "@medusajs/icons": "^2.23.1",

@@ -454,6 +454,39 @@ bun run --filter @klnap/cms-playground tbd -- media download media doc_... --out
 
 Other workflows include `locales add de --label German`, `models locales set pages --locales pl,en`, `singleton set settings --file data.json`, `documents publish museum-objects doc_... --locale de --version 8`, `revisions restore ...` and `trash move ...`. These are examples only; mutation commands were not run as part of this source change.
 
+### Local MCP server and Agent Skill
+
+`tbd mcp` serves the Management API to MCP hosts over stdio (official `@modelcontextprotocol/server` 2.4.0). It is a thin client: one fixed `--url` (loopback only, redirects refused), no CMS runtime, no database connection, no extra HTTP server, and no tool that takes a target or URL. Protocol messages are the only thing on stdout; diagnostics go to stderr; it exits when stdin closes or on SIGINT/SIGTERM, and host cancellation aborts the in-flight request. The CLI and the server share `apps/playground/management-client.ts` (target validation, bounded requests, timeouts, unknown-outcome handling), and tool inputs reuse `managementInputSchemas` through `@klnap/cms/management-contracts`.
+
+It starts **read-only**. `--allow-writes` registers the state-changing tools and `--allow-translation` registers `tbd_translate`; tools that are not enabled are not advertised. These switches add to, never replace, the server's own checks (`DASHBOARD_LOCAL_MUTATIONS`, origin checks, production refusal). Local stdio is not authentication, and tool annotations are hints, not authorization.
+
+- **Read:** `tbd_get_project`, `tbd_list_models`, `tbd_get_model`, `tbd_list_locales`, `tbd_list_documents`, `tbd_get_document`, `tbd_get_singleton`, `tbd_inspect_document`, `tbd_get_references`, `tbd_preview_impact`, `tbd_get_revisions`, `tbd_list_trash`, `tbd_list_media`, `tbd_get_media`, `tbd_export_configuration`, `tbd_plan_configuration`, `tbd_preview_collection_change`.
+- **Write (`--allow-writes`):** `tbd_create_document`, `tbd_update_document`, `tbd_save_singleton`, `tbd_create_locale_variant`, `tbd_delete_locale_variant`, `tbd_publish`, `tbd_publish_all_locales`, `tbd_unpublish`, `tbd_discard_draft`, `tbd_trash_document`, `tbd_restore_trashed_document`, `tbd_restore_revision`, `tbd_execute_collection_change`, `tbd_update_media_metadata`, `tbd_delete_media`, `tbd_apply_configuration`. Publication, unpublishing, discarding and Trash are separate explicit tools; destructive ones carry `destructiveHint`.
+- **Translation (`--allow-translation`):** `tbd_translate` (field, document or missing). It is annotated as open-world and not read-only because it sends content to your provider; it saves nothing.
+
+Results are structured (`structuredContent` plus a JSON text block, capped at 400,000 characters). Failures return `isError` with `code`, `status`, `outcomeUnknown`, `retrySafe` and a hint. An unknown mutation outcome is never retried, a 409 is never overwritten, and a plan is never regenerated automatically. Not exposed: permanent deletion, locale registry mutations (use configuration or `tbd locales`), arbitrary HTTP, files or SQL, and binary media transfer (use `tbd media upload` / `tbd media download`; base64 media is deliberately avoided). Response schemas are documented in `docs/management-openapi.json`; the MCP output schema only asserts the `contractVersion` envelope.
+
+Current development invocation (the package is unpublished; a package-distributed command will replace the path later):
+
+```sh
+# Claude Code (project scope writes .mcp.json)
+claude mcp add --scope project --transport stdio tbd-cms -- bun --cwd /path/to/TBD-CMS/apps/playground cli.ts mcp --url http://127.0.0.1:4173
+# add --allow-writes and/or --allow-translation after `mcp` to enable those tools
+```
+
+```toml
+# Codex: ~/.codex/config.toml (or a trusted project's .codex/config.toml)
+[mcp_servers.tbd-cms]
+command = "bun"
+args = ["--cwd", "/path/to/TBD-CMS/apps/playground", "cli.ts", "mcp", "--url", "http://127.0.0.1:4173"]
+```
+
+Any other MCP host: run `bun cli.ts mcp --url http://127.0.0.1:<port>` from `apps/playground` as a stdio server. The CMS package must be built (`bun run build`) so `@klnap/cms/management-contracts` resolves. Nothing here modifies a global agent configuration.
+
+The consumer Agent Skill is `skills/tbd-cms/SKILL.md` (Agent Skills format). It teaches discovery, locales, drafts versus published, version conflicts, explicit publication, impact tokens, recovery, configuration and both translation paths. Install it by copying or symlinking the `skills/tbd-cms` directory into your agent's skills directory (for example `.claude/skills/` for Claude Code); it is separate from this repository's `AGENTS.md`. A future authenticated Remote MCP will reuse the same tool registration and client boundary behind Better Auth and scoped agent credentials; none of that exists yet.
+
+Future acceptance (Task 4): protocol negotiation and tool discovery over real stdio, input and output validation, Codex and Claude Code interoperability, expected-version conflicts, publication, configuration plan and apply, translation, protected recovery, request cancellation and timeouts, shutdown on stdin close, oversized results, invalid or non-loopback targets, read-only versus opt-in modes, production refusal, skill discoverability, and agent task success without database access.
+
 ### Translation (optional)
 
 Translation is an optional, provider-neutral capability. Without an adapter the CMS works exactly as before: translation controls are absent, `GET /translation` reports `available: false`, and nothing fails at startup. An external agent can always translate on its own: read the schema (`models inspect`), read source and target content (`documents get`/`documents localization`), and write the target through the ordinary guarded `documents update --scope localized`.

@@ -3,6 +3,7 @@ import { openAsBlob } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { concat, exchange, invalidArguments as usage, managementApi as api, ManagementClientError as CLIError, request, resolveManagementTarget, safeMessage, segment, transferTimeoutMs } from './management-client.js'
 import process from 'node:process'
 import type {
   ManagementConfigurationApplyResponse,
@@ -12,25 +13,9 @@ import type {
   ManagementTranslationResponse,
 } from '@klnap/cms'
 
-const api = '/api/admin/management/v1'
 const maxInputBytes = 1_048_576
-const maxResponseBytes = 16 * 1_048_576
-const requestTimeoutMs = 15_000
-const translationTimeoutMs = 5 * 60_000
-const transferTimeoutMs = 10 * 60_000
 const maxUploadBytes = 100 * 1_048_576
 const maxDownloadBytes = 1024 * 1_048_576
-
-class CLIError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly exitCode: number,
-    readonly outcome: 'not_started' | 'rejected' | 'unknown' | 'not_applicable',
-    readonly status?: number,
-    readonly details?: unknown,
-  ) { super(message) }
-}
 
 interface ParsedArguments {
   readonly positionals: readonly string[]
@@ -65,6 +50,7 @@ const save = (method: 'POST' | 'PATCH' | 'PUT', path: (c: Context) => string, wi
   request(c.target, method, path(c), { ...(withScope ? editScope(c.options) : optional(c.options, 'locale')), data: await readJSONInput(requiredOption(c.options, 'file')), ...(withScope ? optionalVersion(c.options) : {}) })
 
 const commands: Record<string, Command> = {
+  'mcp': { usage: 'mcp [--allow-writes] [--allow-translation]', options: ['allow-writes', 'allow-translation'], async run(c) { const { serveMcp } = await import('./mcp.js'); await serveMcp({ target: c.target, allowWrites: c.options.get('allow-writes') === true, allowTranslation: c.options.get('allow-translation') === true }) } },
   'status': { usage: 'status', run: get(() => `${api}/project`) },
   'diagnostics': { usage: 'diagnostics', run: get(() => `${api}/diagnostics`) },
   'openapi': { usage: 'openapi', run: get(() => `${api}/openapi.json`) },
@@ -175,7 +161,7 @@ async function main(): Promise<void> {
     process.stdout.write(helpText())
     return
   }
-  const target = resolveTarget(parsed.options.get('url'))
+  const target = resolveManagementTarget(typeof parsed.options.get('url') === 'string' ? parsed.options.get('url') as string : undefined)
   const match = [3, 2, 1].map(length => ({ length, command: commands[parsed.positionals.slice(0, length).join(' ')] })).find(entry => entry.command)
   const command = match?.command
   const args = parsed.positionals.slice(match?.length ?? 0)
@@ -183,13 +169,15 @@ async function main(): Promise<void> {
   if (args.length !== [...command.usage.matchAll(/<[^>]+>/g)].length) usage(`Usage: ${command.usage}`)
   allowOptions(parsed.options, ['url', 'json', ...(command.options ?? [])])
   const result = await command.run({ target, args, options: parsed.options })
+  // The MCP server owns stdout for protocol messages; it returns nothing to print.
+  if (result === undefined) return
   process.stdout.write(`${JSON.stringify(result, null, parsed.options.has('json') ? undefined : 2)}\n`)
 }
 
 function parseArguments(argv: readonly string[]): ParsedArguments {
   const positionals: string[] = []
   const options = new Map<string, string | true>()
-  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force', 'overwrite', 'replace-existing'])
+  const boolean = new Set(['json', 'help', 'all', 'clear-flag', 'include-shared', 'confirm-shared', 'force', 'overwrite', 'replace-existing', 'allow-writes', 'allow-translation'])
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) { positionals.push(arg); continue }
@@ -206,20 +194,6 @@ function parseArguments(argv: readonly string[]): ParsedArguments {
     options.set(name, value)
   }
   return { positionals, options }
-}
-
-function resolveTarget(option: string | true | undefined): URL {
-  const value = typeof option === 'string' ? option : process.env.TBD_CMS_URL
-  if (!value) usage('Choose an explicit local target with --url http://127.0.0.1:4173 or set TBD_CMS_URL.')
-  let target: URL
-  try { target = new URL(value) } catch { usage('--url must be an absolute URL.') }
-  if (target!.protocol !== 'http:' || target!.hostname !== '127.0.0.1' || target!.username || target!.password ||
-      target!.pathname !== '/' || target!.search || target!.hash || !target!.port) {
-    usage('The development CLI only accepts an explicit http://127.0.0.1:<port> Playground origin without credentials or a path.')
-  }
-  const port = Number(target!.port)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) usage('--url must contain a valid TCP port.')
-  return target!
 }
 
 function allowOptions(options: ReadonlyMap<string, string | true>, allowed: readonly string[]): void {
@@ -265,7 +239,6 @@ function positiveInteger(value: string, name: string): number {
   return Number(value)
 }
 
-function segment(value: string): string { return encodeURIComponent(value) }
 
 async function readJSONInput(path: string): Promise<Record<string, unknown>> {
   let source: string
@@ -295,73 +268,6 @@ async function readJSONInput(path: string): Promise<Record<string, unknown>> {
   try { value = JSON.parse(source) } catch { usage('--file must contain valid JSON.') }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) usage('Document input must be a JSON object.')
   return value as Record<string, unknown>
-}
-
-function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
-  const output = new Uint8Array(length)
-  let offset = 0
-  for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength }
-  return output
-}
-
-interface Transfer { readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
-
-async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown): Promise<T> {
-  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, path.includes('/translation/') ? { timeoutMs: translationTimeoutMs } : {}) as Promise<T>
-}
-
-/** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
-async function exchange(target: URL, method: string, path: string, payload: { readonly body?: string }, transfer: Transfer): Promise<unknown> {
-  const sendsOrigin = method !== 'GET' && method !== 'HEAD'
-  // Planning is a POST only to carry its body; it persists nothing, so a lost response is not an unknown mutation.
-  const mutating = sendsOrigin && !path.endsWith('/configuration/plan')
-  // A lost translation response may still have been billed, so it is reported like an unknown mutation and never retried.
-  const body = transfer.body ?? payload.body
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
-  timer.unref()
-  let response: Response
-  try {
-    response = await fetch(new URL(path, target), {
-      method,
-      headers: {
-        accept: transfer.binary ? '*/*' : 'application/json',
-        ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...(sendsOrigin ? { origin: target.origin } : {}),
-      },
-      ...(body === undefined ? {} : { body }),
-      signal: controller.signal,
-      redirect: 'error',
-    })
-  } catch (error) {
-    clearTimeout(timer)
-    throw new CLIError(`Could not complete the request: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3,
-      mutating ? 'unknown' : 'not_applicable')
-  }
-  // A successful binary download is streamed by the caller under the transfer timeout.
-  if (transfer.binary && response.ok) return response
-
-  let text: string
-  try { text = await readBounded(response) }
-  catch (error) {
-    clearTimeout(timer)
-    throw new CLIError(`The response could not be read safely: ${safeMessage(error)}`, 'INVALID_RESPONSE', 3,
-      mutating ? 'unknown' : 'not_applicable', response.status)
-  }
-  clearTimeout(timer)
-  let payloadValue: unknown
-  try { payloadValue = text.length ? JSON.parse(text) : null }
-  catch { throw new CLIError(`The server returned a non-JSON response (HTTP ${response.status}).`, 'INVALID_RESPONSE', 3,
-    mutating ? 'unknown' : 'not_applicable', response.status) }
-  if (!response.ok) {
-    const envelope = typeof payloadValue === 'object' && payloadValue !== null && !Array.isArray(payloadValue) ? (payloadValue as Record<string, unknown>).error : undefined
-    const failure = typeof envelope === 'object' && envelope !== null && !Array.isArray(envelope) ? envelope as Record<string, unknown> : {}
-    const status = response.status
-    throw new CLIError(typeof failure.message === 'string' ? failure.message : `The server rejected the request (HTTP ${status}).`,
-      typeof failure.code === 'string' ? failure.code : 'HTTP_ERROR', status >= 500 ? 3 : 1,
-      mutating ? (status >= 500 ? 'unknown' : 'rejected') : 'not_applicable', status, failure)
-  }
-  return payloadValue
 }
 
 /** With --output the artifact goes to the file and stdout stays a small JSON summary. An existing file is never replaced implicitly. */
@@ -427,36 +333,6 @@ async function downloadMedia(c: Context): Promise<unknown> {
   return { file: out, bytes: received, contentType: response.headers.get('content-type') }
 }
 
-async function readBounded(response: Response): Promise<string> {
-  const length = response.headers.get('content-length')
-  if (length && /^\d+$/.test(length) && Number(length) > maxResponseBytes) throw new Error('response exceeds the 16 MiB limit')
-  if (!response.body) return ''
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxResponseBytes) {
-        await reader.cancel()
-        throw new Error('response exceeds the 16 MiB limit')
-      }
-      chunks.push(value)
-    }
-  } finally { reader.releaseLock() }
-  return new TextDecoder('utf-8', { fatal: true }).decode(concat(chunks, total))
-}
-
-function safeMessage(error: unknown): string {
-  if (!(error instanceof Error)) return 'network or filesystem failure'
-  return error.name === 'AbortError' ? 'request timed out' : error.message.slice(0, 300)
-}
-
-function usage(message: string): never {
-  throw new CLIError(message, 'INVALID_ARGUMENTS', 2, 'not_started')
-}
 
 function helpText(): string {
   return `TBD CMS local development CLI\n\n` +
@@ -466,6 +342,7 @@ function helpText(): string {
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
+    `MCP: 'mcp' serves a local stdio MCP server for the fixed --url target. It is read-only unless --allow-writes (state-changing tools) or --allow-translation (provider-backed translation) is passed; the Management API still enforces its own switches. Stdout carries protocol messages only. Binary media transfer stays in this CLI.\n` +
     `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +
     `Configuration: 'config export' writes the portable runtime configuration; 'config plan' compares a configuration file with the target and writes a project-specific plan (read-only); 'config apply' applies a reviewed plan atomically. A changed target rejects the plan (replan). Locales are never deleted. --output refuses to replace a file without --overwrite.\n` +
     `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +

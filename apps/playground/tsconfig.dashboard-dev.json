@@ -8,6 +8,7 @@
       "@klnap/cms/database": ["../../cms/src/database/index.ts"],
       "@klnap/cms/sdk": ["../../cms/src/sdk/index.ts"],
       "@klnap/cms/sdk/typegen": ["../../cms/src/sdk/typegen.ts"],
+      "@klnap/cms/management-contracts": ["../../cms/src/management-contracts.ts"],
       "@klnap/cms/media": ["../../cms/src/media/index.ts"],
       "@klnap/database-postgres": ["../../adapters/database/postgres/src/index.ts"]
     }
