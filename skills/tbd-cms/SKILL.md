@@ -49,6 +49,10 @@ Not available through MCP: permanent deletion (nowhere), media upload/download (
 
 Only on explicit instruction: `tbd_inspect_document` (version, per-locale status) → optionally `tbd_preview_impact` (`publish`) → `tbd_publish` for one locale, or `tbd_publish_all_locales` only when the user wants every changed locale live (shared changes need `confirmShared`). Verify with `tbd_get_document` `stage: published`.
 
+## Websites
+
+The Next.js example (`apps/web`) shows how a site consumes published content and receives cache invalidation. Saving drafts never changes what a site shows; only explicit publication does, and cached pages refresh after the Outbox delivers the event (a short delay is normal).
+
 ## More detail
 
 The repository README documents the Management API, configuration, translation and the MCP server. The machine-readable contract is `docs/management-openapi.json` (also served at `/api/admin/management/v1/openapi.json`).

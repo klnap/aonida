@@ -19,7 +19,8 @@
     "media:reconcile": "bun run --filter @klnap/cms-playground media:reconcile",
     "search:index": "bun run --filter @klnap/cms-playground search:index",
     "playground:db": "bun run --filter @klnap/cms-playground database",
-    "playground:lifecycle": "bun run --filter @klnap/cms-playground playground:lifecycle"
+    "playground:lifecycle": "bun run --filter @klnap/cms-playground playground:lifecycle",
+    "web": "bun run --filter @klnap/cms-web-example dev"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -1,0 +1,61 @@
+import 'server-only'
+import { cacheLife, cacheTag } from 'next/cache'
+import { cache } from './cache'
+import { cms, fetchLocalization, upstream } from './client'
+
+/*
+ * Published content only: the Content API serves the published snapshot unless a verified draft grant is
+ * supplied, and none is. Every function is a shared cache scope: arguments are plain serializable values
+ * resolved by the caller (never params or headers), the namespace is part of the key, and a thrown
+ * upstream failure is not cached.
+ *
+ * Tags: each function tags what it reads. Lookups tag the exact (model, locale, slug) so a cached "not
+ * found" is invalidated when that slug appears. Results that expand related documents also carry the
+ * related model's model-wide tag, a conservative dependency because the Content API gives no finer one.
+ */
+
+export async function getLocalization(ns: string) {
+  'use cache'
+  cacheLife('cmsLocalization')
+  cacheTag(cache.tags.localization({ ns }))
+  return fetchLocalization()
+}
+
+export async function getSiteSettings(ns: string) {
+  'use cache'
+  cacheLife('cmsContent')
+  cacheTag(cache.tags.modelLocale({ ns, model: 'site-settings', locale: 'shared' }))
+  return upstream(() => cms().singleton({ singleton: 'site-settings', select: { siteName: true } }))
+}
+
+export async function listArticles(ns: string, locale: string, page: number) {
+  'use cache'
+  cacheLife('cmsContent')
+  cacheTag(cache.tags.modelLocale({ ns, model: 'articles', locale }))
+  return upstream(() => cms().find({
+    collection: 'articles', locale, select: { id: true, title: true, slug: true, excerpt: true },
+    sort: '-title', pagination: { mode: 'page', page, limit: 12 },
+  }))
+}
+
+export async function getArticleBySlug(ns: string, locale: string, slug: string) {
+  'use cache'
+  cacheLife('cmsContent')
+  cacheTag(cache.tags.slug({ ns, model: 'articles', locale, slug }), cache.tags.model({ ns, model: 'categories' }), cache.tags.model({ ns, model: 'articles' }))
+  const article = await upstream(() => cms().findOne({
+    collection: 'articles', locale, where: { slug: { equals: slug } },
+    select: { id: true, title: true, slug: true, excerpt: true, content: true, category: { name: true }, seo: { metaTitle: true } },
+  }))
+  // Tagged after the fetch: the identity is only known once the document is found.
+  if (article) cacheTag(cache.tags.document({ ns, model: 'articles', id: article.id }))
+  return article
+}
+
+/** Slug of the same document in another locale, or null when that translation is not published. */
+export async function getArticleSlug(ns: string, locale: string, id: string) {
+  'use cache'
+  cacheLife('cmsContent')
+  cacheTag(cache.tags.documentLocale({ ns, model: 'articles', id, locale }))
+  const article = await upstream(() => cms().findById({ collection: 'articles', id, locale, select: { slug: true } }))
+  return article?.slug ?? null
+}
