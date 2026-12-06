@@ -40,7 +40,7 @@ export function LocalePicker({ code, onChange, disabled = false, registered = []
       }) : <Text size="small" className="block p-3 text-ui-fg-subtle">{t('settings.locales.noSuggestions')}</Text>}
     </div>
     <div className="grid gap-1"><Label htmlFor={codeId}>{t('settings.locales.code')}</Label>
-      <Input id={codeId} value={code} disabled={disabled} maxLength={128} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => onChange(event.target.value)} placeholder="en or en-GB" />
+      <Input id={codeId} value={code} disabled={disabled} maxLength={128} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => onChange(event.target.value)} placeholder={t('settings.locales.codePlaceholder')} />
     </div>
     <Text size="xsmall" className="text-ui-fg-subtle">{t('settings.locales.bcp47Help')}</Text>
   </div>

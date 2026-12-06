@@ -94,6 +94,7 @@ export const en = {
       searchPlaceholder: 'Search by language or code',
       suggestions: 'Language suggestions',
       noSuggestions: 'No matching suggestions. Enter a BCP 47 code below.',
+      codePlaceholder: 'en or en-GB',
       bcp47Help: 'Use a BCP 47 language tag. Script and region variants are supported.',
       contentHelp: 'Content schemas decide which fields are Shared or Localized. Each document locale is drafted and published independently; newly registered locales do not create empty document variants.',
       initializeRequired: 'Project initialization is required before locales can be managed.',

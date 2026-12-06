@@ -44,6 +44,10 @@ export interface TranslationLimits {
   readonly maxCharactersPerOperation?: number
   /** Per provider call, default 60000. */
   readonly timeoutMs?: number
+  /** Provider calls one operation may make, default 10. Larger operations are rejected before any call. */
+  readonly maxRequestsPerOperation?: number
+  /** Deadline for the whole operation across all calls, default 120000. */
+  readonly operationTimeoutMs?: number
 }
 
 export interface TranslationConfig extends TranslationLimits {
@@ -99,7 +103,7 @@ export interface TranslationAPI {
   translateMissing(input: TranslationTarget): Promise<TranslationSuggestion>
 }
 
-const defaults: Required<TranslationLimits> = { maxUnitsPerRequest: 100, maxCharactersPerRequest: 20_000, maxCharactersPerOperation: 200_000, timeoutMs: 60_000 }
+const defaults: Required<TranslationLimits> = { maxUnitsPerRequest: 100, maxCharactersPerRequest: 20_000, maxCharactersPerOperation: 200_000, timeoutMs: 60_000, maxRequestsPerOperation: 10, operationTimeoutMs: 120_000 }
 
 type Record_ = Record<string, JsonValue>
 const isRecord = (value: unknown): value is Record_ => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -287,16 +291,12 @@ function register(operation: Operation, text: string, context: string | undefine
   operation.characters += text.length
 }
 
-/** Translates only text nodes. Structure, marks, attributes (links, references, media) and node IDs are copied unchanged. */
+/** Translates only text nodes. Structure, marks, attributes (links, references, media, heading anchors) and node IDs are copied unchanged. */
 function buildRichText(value: JsonValue, operation: Operation): JsonValue {
   const clone = structuredClone(value)
   const visit = (node: unknown, parent: Record_ | undefined): void => {
     if (!isRecord(node)) return
-    if (node.type === 'heading' && isRecord(node.attrs) && 'anchor' in node.attrs) {
-      // Anchors are derived from heading text; the CMS regenerates a readable one for the target.
-      const { anchor: _anchor, ...attrs } = node.attrs
-      node.attrs = attrs
-    }
+    // Heading anchors are copied unchanged: internal #fragment links keep resolving in the target.
     if (node.type === 'codeBlock') return
     if (node.type === 'text') {
       const marks = Array.isArray(node.marks) ? node.marks : []
@@ -316,19 +316,27 @@ function buildRichText(value: JsonValue, operation: Operation): JsonValue {
 }
 
 async function translateUnits(adapter: TranslationAdapter, units: readonly TranslationUnit[], sourceLocale: string, targetLocale: string, limits: Required<TranslationLimits>, signal?: AbortSignal): Promise<{ texts: string[]; requests: number }> {
-  const texts: string[] = []
-  let requests = 0
+  const batches: TranslationUnit[][] = []
   for (let start = 0; start < units.length;) {
-    // Sequential, bounded batches; a unit larger than the batch limit still travels alone.
+    // Bounded batches; a unit larger than the batch limit still travels alone.
     let end = start
     let characters = 0
     while (end < units.length && end - start < limits.maxUnitsPerRequest && (end === start || characters + units[end]!.text.length <= limits.maxCharactersPerRequest)) characters += units[end++]!.text.length
-    const batch = units.slice(start, end)
-    texts.push(...await callAdapter(adapter, batch, sourceLocale, targetLocale, limits.timeoutMs, signal))
-    requests++
+    batches.push(units.slice(start, end))
     start = end
   }
-  return { texts, requests }
+  if (batches.length > limits.maxRequestsPerOperation) {
+    throw new OperationError('INVALID_OPERATION', `This translation needs ${batches.length} provider calls; at most ${limits.maxRequestsPerOperation} are allowed. Translate fewer fields.`)
+  }
+  const deadline = Date.now() + limits.operationTimeoutMs
+  const texts: string[] = []
+  for (const batch of batches) {
+    // Sequential, so one overall deadline bounds the whole operation. Each call gets only the time that is left.
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new OperationError('TRANSLATION_FAILED', `The translation exceeded its ${limits.operationTimeoutMs} ms operation deadline. Nothing was applied.`)
+    texts.push(...await callAdapter(adapter, batch, sourceLocale, targetLocale, Math.min(limits.timeoutMs, remaining), signal))
+  }
+  return { texts, requests: batches.length }
 }
 
 async function callAdapter(adapter: TranslationAdapter, batch: readonly TranslationUnit[], sourceLocale: string, targetLocale: string, timeoutMs: number, caller?: AbortSignal): Promise<string[]> {

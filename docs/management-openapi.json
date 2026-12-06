@@ -5508,13 +5508,21 @@
               },
               "timeoutMs": {
                 "type": "integer"
+              },
+              "maxRequestsPerOperation": {
+                "type": "integer"
+              },
+              "operationTimeoutMs": {
+                "type": "integer"
               }
             },
             "required": [
               "maxUnitsPerRequest",
               "maxCharactersPerRequest",
               "maxCharactersPerOperation",
-              "timeoutMs"
+              "timeoutMs",
+              "maxRequestsPerOperation",
+              "operationTimeoutMs"
             ],
             "additionalProperties": false
           }
