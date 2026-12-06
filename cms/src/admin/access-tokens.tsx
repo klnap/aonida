@@ -10,7 +10,7 @@ import { useBootstrap, useDashboardClient } from './dashboard-queries.js'
 import { useDashboardPrompt } from './dashboard-prompt.js'
 import { DashboardRequestError } from './types.js'
 
-function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
+export function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
   switch (permission) {
     case 'schema:read': return t('account.tokens.permission.schemaRead')
     case 'documents:read': return t('account.tokens.permission.documentsRead')

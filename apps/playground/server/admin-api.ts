@@ -1,10 +1,10 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { attemptLimiter, ProvisioningError } from '@klnap/database-postgres/authentication'
+import { attemptLimiter, ConsentError, ProvisioningError } from '@klnap/database-postgres/authentication'
 import type { AdminAuthentication } from '@klnap/database-postgres/authentication'
-import { authorizeAccess, matchManagementOperation, principalActor } from '@klnap/cms'
-import type { AccessDecision, MachinePrincipal, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, TrustedPrincipal } from '@klnap/cms'
+import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@klnap/cms'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@klnap/cms'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@klnap/cms/media'
@@ -28,6 +28,13 @@ const requestIds = new AsyncLocalStorage<string>()
 let activeLogger: Runtime['logger'] = () => undefined
 // The authenticated administrator of the current request, set once by the gate below. Core never sees a session.
 const principals = new AsyncLocalStorage<TrustedPrincipal>()
+// Requests the server itself built after authenticating a principal elsewhere (Remote MCP). Membership is by object
+// identity, so nothing a caller sends, in any header or body, can place a request here.
+const trustedRequests = new WeakMap<Request, RestrictedPrincipal>()
+export function trustInternalRequest(request: Request, principal: RestrictedPrincipal): Request {
+  trustedRequests.set(request, principal)
+  return request
+}
 
 export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
@@ -76,7 +83,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
-      if (!authorizedSetup && !readOnlyPlanning && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
+      // Deciding on a connection request changes no content, so a read-only installation can still connect read-only clients.
+      const consentDecision = path === '/api/admin/oauth/consent'
+      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -105,7 +114,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   const publicAdminPaths = new Set(['/api/admin/bootstrap', '/api/admin/setup', '/api/admin/setup/administrator'])
   const canonicalLocale = (value: unknown): string | undefined => { try { return typeof value === 'string' ? Intl.getCanonicalLocales(value)[0] : undefined } catch { return undefined } }
   /** Machine credentials may only call classified Management operations, and only within their permissions, models and locales. */
-  async function authorizeMachine(context: { req: { raw: Request; method: string } }, principal: MachinePrincipal): Promise<AccessDecision> {
+  async function authorizeRestricted(context: { req: { raw: Request; method: string } }, principal: RestrictedPrincipal): Promise<AccessDecision> {
     const url = new URL(context.req.raw.url)
     const matched = matchManagementOperation(context.req.method, url.pathname)
     // Dashboard routes, setup and anything unclassified stay with signed-in administrators.
@@ -134,14 +143,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   // further; none of them grants identity or authority.
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
-    const resolved = await authentication.principal(context.req.raw)
+    const trusted = trustedRequests.get(context.req.raw)
+    const resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in, or send a valid x-api-key credential.')
     if (resolved.status === 'ambiguous') return errorResponse(context, 401, 'AMBIGUOUS_CREDENTIALS', 'Send either a session cookie or an x-api-key credential, not both.')
     if (resolved.status === 'rate-limited') return errorResponse(context, 429, 'RATE_LIMITED', 'The credential exceeded its rate limit.')
     if (resolved.status === 'forbidden') return errorResponse(context, 403, 'FORBIDDEN', 'This account is not authorized to manage the CMS.')
     if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
-    if (resolved.principal.type === 'machine') {
-      const decision = await authorizeMachine(context, resolved.principal)
+    if (resolved.principal.type !== 'user') {
+      const decision = await authorizeRestricted(context, resolved.principal)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
     await principals.run(resolved.principal, next)
@@ -232,6 +242,85 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     } catch (error) { return handleError(context, error) }
   })
 
+  // OAuth applications for Remote MCP. Human administrators only (the operation table marks these human, and restricted
+  // principals are refused by the gate). Without Remote MCP configured the list reports it disabled and the rest answer 404.
+  const remoteOf = () => {
+    if (!authentication.remote) throw new OperationError('OPERATION_NOT_FOUND', 'Remote MCP is not enabled for this installation.')
+    return authentication.remote
+  }
+  app.get('/api/admin/management/v1/applications', async context => {
+    try {
+      const remote = authentication.remote
+      return context.json({ contractVersion: 1, remote: { enabled: Boolean(remote), resource: remote?.resource ?? null, permissions: remote?.permissions ?? [] }, applications: remote ? await remote.listApplications() : [] } satisfies ManagementApplicationListResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/applications', async context => {
+    try {
+      const remote = remoteOf()
+      humanIssuer()
+      const input = await managementBody(context.req.raw, 'applicationRegister')
+      try { return context.json({ contractVersion: 1, application: await remote.registerApplication(context.req.raw.headers, input) } satisfies ManagementApplicationRegisterResponse, 201) }
+      catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/applications/:id', async context => {
+    try {
+      const remote = remoteOf()
+      humanIssuer()
+      const id = context.req.param('id')
+      if (!await remote.removeApplication(id)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such application.')
+      return context.json({ contractVersion: 1, removed: true, id } satisfies ManagementApplicationRemoveResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  // Consent for a Remote MCP connection request. Dashboard-only (not a Management operation, so restricted principals are
+  // refused by the gate). The signed query is the only source of truth about the request; the browser's own parameters are
+  // never trusted. CSRF protection is the same-origin, JSON-only, Origin-checked mutation gate above.
+  app.get('/api/admin/oauth/authorization', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const remote = remoteOf()
+      humanIssuer()
+      const query = context.req.query('oauth_query') ?? ''
+      const request = await remote.describeAuthorization(query)
+      if (!request) return errorResponse(context, 400, 'INVALID_AUTHORIZATION_REQUEST', 'This authorization request is no longer valid. Start again from the application.')
+      const project = await runtime.project.get()
+      return context.json({ contractVersion: 1, request, models: runtime.schema.models.map(model => ({ id: model.id })), locales: managementLocalesResponse(project).locales.map(locale => ({ code: locale.code })) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/oauth/consent', async context => {
+    try {
+      const remote = remoteOf()
+      const human = principals.getStore()
+      if (human?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Connections are approved by signed-in administrators.')
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['oauthQuery', 'accept', 'permissions', 'models', 'locales', 'offlineAccess'])
+      if (typeof body.oauthQuery !== 'string' || typeof body.accept !== 'boolean') throw new OperationError('INVALID_OPERATION', 'oauthQuery and accept are required.')
+      const strings = (value: unknown, name: string): string[] => {
+        if (!Array.isArray(value) || value.length > 100 || value.some(item => typeof item !== 'string' || item.length > 128)) throw new OperationError('INVALID_OPERATION', `${name} must be a list of strings.`)
+        return value as string[]
+      }
+      const scope = (value: unknown, name: string, known: (item: string) => boolean): '*' | string[] => {
+        if (value === '*') return '*'
+        const list = strings(value, name)
+        if (!list.length || new Set(list).size !== list.length || !list.every(known)) throw new OperationError('INVALID_OPERATION', `Choose existing ${name}, or all.`)
+        return list
+      }
+      const project = await runtime.project.get()
+      const registered = new Set(managementLocalesResponse(project).locales.map(locale => locale.code))
+      const input = body.accept ? {
+        oauthQuery: body.oauthQuery, accept: true,
+        permissions: strings(body.permissions, 'permissions').filter(isPermission),
+        models: scope(body.models, 'models', item => models.has(item)),
+        locales: (() => { const value = scope(body.locales, 'locales', item => registered.has(canonicalLocaleCode(item))); return value === '*' ? value : value.map(item => canonicalLocaleCode(item)) })(),
+        offlineAccess: body.offlineAccess === true,
+      } : { oauthQuery: body.oauthQuery, accept: false, permissions: [], models: '*' as const, locales: '*' as const, offlineAccess: false }
+      if (input.accept && input.permissions.length !== strings(body.permissions, 'permissions').length) throw new OperationError('INVALID_OPERATION', 'permissions contains an unknown permission.')
+      try { return context.json({ contractVersion: 1, redirectUrl: (await remote.decideAuthorization(context.req.raw.headers, human, input)).url }) }
+      catch (error) { if (error instanceof ConsentError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
+    } catch (error) { return handleError(context, error) }
+  })
+
   // Protected, bounded and read-only. Public probes are /health/live and /health/ready.
   app.get('/api/admin/management/v1/diagnostics', async context => {
     try {
@@ -277,7 +366,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     try {
       const project = await runtime.project.get()
       const principal = principals.getStore()
-      const visible = principal?.type === 'machine' && principal.access.models !== '*' ? new Set(principal.access.models) : undefined
+      const visible = principal && principal.type !== 'user' && principal.access.models !== '*' ? new Set(principal.access.models) : undefined
       const models = managementModelSummaries(runtime.schema, project).filter(model => !visible || visible.has(model.id))
       const response: ManagementModelListResponse = { contractVersion: 1, models, total: models.length }
       return context.json(response)

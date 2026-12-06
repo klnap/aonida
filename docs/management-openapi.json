@@ -3,7 +3,7 @@
   "info": {
     "title": "TBD-CMS Management API (local Playground)",
     "version": "1",
-    "description": "Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Operations marked human-only refuse credentials. Requests are also restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header (cookies) and application/json (except uploads); these are restrictions, never authentication. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
+    "description": "Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. Requests are also restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header (cookies) and application/json (except uploads); these are restrictions, never authentication. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
   },
   "servers": [
     {
@@ -20,7 +20,7 @@
       "get": {
         "operationId": "getProject",
         "summary": "Project state, locale registry and supported operation names.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -76,7 +76,7 @@
       "get": {
         "operationId": "getDiagnostics",
         "summary": "Bounded, read-only operational evidence: database, schema, project, migrations, storage and translation wiring, Outbox queue. configured/unconfigured describe wiring only.",
-        "description": "Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -129,7 +129,7 @@
       "get": {
         "operationId": "getOpenApi",
         "summary": "This document.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -185,7 +185,7 @@
       "get": {
         "operationId": "listModels",
         "summary": "Compiled models with effective locales and capabilities.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -241,7 +241,7 @@
       "get": {
         "operationId": "getModel",
         "summary": "Compiled field structure of one model, including Shared/Localized placement.",
-        "description": "Credential permission: schema:read; the model must be included.",
+        "description": "Credential or grant permission: schema:read; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -308,7 +308,7 @@
       "get": {
         "operationId": "exportConfiguration",
         "summary": "Portable runtime configuration: locale registry, default locale and every localized model policy.",
-        "description": "Credential permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
+        "description": "Credential or grant permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -364,7 +364,7 @@
       "post": {
         "operationId": "planConfiguration",
         "summary": "Compare a desired configuration with this project. Read-only; nothing is stored.",
-        "description": "Persists nothing, so it stays available when local mutations are disabled. A plan binds to this project and to the current values of the resources it changes. Credential permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
+        "description": "Persists nothing, so it stays available when local mutations are disabled. A plan binds to this project and to the current values of the resources it changes. Credential or grant permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -436,7 +436,7 @@
       "post": {
         "operationId": "applyConfiguration",
         "summary": "Apply a reviewed plan atomically.",
-        "description": "One transaction through the same project operations as the locale endpoints, including their Outbox effects. The plan is recomputed in the transaction: 409 when the target changed since planning, 400 when the plan was edited, blocked or belongs to another project. Never deletes locales, publishes or touches documents. Not retried on an unknown outcome: export and plan again. Credential permission: configuration:write; needs a credential with all models; needs a credential with all locales.",
+        "description": "One transaction through the same project operations as the locale endpoints, including their Outbox effects. The plan is recomputed in the transaction: 409 when the target changed since planning, 400 when the plan was edited, blocked or belongs to another project. Never deletes locales, publishes or touches documents. Not retried on an unknown outcome: export and plan again. Credential or grant permission: configuration:write; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -508,7 +508,7 @@
       "get": {
         "operationId": "getTranslationStatus",
         "summary": "Whether a translation adapter is configured, and its call limits. Makes no provider call and reveals no adapter details.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -564,7 +564,7 @@
       "post": {
         "operationId": "translateField",
         "summary": "Suggest a translation of one localized field from the source into the target locale.",
-        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion). Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion). Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -656,7 +656,7 @@
       "post": {
         "operationId": "translateDocument",
         "summary": "Suggest translations for every eligible localized field.",
-        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated. Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -748,7 +748,7 @@
       "post": {
         "operationId": "translateMissing",
         "summary": "Suggest translations only for values missing from the target.",
-        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced. Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -840,7 +840,7 @@
       "get": {
         "operationId": "getOutboxStatus",
         "summary": "Persisted Outbox queue counts (bounded) and the age of the oldest due delivery.",
-        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -893,7 +893,7 @@
       "get": {
         "operationId": "listOutboxFailures",
         "summary": "Terminal deliveries (rejected or exhausted), newest first, without payloads.",
-        "description": "Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -970,7 +970,7 @@
       "post": {
         "operationId": "retryOutboxDelivery",
         "summary": "Requeue one terminal delivery.",
-        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1039,7 +1039,7 @@
       "get": {
         "operationId": "listCredentials",
         "summary": "Safe metadata of machine credentials. Secrets are never returned.",
-        "description": "Human administrators only. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Human administrators only. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1090,7 +1090,7 @@
       "post": {
         "operationId": "createCredential",
         "summary": "Issue a scoped, expiring machine credential.",
-        "description": "Human administrators only. The complete secret is returned once and cannot be read again. The credential is its own machine principal with exactly the granted permissions, models and locales; it never inherits its issuer's administrator authority and cannot create human sessions. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Human administrators only. The complete secret is returned once and cannot be read again. The credential is its own machine principal with exactly the granted permissions, models and locales; it never inherits its issuer's administrator authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1159,7 +1159,7 @@
       "post": {
         "operationId": "revokeCredential",
         "summary": "Revoke a credential.",
-        "description": "Human administrators only. Takes effect on the next verification; work already authorized and in progress is not cancelled. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Human administrators only. Takes effect on the next verification; work already authorized and in progress is not cancelled. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1225,11 +1225,201 @@
         "x-mutates": true
       }
     },
+    "/api/admin/management/v1/applications": {
+      "get": {
+        "operationId": "listApplications",
+        "summary": "Registered OAuth applications for Remote MCP and the access each administrator granted them.",
+        "description": "Human administrators only. Never returns client secrets or tokens. remote.enabled is false when Remote MCP is not configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "applications"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "registerApplication",
+        "summary": "Register a public OAuth application (authorization code with PKCE).",
+        "description": "Human administrators only. Registration grants no access: an administrator must still consent, choosing permissions, models and locales. 404 when Remote MCP is not configured. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "applications"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationRegisterInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationRegisterResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/applications/{id}": {
+      "delete": {
+        "operationId": "removeApplication",
+        "summary": "Remove an application and every grant, refresh token and consent it holds.",
+        "description": "Human administrators only. The next Remote MCP request with an existing access token is refused, and no new token can be issued. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "applications"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationRemoveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/locales": {
       "get": {
         "operationId": "listLocales",
         "summary": "Registered locales and the global default.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -1283,7 +1473,7 @@
       "post": {
         "operationId": "createLocale",
         "summary": "Register a locale.",
-        "description": "Adds the locale to the registry. Creates no translations and publishes nothing. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Adds the locale to the registry. Creates no translations and publishes nothing. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1352,7 +1542,7 @@
       "get": {
         "operationId": "getLocale",
         "summary": "One registered locale.",
-        "description": "Credential permission: schema:read.",
+        "description": "Credential or grant permission: schema:read.",
         "security": [
           {
             "sessionCookie": []
@@ -1416,7 +1606,7 @@
       "put": {
         "operationId": "updateLocale",
         "summary": "Update locale label, direction or flag.",
-        "description": "Presentation metadata only. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Presentation metadata only. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1493,7 +1683,7 @@
       "delete": {
         "operationId": "deleteLocale",
         "summary": "Delete an unused, non-default locale.",
-        "description": "Rejected while the locale is the default or holds content. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Rejected while the locale is the default or holds content. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1562,7 +1752,7 @@
       "put": {
         "operationId": "setDefaultLocale",
         "summary": "Change the global default locale.",
-        "description": "Changes which locale Core resolves when a request omits one. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Changes which locale Core resolves when a request omits one. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1631,7 +1821,7 @@
       "get": {
         "operationId": "getModelLocalePolicy",
         "summary": "Explicit or dynamic-all locale policy of a localized model.",
-        "description": "Credential permission: configuration:read; the model must be included.",
+        "description": "Credential or grant permission: configuration:read; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -1696,7 +1886,7 @@
       "put": {
         "operationId": "setModelLocalePolicy",
         "summary": "Replace the model locale policy.",
-        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1774,7 +1964,7 @@
       "delete": {
         "operationId": "resetModelLocalePolicy",
         "summary": "Return the model to the dynamic All policy.",
-        "description": "Same conflict protection as setModelLocalePolicy. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Same conflict protection as setModelLocalePolicy. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -1854,7 +2044,7 @@
       "get": {
         "operationId": "listMedia",
         "summary": "Media catalog across upload collections, sorted and paged in the database.",
-        "description": "Credential permission: media:read.",
+        "description": "Credential or grant permission: media:read.",
         "security": [
           {
             "sessionCookie": []
@@ -2004,7 +2194,7 @@
       "get": {
         "operationId": "getMediaMetadata",
         "summary": "File metadata of one asset. Storage keys are never returned.",
-        "description": "Credential permission: media:read; the model must be included.",
+        "description": "Credential or grant permission: media:read; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2078,7 +2268,7 @@
       "patch": {
         "operationId": "updateMediaMetadata",
         "summary": "Update asset document data.",
-        "description": "409 when expectedUpdatedAt no longer matches. Credential permission: media:write; the model must be included.",
+        "description": "409 when expectedUpdatedAt no longer matches. Credential or grant permission: media:write; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2170,7 +2360,7 @@
       "get": {
         "operationId": "getMediaUsage",
         "summary": "Working, published and historical references to an asset.",
-        "description": "Credential permission: media:read; the model must be included; needs a credential with all models.",
+        "description": "Credential or grant permission: media:read; the model must be included; needs a credential with all models.",
         "security": [
           {
             "sessionCookie": []
@@ -2265,7 +2455,7 @@
       "get": {
         "operationId": "downloadMediaFile",
         "summary": "Stream the file. Supports a single byte Range. HEAD returns the headers only.",
-        "description": "Credential permission: media:read; the model must be included.",
+        "description": "Credential or grant permission: media:read; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2415,7 +2605,7 @@
       "post": {
         "operationId": "uploadMediaFile",
         "summary": "Stream a file into an upload collection. The body is the raw file, not JSON or base64.",
-        "description": "Creates the asset through the Media Engine (validation, metadata extraction, activity, Outbox). Credential permission: media:write; the model must be included.",
+        "description": "Creates the asset through the Media Engine (validation, metadata extraction, activity, Outbox). Credential or grant permission: media:write; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2529,7 +2719,7 @@
       "delete": {
         "operationId": "deleteMedia",
         "summary": "Delete an unreferenced asset.",
-        "description": "Usage and integrity checks apply. Storage cleanup runs after commit. Credential permission: media:delete; the model must be included.",
+        "description": "Usage and integrity checks apply. Storage cleanup runs after commit. Credential or grant permission: media:delete; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2621,7 +2811,7 @@
       "get": {
         "operationId": "listDocuments",
         "summary": "Filter, sort and page a collection.",
-        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -2756,7 +2946,7 @@
       "post": {
         "operationId": "createDocument",
         "summary": "Create a document in one locale (collections, not upload models).",
-        "description": "Creates a draft. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Creates a draft. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -2839,7 +3029,7 @@
       "get": {
         "operationId": "getDocument",
         "summary": "Read one document in an explicit locale and stage.",
-        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -2934,7 +3124,7 @@
       "patch": {
         "operationId": "updateDocument",
         "summary": "Update shared or localized working data.",
-        "description": "expectedVersion is required for publishing models; 409 on mismatch. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "expectedVersion is required for publishing models; 409 on mismatch. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3026,7 +3216,7 @@
       "get": {
         "operationId": "getSingleton",
         "summary": "Read a singleton.",
-        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3112,7 +3302,7 @@
       "put": {
         "operationId": "saveSingleton",
         "summary": "Create or update a singleton.",
-        "description": "The first write needs no version. Later writes to a publishing singleton require expectedVersion. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "The first write needs no version. Later writes to a publishing singleton require expectedVersion. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3195,7 +3385,7 @@
       "get": {
         "operationId": "getDocumentLocalization",
         "summary": "Shared values and every effective locale variant.",
-        "description": "Credential permission: documents:read; the model must be included; needs a credential with all locales.",
+        "description": "Credential or grant permission: documents:read; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -3283,7 +3473,7 @@
       "get": {
         "operationId": "getDocumentQuality",
         "summary": "Validation and content-quality issues for a locale.",
-        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3380,7 +3570,7 @@
       "get": {
         "operationId": "getDocumentLifecycle",
         "summary": "Version and per-locale publication state.",
-        "description": "Credential permission: documents:read; the model must be included; needs a credential with all locales.",
+        "description": "Credential or grant permission: documents:read; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -3465,7 +3655,7 @@
       "get": {
         "operationId": "listDocumentDependencies",
         "summary": "Incoming or outgoing references.",
-        "description": "Credential permission: references:read; needs a credential with all models; needs a credential with all locales.",
+        "description": "Credential or grant permission: references:read; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -3584,7 +3774,7 @@
       "get": {
         "operationId": "previewDocumentImpact",
         "summary": "Read-only impact of a consequential operation; returns the token the write requires.",
-        "description": "Credential permission: references:read; needs a credential with all models; needs a credential with all locales.",
+        "description": "Credential or grant permission: references:read; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -3694,7 +3884,7 @@
       "get": {
         "operationId": "listDocumentRevisions",
         "summary": "Revision history of a publishing model.",
-        "description": "Credential permission: revisions:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: revisions:read; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3801,7 +3991,7 @@
       "get": {
         "operationId": "getDocumentRevision",
         "summary": "One revision with its snapshot.",
-        "description": "Credential permission: revisions:read; the model must be included; needs a credential with all locales.",
+        "description": "Credential or grant permission: revisions:read; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -3885,7 +4075,7 @@
       "post": {
         "operationId": "restoreDocumentRevision",
         "summary": "Restore a revision into the working draft.",
-        "description": "Writes the draft only. Published content is unchanged until an explicit publish. Credential permission: revisions:restore; the model must be included; the locale must be named and included.",
+        "description": "Writes the draft only. Published content is unchanged until an explicit publish. Credential or grant permission: revisions:restore; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -3985,7 +4175,7 @@
       "post": {
         "operationId": "createDocumentLocale",
         "summary": "Explicitly create a locale variant.",
-        "description": "Creates a draft variant. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "description": "Creates a draft variant. Never publishes. Credential or grant permission: documents:write; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -4077,7 +4267,7 @@
       "delete": {
         "operationId": "deleteDocumentLocale",
         "summary": "Delete a locale variant.",
-        "description": "Core refuses published, referenced or protected variants. Credential permission: documents:delete; the model must be included; the locale must be named and included.",
+        "description": "Core refuses published, referenced or protected variants. Credential or grant permission: documents:delete; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -4177,7 +4367,7 @@
       "post": {
         "operationId": "publishDocument",
         "summary": "Publish one locale.",
-        "description": "Changes public content and enqueues Outbox events. A blocked impact is always rejected; a supplied impactToken must match the current impact (409 IMPACT_CHANGED). Credential permission: publication:publish; the model must be included; the locale must be named and included.",
+        "description": "Changes public content and enqueues Outbox events. A blocked impact is always rejected; a supplied impactToken must match the current impact (409 IMPACT_CHANGED). Credential or grant permission: publication:publish; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -4269,7 +4459,7 @@
       "post": {
         "operationId": "publishAllDocumentLocales",
         "summary": "Publish every changed locale atomically.",
-        "description": "Explicit all-variant publication. Shared changes need confirmShared. Credential permission: publication:publish; the model must be included; needs a credential with all locales.",
+        "description": "Explicit all-variant publication. Shared changes need confirmShared. Credential or grant permission: publication:publish; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -4361,7 +4551,7 @@
       "post": {
         "operationId": "unpublishDocument",
         "summary": "Unpublish one locale.",
-        "description": "Removes the locale from public content. The draft is kept. Credential permission: publication:unpublish; the model must be included; the locale must be named and included.",
+        "description": "Removes the locale from public content. The draft is kept. Credential or grant permission: publication:unpublish; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -4453,7 +4643,7 @@
       "post": {
         "operationId": "discardDocumentDraft",
         "summary": "Reset the working draft to the published state.",
-        "description": "Destroys unpublished working changes for the target scope. Credential permission: documents:delete; the model must be included; the locale must be named and included.",
+        "description": "Destroys unpublished working changes for the target scope. Credential or grant permission: documents:delete; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -4545,7 +4735,7 @@
       "get": {
         "operationId": "listTrash",
         "summary": "Trashed documents.",
-        "description": "Credential permission: trash:read; needs a credential with all models; needs a credential with all locales.",
+        "description": "Credential or grant permission: trash:read; needs a credential with all models; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -4631,7 +4821,7 @@
       "post": {
         "operationId": "trashDocument",
         "summary": "Move an unpublished document to Trash.",
-        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Core rejects a blocked or changed impact. Permanent deletion is not available here. Credential permission: trash:write; the model must be included; needs a credential with all locales.",
+        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Core rejects a blocked or changed impact. Permanent deletion is not available here. Credential or grant permission: trash:write; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -4723,7 +4913,7 @@
       "post": {
         "operationId": "restoreTrashedDocument",
         "summary": "Restore a trashed document as an unpublished draft.",
-        "description": "This transport requires the impactToken from previewDocumentImpact(operation=restore). Publishes nothing. Credential permission: trash:write; the model must be included; needs a credential with all locales.",
+        "description": "This transport requires the impactToken from previewDocumentImpact(operation=restore). Publishes nothing. Credential or grant permission: trash:write; the model must be included; needs a credential with all locales.",
         "security": [
           {
             "sessionCookie": []
@@ -4815,7 +5005,7 @@
       "post": {
         "operationId": "previewCollectionChange",
         "summary": "Review a bounded bulk change (up to 50 documents) without writing.",
-        "description": "Read-only. Returns a signed token bound to the reviewed versions. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Read-only. Returns a signed token bound to the reviewed versions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -4895,7 +5085,7 @@
       "post": {
         "operationId": "executeCollectionChange",
         "summary": "Apply a previously reviewed bulk change independently per document.",
-        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried. Requires a signed-in administrator; machine credentials are refused.",
+        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -7315,6 +7505,192 @@
         ],
         "additionalProperties": false
       },
+      "Application": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The OAuth client_id."
+          },
+          "name": {
+            "type": "string"
+          },
+          "redirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registeredAt": {
+            "type": "string"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "administrator": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "email"
+                  ],
+                  "additionalProperties": false
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "models": {
+                  "oneOf": [
+                    {
+                      "const": "*"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "locales": {
+                  "oneOf": [
+                    {
+                      "const": "*"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "offlineAccess": {
+                  "type": "boolean"
+                },
+                "grantedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "administrator",
+                "permissions",
+                "models",
+                "locales",
+                "offlineAccess",
+                "grantedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "redirectUris",
+          "registeredAt",
+          "grants"
+        ],
+        "additionalProperties": false
+      },
+      "ApplicationListResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "remote": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "resource": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "enabled",
+              "resource",
+              "permissions"
+            ],
+            "additionalProperties": false
+          },
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Application"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "remote",
+          "applications"
+        ],
+        "additionalProperties": false
+      },
+      "ApplicationRegisterResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "application": {
+            "$ref": "#/components/schemas/Application"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "application"
+        ],
+        "additionalProperties": false
+      },
+      "ApplicationRemoveResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "removed": {
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "removed",
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "OpenApiDocument": {
         "type": "object",
         "additionalProperties": true
@@ -7873,6 +8249,32 @@
           "permissions",
           "models",
           "locales"
+        ],
+        "additionalProperties": false
+      },
+      "ApplicationRegisterInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "redirectUris": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        },
+        "required": [
+          "name",
+          "redirectUris"
         ],
         "additionalProperties": false
       },

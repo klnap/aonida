@@ -1,10 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import { apiKey } from '@better-auth/api-key'
+import { mcp, requireMcpAuth } from '@better-auth/mcp'
+import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
+import { jwt } from 'better-auth/plugins'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@klnap/cms'
-import type { HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms'
+import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms'
 
 /**
  * Supported Better Auth integration (`@klnap/database-postgres/authentication`). Better Auth owns passwords, sessions,
@@ -33,7 +36,52 @@ export interface AuthenticationOptions {
   /** Header that a trusted reverse proxy sets to the client address. Without it the socket address is used. */
   readonly trustedProxyHeader?: string
   readonly logger: Logger
+  /**
+   * Optional Remote MCP: Better Auth's OAuth provider (`mcp()`) and the access-token check for the MCP endpoint. Absent,
+   * none of it is created: no OAuth routes, no discovery documents, no signing keys, no endpoint.
+   */
+  readonly remote?: RemoteMcpOptions
 }
+
+export interface RemoteMcpOptions {
+  /** Canonical, stable URL of the MCP endpoint, on the same origin as `baseURL`. Tokens are bound to exactly this audience. */
+  readonly resource: string
+  /** Permissions an application can ever be granted. Default: every permission except configuration:write. */
+  readonly permissions?: readonly Permission[]
+  /** Access-token lifetime. Default 900 (15 minutes), at most 3600. */
+  readonly accessTokenSeconds?: number
+  /** Refresh-token lifetime. Default 14 days, at most 90. Rotated on every use; reuse is rejected. */
+  readonly refreshTokenDays?: number
+}
+
+/** What the consent screen may show. Everything here is derived from the signed authorization request, never from the browser. */
+export interface AuthorizationRequest {
+  readonly clientId: string
+  readonly clientName: string
+  /** Hosts the application will return the browser to, from its registration. */
+  readonly redirectHosts: readonly string[]
+  readonly requested: readonly Permission[]
+  readonly offlineAccess: boolean
+  /** False when the request does not name this MCP server as its resource: no grant can be created for it. */
+  readonly resourceMatches: boolean
+  readonly available: readonly Permission[]
+}
+
+export interface ConsentInput {
+  /** The signed query string of the authorization request, exactly as the consent page received it. */
+  readonly oauthQuery: string
+  readonly accept: boolean
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+  readonly offlineAccess: boolean
+}
+
+export class ConsentError extends Error {
+  constructor(readonly code: 'INVALID_REQUEST' | 'NOTHING_GRANTED', message: string) { super(message) }
+}
+
+export type RemoteMcp = ReturnType<typeof createRemote>
 
 export type PrincipalResult =
   | { readonly status: 'ok'; readonly principal: TrustedPrincipal; readonly setCookies: readonly string[] }
@@ -66,7 +114,30 @@ const provisioningLock = 94071332
 /** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
-const disabledPaths = ['/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
+const remoteRoutes = new Set(['GET /oauth2/authorize', 'POST /oauth2/token', 'POST /oauth2/revoke', 'GET /jwks'])
+const disabledPaths = ['/token', '/sign-jwt', '/verify-jwt', '/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
+
+/** Reads a stored permissions object. Unknown capabilities are dropped, so a malformed record can only lose access. */
+function parsePermissions(raw: unknown): Permission[] {
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const granted = new Set<Permission>()
+  for (const [resource, actions] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(actions)) continue
+    for (const action of actions) if (typeof action === 'string' && isPermission(`${resource}:${action}`)) granted.add(`${resource}:${action}` as Permission)
+  }
+  return [...granted]
+}
+/** A stored grant is a JSON array of permission names. Unknown names are dropped, so a malformed record can only lose access. */
+function parseGrantPermissions(raw: unknown): Permission[] {
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  return Array.isArray(value) ? [...new Set(value.filter(isPermission))] : []
+}
+function parseScope(value: unknown): '*' | string[] {
+  if (value === '*') return '*'
+  return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
+}
+function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
 export function createAuthentication(options: AuthenticationOptions) {
   const base = new URL(options.baseURL)
@@ -79,6 +150,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     options.logger({ level: 'warn', component: 'authentication', event: 'ephemeral-secret', message: 'BETTER_AUTH_SECRET is not set; using a development-only secret. Sessions end on restart.' })
   } else if (secret.length < 32) throw new Error('BETTER_AUTH_SECRET must contain at least 32 characters.')
 
+  const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
   const pool = new Pool({ connectionString: options.databaseUrl, max: 3, options: '-c search_path=auth' })
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = options.sendRecoveryEmail !== undefined
@@ -125,7 +197,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       apiKeyHeaders: apiKeyHeader,
       keyExpiration: { defaultExpiresIn: 30 * 86_400, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
       rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
-    })],
+    }), ...remotePlugins(remote, dashboardPath, pool)],
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
@@ -133,6 +205,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         '/change-password': { window: 60, max: 5 },
         '/request-password-reset': { window: 300, max: 3 },
         '/reset-password': { window: 300, max: 5 },
+        ...(remote ? { '/oauth2/authorize': { window: 60, max: 30 }, '/oauth2/token': { window: 60, max: 30 }, '/oauth2/revoke': { window: 60, max: 30 } } : {}),
       },
     },
   })
@@ -160,23 +233,6 @@ export function createAuthentication(options: AuthenticationOptions) {
     }
   }
 
-  /** Reads a stored permissions object. Unknown capabilities are dropped, so a malformed record can only lose access. */
-  function parsePermissions(raw: unknown): Permission[] {
-    const value = typeof raw === 'string' ? safeJson(raw) : raw
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
-    const granted = new Set<Permission>()
-    for (const [resource, actions] of Object.entries(value as Record<string, unknown>)) {
-      if (!Array.isArray(actions)) continue
-      for (const action of actions) if (typeof action === 'string' && isPermission(`${resource}:${action}`)) granted.add(`${resource}:${action}` as Permission)
-    }
-    return [...granted]
-  }
-  function parseScope(value: unknown): '*' | string[] {
-    if (value === '*') return '*'
-    return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
-  }
-  function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
-
   async function resolveMachine(key: string): Promise<PrincipalResult> {
     if (!keyPattern.test(key)) return { status: 'unauthenticated' }
     try {
@@ -184,6 +240,10 @@ export function createAuthentication(options: AuthenticationOptions) {
       // decided natively afterwards from what the key records, never from caller-supplied claims.
       const result = await auth.api.verifyApiKey({ body: { key } })
       if (!result.valid || !result.key) return { status: /rate/i.test(result.error?.code ?? '') ? 'rate-limited' : 'unauthenticated' }
+      // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
+      // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
+      const issuer = result.key.referenceId
+      if (!issuer || !(await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
       const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { models?: unknown; locales?: unknown }
       const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales) }
@@ -208,9 +268,12 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
+  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, administrator: async userId => Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount) }) : undefined
   return {
     recoveryEnabled,
     minPasswordLength,
+    /** Present only when Remote MCP is enabled. */
+    remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
     principal(request: Request): Promise<PrincipalResult> {
       let pending = principals.get(request)
@@ -227,7 +290,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
-      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route))) {
+      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
         return Response.json({ error: { code: 'NOT_FOUND', message: 'This authentication route is not available.' } }, { status: 404 })
       }
       const headers = new Headers(request.headers)
@@ -247,6 +310,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         await pool.query('SELECT 1 FROM "account" LIMIT 1')
         await pool.query('SELECT 1 FROM "verification" LIMIT 1')
         await pool.query('SELECT 1 FROM rate_limit LIMIT 1')
+        if (remote) for (const table of ['"oauthClient"', '"oauthConsent"', 'mcp_grant', 'jwks']) await pool.query(`SELECT 1 FROM ${table} LIMIT 1`)
         const granted = await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')
         return { schema: 'available', administrator: granted.rowCount ? 'provisioned' : 'unprovisioned' }
       } catch (error) { return { schema: isMissingRelation(error) || (error as { code?: string })?.code === '42703' ? 'incompatible' : 'unavailable', administrator: 'unknown' } }
@@ -353,7 +417,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
@@ -365,4 +429,251 @@ export function attemptLimiter(limit: number, windowMs: number) {
     entry.count++
     return entry.count <= limit
   }
+}
+
+interface ValidatedRemote {
+  readonly resource: string
+  readonly url: URL
+  readonly permissions: readonly Permission[]
+  readonly accessTokenSeconds: number
+  readonly refreshTokenDays: number
+}
+
+/** Fail closed: Remote MCP is only enabled with a canonical resource on this server's origin and a sound policy. */
+function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean): ValidatedRemote {
+  let url: URL
+  try { url = new URL(remote.resource) } catch { throw new Error('Remote MCP requires an absolute resource URL.') }
+  if (url.origin !== base.origin) throw new Error('The Remote MCP resource must be on the same origin as the authentication base URL.')
+  if (url.pathname === '/' || url.search || url.hash || url.username || url.password) throw new Error('The Remote MCP resource must be a path such as /mcp, without query, fragment or credentials.')
+  if (production && url.protocol !== 'https:') throw new Error('Production Remote MCP requires an https resource.')
+  const permissions = remote.permissions ?? knownPermissions.filter(permission => permission !== 'configuration:write')
+  if (!permissions.length || new Set(permissions).size !== permissions.length || permissions.some(permission => !isPermission(permission))) throw new Error('Remote MCP permissions must be a non-empty list of known, unique permissions.')
+  const accessTokenSeconds = remote.accessTokenSeconds ?? 900
+  const refreshTokenDays = remote.refreshTokenDays ?? 14
+  if (!Number.isInteger(accessTokenSeconds) || accessTokenSeconds < 60 || accessTokenSeconds > 3600) throw new Error('Remote MCP access tokens last 60 to 3600 seconds.')
+  if (!Number.isInteger(refreshTokenDays) || refreshTokenDays < 1 || refreshTokenDays > 90) throw new Error('Remote MCP refresh tokens last 1 to 90 days.')
+  return { resource: url.href, url, permissions, accessTokenSeconds, refreshTokenDays }
+}
+
+/**
+ * Better Auth's official JWT and MCP (OAuth provider) plugins. Client registration is administrator-only through
+ * createApplication below: anonymous dynamic registration and Client ID Metadata Documents stay disabled (a safe
+ * metadata transport is not established on Bun), so no discovery document advertises them. Session JWTs and ID tokens
+ * are not issued for this purpose: the `/token` route is disabled and `openid` is not offered.
+ */
+function remotePlugins(remote: ValidatedRemote | undefined, dashboardPath: string, pool: Pool): never[] {
+  if (!remote) return []
+  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount)
+  return [
+    jwt({ disableSettingJwtHeader: true }),
+    mcp({
+      resource: remote.resource,
+      loginPage: `${dashboardPath}/`,
+      consentPage: `${dashboardPath}/oauth/consent`,
+      scopes: [...remote.permissions, 'offline_access'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      accessTokenExpiresIn: remote.accessTokenSeconds,
+      refreshTokenExpiresIn: remote.refreshTokenDays * 86_400,
+      // Strict rotation: a refresh token used twice is rejected, so a leaked one cannot be replayed silently.
+      refreshTokenReuseInterval: 0,
+      codeExpiresIn: 60,
+      // The only resource is the MCP endpoint, so per-client resource links add nothing.
+      enforcePerClientResources: false,
+      allowDynamicClientRegistration: false,
+      allowUnauthenticatedClientRegistration: false,
+      clientPrivileges: ({ user }) => administrator(user?.id),
+      resourcePrivileges: () => false,
+    }),
+  ] as never[]
+}
+
+interface RemoteApi {
+  oauth2Consent(input: { headers: Headers; body: { accept: boolean; scope?: string; oauth_query: string } }): Promise<{ url?: string }>
+  createOAuthClient(input: { headers: Headers; body: Record<string, unknown> }): Promise<{ client_id: string }>
+}
+type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Request): Promise<Response>; api: RemoteApi }
+
+const mcpLimiter = attemptLimiter(600, 60_000)
+
+function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; administrator(userId: string): Promise<boolean> }) {
+  const { pool, remote, secret, logger } = context
+  const auth = context.auth as RemoteAuth
+  const resourcePath = remote.url.pathname.replace(/\/$/, '')
+  const protectedResourcePath = `/.well-known/oauth-protected-resource${resourcePath}`
+  const metadataUrl = `${remote.url.origin}${protectedResourcePath}`
+  // Authorization server issuer is the Better Auth base (origin plus /api/auth): its metadata sits at the path-inserted URL.
+  const authorizationServerPath = '/.well-known/oauth-authorization-server/api/auth'
+  const jsonRpcError = (status: number, message: string, headers: Record<string, string> = {}) => Response.json({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }, { status, headers: { 'cache-control': 'no-store', ...headers } })
+
+  async function resolveGrant(claims: { sub?: unknown; azp?: unknown; scope?: unknown }): Promise<{ status: 'ok'; principal: DelegatedPrincipal } | { status: 'revoked' } | { status: 'forbidden' } | { status: 'unavailable' }> {
+    const userId = typeof claims.sub === 'string' ? claims.sub : undefined
+    const clientId = typeof claims.azp === 'string' ? claims.azp : undefined
+    if (!userId || !clientId) return { status: 'revoked' }
+    try {
+      // The token proves who and which client; this row decides what is still allowed, right now. Each condition is
+      // independently revocable: the grant, the consent, the application and the administrator's own authority.
+      const { rows } = await pool.query(`SELECT g.permissions, g.models, g.locales, oc.name, a.user_id IS NOT NULL AS administrator
+        FROM mcp_grant g
+        JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
+        JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
+        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
+        WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, clientId])
+      const row = rows[0]
+      if (!row) return { status: 'revoked' }
+      if (row.administrator !== true) return { status: 'forbidden' }
+      const tokenScopes = new Set(typeof claims.scope === 'string' ? claims.scope.split(' ') : Array.isArray(claims.scope) ? claims.scope.filter((item): item is string => typeof item === 'string') : [])
+      const granted = parseGrantPermissions(row.permissions)
+      // verified token scopes ∩ persisted grant ∩ installation policy; the administrator check above is the fourth bound.
+      const permissions = granted.filter(permission => tokenScopes.has(permission) && remote.permissions.includes(permission))
+      if (!permissions.length) return { status: 'forbidden' }
+      return { status: 'ok', principal: { type: 'delegated', id: `grant:${clientId}:${userId}`, name: typeof row.name === 'string' && row.name ? row.name : 'application', clientId, grantedBy: `user:${userId}`, access: { permissions, models: parseScope(row.models), locales: parseScope(row.locales) } } }
+    } catch (error) {
+      logger({ level: 'error', component: 'authentication', event: 'grant.failed', code: isMissingRelationError(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return { status: 'unavailable' }
+    }
+  }
+
+  async function describe(oauthQuery: string): Promise<AuthorizationRequest | undefined> {
+    if (oauthQuery.length > 8192 || !(await verifyOAuthQueryParams(oauthQuery, secret))) return undefined
+    const query = new URLSearchParams(oauthQuery)
+    const clientId = query.get('client_id')
+    if (!clientId) return undefined
+    const client = (await pool.query('SELECT name, "redirectUris", disabled FROM "oauthClient" WHERE "clientId" = $1', [clientId])).rows[0]
+    if (!client || client.disabled === true) return undefined
+    const scopes = (query.get('scope') ?? '').split(/\s+/).filter(Boolean)
+    const hosts = new Set<string>()
+    for (const uri of Array.isArray(client.redirectUris) ? client.redirectUris : []) { try { hosts.add(new URL(String(uri)).host) } catch { /* the registration is validated; ignore a malformed historical value */ } }
+    const resources = query.getAll('resource')
+    return {
+      clientId, clientName: typeof client.name === 'string' && client.name ? client.name : 'Unnamed application', redirectHosts: [...hosts],
+      requested: scopes.filter((scope): scope is Permission => isPermission(scope) && remote.permissions.includes(scope)),
+      offlineAccess: scopes.includes('offline_access'),
+      resourceMatches: resources.length === 1 && resources[0] === remote.resource,
+      available: remote.permissions,
+    }
+  }
+
+  async function currentGrant(userId: string, clientId: string) {
+    return (await pool.query('SELECT permissions, models, locales, "offlineAccess" FROM mcp_grant WHERE "userId" = $1 AND "clientId" = $2', [userId, clientId])).rows[0] as { permissions: unknown; models: unknown; locales: unknown; offlineAccess: boolean } | undefined
+  }
+  const saveGrant = (userId: string, clientId: string, grant: { permissions: unknown; models: unknown; locales: unknown; offlineAccess: boolean }) => pool.query(
+    `INSERT INTO mcp_grant ("userId", "clientId", permissions, models, locales, "offlineAccess") VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6)
+     ON CONFLICT ("userId", "clientId") DO UPDATE SET permissions = EXCLUDED.permissions, models = EXCLUDED.models, locales = EXCLUDED.locales, "offlineAccess" = EXCLUDED."offlineAccess", "updatedAt" = clock_timestamp()`,
+    [userId, clientId, JSON.stringify(grant.permissions), JSON.stringify(grant.models), JSON.stringify(grant.locales), grant.offlineAccess])
+
+  const loopback = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]'
+  const asApplication = (rows: readonly Record<string, unknown>[]): ManagementApplication[] => {
+    const byId = new Map<string, { id: string; name: string; redirectUris: string[]; registeredAt: string; grants: ManagementApplication['grants'][number][] }>()
+    for (const row of rows) {
+      const id = String(row.id)
+      let application = byId.get(id)
+      if (!application) {
+        application = { id, name: typeof row.name === 'string' && row.name ? row.name : 'Unnamed application', redirectUris: Array.isArray(row.redirectUris) ? row.redirectUris.map(String) : [], registeredAt: (row.registeredAt as Date).toISOString(), grants: [] }
+        byId.set(id, application)
+      }
+      if (row.userId) application.grants.push({ administrator: { id: String(row.userId), name: String(row.userName), email: String(row.userEmail) }, permissions: parseGrantPermissions(row.permissions), models: parseScope(row.models), locales: parseScope(row.locales), offlineAccess: row.offlineAccess === true, grantedAt: (row.grantedAt as Date).toISOString() })
+    }
+    return [...byId.values()]
+  }
+  const applicationQuery = `SELECT oc."clientId" AS id, oc.name, oc."redirectUris", oc."createdAt" AS "registeredAt",
+      g."userId", g.permissions, g.models, g.locales, g."offlineAccess", g."createdAt" AS "grantedAt", u.name AS "userName", u.email AS "userEmail"
+    FROM "oauthClient" oc
+    LEFT JOIN mcp_grant g ON g."clientId" = oc."clientId" AND EXISTS (SELECT 1 FROM "oauthConsent" c WHERE c."userId" = g."userId" AND c."clientId" = g."clientId")
+    LEFT JOIN "user" u ON u.id = g."userId"`
+
+  return {
+    resource: remote.resource,
+    permissions: remote.permissions,
+    /** Absolute paths of the two discovery documents the application server must expose at the root. */
+    discoveryPaths: [protectedResourcePath, authorizationServerPath] as const,
+    /** Serves only the two discovery documents, through the provider. Everything else is refused. */
+    async discovery(request: Request): Promise<Response> {
+      const path = new URL(request.url).pathname
+      if ((request.method !== 'GET' && request.method !== 'HEAD') || (path !== protectedResourcePath && path !== authorizationServerPath)) return new Response(null, { status: 404 })
+      return auth.handler(request)
+    },
+    /**
+     * Verifies the bearer access token with Better Auth (signature, issuer, audience = this resource, expiry, authorized
+     * party) and then resolves the live grant. The handler receives a delegated principal only after both succeed. A browser
+     * session or an API key is never accepted here.
+     */
+    async protect(request: Request, handler: (principal: DelegatedPrincipal) => Promise<Response>): Promise<Response> {
+      const verified = requireMcpAuth(auth, async (_request, claims) => {
+        const resolved = await resolveGrant(claims)
+        if (resolved.status === 'revoked') return jsonRpcError(401, 'The authorization was revoked. Authorize the application again.', { 'www-authenticate': `Bearer error="invalid_token", error_description="The authorization is no longer valid", resource_metadata="${metadataUrl}"` })
+        if (resolved.status === 'forbidden') return jsonRpcError(403, 'The grant no longer allows access.')
+        if (resolved.status === 'unavailable') return jsonRpcError(503, 'Authorization is unavailable.')
+        if (!mcpLimiter(resolved.principal.id)) return jsonRpcError(429, 'The application exceeded its rate limit.', { 'retry-after': '60' })
+        return handler(resolved.principal)
+      }, { resource: remote.resource, challengeScopes: ['schema:read', 'documents:read'] })
+      return verified(request)
+    },
+    /** The facts of a signed authorization request, or undefined when the signature, expiry or client is not valid. */
+    describeAuthorization: describe,
+    /**
+     * Records the administrator's decision. The grant row is written before the provider records consent (and restored if
+     * that fails), so no consent ever exists without its bounds. The provider revalidates the signed request and issues the
+     * authorization code only for the scopes passed here, which are the intersection of what was requested, what the
+     * administrator selected and what this installation allows.
+     */
+    async decideAuthorization(headers: Headers, administrator: HumanPrincipal, input: ConsentInput): Promise<{ readonly url: string }> {
+      const request = await describe(input.oauthQuery)
+      if (!request) throw new ConsentError('INVALID_REQUEST', 'This authorization request is no longer valid. Start again from the application.')
+      if (!input.accept) {
+        const denied = await auth.api.oauth2Consent({ headers, body: { accept: false, oauth_query: input.oauthQuery } })
+        if (!denied.url) throw new ConsentError('INVALID_REQUEST', 'The application could not be notified.')
+        return { url: denied.url }
+      }
+      if (!request.resourceMatches) throw new ConsentError('INVALID_REQUEST', 'This request does not target this MCP server.')
+      const granted = [...new Set(input.permissions)].filter(permission => request.requested.includes(permission))
+      if (!granted.length) throw new ConsentError('NOTHING_GRANTED', 'Select at least one requested permission.')
+      const offlineAccess = input.offlineAccess && request.offlineAccess
+      const userId = administrator.id.replace(/^user:/, '')
+      const previous = await currentGrant(userId, request.clientId)
+      await saveGrant(userId, request.clientId, { permissions: granted, models: input.models, locales: input.locales, offlineAccess })
+      try {
+        const accepted = await auth.api.oauth2Consent({ headers, body: { accept: true, scope: [...granted, ...(offlineAccess ? ['offline_access'] : [])].join(' '), oauth_query: input.oauthQuery } })
+        if (!accepted.url) throw new ConsentError('INVALID_REQUEST', 'The authorization could not be completed.')
+        logger({ level: 'info', component: 'authentication', event: 'grant.created', clientId: request.clientId })
+        return { url: accepted.url }
+      } catch (error) {
+        if (previous) await saveGrant(userId, request.clientId, previous)
+        else await pool.query('DELETE FROM mcp_grant WHERE "userId" = $1 AND "clientId" = $2', [userId, request.clientId])
+        throw error
+      }
+    },
+    async listApplications(): Promise<readonly ManagementApplication[]> {
+      return asApplication((await pool.query(`${applicationQuery} ORDER BY oc."createdAt" DESC, g."createdAt" LIMIT 500`)).rows)
+    },
+    /** A public client (PKCE, no secret) created by an administrator. Registration confers no access: consent still decides. */
+    async registerApplication(headers: Headers, input: ManagementApplicationRegisterInput): Promise<ManagementApplication> {
+      const name = input.name.trim()
+      if (!name || name.length > 64) throw new RangeError('Name the application with 1 to 64 characters.')
+      if (!input.redirectUris.length || input.redirectUris.length > 5) throw new RangeError('Register 1 to 5 redirect URIs.')
+      for (const value of input.redirectUris) {
+        let uri: URL
+        try { uri = new URL(value) } catch { throw new RangeError('Redirect URIs must be absolute URLs.') }
+        if (uri.hash || uri.username || uri.password || !(uri.protocol === 'https:' || (uri.protocol === 'http:' && loopback(uri.hostname)))) throw new RangeError('Redirect URIs must use https (http only for localhost), without credentials or a fragment.')
+      }
+      if (Number((await pool.query('SELECT count(*)::int AS count FROM "oauthClient"')).rows[0]?.count) >= 50) throw new RangeError('Too many applications. Remove unused ones first.')
+      const created = await auth.api.createOAuthClient({ headers, body: {
+        client_name: name, redirect_uris: [...input.redirectUris], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
+      } })
+      logger({ level: 'info', component: 'authentication', event: 'application.registered', clientId: created.client_id })
+      const found = asApplication((await pool.query(`${applicationQuery} WHERE oc."clientId" = $1`, [created.client_id])).rows)[0]
+      if (!found) throw new Error('The application was registered but could not be read back.')
+      return found
+    },
+    /** Deleting the client cascades to its consents, grants and refresh tokens. Existing access tokens stop working at once. */
+    async removeApplication(id: string): Promise<boolean> {
+      const removed = await pool.query('DELETE FROM "oauthClient" WHERE "clientId" = $1', [id])
+      if (removed.rowCount) logger({ level: 'info', component: 'authentication', event: 'application.removed', clientId: id })
+      return Boolean(removed.rowCount)
+    },
+  }
+}
+
+function isMissingRelationError(error: unknown): boolean {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: string }).code : undefined
+  return code === '42P01' || code === '3F000'
 }

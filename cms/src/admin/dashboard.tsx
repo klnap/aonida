@@ -54,6 +54,7 @@ import type { WorkspaceDestination, WorkspaceNavigationEntry } from './dashboard
 import { workspacePreferenceScope } from './workspace-preferences.js'
 import { AccountSettings } from './account-settings.js'
 import { AuthenticationFlow } from './authentication-screens.js'
+import { OAuthConsent } from './oauth-consent.js'
 import { LocalesSettings } from './locales-settings.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from './dashboard-routes.js'
@@ -289,6 +290,8 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
   }, [client, instance, initialResources])
   if (error) throw error
   if (!ready) return <BootstrapState error={null} />
+  // A Remote MCP connection request opens the consent screen instead of the application shell.
+  if (window.location.pathname.replace(/\/+$/, '').endsWith('/oauth/consent')) return <OAuthConsent />
   return <InterfaceLanguages.Provider value={initialResources?.languages ?? { en: {} }}>
     <DashboardLanguageRegion documentLanguage={documentLanguage} />
   </InterfaceLanguages.Provider>

@@ -1,7 +1,8 @@
 import process from 'node:process'
+import { ManagementClientError } from '@klnap/cms/mcp'
 
 /** Management API client shared by the developer CLI and the local MCP server. It has no process-level side effects. */
-export const managementApi = '/api/admin/management/v1'
+export { managementApiBase as managementApi } from '@klnap/cms/mcp'
 const maxResponseBytes = 16 * 1_048_576
 const requestTimeoutMs = 15_000
 const translationTimeoutMs = 5 * 60_000
@@ -19,17 +20,7 @@ function credentialHeader(): Record<string, string> {
   return { 'x-api-key': key }
 }
 
-/** `outcome: 'unknown'` means a mutation may or may not have been applied; never retry it before inspecting state. */
-export class ManagementClientError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly exitCode: number,
-    readonly outcome: 'not_started' | 'rejected' | 'unknown' | 'not_applicable',
-    readonly status?: number,
-    readonly details?: unknown,
-  ) { super(message) }
-}
+export { ManagementClientError, segment } from '@klnap/cms/mcp'
 
 
 export function invalidArguments(message: string): never {
@@ -51,8 +42,6 @@ export function resolveManagementTarget(option: string | undefined): URL {
   return target!
 }
 
-export function segment(value: string): string { return encodeURIComponent(value) }
-
 export function concat(chunks: readonly Uint8Array[], length: number): Uint8Array {
   const output = new Uint8Array(length)
   let offset = 0
@@ -60,10 +49,13 @@ export function concat(chunks: readonly Uint8Array[], length: number): Uint8Arra
   return output
 }
 
-export interface Transfer { readonly signal?: AbortSignal; readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
+export type Fetcher = (input: URL, init: RequestInit) => Promise<Response>
 
-export async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, { ...(path.includes('/translation/') ? { timeoutMs: translationTimeoutMs } : {}), ...(signal ? { signal } : {}) }) as Promise<T>
+/** `fetcher` replaces the network (Remote MCP calls the Management API in-process); a custom fetcher never receives TBD_API_KEY. */
+export interface Transfer { readonly fetcher?: Fetcher; readonly signal?: AbortSignal; readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
+
+export async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown, signal?: AbortSignal, fetcher?: Fetcher): Promise<T> {
+  return exchange(target, method, path, body === undefined ? {} : { body: JSON.stringify(body) }, { ...(path.includes('/translation/') ? { timeoutMs: translationTimeoutMs } : {}), ...(signal ? { signal } : {}), ...(fetcher ? { fetcher } : {}) }) as Promise<T>
 }
 
 /** One bounded HTTP exchange. A mutation whose outcome cannot be read is reported as unknown and never retried. */
@@ -81,13 +73,13 @@ export async function exchange(target: URL, method: string, path: string, payloa
   else transfer.signal?.addEventListener('abort', () => controller.abort(), { once: true })
   let response: Response
   try {
-    response = await fetch(new URL(path, target), {
+    response = await (transfer.fetcher ?? fetch)(new URL(path, target), {
       method,
       headers: {
         accept: transfer.binary ? '*/*' : 'application/json',
         ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(sendsOrigin ? { origin: target.origin } : {}),
-        ...credentialHeader(),
+        ...(transfer.fetcher ? {} : credentialHeader()),
       },
       ...(body === undefined ? {} : { body }),
       signal: controller.signal,

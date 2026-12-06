@@ -1,6 +1,7 @@
 import type { TranslationSuggestion } from '../translation.js'
 import { DashboardAuthRequiredError } from './types.js'
-import type { ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '../management.js'
+import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '../management.js'
+import type { Permission } from '../authorization.js'
 import type { AuthenticationState } from './types.js'
 import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
@@ -20,6 +21,21 @@ import type { PublishAllResult } from '../operations/types.js'
 import { fieldValidationReasons, operationErrorReasons } from '../errors.js'
 
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '../comments/types.js'
+
+/** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
+export interface OAuthAuthorizationView {
+  readonly request: { readonly clientId: string; readonly clientName: string; readonly redirectHosts: readonly string[]; readonly requested: readonly Permission[]; readonly offlineAccess: boolean; readonly resourceMatches: boolean; readonly available: readonly Permission[] }
+  readonly models: readonly { readonly id: string }[]
+  readonly locales: readonly { readonly code: string }[]
+}
+export interface OAuthConsentDecision {
+  readonly oauthQuery: string
+  readonly accept: boolean
+  readonly permissions?: readonly Permission[]
+  readonly models?: '*' | readonly string[]
+  readonly locales?: '*' | readonly string[]
+  readonly offlineAccess?: boolean
+}
 
 export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
 export interface CommentThreadResult {
@@ -166,7 +182,8 @@ export class DashboardClient {
     return payload as T
   }
 
-  signIn(email: string, password: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password }) }
+  /** With `oauthQuery` (the signed query of a pending connection request) sign-in resumes that request; the result then carries the next URL. */
+  signIn(email: string, password: string, oauthQuery?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) }) }
   signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
   requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
   resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }
@@ -190,6 +207,23 @@ export class DashboardClient {
   }
   revokeCredential(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/revoke`, 'POST', {}, (value): value is { revoked: true } => isRecord(value) && value.revoked === true)
+  }
+
+  listApplications(): Promise<ManagementApplicationListResponse> {
+    return this.#request('/management/v1/applications', undefined, (value): value is ManagementApplicationListResponse => isRecord(value) && isRecord(value.remote) && Array.isArray(value.applications))
+  }
+  registerApplication(input: ManagementApplicationRegisterInput): Promise<ManagementApplicationRegisterResponse> {
+    return this.#mutation('/management/v1/applications', 'POST', input, (value): value is ManagementApplicationRegisterResponse => isRecord(value) && isRecord(value.application))
+  }
+  removeApplication(id: string): Promise<unknown> {
+    return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
+  }
+  /** The server verifies the signed query; nothing in it is trusted by the browser. */
+  getAuthorization(oauthQuery: string): Promise<OAuthAuthorizationView> {
+    return this.#request(`/oauth/authorization?oauth_query=${encodeURIComponent(oauthQuery)}`, undefined, (value): value is OAuthAuthorizationView => isRecord(value) && isRecord(value.request) && Array.isArray(value.models) && Array.isArray(value.locales))
+  }
+  decideAuthorization(decision: OAuthConsentDecision): Promise<{ readonly redirectUrl: string }> {
+    return this.#mutation('/oauth/consent', 'POST', decision, (value): value is { redirectUrl: string } => isRecord(value) && isString(value.redirectUrl))
   }
 
   /** Fresh installation: project, first locale and first administrator, authorized by the setup credential. */

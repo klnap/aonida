@@ -5,6 +5,7 @@ import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AccessTokens } from './access-tokens.js'
 import { PasswordField } from './auth-layout.js'
+import { ConnectedApplications } from './connected-applications.js'
 import { bootstrapKey, useBootstrap, useDashboardClient } from './dashboard-queries.js'
 import { DashboardRequestError } from './types.js'
 
@@ -60,6 +61,7 @@ export function AccountSettings() {
       </form>
     </Container>
     <AccessTokens />
+    <ConnectedApplications />
     <Container className="grid gap-4 p-5">
       <Heading level="h2">{t('account.sessions')}</Heading>
       {sessions.isError ? <Text size="small" className="text-ui-fg-error">{t('account.sessionsFailed')}</Text> : <ul className="grid gap-3">

@@ -39,8 +39,13 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
     setBusy(true)
     setError(undefined)
     try {
-      await client.signIn(email.trim(), password)
+      // A pending Remote MCP connection request reaches this screen with its signed query: sign-in then resumes it.
+      const params = new URLSearchParams(window.location.search)
+      const resume = params.has('sig') && params.has('client_id') ? window.location.search.replace(/^\?/, '') : undefined
+      const result = await client.signIn(email.trim(), password, resume)
       setPassword('')
+      const next = resume && typeof result === 'object' && result !== null && (result as { redirect?: unknown }).redirect === true ? (result as { url?: unknown }).url : undefined
+      if (typeof next === 'string' && /^(https?:\/\/|\/)/.test(next)) { window.location.assign(next); return }
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
       // One message for every credential failure, so the screen never says whether an account exists.

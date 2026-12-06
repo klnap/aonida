@@ -11,6 +11,10 @@ TBD-CMS is a code-first headless CMS. Content models are defined in code; you ma
 
 This skill covers the local development setup only: the target is a loopback Playground, the Management API requires a signed-in administrator or a scoped machine credential (`TBD_API_KEY`, issued under Account > Access tokens). Your credential decides what you may do: 401 means it is missing, invalid, expired or revoked, 403 means it lacks that permission, model or locale. Report either to the user; never look for a way around it, and never ask to be given a broader one than the task needs.
 
+## Remote MCP
+
+Over Remote MCP you act through a grant an administrator approved, not as a person. It has the same tools minus bulk changes and configuration apply (no `tbd_preview_collection_change`, `tbd_execute_collection_change` or `tbd_apply_configuration`), and writing, publishing and translation tools appear only if the grant includes them. A 401 means the connection was revoked or expired: ask the user to reconnect. A 403 means the grant lacks that permission, model or locale: report it and do not look for another route. Binary media transfer is not available there.
+
 ## Ground rules
 
 1. **Discover first.** `tbd_get_project`, `tbd_list_models`, `tbd_get_model`. Do not guess model IDs, field names or locales.

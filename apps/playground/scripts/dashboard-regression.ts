@@ -53,6 +53,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const } }),
       humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const } }),
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') }, revokeCredential: async () => false,
+      remote: undefined,
       handle: async () => new Response(null, { status: 404 }),
       status: async () => ({ schema: 'available' as const, administrator: 'provisioned' as const }),
       provisionFirstAdministrator: async () => { throw new Error('Not available in the fixture.') },

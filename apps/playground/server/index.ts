@@ -7,6 +7,7 @@ import { config } from '../config.js'
 import { createAdminAPI } from './admin-api.js'
 import { createAuthentication } from '@klnap/database-postgres/authentication'
 import { createContentHTTPAPI } from './content-api.js'
+import { mountRemoteMcp } from './remote-mcp.js'
 import { createLocalPublicMediaAPI, localPublicMediaPolicy } from './public-media.js'
 
 const configuredMutationSetting = process.env.DASHBOARD_LOCAL_MUTATIONS
@@ -57,6 +58,8 @@ const authentication = createAuthentication({
   secret: process.env.BETTER_AUTH_SECRET,
   production: false,
   logger: runtime.logger,
+  // Remote MCP is optional and off unless the canonical resource URL is configured, for example http://127.0.0.1:4173/mcp.
+  ...(process.env.REMOTE_MCP_URL ? { remote: { resource: process.env.REMOTE_MCP_URL } } : {}),
   ...(process.env.AUTH_TRUSTED_PROXY_HEADER ? { trustedProxyHeader: process.env.AUTH_TRUSTED_PROXY_HEADER } : {}),
 })
 const app = createAdminAPI(runtime, {
@@ -82,6 +85,7 @@ const health = createHealthHandler(async () => {
   return { ready: (await authentication.status()).schema === 'available' }
 })
 app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
+const remoteMcp = authentication.remote ? mountRemoteMcp(app, authentication.remote, { port, allowLocalMutations, logger: runtime.logger }) : undefined
 app.route('/', createContentHTTPAPI(runtime))
 if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(runtime))
 const assets = fileURLToPath(new URL('../dist/dashboard/', import.meta.url))
@@ -110,7 +114,7 @@ const shutdown = async (): Promise<void> => {
   if (closing) return
   closing = true
   server.stop(true)
-  await Promise.allSettled([runtime.close(), authentication.close()])
+  await Promise.allSettled([remoteMcp?.close(), runtime.close(), authentication.close()])
 }
 process.on('SIGINT', () => void shutdown())
 process.on('SIGTERM', () => void shutdown())

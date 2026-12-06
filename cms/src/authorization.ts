@@ -26,7 +26,7 @@ export interface MachineAccess {
 
 /** What an operation needs. Every Management operation declares one; an operation without a rule is denied to machines. */
 export interface AccessRule {
-  /** `human` operations (credentials, provisioning, operations, bulk changes, registry mutations) never accept a machine. */
+  /** `human` operations (credentials, provisioning, operations, bulk changes, registry mutations) never accept a machine or delegated client. */
   readonly permission: Permission | 'human'
   /** The request names one model in its path. */
   readonly model?: true

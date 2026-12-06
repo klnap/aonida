@@ -26,7 +26,26 @@ export interface MachinePrincipal {
   readonly access: MachineAccess
 }
 
-export type TrustedPrincipal = HumanPrincipal | MachinePrincipal
+/**
+ * A registered OAuth client acting through one administrator's explicit consent (Remote MCP). It is neither that
+ * administrator's session nor an API key: its access is the intersection of the verified token scopes, the persisted
+ * grant, the installation's remote-access policy and the consenting administrator's current authorization.
+ */
+export interface DelegatedPrincipal {
+  readonly type: 'delegated'
+  /** `grant:<client id>:<administrator id>`, the actor identity recorded for its actions. */
+  readonly id: string
+  readonly name: string
+  readonly clientId: string
+  /** The administrator who consented. Recorded for attribution only; never an authority source. */
+  readonly grantedBy: string
+  readonly access: MachineAccess
+}
+
+/** Principals that act within recorded access instead of the administrator grant. */
+export type RestrictedPrincipal = MachinePrincipal | DelegatedPrincipal
+
+export type TrustedPrincipal = HumanPrincipal | MachinePrincipal | DelegatedPrincipal
 
 /** The existing operation-context actor for a trusted principal. Machines are recorded as integrations. */
 export function principalActor(principal: TrustedPrincipal): { readonly type: 'user' | 'integration'; readonly id: string } {

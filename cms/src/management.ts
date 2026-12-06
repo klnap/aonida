@@ -32,7 +32,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
-  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke',
+  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -94,6 +94,40 @@ export interface ManagementCredential {
 export interface ManagementCredentialListResponse { readonly contractVersion: 1; readonly credentials: readonly ManagementCredential[] }
 export interface ManagementCredentialCreateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; /** The complete secret, returned only now. */ readonly secret: string }
 export interface ManagementCredentialRevokeResponse { readonly contractVersion: 1; readonly revoked: true; readonly id: string }
+
+export interface ManagementApplicationRegisterInput {
+  readonly name: string
+  /** Exact HTTPS redirect URIs, or http loopback ones for local clients. */
+  readonly redirectUris: readonly string[]
+}
+
+/** One administrator's consent for an application: what it may do through Remote MCP, and nothing else. */
+export interface ManagementApplicationGrant {
+  readonly administrator: { readonly id: string; readonly name: string; readonly email: string }
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+  /** The application may obtain refresh tokens, so it keeps access until the grant is removed. */
+  readonly offlineAccess: boolean
+  readonly grantedAt: string
+}
+
+/** Safe metadata of a registered OAuth application. Client secrets, tokens and hashes are never part of it. */
+export interface ManagementApplication {
+  readonly id: string
+  readonly name: string
+  readonly redirectUris: readonly string[]
+  readonly registeredAt: string
+  readonly grants: readonly ManagementApplicationGrant[]
+}
+export interface ManagementApplicationListResponse {
+  readonly contractVersion: 1
+  /** Whether Remote MCP is enabled for this installation, its canonical resource URL and the permissions it may ever grant. */
+  readonly remote: { readonly enabled: boolean; readonly resource: string | null; readonly permissions: readonly Permission[] }
+  readonly applications: readonly ManagementApplication[]
+}
+export interface ManagementApplicationRegisterResponse { readonly contractVersion: 1; readonly application: ManagementApplication }
+export interface ManagementApplicationRemoveResponse { readonly contractVersion: 1; readonly removed: true; readonly id: string }
 
 export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }
 export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
@@ -377,6 +411,7 @@ type ManagementInputMap = {
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
   credentialCreate: ManagementCredentialCreateInput
+  applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
 }

@@ -87,6 +87,11 @@ const schemas: Record<string, Schema> = {
   CredentialListResponse: envelope({ credentials: list(ref('Credential')) }),
   CredentialCreateResponse: envelope({ credential: ref('Credential'), secret: { type: 'string', description: 'The complete credential, shown once. Store it in a secret manager; it cannot be read again.' } }),
   CredentialRevokeResponse: envelope({ revoked: { const: true }, id: str }),
+  Application: obj({ id: { type: 'string', description: 'The OAuth client_id.' }, name: str, redirectUris: list(str), registeredAt: str,
+    grants: list(obj({ administrator: obj({ id: str, name: str, email: str }), permissions: list({ type: 'string' }), models: { oneOf: [{ const: '*' }, list(str)] }, locales: { oneOf: [{ const: '*' }, list(str)] }, offlineAccess: bool, grantedAt: str })) }),
+  ApplicationListResponse: envelope({ remote: obj({ enabled: bool, resource: { type: ['string', 'null'] }, permissions: list({ type: 'string' }) }), applications: list(ref('Application')) }),
+  ApplicationRegisterResponse: envelope({ application: ref('Application') }),
+  ApplicationRemoveResponse: envelope({ removed: { const: true }, id: str }),
   OpenApiDocument: { type: 'object', additionalProperties: true },
 }
 
@@ -124,7 +129,7 @@ export function managementOpenApi(): Record<string, unknown> {
       [operation.method]: {
         operationId: operation.id,
         summary: operation.summary,
-        description: [operation.effect, operation.access.permission === 'human' ? 'Requires a signed-in administrator; machine credentials are refused.' : `Credential permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}.`].filter(Boolean).join(' '),
+        description: [operation.effect, operation.access.permission === 'human' ? 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.' : `Credential or grant permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}.`].filter(Boolean).join(' '),
         security: operation.access.permission === 'human' ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
         'x-permission': operation.access.permission,
         tags: [operation.path.split('/')[1] ?? 'project'],
@@ -148,7 +153,7 @@ export function managementOpenApi(): Record<string, unknown> {
     info: {
       title: 'TBD-CMS Management API (local Playground)',
       version: '1',
-      description: 'Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Operations marked human-only refuse credentials. '
+      description: 'Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. '
         + 'Requests are also restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header (cookies) and application/json (except uploads); these are restrictions, never authentication. Sending both a session cookie and a key is rejected as ambiguous. '
         + 'Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.',
     },
