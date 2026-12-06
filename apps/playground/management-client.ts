@@ -7,6 +7,18 @@ const requestTimeoutMs = 15_000
 const translationTimeoutMs = 5 * 60_000
 export const transferTimeoutMs = 10 * 60_000
 
+/**
+ * The machine credential comes only from the TBD_API_KEY environment variable: never an argument, never a URL, never
+ * printed. It is sent in the x-api-key header to the loopback target only (redirects are refused), and the server decides
+ * what it may do.
+ */
+function credentialHeader(): Record<string, string> {
+  const key = process.env.TBD_API_KEY
+  if (key === undefined || key === '') return {}
+  if (!/^[\x21-\x7e]{16,256}$/.test(key)) invalidArguments('TBD_API_KEY is not a valid credential.')
+  return { 'x-api-key': key }
+}
+
 /** `outcome: 'unknown'` means a mutation may or may not have been applied; never retry it before inspecting state. */
 export class ManagementClientError extends Error {
   constructor(
@@ -75,6 +87,7 @@ export async function exchange(target: URL, method: string, path: string, payloa
         accept: transfer.binary ? '*/*' : 'application/json',
         ...(transfer.body ? { 'content-type': transfer.contentType ?? 'application/octet-stream' } : payload.body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(sendsOrigin ? { origin: target.origin } : {}),
+        ...credentialHeader(),
       },
       ...(body === undefined ? {} : { body }),
       signal: controller.signal,

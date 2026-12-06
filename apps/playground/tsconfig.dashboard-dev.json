@@ -10,7 +10,8 @@
       "@klnap/cms/sdk/typegen": ["../../cms/src/sdk/typegen.ts"],
       "@klnap/cms/management-contracts": ["../../cms/src/management-contracts.ts"],
       "@klnap/cms/media": ["../../cms/src/media/index.ts"],
-      "@klnap/database-postgres": ["../../adapters/database/postgres/src/index.ts"]
+      "@klnap/database-postgres": ["../../adapters/database/postgres/src/index.ts"],
+      "@klnap/database-postgres/authentication": ["../../adapters/database/postgres/src/authentication.ts"]
     }
   }
 }

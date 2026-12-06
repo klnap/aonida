@@ -1,10 +1,10 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { attemptLimiter, ProvisioningError } from './authentication.js'
-import type { AdminAuthentication } from './authentication.js'
-import { principalActor } from '@klnap/cms'
-import type { TrustedPrincipal } from '@klnap/cms'
+import { attemptLimiter, ProvisioningError } from '@klnap/database-postgres/authentication'
+import type { AdminAuthentication } from '@klnap/database-postgres/authentication'
+import { authorizeAccess, matchManagementOperation, principalActor } from '@klnap/cms'
+import type { AccessDecision, MachinePrincipal, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, TrustedPrincipal } from '@klnap/cms'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@klnap/cms/media'
@@ -103,12 +103,47 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   // 401, a valid session without an administrator grant is 403. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above
   // only restrict further; none of them grants identity.
   const publicAdminPaths = new Set(['/api/admin/bootstrap', '/api/admin/setup', '/api/admin/setup/administrator'])
+  const canonicalLocale = (value: unknown): string | undefined => { try { return typeof value === 'string' ? Intl.getCanonicalLocales(value)[0] : undefined } catch { return undefined } }
+  /** Machine credentials may only call classified Management operations, and only within their permissions, models and locales. */
+  async function authorizeMachine(context: { req: { raw: Request; method: string } }, principal: MachinePrincipal): Promise<AccessDecision> {
+    const url = new URL(context.req.raw.url)
+    const matched = matchManagementOperation(context.req.method, url.pathname)
+    // Dashboard routes, setup and anything unclassified stay with signed-in administrators.
+    if (!matched) return { allowed: false, reason: 'This route is available to signed-in administrators only.' }
+    const rule = matched.operation.access
+    let body: Record<string, unknown> = {}
+    if (rule.locale === 'body' || rule.locales || rule.shared) {
+      const length = Number(context.req.raw.headers.get('content-length') ?? 0)
+      if (length <= 1_048_576) {
+        try { const parsed: unknown = JSON.parse(await context.req.raw.clone().text()); if (isRecord(parsed)) body = parsed } catch { /* the handler answers invalid JSON */ }
+      }
+    }
+    const locale = rule.locale === 'query' ? canonicalLocale(url.searchParams.get('locale')) : rule.locale === 'path' ? canonicalLocale(matched.params.locale) : rule.locale === 'body' ? canonicalLocale(body.locale) : undefined
+    const locales = rule.locales ? [canonicalLocale(body.sourceLocale), canonicalLocale(body.targetLocale)].filter((value): value is string => value !== undefined) : undefined
+    return authorizeAccess(principal, rule, {
+      ...(matched.params.model ? { model: matched.params.model } : {}),
+      ...(locale ? { locale } : {}), ...(locales ? { locales } : {}),
+      ...(rule.mediaModels ? { models: (url.searchParams.get('models') ?? '').split(',').filter(Boolean) } : {}),
+      ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
+    })
+  }
+  // Authorization gate. Everything under /api/admin requires a trusted principal: a signed-in administrator, or a machine
+  // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
+  // token-protected setup routes are open. Status mapping: 401 no valid credential (or an ambiguous session-plus-key),
+  // 403 valid but not permitted, 429 key rate limit. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above only restrict
+  // further; none of them grants identity or authority.
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
     const resolved = await authentication.principal(context.req.raw)
-    if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in to continue. Programmatic credentials for the CLI and MCP are not available yet.')
+    if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in, or send a valid x-api-key credential.')
+    if (resolved.status === 'ambiguous') return errorResponse(context, 401, 'AMBIGUOUS_CREDENTIALS', 'Send either a session cookie or an x-api-key credential, not both.')
+    if (resolved.status === 'rate-limited') return errorResponse(context, 429, 'RATE_LIMITED', 'The credential exceeded its rate limit.')
     if (resolved.status === 'forbidden') return errorResponse(context, 403, 'FORBIDDEN', 'This account is not authorized to manage the CMS.')
     if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
+    if (resolved.principal.type === 'machine') {
+      const decision = await authorizeMachine(context, resolved.principal)
+      if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
+    }
     await principals.run(resolved.principal, next)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
   })
@@ -124,7 +159,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
     const project = await runtime.project.get()
-    const resolved = await authentication.principal(context.req.raw)
+    const resolved = await authentication.humanPrincipal(context.req.raw)
     const status = await authentication.status()
     const authenticationState = {
       status: status.schema !== 'available' ? 'unavailable' : status.administrator === 'unprovisioned' ? 'setup-required'
@@ -160,6 +195,40 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     try {
       const project = await runtime.project.get()
       return context.json(managementProjectResponse(project))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  // Credential management is for signed-in administrators only (the operation table marks it human, and machines are
+  // refused above). A credential acts as itself; the issuer is recorded as owner but is never its actor.
+  const humanIssuer = (): string => {
+    const principal = principals.getStore()
+    if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Credentials are managed by signed-in administrators.')
+    return principal.id.replace(/^user:/, '')
+  }
+  app.get('/api/admin/management/v1/credentials', async context => {
+    try { return context.json({ contractVersion: 1, credentials: await authentication.listCredentials() } satisfies ManagementCredentialListResponse) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/credentials', async context => {
+    try {
+      const issuer = humanIssuer()
+      const input = await managementBody(context.req.raw, 'credentialCreate')
+      if (input.models !== '*') for (const model of input.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
+      const locales = input.locales === '*' ? '*' as const : input.locales.map(code => canonicalLocaleCode(code))
+      let created: { id: string; secret: string }
+      try { created = await authentication.createCredential(issuer, { ...input, locales }) }
+      catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
+      const credential = (await authentication.listCredentials()).find(item => item.id === created.id)
+      if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The credential was created but could not be read back.')
+      return context.json({ contractVersion: 1, credential, secret: created.secret } satisfies ManagementCredentialCreateResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/credentials/:id/revoke', async context => {
+    try {
+      humanIssuer()
+      const id = context.req.param('id')
+      if (!await authentication.revokeCredential(id)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such credential.')
+      return context.json({ contractVersion: 1, revoked: true, id } satisfies ManagementCredentialRevokeResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -207,7 +276,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     context.header('Cache-Control', 'private, no-store')
     try {
       const project = await runtime.project.get()
-      const models = managementModelSummaries(runtime.schema, project)
+      const principal = principals.getStore()
+      const visible = principal?.type === 'machine' && principal.access.models !== '*' ? new Set(principal.access.models) : undefined
+      const models = managementModelSummaries(runtime.schema, project).filter(model => !visible || visible.has(model.id))
       const response: ManagementModelListResponse = { contractVersion: 1, models, total: models.length }
       return context.json(response)
     } catch (error) { return handleError(context, error) }

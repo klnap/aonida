@@ -11,6 +11,7 @@ import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './medi
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'
 import type { RuntimeDiagnostics } from './health.js'
+import type { Permission } from './authorization.js'
 import type { OutboxFailurePage, OutboxStatus } from './database/types.js'
 import { managementInputSchemas } from './management-contracts.js'
 export { managementInputSchemas }
@@ -31,7 +32,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
-  'outbox.status', 'outbox.failures', 'outbox.retry',
+  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -65,6 +66,34 @@ export interface ManagementDiagnosticsResponse {
     }
   }
 }
+
+export interface ManagementCredentialCreateInput {
+  readonly name: string
+  readonly expiresInDays: number
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+}
+
+/** Safe metadata only: the secret and its hash are never part of it. */
+export interface ManagementCredential {
+  readonly id: string
+  readonly name: string
+  /** The first characters of the secret, for recognition. */
+  readonly prefix: string | null
+  readonly status: 'active' | 'revoked' | 'expired'
+  readonly createdAt: string
+  readonly expiresAt: string | null
+  readonly lastUsedAt: string | null
+  /** Who issued it. The credential never acts as the issuer. */
+  readonly issuer: { readonly id: string; readonly name: string; readonly email: string } | null
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+}
+export interface ManagementCredentialListResponse { readonly contractVersion: 1; readonly credentials: readonly ManagementCredential[] }
+export interface ManagementCredentialCreateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; /** The complete secret, returned only now. */ readonly secret: string }
+export interface ManagementCredentialRevokeResponse { readonly contractVersion: 1; readonly revoked: true; readonly id: string }
 
 export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }
 export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
@@ -347,6 +376,7 @@ type ManagementInputMap = {
   collectionChange: ManagementCollectionChangeInput
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
+  credentialCreate: ManagementCredentialCreateInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
 }

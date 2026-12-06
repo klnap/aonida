@@ -1,18 +1,34 @@
+import type { MachineAccess } from './authorization.js'
+
 /**
- * The only identity the CMS domain sees. Authentication (Better Auth in the Playground) establishes it and
- * TBD grants it; the Core never receives or depends on an authentication session object.
+ * The only identities the CMS domain sees. Authentication (Better Auth in the PostgreSQL integration) establishes
+ * them and TBD authorizes them; the Core never receives or depends on an authentication session or credential object.
  */
-export interface TrustedPrincipal {
+export interface HumanPrincipal {
   readonly type: 'user'
   /** Stable actor identity recorded in activity, revisions and comments. */
   readonly id: string
   readonly name: string
   readonly email: string
   /** Explicit administrator grant held by TBD. Authenticated users without it are denied. */
-  readonly administrator: boolean
+  readonly administrator: true
 }
 
-/** The existing operation-context actor for a trusted principal. */
-export function principalActor(principal: TrustedPrincipal): { readonly type: 'user'; readonly id: string } {
-  return { type: 'user', id: principal.id }
+/**
+ * A scoped programmatic credential acting as itself. It never becomes the human who issued it and never inherits
+ * that human's administrator authority: its access is exactly what the credential records.
+ */
+export interface MachinePrincipal {
+  readonly type: 'machine'
+  /** `key:<credential id>`, the actor identity recorded for its actions. */
+  readonly id: string
+  readonly name: string
+  readonly access: MachineAccess
+}
+
+export type TrustedPrincipal = HumanPrincipal | MachinePrincipal
+
+/** The existing operation-context actor for a trusted principal. Machines are recorded as integrations. */
+export function principalActor(principal: TrustedPrincipal): { readonly type: 'user' | 'integration'; readonly id: string } {
+  return principal.type === 'user' ? { type: 'user', id: principal.id } : { type: 'integration', id: principal.id }
 }

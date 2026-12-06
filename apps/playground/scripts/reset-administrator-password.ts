@@ -1,5 +1,5 @@
 import { jsonLogger } from '@klnap/cms'
-import { createAuthentication } from '../server/authentication.js'
+import { createAuthentication } from '@klnap/database-postgres/authentication'
 
 // Trusted-operator recovery for a lost administrator password when no recovery email is configured.
 // Authority is shell access to this server, its DATABASE_URL and BETTER_AUTH_SECRET. It uses Better Auth's own password

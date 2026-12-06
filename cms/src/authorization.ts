@@ -1,0 +1,78 @@
+import type { TrustedPrincipal } from './principal.js'
+
+/**
+ * Native, deny-by-default capabilities for machine credentials. Humans are authorized by the explicit administrator
+ * grant instead. Publication, deletion, translation (which sends content to an external provider) and configuration
+ * writes are separate from ordinary document writes, so no write permission implies another.
+ */
+export const permissions = [
+  'schema:read', 'documents:read', 'documents:write', 'documents:delete',
+  'publication:publish', 'publication:unpublish', 'revisions:read', 'revisions:restore',
+  'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
+  'translation:generate', 'configuration:read', 'configuration:write',
+] as const
+export type Permission = typeof permissions[number]
+
+export function isPermission(value: unknown): value is Permission {
+  return typeof value === 'string' && (permissions as readonly string[]).includes(value)
+}
+
+/** What a credential grants. Models and locales are explicit: `*` means all, a list means only those, and nothing is implied. */
+export interface MachineAccess {
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+}
+
+/** What an operation needs. Every Management operation declares one; an operation without a rule is denied to machines. */
+export interface AccessRule {
+  /** `human` operations (credentials, provisioning, operations, bulk changes, registry mutations) never accept a machine. */
+  readonly permission: Permission | 'human'
+  /** The request names one model in its path. */
+  readonly model?: true
+  /** Where the single locale comes from. A locale-restricted credential must name a permitted one explicitly. */
+  readonly locale?: 'query' | 'body' | 'path'
+  /** Source and target locales in the body (translation). */
+  readonly locales?: 'source-target'
+  /** The result or effect spans every locale, so only a credential with all locales may use it. */
+  readonly allLocales?: true
+  /** The result or effect spans models (references, trash, configuration), so only a credential with all models may use it. */
+  readonly allModels?: true
+  /** The write may touch Shared fields, which belong to every locale: restricted credentials must write the localized scope only. */
+  readonly shared?: true
+  /** A catalog query naming upload collections in `models`. */
+  readonly mediaModels?: true
+}
+
+export interface AccessContext {
+  readonly model?: string
+  readonly locale?: string
+  readonly locales?: readonly string[]
+  readonly models?: readonly string[]
+  readonly scope?: string
+  readonly includeShared?: boolean
+}
+
+export type AccessDecision = { readonly allowed: true } | { readonly allowed: false; readonly reason: string }
+
+const deny = (reason: string): AccessDecision => ({ allowed: false, reason })
+
+export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | undefined, context: AccessContext): AccessDecision {
+  if (principal.type === 'user') return { allowed: true }
+  if (!rule) return deny('This operation is not available to credentials.')
+  if (rule.permission === 'human') return deny('This operation is available to signed-in administrators only.')
+  const { access } = principal
+  if (!access.permissions.includes(rule.permission)) return deny(`The credential lacks the ${rule.permission} permission.`)
+  const allowsModel = (model: string) => access.models === '*' || access.models.includes(model)
+  const allowsLocale = (locale: string) => access.locales === '*' || access.locales.includes(locale)
+  if (rule.allModels && access.models !== '*') return deny('This operation spans models and needs a credential with all models.')
+  if (rule.allLocales && access.locales !== '*') return deny('This operation spans locales and needs a credential with all locales.')
+  if (rule.model && (!context.model || !allowsModel(context.model))) return deny('The credential does not include this model.')
+  if (rule.mediaModels && access.models !== '*') {
+    if (!context.models?.length || !context.models.every(allowsModel)) return deny('Name the permitted collections in the models filter.')
+  }
+  if (rule.locale && access.locales !== '*' && (!context.locale || !allowsLocale(context.locale))) return deny('Name a locale the credential includes.')
+  if (rule.locales && access.locales !== '*' && !(context.locales?.length === 2 && context.locales.every(allowsLocale))) return deny('Both locales must be included in the credential.')
+  if (rule.shared && access.locales !== '*' && (context.scope !== 'localized' || context.includeShared === true)) return deny('A locale-restricted credential may only write the localized scope, because Shared fields belong to every locale.')
+  return { allowed: true }
+}

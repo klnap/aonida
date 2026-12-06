@@ -1,13 +1,17 @@
 import { randomBytes } from 'node:crypto'
+import { apiKey } from '@better-auth/api-key'
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { Pool } from 'pg'
-import type { Logger, TrustedPrincipal } from '@klnap/cms'
+import { isPermission, permissions as knownPermissions } from '@klnap/cms'
+import type { HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms'
 
 /**
- * Better Auth integration. Better Auth owns passwords, sessions and cookies; this module turns a valid session
- * into a TrustedPrincipal and checks TBD's own administrator grant. Nothing here is imported by the Core, the
- * public Content API or the browser bundles.
+ * Supported Better Auth integration (`@klnap/database-postgres/authentication`). Better Auth owns passwords, sessions,
+ * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
+ * against TBD's own administrator grant) and a verified API key into a machine principal that acts as itself with
+ * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
+ * host and an optional mail sender. Nothing here is imported by the Core, the public Content API or browser bundles.
  *
  * Persistence: Better Auth's `pg` pool is separate from the CMS adapter's postgres-js client, because Better
  * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
@@ -36,6 +40,19 @@ export type PrincipalResult =
   | { readonly status: 'unauthenticated' }
   | { readonly status: 'forbidden' }
   | { readonly status: 'unavailable' }
+  /** A session cookie and an API key arrived together. Neither is used. */
+  | { readonly status: 'ambiguous' }
+  | { readonly status: 'rate-limited' }
+
+export type HumanPrincipalResult = Exclude<PrincipalResult, { status: 'ok' }> | { readonly status: 'ok'; readonly principal: HumanPrincipal; readonly setCookies: readonly string[] }
+
+export interface CredentialInput {
+  readonly name: string
+  readonly expiresInDays: number
+  readonly permissions: readonly Permission[]
+  readonly models: '*' | readonly string[]
+  readonly locales: '*' | readonly string[]
+}
 
 export interface Provisioning { readonly name: string; readonly email: string; readonly password: string }
 export class ProvisioningError extends Error {
@@ -43,11 +60,13 @@ export class ProvisioningError extends Error {
 }
 
 const minPasswordLength = 15
+const apiKeyHeader = 'x-api-key'
+const keyPattern = /^[\x21-\x7e]{16,256}$/
 const provisioningLock = 94071332
 /** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
-const disabledPaths = ['/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token']
+const disabledPaths = ['/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
 
 export function createAuthentication(options: AuthenticationOptions) {
   const base = new URL(options.baseURL)
@@ -98,6 +117,15 @@ export function createAuthentication(options: AuthenticationOptions) {
         },
       } : {}),
     },
+    // API keys: hashed at rest, finite expiry, named, per-key rate limit, and never a session. The plugin's own HTTP
+    // routes are disabled and not on the allow-list; keys are issued only by createCredential below.
+    plugins: [apiKey({
+      enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
+      defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
+      apiKeyHeaders: apiKeyHeader,
+      keyExpiration: { defaultExpiresIn: 30 * 86_400, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
+      rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
+    })],
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
@@ -113,9 +141,11 @@ export function createAuthentication(options: AuthenticationOptions) {
   const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength }, rateLimit: { enabled: false } })
 
   const principals = new WeakMap<Request, Promise<PrincipalResult>>()
+  const humans = new WeakMap<Request, Promise<HumanPrincipalResult>>()
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
+  const sessionCookie = /(?:^|;\s*)(?:__Secure-)?tbd\.session_token=/
 
-  async function resolvePrincipal(request: Request): Promise<PrincipalResult> {
+  async function resolveHuman(request: Request): Promise<HumanPrincipalResult> {
     try {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
@@ -130,6 +160,49 @@ export function createAuthentication(options: AuthenticationOptions) {
     }
   }
 
+  /** Reads a stored permissions object. Unknown capabilities are dropped, so a malformed record can only lose access. */
+  function parsePermissions(raw: unknown): Permission[] {
+    const value = typeof raw === 'string' ? safeJson(raw) : raw
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    const granted = new Set<Permission>()
+    for (const [resource, actions] of Object.entries(value as Record<string, unknown>)) {
+      if (!Array.isArray(actions)) continue
+      for (const action of actions) if (typeof action === 'string' && isPermission(`${resource}:${action}`)) granted.add(`${resource}:${action}` as Permission)
+    }
+    return [...granted]
+  }
+  function parseScope(value: unknown): '*' | string[] {
+    if (value === '*') return '*'
+    return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
+  }
+  function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
+
+  async function resolveMachine(key: string): Promise<PrincipalResult> {
+    if (!keyPattern.test(key)) return { status: 'unauthenticated' }
+    try {
+      // Official verification: hash comparison, expiry, enabled flag and the per-key rate limit. Authorization is
+      // decided natively afterwards from what the key records, never from caller-supplied claims.
+      const result = await auth.api.verifyApiKey({ body: { key } })
+      if (!result.valid || !result.key) return { status: /rate/i.test(result.error?.code ?? '') ? 'rate-limited' : 'unauthenticated' }
+      const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
+      const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { models?: unknown; locales?: unknown }
+      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales) }
+      const principal: MachinePrincipal = { type: 'machine', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
+      return { status: 'ok', setCookies: [], principal }
+    } catch (error) {
+      options.logger({ level: 'error', component: 'authentication', event: 'credential.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return { status: 'unavailable' }
+    }
+  }
+
+  async function resolvePrincipal(request: Request): Promise<PrincipalResult> {
+    const key = request.headers.get(apiKeyHeader)
+    if (key === null) return resolveHuman(request)
+    // A credential is never combined with, or silently replaced by, a browser session.
+    if (sessionCookie.test(request.headers.get('cookie') ?? '')) return { status: 'ambiguous' }
+    return resolveMachine(key)
+  }
+
   function clientAddress(request: Request, socketAddress: string | undefined): string | undefined {
     const forwarded = options.trustedProxyHeader ? request.headers.get(options.trustedProxyHeader)?.split(',')[0]?.trim() : undefined
     return forwarded || socketAddress
@@ -142,6 +215,12 @@ export function createAuthentication(options: AuthenticationOptions) {
     principal(request: Request): Promise<PrincipalResult> {
       let pending = principals.get(request)
       if (!pending) { pending = resolvePrincipal(request); principals.set(request, pending) }
+      return pending
+    },
+    /** Browser session only. The Dashboard and account endpoints never accept an API key. */
+    humanPrincipal(request: Request): Promise<HumanPrincipalResult> {
+      let pending = humans.get(request)
+      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
       return pending
     },
     /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
@@ -212,6 +291,52 @@ export function createAuthentication(options: AuthenticationOptions) {
         try { if (locked) await client.query('SELECT pg_advisory_unlock($1)', [provisioningLock]) } finally { client.release() }
       }
     },
+    /**
+     * Issues a machine credential. The issuer owns the record (so deleting the issuer deletes it) but the credential
+     * acts only as itself. The complete secret is returned here once; only its hash is stored.
+     */
+    async createCredential(issuerUserId: string, input: CredentialInput): Promise<{ readonly id: string; readonly secret: string }> {
+      const name = input.name.trim()
+      if (!name || name.length > 32) throw new RangeError('Name the credential with 1 to 32 characters.')
+      if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365) throw new RangeError('A credential expires in 1 to 365 days.')
+      if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+      const scope = (value: '*' | readonly string[]) => value === '*' || (Array.isArray(value) && value.length > 0 && value.length <= 100)
+      if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey')
+      if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many credentials. Revoke and delete old ones first.')
+      const grants: Record<string, string[]> = {}
+      for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
+      const created = await auth.api.createApiKey({ body: { name, expiresIn: input.expiresInDays * 86_400, permissions: grants, metadata: { models: input.models, locales: input.locales }, userId: issuerUserId } })
+      options.logger({ level: 'info', component: 'authentication', event: 'credential.created', credentialId: created.id })
+      return { id: created.id, secret: created.key }
+    },
+    /** Safe metadata only. The stored hash is never selected. */
+    async listCredentials(): Promise<readonly ManagementCredential[]> {
+      const { rows } = await pool.query(`SELECT k.id, k.name, k.start, k.enabled, k."expiresAt", k."createdAt", k."lastRequest", k.permissions, k.metadata,
+        u.id AS "issuerId", u.name AS "issuerName", u.email AS "issuerEmail"
+        FROM apikey k LEFT JOIN "user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
+      const now = Date.now()
+      return rows.map((row): ManagementCredential => {
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { models?: unknown; locales?: unknown } | undefined
+        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : null
+        return {
+          id: String(row.id), name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
+          status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
+          createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
+          issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
+          permissions: parsePermissions(row.permissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
+        }
+      })
+    },
+    /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
+    async revokeCredential(id: string): Promise<boolean> {
+      const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
+      const owner = found.rows[0]?.referenceId as string | undefined
+      if (!owner) return false
+      await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
+      options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
+      return true
+    },
     /** Trusted-operator password reset: authority is shell access to the database and server secret. Revokes all sessions. */
     async operatorResetPassword(email: string, password: string): Promise<void> {
       if (password.length < minPasswordLength || password.length > 128) throw new Error(`Use a password of ${minPasswordLength} to 128 characters.`)
@@ -228,7 +353,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'principal' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

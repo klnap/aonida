@@ -1,5 +1,6 @@
 // Pure data: the transport request schemas shared by the HTTP validator, OpenAPI and the local MCP server.
-// Keep this file free of imports so clients can load it without the CMS runtime.
+// Its only import is the dependency-free permission vocabulary, so clients load it without the CMS runtime.
+import { permissions } from './authorization.js'
 
 export const localeCodeSchema = { type: 'string', minLength: 2, maxLength: 128 } as const
 const policySchema = {
@@ -32,6 +33,13 @@ export const managementInputSchemas = {
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
+  credentialCreate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 32 },
+    expiresInDays: { type: 'integer', minimum: 1, maximum: 365 },
+    permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
+    models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
+    locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+  }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
   outboxRetry: { type: 'object', properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, target: { type: 'string', pattern: '^[\\w.-]{1,80}$' } }, required: ['eventId', 'target'], additionalProperties: false },
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },

@@ -69,8 +69,10 @@ const tools: readonly Tool[] = [
   { name: 'tbd_get_project', title: 'Project status', kind: 'read', input: object({}),
     description: 'Project name, default locale, locale registry, supported operations, runtime diagnostics and whether translation is available. Start here.',
     async run(_args, c) {
-      const [project, diagnostics, translation] = await Promise.all(['project', 'diagnostics', 'translation'].map(name => request<Record<string, unknown>>(c.target, 'GET', `${api}/${name}`, undefined, c.signal)))
-      return { contractVersion: 1, ...project, diagnostics: diagnostics!.components, translation: { available: translation!.available, ...(translation!.limits ? { limits: translation!.limits } : {}) } }
+      const read = (name: string) => request<Record<string, unknown>>(c.target, 'GET', `${api}/${name}`, undefined, c.signal)
+      // Diagnostics are administrator-only; a credential simply does not see them.
+      const [project, diagnostics, translation] = await Promise.all([read('project'), read('diagnostics').catch(error => { if (error instanceof ManagementClientError && error.status === 403) return undefined; throw error }), read('translation')])
+      return { contractVersion: 1, ...project, ...(diagnostics ? { diagnostics: diagnostics.components } : {}), translation: { available: translation.available, ...(translation.limits ? { limits: translation.limits } : {}) } }
     } },
   { name: 'tbd_list_models', title: 'List models', kind: 'read', input: object({}),
     description: 'Compact list of content models: kind (collection or singleton), localization mode, locale policy, effective locales and capabilities.', run: get(() => `${api}/models`) },
@@ -203,6 +205,7 @@ const instructions = [
   'Writes change working (draft) content only. Publication, unpublishing, discarding and trash are separate explicit tools; never publish unless asked.',
   'Versioned writes need expectedVersion. On a 409 conflict re-read and decide again; never blindly overwrite. Trash and restore need an impactToken from tbd_preview_impact.',
   'If a result says the outcome is unknown, do not retry: read the current state first. Binary media transfer is not available here; use the tbd CLI.',
+  'Your credential decides what you may do (permissions, models, locales); the startup switches only narrow it further. A 403 means the credential lacks that access: tell the user, do not look for another way.',
 ].join('\n')
 
 function failure(error: unknown): CallToolResult {
@@ -217,7 +220,9 @@ function failure(error: unknown): CallToolResult {
     // Only a lost read can be repeated unchanged; a rejected request needs different input.
     retrySafe: known && error.outcome === 'not_applicable' && (status === undefined || status >= 500),
     ...(outcomeUnknown ? { hint: 'The change may or may not have been applied. Do not retry; read the current state first.' }
-      : status === 401 ? { hint: 'The CMS requires a signed-in administrator. This server has no credential yet; scoped agent credentials are a later milestone. Tell the user instead of retrying.' }
+      : status === 401 ? { hint: 'The CMS rejected the credential. Check that TBD_API_KEY is set to a valid, unexpired, unrevoked credential. Tell the user instead of retrying.' }
+      : status === 403 ? { hint: 'The credential does not include this permission, model or locale. Tell the user; do not look for another way.' }
+      : status === 429 ? { hint: 'The credential is rate limited. Wait before trying again.' }
       : status === 409 ? { hint: 'The target changed or a guard refused the change. Read the current state and decide again; do not overwrite blindly.' } : {}),
     ...(known && error.details !== undefined ? { details: error.details } : {}),
   }
@@ -250,6 +255,7 @@ export function buildMcpServer(options: McpOptions): McpServer {
 
 export async function serveMcp(options: McpOptions): Promise<void> {
   const handle = serveStdio(() => buildMcpServer(options), { onerror: error => process.stderr.write(`tbd mcp: ${error.message}\n`) })
+  if (!process.env.TBD_API_KEY) process.stderr.write('tbd mcp: TBD_API_KEY is not set; protected tools will be answered 401 by the CMS.\n')
   process.stderr.write(`tbd mcp: serving ${options.target.origin} (writes ${options.allowWrites ? 'enabled' : 'disabled'}, translation ${options.allowTranslation ? 'enabled' : 'disabled'})\n`)
   await new Promise<void>(resolve => {
     const stop = () => resolve()

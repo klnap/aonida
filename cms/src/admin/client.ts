@@ -1,5 +1,6 @@
 import type { TranslationSuggestion } from '../translation.js'
 import { DashboardAuthRequiredError } from './types.js'
+import type { ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '../management.js'
 import type { AuthenticationState } from './types.js'
 import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
@@ -180,6 +181,16 @@ export class DashboardClient {
   }
   revokeSession(token: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token }) }
   revokeOtherSessions(): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', {}) }
+
+  listCredentials(): Promise<readonly ManagementCredential[]> {
+    return this.#request('/management/v1/credentials', undefined, (value): value is ManagementCredentialListResponse => isRecord(value) && Array.isArray(value.credentials)).then(result => result.credentials)
+  }
+  createCredential(input: ManagementCredentialCreateInput): Promise<ManagementCredentialCreateResponse> {
+    return this.#mutation('/management/v1/credentials', 'POST', input, (value): value is ManagementCredentialCreateResponse => isRecord(value) && isRecord(value.credential) && isString(value.secret))
+  }
+  revokeCredential(id: string): Promise<unknown> {
+    return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/revoke`, 'POST', {}, (value): value is { revoked: true } => isRecord(value) && value.revoked === true)
+  }
 
   /** Fresh installation: project, first locale and first administrator, authorized by the setup credential. */
   setupInstallation(input: { readonly projectName: string; readonly locale: ContentLocaleInput; readonly administrator: AdministratorInput }, token: string): Promise<unknown> {

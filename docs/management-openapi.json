@@ -3,13 +3,8 @@
   "info": {
     "title": "TBD-CMS Management API (local Playground)",
     "version": "1",
-    "description": "Management transport of the local Playground. Every operation requires an authenticated administrator session (cookie issued by Better Auth at /api/auth/sign-in/email) and is additionally restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header and application/json (except uploads). A signed-in account without an administrator grant receives 403. Loopback and Origin are restrictions, never authentication. The CLI and the local MCP server have no credential yet and receive 401 until scoped agent credentials exist. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
+    "description": "Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Operations marked human-only refuse credentials. Requests are also restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header (cookies) and application/json (except uploads); these are restrictions, never authentication. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
   },
-  "security": [
-    {
-      "sessionCookie": []
-    }
-  ],
   "servers": [
     {
       "url": "http://127.0.0.1:{port}",
@@ -25,6 +20,16 @@
       "get": {
         "operationId": "getProject",
         "summary": "Project state, locale registry and supported operation names.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "project"
         ],
@@ -54,6 +59,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -68,6 +76,13 @@
       "get": {
         "operationId": "getDiagnostics",
         "summary": "Bounded, read-only operational evidence: database, schema, project, migrations, storage and translation wiring, Outbox queue. configured/unconfigured describe wiring only.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "diagnostics"
         ],
@@ -97,6 +112,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -111,6 +129,16 @@
       "get": {
         "operationId": "getOpenApi",
         "summary": "This document.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "openapi.json"
         ],
@@ -140,6 +168,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -154,6 +185,16 @@
       "get": {
         "operationId": "listModels",
         "summary": "Compiled models with effective locales and capabilities.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "models"
         ],
@@ -183,6 +224,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -197,6 +241,16 @@
       "get": {
         "operationId": "getModel",
         "summary": "Compiled field structure of one model, including Shared/Localized placement.",
+        "description": "Credential permission: schema:read; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "models"
         ],
@@ -237,6 +291,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -251,6 +308,16 @@
       "get": {
         "operationId": "exportConfiguration",
         "summary": "Portable runtime configuration: locale registry, default locale and every localized model policy.",
+        "description": "Credential permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "configuration:read",
         "tags": [
           "configuration"
         ],
@@ -280,6 +347,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -294,7 +364,16 @@
       "post": {
         "operationId": "planConfiguration",
         "summary": "Compare a desired configuration with this project. Read-only; nothing is stored.",
-        "description": "Persists nothing, so it stays available when local mutations are disabled. A plan binds to this project and to the current values of the resources it changes.",
+        "description": "Persists nothing, so it stays available when local mutations are disabled. A plan binds to this project and to the current values of the resources it changes. Credential permission: configuration:read; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "configuration:read",
         "tags": [
           "configuration"
         ],
@@ -340,6 +419,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -354,7 +436,16 @@
       "post": {
         "operationId": "applyConfiguration",
         "summary": "Apply a reviewed plan atomically.",
-        "description": "One transaction through the same project operations as the locale endpoints, including their Outbox effects. The plan is recomputed in the transaction: 409 when the target changed since planning, 400 when the plan was edited, blocked or belongs to another project. Never deletes locales, publishes or touches documents. Not retried on an unknown outcome: export and plan again.",
+        "description": "One transaction through the same project operations as the locale endpoints, including their Outbox effects. The plan is recomputed in the transaction: 409 when the target changed since planning, 400 when the plan was edited, blocked or belongs to another project. Never deletes locales, publishes or touches documents. Not retried on an unknown outcome: export and plan again. Credential permission: configuration:write; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "configuration:write",
         "tags": [
           "configuration"
         ],
@@ -400,6 +491,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -414,6 +508,16 @@
       "get": {
         "operationId": "getTranslationStatus",
         "summary": "Whether a translation adapter is configured, and its call limits. Makes no provider call and reveals no adapter details.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "translation"
         ],
@@ -443,6 +547,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -457,7 +564,16 @@
       "post": {
         "operationId": "translateField",
         "summary": "Suggest a translation of one localized field from the source into the target locale.",
-        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion).",
+        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion). Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "translation:generate",
         "tags": [
           "models"
         ],
@@ -522,6 +638,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -537,7 +656,16 @@
       "post": {
         "operationId": "translateDocument",
         "summary": "Suggest translations for every eligible localized field.",
-        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated.",
+        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated. Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "translation:generate",
         "tags": [
           "models"
         ],
@@ -602,6 +730,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -617,7 +748,16 @@
       "post": {
         "operationId": "translateMissing",
         "summary": "Suggest translations only for values missing from the target.",
-        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced.",
+        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced. Credential permission: translation:generate; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "translation:generate",
         "tags": [
           "models"
         ],
@@ -683,6 +823,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -697,7 +840,13 @@
       "get": {
         "operationId": "getOutboxStatus",
         "summary": "Persisted Outbox queue counts (bounded) and the age of the oldest due delivery.",
-        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured.",
+        "description": "Read-only. Says nothing about whether a worker is running. 404 when no Outbox is configured. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "outbox"
         ],
@@ -727,6 +876,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -741,6 +893,13 @@
       "get": {
         "operationId": "listOutboxFailures",
         "summary": "Terminal deliveries (rejected or exhausted), newest first, without payloads.",
+        "description": "Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "outbox"
         ],
@@ -794,6 +953,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -808,7 +970,13 @@
       "post": {
         "operationId": "retryOutboxDelivery",
         "summary": "Requeue one terminal delivery.",
-        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once.",
+        "description": "Explicit operator action. The event identity is kept (receivers deduplicate on source and id), attempts restart at zero for a fresh bounded budget, and the delivery stays subject to the normal lease and retry rules. 409 for an active or non-terminal delivery; successful deliveries are never touched. Delivery can repeat; this is not exactly-once. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "outbox"
         ],
@@ -854,6 +1022,199 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/credentials": {
+      "get": {
+        "operationId": "listCredentials",
+        "summary": "Safe metadata of machine credentials. Secrets are never returned.",
+        "description": "Human administrators only. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "credentials"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "createCredential",
+        "summary": "Issue a scoped, expiring machine credential.",
+        "description": "Human administrators only. The complete secret is returned once and cannot be read again. The credential is its own machine principal with exactly the granted permissions, models and locales; it never inherits its issuer's administrator authority and cannot create human sessions. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "credentials"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/credentials/{id}/revoke": {
+      "post": {
+        "operationId": "revokeCredential",
+        "summary": "Revoke a credential.",
+        "description": "Human administrators only. Takes effect on the next verification; work already authorized and in progress is not cancelled. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "credentials"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialRevokeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -868,6 +1229,16 @@
       "get": {
         "operationId": "listLocales",
         "summary": "Registered locales and the global default.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "locales"
         ],
@@ -897,6 +1268,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -909,7 +1283,13 @@
       "post": {
         "operationId": "createLocale",
         "summary": "Register a locale.",
-        "description": "Adds the locale to the registry. Creates no translations and publishes nothing.",
+        "description": "Adds the locale to the registry. Creates no translations and publishes nothing. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "locales"
         ],
@@ -955,6 +1335,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -969,6 +1352,16 @@
       "get": {
         "operationId": "getLocale",
         "summary": "One registered locale.",
+        "description": "Credential permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
         "tags": [
           "locales"
         ],
@@ -1008,6 +1401,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1020,7 +1416,13 @@
       "put": {
         "operationId": "updateLocale",
         "summary": "Update locale label, direction or flag.",
-        "description": "Presentation metadata only.",
+        "description": "Presentation metadata only. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "locales"
         ],
@@ -1076,6 +1478,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1088,7 +1493,13 @@
       "delete": {
         "operationId": "deleteLocale",
         "summary": "Delete an unused, non-default locale.",
-        "description": "Rejected while the locale is the default or holds content.",
+        "description": "Rejected while the locale is the default or holds content. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "locales"
         ],
@@ -1134,6 +1545,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1148,7 +1562,13 @@
       "put": {
         "operationId": "setDefaultLocale",
         "summary": "Change the global default locale.",
-        "description": "Changes which locale Core resolves when a request omits one.",
+        "description": "Changes which locale Core resolves when a request omits one. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "default-locale"
         ],
@@ -1194,6 +1614,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1208,6 +1631,16 @@
       "get": {
         "operationId": "getModelLocalePolicy",
         "summary": "Explicit or dynamic-all locale policy of a localized model.",
+        "description": "Credential permission: configuration:read; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "configuration:read",
         "tags": [
           "models"
         ],
@@ -1248,6 +1681,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1260,7 +1696,13 @@
       "put": {
         "operationId": "setModelLocalePolicy",
         "summary": "Replace the model locale policy.",
-        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants.",
+        "description": "Rejected with 409 when expectedPolicy is stale or the change would orphan content. Creates no variants. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "models"
         ],
@@ -1317,6 +1759,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1329,7 +1774,13 @@
       "delete": {
         "operationId": "resetModelLocalePolicy",
         "summary": "Return the model to the dynamic All policy.",
-        "description": "Same conflict protection as setModelLocalePolicy.",
+        "description": "Same conflict protection as setModelLocalePolicy. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "models"
         ],
@@ -1386,6 +1837,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1400,6 +1854,16 @@
       "get": {
         "operationId": "listMedia",
         "summary": "Media catalog across upload collections, sorted and paged in the database.",
+        "description": "Credential permission: media:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:read",
         "tags": [
           "media"
         ],
@@ -1523,6 +1987,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1537,6 +2004,16 @@
       "get": {
         "operationId": "getMediaMetadata",
         "summary": "File metadata of one asset. Storage keys are never returned.",
+        "description": "Credential permission: media:read; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:read",
         "tags": [
           "media"
         ],
@@ -1586,6 +2063,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1598,7 +2078,16 @@
       "patch": {
         "operationId": "updateMediaMetadata",
         "summary": "Update asset document data.",
-        "description": "409 when expectedUpdatedAt no longer matches.",
+        "description": "409 when expectedUpdatedAt no longer matches. Credential permission: media:write; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:write",
         "tags": [
           "media"
         ],
@@ -1664,6 +2153,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1678,6 +2170,16 @@
       "get": {
         "operationId": "getMediaUsage",
         "summary": "Working, published and historical references to an asset.",
+        "description": "Credential permission: media:read; the model must be included; needs a credential with all models.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:read",
         "tags": [
           "media"
         ],
@@ -1746,6 +2248,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1760,6 +2265,16 @@
       "get": {
         "operationId": "downloadMediaFile",
         "summary": "Stream the file. Supports a single byte Range. HEAD returns the headers only.",
+        "description": "Credential permission: media:read; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:read",
         "tags": [
           "media"
         ],
@@ -1836,6 +2351,9 @@
           "416": {
             "description": "Range not satisfiable."
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1897,7 +2415,16 @@
       "post": {
         "operationId": "uploadMediaFile",
         "summary": "Stream a file into an upload collection. The body is the raw file, not JSON or base64.",
-        "description": "Creates the asset through the Media Engine (validation, metadata extraction, activity, Outbox).",
+        "description": "Creates the asset through the Media Engine (validation, metadata extraction, activity, Outbox). Credential permission: media:write; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:write",
         "tags": [
           "media"
         ],
@@ -1985,6 +2512,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -1999,7 +2529,16 @@
       "delete": {
         "operationId": "deleteMedia",
         "summary": "Delete an unreferenced asset.",
-        "description": "Usage and integrity checks apply. Storage cleanup runs after commit.",
+        "description": "Usage and integrity checks apply. Storage cleanup runs after commit. Credential permission: media:delete; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:delete",
         "tags": [
           "media"
         ],
@@ -2065,6 +2604,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2079,6 +2621,16 @@
       "get": {
         "operationId": "listDocuments",
         "summary": "Filter, sort and page a collection.",
+        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2189,6 +2741,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2201,7 +2756,16 @@
       "post": {
         "operationId": "createDocument",
         "summary": "Create a document in one locale (collections, not upload models).",
-        "description": "Creates a draft. Never publishes.",
+        "description": "Creates a draft. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:write",
         "tags": [
           "models"
         ],
@@ -2258,6 +2822,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2272,6 +2839,16 @@
       "get": {
         "operationId": "getDocument",
         "summary": "Read one document in an explicit locale and stage.",
+        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2342,6 +2919,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2354,7 +2934,16 @@
       "patch": {
         "operationId": "updateDocument",
         "summary": "Update shared or localized working data.",
-        "description": "expectedVersion is required for publishing models; 409 on mismatch. Never publishes.",
+        "description": "expectedVersion is required for publishing models; 409 on mismatch. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:write",
         "tags": [
           "models"
         ],
@@ -2419,6 +3008,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -2434,6 +3026,16 @@
       "get": {
         "operationId": "getSingleton",
         "summary": "Read a singleton.",
+        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2495,6 +3097,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2507,7 +3112,16 @@
       "put": {
         "operationId": "saveSingleton",
         "summary": "Create or update a singleton.",
-        "description": "The first write needs no version. Later writes to a publishing singleton require expectedVersion.",
+        "description": "The first write needs no version. Later writes to a publishing singleton require expectedVersion. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:write",
         "tags": [
           "models"
         ],
@@ -2564,6 +3178,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2578,6 +3195,16 @@
       "get": {
         "operationId": "getDocumentLocalization",
         "summary": "Shared values and every effective locale variant.",
+        "description": "Credential permission: documents:read; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2639,6 +3266,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2653,6 +3283,16 @@
       "get": {
         "operationId": "getDocumentQuality",
         "summary": "Validation and content-quality issues for a locale.",
+        "description": "Credential permission: documents:read; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2723,6 +3363,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2737,6 +3380,16 @@
       "get": {
         "operationId": "getDocumentLifecycle",
         "summary": "Version and per-locale publication state.",
+        "description": "Credential permission: documents:read; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:read",
         "tags": [
           "models"
         ],
@@ -2795,6 +3448,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2809,6 +3465,16 @@
       "get": {
         "operationId": "listDocumentDependencies",
         "summary": "Incoming or outgoing references.",
+        "description": "Credential permission: references:read; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "references:read",
         "tags": [
           "models"
         ],
@@ -2901,6 +3567,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -2915,6 +3584,16 @@
       "get": {
         "operationId": "previewDocumentImpact",
         "summary": "Read-only impact of a consequential operation; returns the token the write requires.",
+        "description": "Credential permission: references:read; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "references:read",
         "tags": [
           "models"
         ],
@@ -2998,6 +3677,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3012,6 +3694,16 @@
       "get": {
         "operationId": "listDocumentRevisions",
         "summary": "Revision history of a publishing model.",
+        "description": "Credential permission: revisions:read; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "revisions:read",
         "tags": [
           "models"
         ],
@@ -3092,6 +3784,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3106,6 +3801,16 @@
       "get": {
         "operationId": "getDocumentRevision",
         "summary": "One revision with its snapshot.",
+        "description": "Credential permission: revisions:read; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "revisions:read",
         "tags": [
           "models"
         ],
@@ -3163,6 +3868,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3177,7 +3885,16 @@
       "post": {
         "operationId": "restoreDocumentRevision",
         "summary": "Restore a revision into the working draft.",
-        "description": "Writes the draft only. Published content is unchanged until an explicit publish.",
+        "description": "Writes the draft only. Published content is unchanged until an explicit publish. Credential permission: revisions:restore; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "revisions:restore",
         "tags": [
           "models"
         ],
@@ -3251,6 +3968,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3265,7 +3985,16 @@
       "post": {
         "operationId": "createDocumentLocale",
         "summary": "Explicitly create a locale variant.",
-        "description": "Creates a draft variant. Never publishes.",
+        "description": "Creates a draft variant. Never publishes. Credential permission: documents:write; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:write",
         "tags": [
           "models"
         ],
@@ -3331,6 +4060,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3345,7 +4077,16 @@
       "delete": {
         "operationId": "deleteDocumentLocale",
         "summary": "Delete a locale variant.",
-        "description": "Core refuses published, referenced or protected variants.",
+        "description": "Core refuses published, referenced or protected variants. Credential permission: documents:delete; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:delete",
         "tags": [
           "models"
         ],
@@ -3419,6 +4160,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3433,7 +4177,16 @@
       "post": {
         "operationId": "publishDocument",
         "summary": "Publish one locale.",
-        "description": "Changes public content and enqueues Outbox events. A blocked impact is always rejected; a supplied impactToken must match the current impact (409 IMPACT_CHANGED).",
+        "description": "Changes public content and enqueues Outbox events. A blocked impact is always rejected; a supplied impactToken must match the current impact (409 IMPACT_CHANGED). Credential permission: publication:publish; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "publication:publish",
         "tags": [
           "models"
         ],
@@ -3499,6 +4252,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3513,7 +4269,16 @@
       "post": {
         "operationId": "publishAllDocumentLocales",
         "summary": "Publish every changed locale atomically.",
-        "description": "Explicit all-variant publication. Shared changes need confirmShared.",
+        "description": "Explicit all-variant publication. Shared changes need confirmShared. Credential permission: publication:publish; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "publication:publish",
         "tags": [
           "models"
         ],
@@ -3579,6 +4344,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3593,7 +4361,16 @@
       "post": {
         "operationId": "unpublishDocument",
         "summary": "Unpublish one locale.",
-        "description": "Removes the locale from public content. The draft is kept.",
+        "description": "Removes the locale from public content. The draft is kept. Credential permission: publication:unpublish; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "publication:unpublish",
         "tags": [
           "models"
         ],
@@ -3659,6 +4436,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3673,7 +4453,16 @@
       "post": {
         "operationId": "discardDocumentDraft",
         "summary": "Reset the working draft to the published state.",
-        "description": "Destroys unpublished working changes for the target scope.",
+        "description": "Destroys unpublished working changes for the target scope. Credential permission: documents:delete; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "documents:delete",
         "tags": [
           "models"
         ],
@@ -3739,6 +4528,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3753,6 +4545,16 @@
       "get": {
         "operationId": "listTrash",
         "summary": "Trashed documents.",
+        "description": "Credential permission: trash:read; needs a credential with all models; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "trash:read",
         "tags": [
           "trash"
         ],
@@ -3812,6 +4614,9 @@
           "409": {
             "$ref": "#/components/responses/Error409"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3826,7 +4631,16 @@
       "post": {
         "operationId": "trashDocument",
         "summary": "Move an unpublished document to Trash.",
-        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Core rejects a blocked or changed impact. Permanent deletion is not available here.",
+        "description": "This transport requires the impactToken from previewDocumentImpact(operation=trash); Core rejects a blocked or changed impact. Permanent deletion is not available here. Credential permission: trash:write; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "trash:write",
         "tags": [
           "models"
         ],
@@ -3892,6 +4706,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3906,7 +4723,16 @@
       "post": {
         "operationId": "restoreTrashedDocument",
         "summary": "Restore a trashed document as an unpublished draft.",
-        "description": "This transport requires the impactToken from previewDocumentImpact(operation=restore). Publishes nothing.",
+        "description": "This transport requires the impactToken from previewDocumentImpact(operation=restore). Publishes nothing. Credential permission: trash:write; the model must be included; needs a credential with all locales.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "trash:write",
         "tags": [
           "models"
         ],
@@ -3972,6 +4798,9 @@
           "415": {
             "$ref": "#/components/responses/Error415"
           },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
           },
@@ -3986,7 +4815,13 @@
       "post": {
         "operationId": "previewCollectionChange",
         "summary": "Review a bounded bulk change (up to 50 documents) without writing.",
-        "description": "Read-only. Returns a signed token bound to the reviewed versions.",
+        "description": "Read-only. Returns a signed token bound to the reviewed versions. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "models"
         ],
@@ -4042,6 +4877,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -4057,7 +4895,13 @@
       "post": {
         "operationId": "executeCollectionChange",
         "summary": "Apply a previously reviewed bulk change independently per document.",
-        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried.",
+        "description": "Each record reports its own outcome; stale versions conflict and nothing is retried. Requires a signed-in administrator; machine credentials are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
         "tags": [
           "models"
         ],
@@ -4113,6 +4957,9 @@
           },
           "415": {
             "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
           },
           "500": {
             "$ref": "#/components/responses/Error500"
@@ -4131,7 +4978,13 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "tbd.session_token",
-        "description": "HttpOnly session cookie set by sign-in. Not usable by non-browser clients until agent credentials exist."
+        "description": "HttpOnly session cookie set by sign-in (with the __Secure- prefix over https)."
+      },
+      "apiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "A scoped machine credential issued by an administrator. Never accepted in a URL or body."
       }
     },
     "schemas": {
@@ -6290,6 +7143,178 @@
         ],
         "additionalProperties": false
       },
+      "Credential": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issuer": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "email"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "models": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "locales": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "status",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt",
+          "issuer",
+          "permissions",
+          "models",
+          "locales"
+        ],
+        "additionalProperties": false
+      },
+      "CredentialListResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "credentials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Credential"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "credentials"
+        ],
+        "additionalProperties": false
+      },
+      "CredentialCreateResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "credential": {
+            "$ref": "#/components/schemas/Credential"
+          },
+          "secret": {
+            "type": "string",
+            "description": "The complete credential, shown once. Store it in a secret manager; it cannot be read again."
+          }
+        },
+        "required": [
+          "contractVersion",
+          "credential",
+          "secret"
+        ],
+        "additionalProperties": false
+      },
+      "CredentialRevokeResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "revoked": {
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "revoked",
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "OpenApiDocument": {
         "type": "object",
         "additionalProperties": true
@@ -6766,6 +7791,91 @@
         ],
         "additionalProperties": false
       },
+      "CredentialCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "expiresInDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "permissions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "schema:read",
+                "documents:read",
+                "documents:write",
+                "documents:delete",
+                "publication:publish",
+                "publication:unpublish",
+                "revisions:read",
+                "revisions:restore",
+                "references:read",
+                "trash:read",
+                "trash:write",
+                "media:read",
+                "media:write",
+                "media:delete",
+                "translation:generate",
+                "configuration:read",
+                "configuration:write"
+              ]
+            }
+          },
+          "models": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            ]
+          },
+          "locales": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 128
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "expiresInDays",
+          "permissions",
+          "models",
+          "locales"
+        ],
+        "additionalProperties": false
+      },
       "OutboxRetryInput": {
         "type": "object",
         "properties": {
@@ -6854,7 +7964,7 @@
         }
       },
       "Error401": {
-        "description": "No valid session. Sign in at /api/auth/sign-in/email; programmatic credentials are not available yet.",
+        "description": "No valid credential: no session or x-api-key, an invalid, expired or revoked key, or both a session cookie and a key (ambiguous).",
         "content": {
           "application/json": {
             "schema": {
@@ -6864,7 +7974,7 @@
         }
       },
       "Error403": {
-        "description": "A valid session without an administrator grant, a non-loopback Host, a cross-origin request, mutations disabled, or production mode.",
+        "description": "A valid principal lacking the required permission, model or locale (credentials), a session without an administrator grant, a non-loopback Host, a cross-origin request, mutations disabled, or production mode.",
         "content": {
           "application/json": {
             "schema": {
@@ -6905,6 +8015,16 @@
       },
       "Error415": {
         "description": "Mutation was not application/json.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "The credential exceeded its rate limit.",
         "content": {
           "application/json": {
             "schema": {

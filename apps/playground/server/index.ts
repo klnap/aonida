@@ -5,7 +5,7 @@ import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { config } from '../config.js'
 import { createAdminAPI } from './admin-api.js'
-import { createAuthentication } from './authentication.js'
+import { createAuthentication } from '@klnap/database-postgres/authentication'
 import { createContentHTTPAPI } from './content-api.js'
 import { createLocalPublicMediaAPI, localPublicMediaPolicy } from './public-media.js'
 
@@ -67,7 +67,8 @@ const app = createAdminAPI(runtime, {
   authentication,
   // Comments are attributed to the authenticated administrator, never to a fixed development identity.
   comments: async request => {
-    const resolved = await authentication.principal(request)
+    // Comments are a human editorial feature; machine credentials do not post them.
+    const resolved = await authentication.humanPrincipal(request)
     if (resolved.status !== 'ok') return undefined
     const actor = { id: resolved.principal.id, name: resolved.principal.name }
     return { actor, allows: (_subject, action) => action === 'read' || allowLocalMutations, mentionable: async () => [actor] }
