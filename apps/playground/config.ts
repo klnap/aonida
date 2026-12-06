@@ -1,0 +1,27 @@
+import type { Config } from '@klnap/cms'
+import { Example } from '../../modules/example/index.js'
+import { Articles } from './models/articles.js'
+import { Categories } from './models/categories.js'
+import { Settings } from './models/settings.js'
+import { Assets } from './models/assets.js'
+import { Downloads } from './models/downloads.js'
+import { Pages } from './models/pages.js'
+
+const cursorSecret = process.env.CONTENT_CURSOR_SECRET
+if (cursorSecret !== undefined && Buffer.byteLength(cursorSecret) < 32) {
+  throw new Error('CONTENT_CURSOR_SECRET must contain at least 32 bytes when configured.')
+}
+
+const localDeliveryEnabled = process.env.NODE_ENV !== 'production' && Boolean(process.env.DASHBOARD_PUBLIC_MEDIA_IDS?.trim())
+const articles: typeof Articles = localDeliveryEnabled ? {
+  ...Articles,
+  fields: Articles.fields.map(field => field.type === 'assetUsage' && field.name === 'illustration'
+    ? { ...field, content: { public: true, media: ['url', 'mimeType', 'width', 'height', 'size', 'duration', 'alt', 'caption', 'framing', 'crop', 'focalPoint', 'poster'] } }
+    : field),
+} : Articles
+
+export const config: Config = {
+  models: [articles, Categories, Pages, Settings, Assets, Downloads],
+  modules: [Example],
+  ...(cursorSecret ? { contentAPI: { cursorSecret } } : {}),
+}

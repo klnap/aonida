@@ -1,0 +1,192 @@
+import { allowsPublicMedia, resolvePublicMediaUrl } from './media-delivery.js'
+import { isDocumentId } from '../identity.js'
+import type { ContentAssetRecord } from './database.js'
+import { OperationError } from '../errors.js'
+import type { CompiledSchema } from '../schema.js'
+import type { Config, JsonValue, RichTextFeatureDefinition } from '../types.js'
+import { cursorContext, decodeCursor, encodeCursor } from './cursor.js'
+import type { CursorKey } from './cursor.js'
+import { contentFieldUsage } from './database.js'
+import type { ContentDatabase, ContentQuery, ContentQueryResult } from './database.js'
+import type { LocalizationDatabaseOperations } from '../database/types.js'
+import { createContentQueryPlan, resolveContentPlanLocales } from './plan.js'
+import { createPublicProjection } from './projection.js'
+import { effectiveModelLocales } from '../localization.js'
+import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
+import type { ContentExecutionContext, ContentQueryRequest } from './types.js'
+
+export interface ContentAPI {
+  readonly cursorAvailable?: boolean
+  /** Public, non-sensitive runtime locale configuration for frontend discovery. */
+  getLocalizationConfig(): Promise<{ readonly defaultLocale: string; readonly locales: readonly { readonly code: string; readonly label: string; readonly direction: 'ltr' | 'rtl' }[]; readonly models: readonly { readonly model: string; readonly locales: readonly string[] }[] }>
+  /** Resolve one eligible asset for a deployment-owned public delivery route. */
+  resolvePublicMedia(resource: { model: string; id: string }, signal?: AbortSignal): Promise<(ContentAssetRecord & { url: string }) | null>
+  query(input: ContentQueryRequest, context?: ContentExecutionContext): Promise<JsonValue>
+}
+
+export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: Config['contentAPI'],
+  features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations): ContentAPI {
+  for (const id of options?.publicMediaCollections ?? []) {
+    if (!schema.models.some(model => model.id === id && model.upload)) {
+      throw new OperationError('INVALID_CONFIG', 'Content API publicMediaCollections must list configured upload collections.')
+    }
+  }
+  const secret = options?.cursorSecret
+  if (secret !== undefined && Buffer.byteLength(secret) < 32) throw new OperationError('INVALID_CONFIG', 'The Content API cursor key must contain at least 32 bytes.')
+  const visibility = schema.models.filter(model => model.contentPublic).map(model => [model.id, model.localization, model.publishing, model.fields])
+  let requests = 0
+  return {
+    cursorAvailable: Boolean(secret),
+    async getLocalizationConfig() {
+      if (!localization) throw new ContentError(503, 'INTERNAL_ERROR', 'The public locale configuration is unavailable.')
+      let state: Awaited<ReturnType<LocalizationDatabaseOperations['read']>>
+      try { state = await localization.read() }
+      catch { throw new ContentError(503, 'INTERNAL_ERROR', 'The public locale configuration is unavailable.') }
+      if (!state.initialized || !state.defaultLocale) throw new ContentError(503, 'INTERNAL_ERROR', 'The project locale configuration is not initialized.')
+      return {
+        defaultLocale: state.defaultLocale,
+        locales: state.locales.map(({ code, label, direction }) => ({ code, label, direction })),
+        models: schema.models.filter(model => model.contentPublic).map(model => ({
+          model: model.id,
+          locales: effectiveModelLocales(model, state),
+        })),
+      }
+    },
+    async resolvePublicMedia(resource, signal) {
+      if (!database || !options?.publicMediaUrl || !isDocumentId(resource.id)) return null
+      const model = schema.models.find(item => item.id === resource.model && allowsPublicMedia(item, options))
+      if (!model) return null
+      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
+      requests++
+      try {
+        const asset = await database.read({ deadline: Date.now() + CONTENT_QUERY_LIMITS.executionMs, signal },
+          async session => (await session.assets(model, [resource.id]))[0])
+        if (!asset) return null
+        const url = resolvePublicMediaUrl(options.publicMediaUrl, resource)
+        return url ? { ...asset, url } : null
+      } finally {
+        requests--
+      }
+    },
+    async query(input, context = {}) {
+      const deadline = Date.now() + CONTENT_QUERY_LIMITS.executionMs
+      const draftGrant = context.draftGrant === undefined ? undefined : structuredClone(context.draftGrant)
+      const internal = { ...(draftGrant ? { draftGrant } : {}), ...(context.signal ? { signal: context.signal } : {}) }
+      const requestPlan = createContentQueryPlan(schema, input, internal)
+      if (!database) throw new ContentError(503, 'INTERNAL_ERROR', 'The Content API database is unavailable.')
+      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
+      requests++
+      const check = () => {
+        if (context.signal?.aborted || Date.now() >= deadline) throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+        if (draftGrant && requestPlan.queries.some(query => query.draft) && draftGrant.expiresAt <= Date.now()) {
+          throw new ContentError(401, 'DRAFT_UNAUTHORIZED', 'The preview grant expired.')
+        }
+      }
+      try {
+        check()
+        return await database.read({ ...internal, deadline }, async session => {
+          const plan = resolveContentPlanLocales(requestPlan, session.localization())
+          const prepared = plan.queries.map(query => {
+            if (query.draft && query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_REQUEST', 'Search with draft content is currently unavailable.', { path: 'search' }))
+            if (query.draft && draftGrant) {
+              const fields = contentFieldUsage(query)
+              const locale = query.locale
+              for (const grant of draftGrant.resources) {
+                if (!grant.fields || grant.locales !== 'all' && (!locale || !grant.locales.includes(locale))) continue
+                const required = fields.get(grant.model)
+                if (required && [...required].some(name => !grant.fields!.includes(name))) {
+                  throw errorAt(query, new ContentError(403, 'DRAFT_UNAUTHORIZED', 'The preview grant does not cover the requested fields.'))
+                }
+              }
+            }
+            if (query.pagination?.mode !== 'cursor') return { query }
+            if (query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_PAGINATION', 'Use page pagination for search.', { path: 'pagination' }))
+            if (!secret) throw errorAt(query, new ContentError(503, 'INVALID_CURSOR', 'Cursor pagination is unavailable.'))
+            const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where,
+              sort: query.sort.map(sort => [sort.path, sort.direction]), draft: query.draft, grant: query.draft ? draftGrant : undefined, visibility })
+            const after = query.pagination.after === undefined ? undefined : decodeCursor(secret, binding, query.pagination.after,
+              query.sort.length + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
+            if (query.pagination.after !== undefined && !after) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
+            return { query, binding, after }
+          })
+          const projection = createPublicProjection(schema, session, options, features)
+          const memo = new Map<string, ContentQueryResult>()
+          const acquired: { query: ContentQuery; result: ContentQueryResult; binding?: string }[] = []
+          let acquiredBytes = 0
+          for (const { query, binding, after } of prepared as readonly { query: ContentQuery; binding?: string; after?: readonly CursorKey[] }[]) {
+            check()
+            try {
+              const { key: _key, ...equivalent } = query
+              const signature = cursorContext([equivalent, after])
+              let result = memo.get(signature)
+              if (!result) {
+                result = await session.query(query, after)
+                memo.set(signature, result)
+              }
+              if (query.operation === 'findOne' && result.rows.length > 1) {
+                throw new ContentError(409, 'FIND_ONE_MULTIPLE', 'More than one document matches findOne.')
+              }
+              const limit = query.operation === 'find' ? query.pagination?.limit ?? 20 : 1
+              for (const { value } of result.rows.slice(0, limit)) {
+                acquiredBytes += Buffer.byteLength(JSON.stringify(value))
+                if (acquiredBytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
+                projection.collect(query, value)
+              }
+              acquired.push({ query, result, ...(binding ? { binding } : {}) })
+            } catch (error) { throw errorAt(query, error) }
+          }
+          await projection.load(check)
+          const payload = acquired.map(({ query, result, binding }) => {
+            try {
+              check()
+              if (query.operation === 'count') {
+                if (result.total === undefined) throw new Error('Content count missing')
+                return result.total
+              }
+              if (query.operation !== 'find') return result.rows[0] ? projection.render(query, result.rows[0].value) : null
+              const limit = query.pagination?.limit ?? 20
+              const selected = result.rows.slice(0, limit)
+              const items = selected.map(row => projection.render(query, row.value))
+              const hasNextPage = result.rows.length > limit
+              if (query.pagination?.mode === 'cursor') {
+                const nextCursor = hasNextPage && selected.length ? encodeCursor(secret!, binding!, selected.at(-1)!.keys) : null
+                if (nextCursor && Buffer.byteLength(nextCursor) > CONTENT_QUERY_LIMITS.cursorBytes) {
+                  throw new ContentError(422, 'QUERY_LIMIT', 'The public sort values exceed the cursor size limit.', { limit: CONTENT_QUERY_LIMITS.cursorBytes })
+                }
+                return { items, pageInfo: { mode: 'cursor', limit, hasNextPage, nextCursor } }
+              }
+              const page = query.pagination?.page ?? 1
+              return { items, pageInfo: { mode: 'page', page, limit, hasNextPage, hasPreviousPage: page > 1,
+                ...(result.total === undefined ? {} : { total: result.total, totalPages: Math.ceil(result.total / limit) }) } }
+            } catch (error) { throw errorAt(query, error) }
+          })
+          const response = (plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
+          if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
+          check()
+          return response
+        })
+      } catch (error) { throw asContentError(error) }
+      finally { requests-- }
+    },
+  }
+}
+
+function responseLimit(): ContentError {
+  return new ContentError(422, 'QUERY_LIMIT', 'The response exceeds the content size limit.', { limit: CONTENT_QUERY_LIMITS.responseBytes })
+}
+
+function errorAt(query: ContentQuery, error: unknown): ContentError {
+  const failure = asContentError(error)
+  return query.key ? new ContentError(failure.status, failure.code, failure.message, { ...failure.details, queryKey: query.key }, { cause: failure }) : failure
+}
+
+function asContentError(error: unknown): ContentError {
+  if (error instanceof ContentError) return error
+  const cause = error instanceof Error ? error.cause ?? error : error
+  const code = error instanceof OperationError ? error.code : cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
+  if (code === '57014' || code === '55P03' || code === 'SEARCH_TIMEOUT') return new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+  if (code === 'SEARCH_INDEX_INCOMPLETE' || code === 'SEARCH_INCOMPLETE') return new ContentError(503, 'SEARCH_INCOMPLETE', 'The search index is incomplete.')
+  if (code === 'SEARCH_UNAVAILABLE') return new ContentError(503, 'SEARCH_UNAVAILABLE', 'Content search is unavailable.')
+  if (code === 'QUERY_VALIDATION_ERROR') return new ContentError(400, 'INVALID_REQUEST', 'The search input is invalid.', { path: 'search' })
+  return new ContentError(500, 'INTERNAL_ERROR', 'The Content API request failed.', undefined, { cause: error })
+}

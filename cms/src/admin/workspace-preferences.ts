@@ -1,0 +1,123 @@
+import { useState } from 'react'
+import type { EditorialFeedMode } from '../editorial-feed.js'
+
+export interface WorkspaceReference {
+  readonly model: string
+  readonly id?: string | undefined
+  readonly locale?: string | undefined
+}
+
+interface Preferences {
+  readonly favorites: readonly WorkspaceReference[]
+  readonly recents: readonly WorkspaceReference[]
+  readonly editorialTab?: EditorialTab | undefined
+  readonly outlineOpen?: boolean | undefined
+  readonly collectionColumns?: Readonly<Record<string, { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }>>
+}
+
+export type EditorialTab = EditorialFeedMode | 'viewed'
+export const editorialTabs = ['drafts', 'edited', 'viewed', 'published'] as const satisfies readonly EditorialTab[]
+
+const empty: Preferences = { favorites: [], recents: [] }
+export const workspacePreferenceLimit = 20
+
+export function referenceKey(reference: WorkspaceReference): string {
+  return JSON.stringify([reference.model, reference.id])
+}
+
+function decodeList(value: unknown): readonly WorkspaceReference[] {
+  if (!Array.isArray(value)) return []
+  const entries = new Map<string, WorkspaceReference>()
+  for (const item of value.slice(0, workspacePreferenceLimit)) {
+    if (!item || typeof item.model !== 'string' || item.model.length > 128 ||
+      item.id !== undefined && (typeof item.id !== 'string' || item.id.length > 128) ||
+      item.locale !== undefined && (typeof item.locale !== 'string' || item.locale.length > 128)) continue
+    const reference = { model: item.model, id: item.id, locale: item.locale }
+    entries.set(referenceKey(reference), reference)
+  }
+  return [...entries.values()]
+}
+
+function read(scope: string | undefined): Preferences {
+  if (!scope) return empty
+  try {
+    const value = JSON.parse(localStorage.getItem(scope) ?? 'null')
+    if (!value) return empty
+    const collectionColumns = decodeCollectionColumns(value.collectionColumns)
+    return { favorites: decodeList(value.favorites), recents: decodeList(value.recents),
+      editorialTab: editorialTabs.find(tab => tab === value.editorialTab),
+      outlineOpen: typeof value.outlineOpen === 'boolean' ? value.outlineOpen : undefined,
+      ...(collectionColumns === undefined ? {} : { collectionColumns }) }
+  } catch {
+    return empty
+  }
+}
+
+function decodeCollectionColumns(value: unknown): Preferences['collectionColumns'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const result: Record<string, { visibility: Record<string, boolean>; order: string[] }> = Object.create(null)
+  for (const [model, preference] of Object.entries(value).slice(0, 100)) {
+    if (!/^[a-z][a-z0-9_-]{0,127}$/.test(model) || !preference || typeof preference !== 'object' || Array.isArray(preference)) continue
+    const raw = preference as { visibility?: unknown; order?: unknown }
+    const visibility: Record<string, boolean> = Object.create(null)
+    if (raw.visibility && typeof raw.visibility === 'object' && !Array.isArray(raw.visibility)) {
+      for (const [id, visible] of Object.entries(raw.visibility).slice(0, 64)) {
+        if (/^[A-Za-z0-9_$-]{1,128}$/.test(id) && typeof visible === 'boolean') visibility[id] = visible
+      }
+    }
+    const order = Array.isArray(raw.order) ? [...new Set(raw.order.filter((id): id is string => typeof id === 'string' && /^[A-Za-z0-9_$-]{1,128}$/.test(id)))].slice(0, 64) : []
+    result[model] = { visibility, order }
+  }
+  return result
+}
+
+export function workspacePreferenceScope(endpoint: string, identity: string | undefined): string | undefined {
+  return identity ? `dashboard:workspace:${JSON.stringify([endpoint, identity])}` : undefined
+}
+
+export function useWorkspacePreferences(scope: string | undefined) {
+  const [state, setState] = useState(() => ({ scope, preferences: read(scope) }))
+  const preferences = state.scope === scope ? state.preferences : read(scope)
+
+  function persist(next: Preferences) {
+    setState({ scope, preferences: next })
+    if (scope) {
+      try { localStorage.setItem(scope, JSON.stringify(next)) } catch { /* In-memory preference remains available. */ }
+    }
+  }
+
+  function update(key: 'favorites' | 'recents', reference: WorkspaceReference, toggle: boolean) {
+    if (!scope) return
+    const current = preferences[key]
+    const id = referenceKey(reference)
+    if (!toggle && current[0] && referenceKey(current[0]) === id && current[0].locale === reference.locale) return
+    const rest = current.filter(item => referenceKey(item) !== id)
+    const list = toggle && current.length !== rest.length ? rest : [reference, ...rest].slice(0, workspacePreferenceLimit)
+    persist({ ...preferences, [key]: list })
+  }
+
+  return {
+    ...preferences,
+    collectionColumnPreference: (model: string, ids: readonly string[], defaults: Readonly<Record<string, boolean>>) => {
+      const saved = preferences.collectionColumns?.[model]
+      const allowed = new Set(ids)
+      const visibility = { ...defaults }
+      for (const [id, visible] of Object.entries(saved?.visibility ?? {})) if (allowed.has(id)) visibility[id] = visible
+      const order = [...new Set([...(saved?.order ?? []).filter(id => allowed.has(id)), ...ids])]
+      return { visibility, order }
+    },
+    setCollectionColumnPreference: (model: string, preference: { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }) => {
+      if (!scope) return
+      const collectionColumns = { ...(preferences.collectionColumns ?? {}), [model]: preference }
+      persist({ ...preferences, collectionColumns })
+    },
+    setEditorialTab: (editorialTab: EditorialTab) => {
+      if (preferences.editorialTab !== editorialTab) persist({ ...preferences, editorialTab })
+    },
+    setOutlineOpen: (outlineOpen: boolean) => {
+      if (preferences.outlineOpen !== outlineOpen) persist({ ...preferences, outlineOpen })
+    },
+    toggleFavorite: (reference: WorkspaceReference) => update('favorites', reference, true),
+    recordView: (reference: WorkspaceReference) => update('recents', reference, false),
+  }
+}

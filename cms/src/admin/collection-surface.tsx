@@ -1,0 +1,150 @@
+import { editorialMenuDensity } from './editorial-components.js'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import type { ReactNode, Ref } from 'react'
+import { Funnel, XMark } from '@medusajs/icons'
+import { clx, Container, DataTable, DropdownMenu, Heading, IconButton, Skeleton, Text, Tooltip } from '@medusajs/ui'
+import type { DataTableRowData, UseDataTableReturn } from '@medusajs/ui'
+import { useTranslation } from 'react-i18next'
+
+export function CollectionToolbar({ instance, views, searchPlaceholder, refreshing, filterRow }: {
+  instance: Pick<UseDataTableReturn<DataTableRowData>, 'getFilters' | 'getFiltering' | 'addFilter' | 'clearFilters'>
+  views: ReactNode
+  searchPlaceholder?: string | undefined
+  refreshing?: boolean
+  filterRow?: ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const filters = instance.getFiltering()
+  const hasFilters = Object.keys(filters).length > 0
+  const hasActiveFilters = Object.values(filters).some(value => value != null && value !== '' && (!Array.isArray(value) || value.length > 0))
+  const filterOptions = instance.getFilters()
+  const available = filterOptions.filter(filter => !Object.hasOwn(filters, filter.id))
+  const addTrigger = useRef<HTMLButtonElement>(null)
+  const openingFilter = useRef(false)
+  const cleared = useRef(false)
+  useEffect(() => {
+    if (!hasFilters && cleared.current) {
+      cleared.current = false
+      if (document.activeElement === document.body) addTrigger.current?.focus({ preventScroll: true })
+    }
+  }, [hasFilters])
+
+  // Keep the native filter editors in their own row and share their state with the toolbar actions.
+  return <div className="min-w-0">
+    <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2">
+        {searchPlaceholder && <div className="w-64 min-w-0 max-w-full shrink">
+          <DataTable.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} />
+        </div>}
+        {refreshing && <Text size="xsmall" className="text-ui-fg-muted" role="status">{t('collections.table.updating')}</Text>}
+      </div>
+      {(filterOptions.length > 0 || hasActiveFilters || views) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+        {filterOptions.length > 0 && <DropdownMenu>
+          <Tooltip content={t('collections.table.addFilter')}>
+            <DropdownMenu.Trigger asChild>
+              <IconButton ref={addTrigger} type="button" size="small" variant="transparent" aria-label={t('collections.table.addFilter')} disabled={available.length === 0}>
+                <Funnel aria-hidden="true" />
+              </IconButton>
+            </DropdownMenu.Trigger>
+          </Tooltip>
+          <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-[var(--radix-dropdown-menu-content-available-height)]`}
+            onCloseAutoFocus={event => {
+              if (!openingFilter.current) return
+              openingFilter.current = false
+              event.preventDefault()
+            }}>
+            {available.map(filter => <DropdownMenu.Item key={filter.id} onSelect={() => {
+              openingFilter.current = true
+              instance.addFilter({ id: filter.id, value: filter.type === 'select' || filter.type === 'multiselect' ? [] : filter.type === 'string' ? '' : null })
+            }}>{filter.label}</DropdownMenu.Item>)}
+          </DropdownMenu.Content>
+        </DropdownMenu>}
+        {hasActiveFilters && <Tooltip content={t('collections.table.clearAllFilters')}>
+          <IconButton type="button" size="small" variant="transparent" aria-label={t('collections.table.clearAllFilters')} onClick={() => {
+            cleared.current = true
+            instance.clearFilters()
+          }}><XMark aria-hidden="true" /></IconButton>
+        </Tooltip>}
+        {views}
+      </div>}
+    </div>
+    {/* Hide the native bar's duplicate Clear all control. */}
+    {hasFilters && (filterRow ?? <div role="region" aria-label={t('collections.table.activeFilters')} tabIndex={0}
+      className="mt-2 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:shadow-borders-focus [scrollbar-width:thin] [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ui-border-interactive">
+      <DataTable.FilterBar />
+    </div>)}
+  </div>
+}
+
+export function CollectionSurface({ title, children, stickyHeaders, ref }: {
+  title?: string; children: ReactNode; stickyHeaders?: boolean; ref?: Ref<HTMLDivElement>
+}) {
+  return <Container ref={ref} className={clx('min-w-0 p-0', title && 'divide-y',
+    stickyHeaders && 'overflow-clip [&_thead]:top-[var(--collection-header-offset,0px)]')}>
+    {title && <header className="px-4 py-4 sm:px-6"><Heading level="h1" className="wrap-anywhere">{title}</Heading></header>}
+    {children}
+  </Container>
+}
+
+/** Keeps the real Medusa header in its horizontal scrollport and follows the outer sticky toolbar. */
+export function CollectionLayout({ heading, toolbar, beforeTable, children, tableSurface = true }: {
+  heading: ReactNode; toolbar?: ReactNode; beforeTable?: ReactNode; children: ReactNode; tableSurface?: boolean
+}) {
+  const layoutRef = useRef<HTMLDivElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const hasToolbar = Boolean(toolbar)
+  useLayoutEffect(() => {
+    const layout = layoutRef.current
+    const toolbarElement = toolbarRef.current
+    const surface = surfaceRef.current
+    if (!layout || !surface) return
+    const scrollContainer = layout.closest('[data-scroll-restoration-id="dashboard-main"]')
+    const scrollOwner = scrollContainer ?? window
+    let frame = 0
+    let previousOffset = -1
+    const update = () => {
+      const scrollport = surface.querySelector('table')?.parentElement
+      if (!scrollport) return
+      // Sticky top is relative to Medusa's scrollport, even when only the Dashboard main scrolls vertically.
+      const boundary = toolbarElement?.getBoundingClientRect().bottom ?? scrollContainer?.getBoundingClientRect().top ?? 0
+      const offset = Math.max(0, boundary - scrollport.getBoundingClientRect().top - scrollport.clientTop)
+      if (offset === previousOffset) return
+      previousOffset = offset
+      surface.style.setProperty('--collection-header-offset', `${offset}px`)
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; update() })
+    }
+    const resize = new ResizeObserver(update)
+    resize.observe(layout)
+    if (toolbarElement) resize.observe(toolbarElement)
+    resize.observe(surface)
+    scrollOwner.addEventListener('scroll', schedule, { passive: true })
+    update()
+    return () => {
+      resize.disconnect()
+      scrollOwner.removeEventListener('scroll', schedule)
+      cancelAnimationFrame(frame)
+      surface.style.removeProperty('--collection-header-offset')
+    }
+  }, [hasToolbar, tableSurface])
+
+  return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-3">
+    {heading}
+    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-[color:var(--dashboard-content-bg,var(--color-ui-bg-subtle))] py-2 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-ui-border-base">{toolbar}</div>}
+    {beforeTable}
+    {tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
+  </div>
+}
+
+export function CollectionSkeleton({ label }: { label?: string } = {}) {
+  const { t } = useTranslation('dashboard')
+  return <div className="min-w-0 overflow-hidden" role="status" aria-label={label ?? t('collections.table.loadingDocuments')}>
+    <div className="flex min-h-12 items-center border-b border-ui-border-base px-4"><Skeleton className="h-5 w-32" /></div>
+    {Array.from({ length: 7 }, (_, index) => <div className="grid h-12 grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-4 border-b border-ui-border-base px-4" key={index}>
+      <Skeleton className="h-4 w-56 max-w-full" /><Skeleton className="h-4 w-16 max-w-full" /><Skeleton className="h-4 w-20 max-w-full" />
+    </div>)}
+  </div>
+}
+

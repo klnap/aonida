@@ -1,0 +1,129 @@
+import type { ContentReadSession } from './database.js'
+import { OperationError } from '../errors.js'
+import { createContentQueryPlan } from './plan.js'
+import { createPublicProjection } from './projection.js'
+import { effectiveModelLocales } from '../localization.js'
+import type { DatabaseTransaction } from '../database/types.js'
+import type { CompiledModel, CompiledSchema } from '../schema.js'
+import type { ContentAPIOptions, JsonValue, RichTextFeatureDefinition } from '../types.js'
+
+export interface ContentChangedEvent {
+  readonly [attribute: string]: unknown
+  readonly specversion: '1.0'
+  readonly id: string
+  readonly source: string
+  readonly type: 'tbd.cms.content.changed.v1'
+  readonly time: string
+  readonly subject: string
+  readonly data: {
+    readonly model: string
+    readonly id: string
+    readonly locale: string | null
+    readonly change: 'created' | 'updated' | 'removed'
+    readonly before: { readonly slug?: string } | null
+    readonly after: { readonly slug?: string } | null
+  }
+}
+
+export interface LocalizationChangedEvent {
+  readonly specversion: '1.0'
+  readonly id: string
+  readonly source: string
+  readonly type: 'tbd.cms.localization.changed.v1'
+  readonly time: string
+  readonly subject: 'localization'
+  readonly data: {
+    readonly operation: 'registered' | 'updated' | 'default-changed' | 'removed' | 'model-policy-changed'
+    readonly locale?: string
+    readonly previousDefaultLocale?: string
+    readonly defaultLocale: string
+    readonly model?: string
+  }
+}
+
+/** @deprecated Use ContentChangedEvent when consuming document-only effects. */
+export type PublicContentEvent = ContentChangedEvent
+export type OutboxEvent = ContentChangedEvent | LocalizationChangedEvent
+
+export interface TransactionalOutbox {
+  readonly source: string
+  read(deadline: number): Promise<ContentReadSession>
+  append(events: readonly OutboxEvent[]): Promise<void>
+}
+
+export async function snapshotPublicContent(db: DatabaseTransaction, schema: CompiledSchema, model: CompiledModel,
+  id: string | undefined, options: ContentAPIOptions | undefined, features: readonly RichTextFeatureDefinition[]) {
+  const values = new Map<string | null, JsonValue>()
+  if (!db.outbox || !model.contentPublic || (!id && !model.singleton)) return values
+
+  const deadline = Date.now() + 5000
+  const checkDeadline = () => {
+    if (Date.now() >= deadline) {
+      throw new OperationError('DATABASE_OPERATION_ERROR', 'The required public content snapshot exceeded its time limit.')
+    }
+  }
+  const session = await db.outbox.read(deadline)
+  const projection = createPublicProjection(schema, session, options, features)
+  const registry = await db.localization?.read()
+  if (model.localization !== 'none' && (!registry?.initialized || !registry.defaultLocale)) {
+    throw new OperationError('PROJECT_NOT_INITIALIZED', 'Project localization must be initialized before publishing public localized content.')
+  }
+  const locales = model.localization === 'none' ? [null] : effectiveModelLocales(model, registry!)
+  const acquired = []
+  for (const locale of locales) {
+    checkDeadline()
+    const resource = model.singleton ? { singleton: model.id } : { operation: 'findById' as const, collection: model.id, id: id! }
+    const query = createContentQueryPlan(schema, { ...resource, ...(locale ? { locale } : {}) }, {}).queries[0]!
+    const value = (await session.query(query)).rows[0]?.value ?? null
+    projection.collect(query, value)
+    acquired.push({ locale, query, value })
+  }
+  await projection.load(checkDeadline)
+  checkDeadline()
+  for (const { locale, query, value } of acquired) {
+    values.set(locale, projection.render(query, value))
+    checkDeadline()
+  }
+  return values
+}
+
+function canonical(value: JsonValue): string {
+  return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+    : item)
+}
+
+export async function enqueuePublicChanges(db: DatabaseTransaction, model: string, id: string,
+  before: ReadonlyMap<string | null, JsonValue>, after: ReadonlyMap<string | null, JsonValue>) {
+  const outbox = db.outbox
+  if (!outbox) return
+  function identity(value: JsonValue): { slug?: string } | null {
+    if (value === null) return null
+    if (typeof value !== 'object' || Array.isArray(value)) return {}
+    const slug = (value as Record<string, JsonValue>).slug
+    return typeof slug === 'string' ? { slug } : {}
+  }
+  const events: ContentChangedEvent[] = []
+  for (const locale of new Set([...before.keys(), ...after.keys()])) {
+    const left = before.get(locale) ?? null
+    const right = after.get(locale) ?? null
+    if (canonical(left) === canonical(right)) continue
+    events.push({ specversion: '1.0', id: crypto.randomUUID(), source: outbox.source,
+      type: 'tbd.cms.content.changed.v1', time: new Date().toISOString(), subject: model + '/' + id,
+      data: { model, id, locale, change: left === null ? 'created' : right === null ? 'removed' : 'updated',
+        before: identity(left), after: identity(right) } })
+  }
+  if (events.length) await outbox.append(events)
+}
+
+/** Record a public media identity change when its delivery metadata changes outside document fields. */
+export async function enqueuePublicMediaChange(db: DatabaseTransaction, model: string, id: string,
+  change: ContentChangedEvent['data']['change']) {
+  const outbox = db.outbox
+  if (!outbox) return
+  const before = change === 'created' ? null : {}
+  const after = change === 'removed' ? null : {}
+  await outbox.append([{ specversion: '1.0', id: crypto.randomUUID(), source: outbox.source,
+    type: 'tbd.cms.content.changed.v1', time: new Date().toISOString(), subject: `${model}/${id}`,
+    data: { model, id, locale: null, change, before, after } }])
+}

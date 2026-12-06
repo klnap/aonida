@@ -1,0 +1,154 @@
+import { sql, type SQL } from 'drizzle-orm'
+import type { DatabaseMediaOperations, MediaCatalogEntry, MediaReferenceEntry } from '@klnap/cms/database'
+import type { PhysicalTable, PostgresModelSchema } from './schema.js'
+
+interface Executor { execute(query: SQL): PromiseLike<unknown> }
+type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
+type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
+type Row = Record<string, unknown>
+
+export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string) {
+  return {
+    async listCatalog(input: CatalogInput) {
+      const { page, limit } = input
+      if (input.models.length === 0) return { page, limit, total: 0, docs: [] }
+      const sources = input.models.map(id => {
+        const entry = models.get(id)!
+        const title = titleColumn(entry, entry.document)
+        const framing = presentation(entry, 'framing')
+        const target = entry.model.fields.find(field => field.name === 'poster' && field.type === 'relationship' &&
+          field.trackChanges !== false && !field.hasMany)?.relationTo ?? null
+        const posterId = presentation(entry, 'poster')
+        const posterFraming = presentation(entry, 'posterFraming')
+        return sql`
+          SELECT ${id}::text AS model, asset.id, asset.created_at,
+            COALESCE(object.file->>'filename', ${title}, asset.id) AS filename,
+            ${title} AS title, object.kind, object.file,
+            ${framing} AS framing,
+            ${target}::text AS poster_model, ${posterId} AS poster_id, poster.file AS poster_file, ${posterFraming} AS poster_framing
+          FROM ${sql.identifier(entry.document.name)} asset
+          LEFT JOIN media_objects object ON object.model = ${id} AND object.id = asset.id AND object.state = 'ready'
+          LEFT JOIN media_objects poster ON poster.model = ${target} AND poster.id = ${posterId}
+            AND poster.state = 'ready' AND poster.kind = 'image'
+        `
+      })
+      const conditions: SQL[] = []
+      if (input.kinds?.length) {
+        conditions.push(sql`file IS NOT NULL AND kind IN (${sql.join(input.kinds.map(kind => sql`${kind}`), sql`, `)})`)
+      }
+      if (input.search) conditions.push(sql`strpos(lower(concat_ws(' ', filename, file->>'contentType', title)), lower(${input.search})) > 0`)
+      if (input.from) conditions.push(sql`created_at >= ${input.from}::timestamptz`)
+      if (input.to) conditions.push(sql`created_at < ${input.to}::timestamptz`)
+      if (input.minBytes !== undefined) conditions.push(sql`(file->>'size')::bigint >= ${input.minBytes}`)
+      if (input.maxBytes !== undefined) conditions.push(sql`(file->>'size')::bigint <= ${input.maxBytes}`)
+      const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``
+      const sort = input.sort ?? '-createdAt'
+      const direction = sort.startsWith('-') ? sql`DESC` : sql`ASC`
+      const column = sort.endsWith('filename') ? sql`lower(filename)` :
+        sort.endsWith('size') ? sql`(file->>'size')::bigint` : sql`created_at`
+      const order = sql`${column} ${direction} NULLS LAST, model ASC, id ASC`
+      const result = rows(await db.execute(sql`
+        WITH source AS (${sql.join(sources, sql` UNION ALL `)}),
+          matches AS (SELECT * FROM source ${where}),
+          current_page AS (
+            SELECT *, row_number() OVER (ORDER BY ${order}) AS position FROM matches
+            ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}
+          )
+        SELECT (SELECT count(*) FROM matches) AS total,
+          COALESCE((SELECT jsonb_agg(to_jsonb(current_page) ORDER BY position) FROM current_page), '[]'::jsonb) AS docs
+      `))[0]!
+      return { page, limit, total: Number(result.total), docs: (result.docs as Row[]).map(catalogEntry) }
+    },
+    async listUsage(input: UsageInput) {
+      const uploadModels = [...models.values()].filter(entry => entry.model.upload).map(entry => sql`${entry.model.id}`)
+      const assetPoster = uploadModels.length
+        ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
+        : sql`false`
+      const titleBranches: SQL[] = []
+      for (const [model, entry] of models) {
+        for (const scope of ['working', 'published', 'revision'] as const) {
+          const root = scope === 'published' ? entry.publishedDocument : entry.document
+          const locale = scope === 'published' ? entry.publishedLocalized : entry.localized
+          if (!root || (scope === 'revision' && !entry.revisionTable)) continue
+          const localizedTitle = locale ? titleColumn(entry, locale, 'translation') : sql`NULL::text`
+          const localized = locale && hasTitle(entry, locale)
+            ? sql`LEFT JOIN ${sql.identifier(locale.name)} translation
+                ON translation.parent_id = ref.owner_id AND translation.locale = ref.locale`
+            : sql``
+          titleBranches.push(sql`SELECT ref.position, COALESCE(${localizedTitle}, ${titleColumn(entry, root)}) AS title
+            FROM page ref JOIN ${sql.identifier(root.name)} asset ON asset.id = ref.owner_id ${localized}
+            WHERE ref.owner_model = ${model} AND ref.scope = ${scope}`)
+        }
+      }
+      const titles = titleBranches.length ? sql.join(titleBranches, sql` UNION ALL `) : sql`SELECT NULL::bigint AS position, NULL::text AS title WHERE false`
+      const result = rows(await db.execute(sql`
+        WITH refs AS (
+          SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
+          FROM media_references WHERE asset_model = ${input.model} AND asset_id = ${input.id}
+        ), page AS (
+          SELECT *, row_number() OVER (ORDER BY scope, owner_model, owner_id, locale, record_id, path) AS position
+          FROM refs ORDER BY scope, owner_model, owner_id, locale, record_id, path
+          LIMIT ${input.limit} OFFSET ${input.offset}
+        ), titles AS (${titles})
+        SELECT EXISTS (SELECT 1 FROM media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
+          count(*) AS total,
+          count(DISTINCT (owner_model, owner_id)) AS documents,
+          count(*) FILTER (WHERE scope = 'working') AS working,
+          count(*) FILTER (WHERE scope = 'published') AS published,
+          count(*) FILTER (WHERE scope = 'revision') AS historical,
+          count(*) FILTER (WHERE poster) AS posters,
+          COALESCE((SELECT jsonb_agg(to_jsonb(page) || jsonb_build_object('title', titles.title) ORDER BY page.position)
+            FROM page LEFT JOIN titles USING (position)), '[]'::jsonb) AS docs
+        FROM refs
+      `))[0]!
+      return {
+        ready: result.ready === true, total: Number(result.total), documents: Number(result.documents),
+        working: Number(result.working), published: Number(result.published),
+        historical: Number(result.historical), posters: Number(result.posters),
+        docs: (result.docs as Row[]).map(referenceEntry),
+      }
+    },
+  }
+}
+
+function titleField(entry: PostgresModelSchema) {
+  const fields = entry.model.fields.filter(field => field.dataType === 'string' && field.trackChanges !== false)
+  return fields.find(field => ['title', 'name', 'label'].includes(field.name)) ?? fields[0]
+}
+function hasTitle(entry: PostgresModelSchema, table: PhysicalTable) {
+  const field = titleField(entry)
+  return field && table.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === field.name)
+}
+function titleColumn(entry: PostgresModelSchema, table: PhysicalTable, alias = 'asset') {
+  const column = hasTitle(entry, table)
+  return column ? sql`${sql.identifier(alias)}.${sql.identifier(column.name)}` : sql`NULL::text`
+}
+function presentation(entry: PostgresModelSchema, name: string) {
+  const type = name === 'poster' ? 'relationship' : 'mediaFraming'
+  const field = entry.model.fields.find(field => field.name === name && field.type === type &&
+    field.trackChanges !== false && (name !== 'poster' || !field.hasMany))
+  const column = field && entry.document.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === name)
+  return column ? sql`asset.${sql.identifier(column.name)}` : sql`NULL`
+}
+function rows(value: unknown): Row[] { return value as Row[] }
+
+function catalogEntry(row: Row): MediaCatalogEntry {
+  return {
+    model: String(row.model), id: String(row.id), filename: String(row.filename),
+    createdAt: new Date(String(row.created_at)).toISOString(), kind: row.kind as MediaCatalogEntry['kind'],
+    file: row.file as MediaCatalogEntry['file'],
+    ...(row.framing ? { framing: row.framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
+    ...(row.poster_id && row.poster_file ? { poster: {
+      model: String(row.poster_model), id: String(row.poster_id), file: row.poster_file as NonNullable<MediaCatalogEntry['file']>,
+      ...(row.poster_framing ? { framing: row.poster_framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
+    } } : {}),
+  }
+}
+
+function referenceEntry(row: Row): MediaReferenceEntry {
+  return {
+    model: String(row.owner_model), id: String(row.owner_id), recordId: String(row.record_id),
+    locale: row.locale ? String(row.locale) : null, scope: row.scope as MediaReferenceEntry['scope'],
+    path: String(row.path), title: typeof row.title === 'string' ? row.title : null, poster: Boolean(row.poster),
+  }
+}

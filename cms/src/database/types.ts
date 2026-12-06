@@ -1,0 +1,312 @@
+import type { CompiledSchema } from '../schema.js'
+import type { JsonValue } from '../types.js'
+
+export type DatabaseValue = JsonValue
+export type DocumentData = Readonly<Record<string, DatabaseValue>>
+
+export interface ContentLocale {
+  readonly code: string
+  readonly label: string
+  readonly direction: 'ltr' | 'rtl'
+  readonly flag?: string
+}
+
+/** Runtime model policy. A missing persisted selection is the dynamic `all` policy. */
+export type ModelLocalePolicy =
+  | { readonly mode: 'all' }
+  | { readonly mode: 'selected'; readonly locales: readonly string[] }
+
+/** The database stores only explicit selections; absent models resolve to `all`. */
+export interface PersistedModelLocaleSelection {
+  readonly model: string
+  readonly locales: readonly string[]
+}
+
+export interface ProjectLocalizationState {
+  readonly initialized: boolean
+  readonly projectName?: string
+  readonly defaultLocale?: string
+  readonly initializedAt?: string
+  readonly locales: readonly ContentLocale[]
+  readonly modelLocaleSelections: readonly PersistedModelLocaleSelection[]
+}
+
+/** Low-level persistence operations for the single, database-backed project locale registry. */
+export interface LocalizationDatabaseOperations {
+  read(): Promise<ProjectLocalizationState>
+  /** Transaction-scoped lock shared by content writes and exclusive for locale deletion. */
+  lockLocale(code: string, exclusive: boolean): Promise<void>
+  /** Serializes initialization and project-level locale/default changes. */
+  lockConfiguration(exclusive: boolean): Promise<void>
+  /** Serializes policy changes against localized writes for one stable model identity. */
+  lockModelLocalePolicy(model: string, exclusive: boolean): Promise<void>
+  /** Finds one stored locale identity absent from the supplied registry snapshot, if any. */
+  findUnregisteredStoredLocale(registeredCodes: readonly string[]): Promise<string | undefined>
+  /** Detects existing document state before treating an empty registry as a fresh installation. */
+  hasPersistedDocuments(): Promise<boolean>
+  /** Checks protected content/history references. Presentation preferences and old Outbox events are excluded. */
+  isLocaleInUse(code: string): Promise<boolean>
+  /** Finds the first explicit selected-policy dependency on a locale. */
+  findModelLocalePolicyUsing(code: string): Promise<string | undefined>
+  /** Finds protected data/history for a model and locale without returning content. */
+  findModelLocaleUsage(model: string, locale: string): Promise<'working-content' | 'published-content' | 'revision-history' | 'editorial-comments' | 'media-associations' | undefined>
+  /** Replaces an explicit Selected policy; an empty selection is invalid. */
+  setModelLocaleSelection(model: string, locales: readonly string[]): Promise<void>
+  /** Removes explicit selection rows, restoring dynamic All. */
+  resetModelLocaleSelection(model: string): Promise<void>
+  initialize(input: { readonly projectName: string; readonly defaultLocale: string; readonly locales: readonly ContentLocale[] }): Promise<void>
+  register(locale: ContentLocale): Promise<void>
+  update(locale: ContentLocale): Promise<void>
+  setDefault(code: string): Promise<void>
+  delete(code: string): Promise<void>
+}
+
+export interface DatabaseCapabilities {
+  readonly transactions: true
+  readonly documentIdentity: true
+  readonly localizedDocuments: boolean
+  readonly singletonConstraints: true
+}
+
+export interface DocumentReference {
+  readonly model: string
+  readonly id: string
+}
+
+export interface LocalizedDocumentReference extends DocumentReference {
+  readonly locale: string
+}
+
+export interface StoredDocument extends DocumentReference {
+  readonly data: DocumentData
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version?: number
+  readonly publishedAt?: string
+}
+
+export interface StoredLocalizedDocument extends LocalizedDocumentReference {
+  readonly parentId: string
+  readonly data: DocumentData
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version?: number
+  readonly publishedAt?: string
+}
+
+export type QueryOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'notIn' | 'contains' | 'containsInsensitive' | 'isNull'
+export interface DatabasePredicateCondition {
+  readonly kind: 'condition'
+  readonly path: readonly string[]
+  readonly localized: boolean
+  readonly operator: QueryOperator
+  readonly value?: DatabaseValue | readonly DatabaseValue[]
+}
+export interface DatabasePredicateGroup {
+  readonly kind: 'and' | 'or'
+  readonly predicates: readonly DatabasePredicate[]
+}
+export type DatabasePredicate = DatabasePredicateCondition | DatabasePredicateGroup
+
+export interface DatabaseSort {
+  readonly path: readonly string[]
+  readonly localized: boolean
+  readonly direction: 'asc' | 'desc'
+}
+
+export interface StoredDocumentResult {
+  readonly document: StoredDocument
+  readonly localeDocument?: StoredLocalizedDocument
+}
+
+export interface DatabaseFindResult {
+  readonly records: readonly StoredDocumentResult[]
+  readonly totalDocs: number
+}
+
+export interface StoredTranslationCount {
+  readonly id: string
+  readonly count: number
+}
+
+export interface StoredTranslationDetails {
+  readonly id: string
+  readonly locales: readonly { readonly locale: string; readonly localeId: string }[]
+}
+
+export interface LifecycleLocaleSnapshot {
+  readonly locale: string
+  readonly working?: StoredLocalizedDocument
+  readonly published?: StoredLocalizedDocument
+}
+
+export interface LifecycleDocumentSnapshot {
+  readonly trashed?: boolean
+  readonly id: string
+  readonly working?: StoredDocument
+  readonly published?: StoredDocument
+  readonly locales: readonly LifecycleLocaleSnapshot[]
+}
+
+export interface StoredTrashEntry extends DocumentReference {
+  readonly trashedAt: string
+  readonly actorId?: string
+}
+
+export interface DatabaseContentIntegrity {
+  lock(input: DocumentReference, exclusive: boolean): Promise<void>
+  pageIds(input: { readonly model: string; readonly after?: string; readonly limit: number; readonly includeTrash?: boolean }): Promise<readonly string[]>
+  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
+  markTrash(input: StoredTrashEntry): Promise<void>
+  clearTrash(input: DocumentReference): Promise<void>
+  readTrashed(input: DocumentReference): Promise<LifecycleDocumentSnapshot | null>
+  readonly permanentDeletion?: {
+    wasDeleted(input: DocumentReference): Promise<boolean>
+    ownedHistory(input: DocumentReference): Promise<{ revisions: number; checkpoints: number; comments: number; threads: number }>
+    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly RevisionRecord[]>
+    removeEditorialData(input: DocumentReference): Promise<void>
+  }
+}
+
+export interface DatabaseOperations {
+  readonly localization?: LocalizationDatabaseOperations
+  readonly comments?: import('../comments/storage.js').CommentStorage
+  readonly media?: DatabaseMediaOperations
+  readonly integrity?: DatabaseContentIntegrity
+  createDocument(input: { readonly model: string; readonly id: string; readonly data: DocumentData }): Promise<DocumentReference>
+  getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
+  updateDocument(input: DocumentReference & { readonly data: DocumentData }): Promise<StoredDocument>
+  createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
+  getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
+  updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData }): Promise<StoredLocalizedDocument>
+  getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('../operations/types.js').TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
+  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
+  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<StoredTranslationDetails>
+  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean }): Promise<readonly LifecycleDocumentSnapshot[]>
+  deleteDocument(input: DocumentReference): Promise<boolean>
+  deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
+  lockLifecycleDocument(input: DocumentReference): Promise<number>
+  advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number }): Promise<number>
+  writePublishedState(input: { readonly model: string; readonly id: string; readonly shared: DocumentData; readonly locale?: string; readonly localeId?: string; readonly localized?: DocumentData; readonly includeShared: boolean; readonly publishedAt: string }): Promise<void>
+  deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
+  listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
+  insertRevision(input: { readonly id: string; readonly model: string; readonly documentId: string; readonly scope: 'document' | 'shared' | 'locale'; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
+  listRevisions(input: DocumentReference & { readonly locale?: string; readonly scope?: 'document' | 'shared' | 'locale'; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
+  getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
+  deleteRevisions(input: DocumentReference): Promise<void>
+  insertOperationRecord(record: StoredOperationRecord): Promise<void>
+  listOperationRecords(input: OperationRecordQuery): Promise<{ readonly docs: readonly StoredOperationRecord[]; readonly totalDocs: number }>
+  getOperationRecord(input: { readonly id: string; readonly resourceType: string; readonly resourceModel?: string; readonly resourceId: string }): Promise<StoredOperationRecord | null>
+}
+
+export interface RevisionRecord {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'document' | 'shared' | 'locale'
+  readonly locale?: string
+  readonly operation: string
+  readonly operationId?: string
+  readonly version: number
+  readonly snapshot: DocumentData
+  readonly createdAt: string
+}
+
+export interface StoredOperationRecord {
+  readonly id: string
+  readonly operationId: string
+  readonly correlationId?: string
+  readonly action: string
+  readonly actorType: 'user' | 'system' | 'integration' | 'unknown'
+  readonly actorId?: string | null
+  readonly source: 'studio' | 'local-api' | 'system'
+  readonly resourceType: string
+  readonly resourceModel?: string
+  readonly resourceId: string
+  readonly locale?: string
+  readonly scope?: 'shared' | 'localized' | 'document'
+  readonly versionBefore?: number
+  readonly versionAfter?: number
+  readonly changedFields: readonly string[]
+  readonly changes: readonly JsonValue[]
+  readonly revisionReferences: readonly string[]
+  readonly createdAt: string
+}
+
+export interface OperationRecordQuery {
+  readonly operationIds?: readonly string[]
+  readonly latestForResourceIds?: readonly string[]
+  readonly operationId?: string
+  readonly resourceType?: string
+  readonly resourceModel?: string
+  readonly resourceId?: string
+  readonly locale?: string
+  readonly shared?: boolean
+  readonly action?: string
+  readonly changedField?: string
+  readonly fieldIdentity?: readonly string[]
+  readonly from?: string
+  readonly to?: string
+  readonly limit: number
+  readonly offset: number
+}
+
+export interface DatabaseConnectionContext extends DatabaseOperations {}
+
+export interface DatabaseTransaction extends DatabaseConnectionContext {
+  readonly outbox?: import('../content/outbox.js').TransactionalOutbox
+  savepoint?<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
+}
+
+export interface DatabaseAdapter {
+  readonly editorialFeed?: (query: import('../editorial-feed.js').EditorialFeedQuery) => Promise<readonly import('../editorial-feed.js').EditorialFeedEntry[]>
+  readonly outbox?: {
+    process(options?: { limit?: number; signal?: AbortSignal }): Promise<{
+      accepted: number; skipped: number; rejected: number; retrying: number; exhausted: number; leaseLost: number
+    }>
+    prune(): Promise<number>
+  }
+  readonly queryPresets?: import('../content/query-presets.js').PresetStore
+  readonly content?: import('../content/database.js').ContentDatabase
+  readonly search?: import('../search.js').SearchDatabase
+  readonly id: string
+  readonly capabilities: DatabaseCapabilities
+  transaction<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
+  readonly documents: DatabaseConnectionContext
+  readonly localization?: LocalizationDatabaseOperations
+  close(): Promise<void>
+}
+
+export interface DatabaseAdapterConfig {
+  readonly id: string
+  initialize(schema: CompiledSchema): Promise<DatabaseAdapter>
+}
+
+export interface MediaObjectRecord extends DocumentReference {
+  readonly storage: string
+  readonly state: 'staged' | 'ready' | 'pending'
+  readonly kind?: 'image' | 'video' | 'audio' | 'file'
+  readonly file?: import('../media/catalog.js').MediaFileDetails | null
+  readonly createdAt: string
+}
+
+/** Optional media persistence supplied by adapters that support upload collections. */
+export interface DatabaseMediaOperations {
+  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number }): Promise<import('../media/catalog.js').MediaCatalogPage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number }): Promise<import('../media/catalog.js').MediaUsagePage>
+  invalidateIndex(): Promise<void>
+  lockIndex(): Promise<void>
+  syncDocument(input: DocumentReference): Promise<void>
+  rebuildIndex(): Promise<number>
+  checkDeletion(input: DocumentReference): Promise<void>
+  putObject(input: MediaObjectRecord): Promise<void>
+  findObject(input: DocumentReference): Promise<MediaObjectRecord | null>
+  findObjects?(model: string, ids: readonly string[]): Promise<readonly MediaObjectRecord[]>
+  lockObject(input: DocumentReference, skipLocked?: boolean): Promise<MediaObjectRecord | null>
+  removeObject(input: DocumentReference): Promise<void>
+  listObjects(): Promise<readonly MediaObjectRecord[]>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; limit: number; offset: number }): Promise<readonly string[]>
+  listAssets(): Promise<readonly DocumentReference[]>
+}

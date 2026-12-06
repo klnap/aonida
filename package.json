@@ -1,0 +1,28 @@
+{
+  "name": "tbd-cms-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["cms", "adapters/database/*", "apps/*", "modules/*"],
+  "scripts": {
+    "i18n:check": "bun scripts/check-dashboard-i18n.ts",
+    "build": "bun run --filter @klnap/cms build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground build:dashboard",
+    "typecheck": "bun run build && bun run --filter @klnap/cms typecheck && bun run --filter @klnap/database-postgres typecheck && bun run --filter @klnap/cms-playground typecheck",
+    "playground": "bun run --filter @klnap/cms-playground start",
+    "dashboard": "bun run --filter @klnap/cms generate-icon-catalog && bun run --filter @klnap/cms generate-typography-catalog && bun run --filter @klnap/cms-playground dashboard",
+    "dashboard:serve": "bun run --filter @klnap/cms build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground dashboard:serve",
+    "db:up": "bun run --filter @klnap/cms-playground db:up",
+    "db:schema": "bun run --filter @klnap/cms build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/database-postgres generate-schema",
+    "db:generate": "bun run db:schema && bun run --filter @klnap/database-postgres generate-migration",
+    "db:migrate": "bun run --filter @klnap/database-postgres migrate",
+    "db:seed": "bun run --filter @klnap/cms-playground db:seed",
+    "media:reconcile": "bun run --filter @klnap/cms-playground media:reconcile",
+    "search:index": "bun run --filter @klnap/cms-playground search:index",
+    "playground:db": "bun run --filter @klnap/cms-playground database",
+    "playground:lifecycle": "bun run --filter @klnap/cms-playground playground:lifecycle"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "i18next-cli": "1.97.0",
+    "typescript": "^5.8.3"
+  }
+}

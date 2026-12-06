@@ -1,0 +1,36 @@
+node_modules/
+dist/
+apps/playground/.generated/
+.i18next-check/
+data/media/
+apps/playground/data/media/
+.DS_Store
+
+# Secrets and local environment (examples/templates stay tracked)
+.env
+.env.*
+!.env.example
+!.env.template
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.template
+*.pem
+*.key
+
+# Build artifacts and caches
+**/dist/
+**/.next/
+**/.turbo/
+*.tsbuildinfo
+coverage/
+*.log
+
+# Local data and verification output
+data/
+**/data/media/
+artifacts/
+
+# Agent session artifacts
+.codex/
+.claude/

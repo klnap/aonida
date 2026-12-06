@@ -1,0 +1,89 @@
+import type { ErrorCode, FieldIssue, FieldValidation, OperationErrorReason, OperationMessage, OperationParameters } from '../errors.js'
+import type { JsonValue } from '../types.js'
+import type { DashboardField, DashboardModel } from './types.js'
+import { humanize } from './dashboard-format.js'
+
+export const collectionBatchLimit = 50
+
+const numericFilterOperators = ['eq', 'gt', 'gte', 'lt', 'lte'] as const
+export type NumericFilterOperator = typeof numericFilterOperators[number]
+
+export function readNumericCollectionFilter(raw: string, field: DashboardField) {
+  const [operator, operand, extra] = raw.includes(':') ? raw.split(':') : ['eq', raw]
+  if (!numericFilterOperators.some(item => item === operator) || !operand?.trim() || extra !== undefined) return
+  const value = Number(operand)
+  if (!Number.isFinite(value) || field.min !== undefined && value < field.min || field.max !== undefined && value > field.max) return
+  return { operator: operator as NumericFilterOperator, value }
+}
+
+export function canFilterCollectionField(field: DashboardField): boolean {
+  return !field.admin?.condition && !field.hasMany && field.trackChanges !== false &&
+    (['text', 'textarea', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
+      field.type === 'select' && Boolean(field.options?.length))
+}
+
+export function canSortCollectionField(field: DashboardField): boolean {
+  return !field.admin?.condition && !['json', 'richText'].includes(field.dataType) && !['group', 'blocks', 'array'].includes(field.type) &&
+    !(field.type === 'relationship' && field.hasMany)
+}
+
+export function collectionSortFields(fields: readonly DashboardField[], prefix = ''): { id: string; label: string }[] {
+  return fields.flatMap(field => {
+    const label = prefix + (field.label ?? humanize(field.name))
+    if (field.type === 'group') return collectionSortFields(field.fields ?? [], `${label} › `)
+    return canSortCollectionField(field) ? [{ id: field.path, label }] : []
+  })
+}
+
+export function isCollectionFilterValue(field: DashboardField, value: string): boolean {
+  if (!value.trim()) return false
+  if (field.type === 'number') return Boolean(readNumericCollectionFilter(value, field))
+  if (field.type === 'select') return Boolean(field.options?.some(option => option.value === value))
+  if (field.type === 'checkbox') return value === 'true' || value === 'false'
+  if (field.type === 'date') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+    const date = new Date(`${value}T00:00:00Z`)
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+  }
+  if (field.type === 'datetime') return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value))
+  return true
+}
+
+export function supportsTrash(model: Pick<DashboardModel, 'singleton' | 'upload'>): boolean {
+  return !model.singleton && !model.upload
+}
+
+export function replaceableText(field: DashboardField): boolean {
+  return !field.admin?.condition && !field.unique && !field.hasMany && field.trackChanges !== false &&
+    ['text', 'textarea', 'richText'].includes(field.type) &&
+    !/slug|url|password|secret|token|^(id|code)$|(?:external|technical|reference).*id$/i.test(field.name)
+}
+
+export type CollectionChange =
+  | { kind: 'set'; field: string; value: JsonValue; locale?: string }
+  | { kind: 'replace'; field: string; find: string; replacement: string; caseSensitive: boolean; locale?: string }
+  | { kind: 'publish' | 'unpublish' | 'publish-all' | 'trash'; locale?: string }
+export const collectionOutcomes = ['ready', 'completed', 'unchanged', 'failed', 'conflict', 'blocked', 'not-processed', 'unknown'] as const
+export type CollectionOutcome = typeof collectionOutcomes[number]
+export type CollectionOutcomeReason = 'draftUnavailable' | 'reviewStale' | 'translationRequired' | 'storedValueTooLarge' |
+  'proposedValueTooLarge' | 'invalidProposedValue' | 'noLocaleDraft' | 'impactUnavailable' | 'executionInterrupted'
+
+export interface CollectionChangeRecord {
+  id: string
+  title: string
+  status: CollectionOutcome
+  message?: string
+  reason?: CollectionOutcomeReason
+  errorCode?: ErrorCode
+  errorReason?: OperationErrorReason
+  params?: OperationParameters
+  presentation?: OperationMessage
+  validation?: FieldValidation
+  issues?: readonly FieldIssue[]
+  before?: JsonValue
+  after?: JsonValue
+  matches?: number
+  locales?: readonly string[]
+  sharedImpact?: boolean
+}
+export interface CollectionChangePreview { token: string; records: readonly CollectionChangeRecord[] }

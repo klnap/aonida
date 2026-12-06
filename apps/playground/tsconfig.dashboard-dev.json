@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@klnap/cms": ["../../cms/src/index.ts"],
+      "@klnap/cms/admin": ["../../cms/src/admin/index.ts"],
+      "@klnap/cms/admin/collection-types": ["../../cms/src/admin/collection-types.ts"],
+      "@klnap/cms/database": ["../../cms/src/database/index.ts"],
+      "@klnap/cms/sdk": ["../../cms/src/sdk/index.ts"],
+      "@klnap/cms/sdk/typegen": ["../../cms/src/sdk/typegen.ts"],
+      "@klnap/cms/media": ["../../cms/src/media/index.ts"],
+      "@klnap/database-postgres": ["../../adapters/database/postgres/src/index.ts"]
+    }
+  }
+}

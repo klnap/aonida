@@ -1,0 +1,651 @@
+import { CONTENT_QUERY_LIMITS, ContentError } from './types.js'
+import type {
+  ContentDraftGrant, ContentExecutionContext, ContentNestedSelect, ContentOperation,
+  ContentPagination, ContentPlannedQuery, ContentPredicate, ContentProjection, ContentProjectionField,
+  ContentQueryPlan, ContentSelect, ContentSort, ContentWhere,
+} from './types.js'
+import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
+import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue } from '../types.js'
+import { isDocumentId } from '../identity.js'
+import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
+import type { ProjectLocalizationState } from '../database/types.js'
+
+const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
+const filterOperators = new Set<ContentFilterOperator>(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
+const scalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])
+
+export function createContentQueryPlan(
+  schema: CompiledSchema,
+  input: unknown,
+  context: ContentExecutionContext = {},
+): ContentQueryPlan {
+  if (!isRecord(input)) invalid('Request body must be an object.')
+  if (measureInput(input) > CONTENT_QUERY_LIMITS.aggregateRequestNodes) limited('request', CONTENT_QUERY_LIMITS.aggregateRequestNodes)
+  if (measureSelectionFields(input) > CONTENT_QUERY_LIMITS.aggregateFields) limited('select', CONTENT_QUERY_LIMITS.aggregateFields)
+  validateDraftRequest(input, context.draftGrant)
+  const composite = Object.hasOwn(input, 'queries')
+  if (Object.hasOwn(input, 'draft') && typeof input.draft !== 'boolean') invalid('draft must be a boolean.', undefined, 'draft')
+  if (Object.hasOwn(input, 'locale') && input.locale !== undefined && typeof input.locale !== 'string') invalid('locale must be a string.', undefined, 'locale')
+  if (composite) {
+    if (Object.keys(input).some(key => !['queries', 'locale', 'draft'].includes(key))) invalid('Composite request contains operation fields.')
+    const queries = input.queries
+    if (!isRecord(queries) || !isPlainRecord(queries)) invalid('queries must be an object.')
+    const entries = Object.entries(queries)
+    if (!entries.length || entries.length > CONTENT_QUERY_LIMITS.compositeQueries) limited('queries', CONTENT_QUERY_LIMITS.compositeQueries)
+    const keys = new Set<string>()
+    const planned = entries.map(([key, query]) => {
+      if (!/^[A-Za-z][A-Za-z0-9_-]{0,62}$/.test(key) || forbiddenKeys.has(key) || keys.has(key)) invalid('Invalid composite result key.', key)
+      keys.add(key)
+      if (!isRecord(query) || Object.hasOwn(query, 'queries')) invalid('Nested Composite Queries are not supported.', key)
+      if (Object.hasOwn(query, 'draft')) invalid('Composite draft context is declared once at the top level.', key, 'draft')
+      const locale = Object.hasOwn(query, 'locale') ? query.locale : input.locale
+      const draft = input.draft === true
+      return normalizeQuery(schema, query, { locale, draft, key }, context.draftGrant)
+    })
+    enforceProjectionBudget(planned)
+    return { composite: true, queries: planned }
+  }
+  if (Object.hasOwn(input, 'locale') === false && Object.hasOwn(input, 'draft') === false) {
+    // The operation object is intentionally the entire ordinary request.
+  }
+  const query = normalizeQuery(schema, input, {
+    locale: input.locale, draft: input.draft === true,
+  }, context.draftGrant)
+  enforceProjectionBudget([query])
+  return { composite: false, queries: [query] }
+}
+
+
+function enforceProjectionBudget(queries: readonly ContentPlannedQuery[]): void {
+  const cost = queries.reduce((total, query) => total + projectionBudget(query.projection, query.operation === 'find' ? query.pagination?.limit ?? 20 : query.operation === 'count' ? 0 : 1), 0)
+  if (cost > CONTENT_QUERY_LIMITS.relationExpansions) {
+    throw new ContentError(422, 'QUERY_LIMIT', 'Projected structured content and relationships exceed the aggregate request budget.', { limit: CONTENT_QUERY_LIMITS.relationExpansions })
+  }
+}
+
+function projectionBudget(projection: ContentProjection | undefined, parents: number, depth = 1): number {
+  if (!projection || parents === 0) return 0
+  if (depth > CONTENT_QUERY_LIMITS.relationDepth + CONTENT_QUERY_LIMITS.selectionDepth) return CONTENT_QUERY_LIMITS.relationExpansions + 1
+  let total = 0
+  for (const item of projection.fields) {
+    if (item.mode === 'relation') {
+      const perParent = item.field?.hasMany ? item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit + 1 : 1
+      const children = parents * perParent
+      total += children + projectionBudget(item.projection, children, depth + 1)
+    } else if (item.mode === 'nested' && item.field?.type === 'group') {
+      total += projectionBudget(item.projection, parents, depth + 1)
+    } else if (item.mode === 'nested' && item.field?.type === 'array') {
+      const children = parents * 201
+      total += children + projectionBudget(item.projection, children, depth + 1)
+    } else if (item.mode === 'nested' && item.field?.type === 'blocks') {
+      const children = parents * 201
+      total += children + Math.max(0, ...Object.values(item.blocks ?? {}).map(block => projectionBudget(block, children, depth + 1)))
+    }
+    if (total > CONTENT_QUERY_LIMITS.relationExpansions) return total
+  }
+  return total
+}
+
+function normalizeQuery(
+  schema: CompiledSchema,
+  request: Record<string, unknown>,
+  inherited: { locale?: unknown; draft: boolean; key?: string },
+  grant?: ContentDraftGrant,
+): ContentPlannedQuery {
+  const input = request
+  const declaration = input.operation
+  if (declaration !== undefined && (typeof declaration !== 'string' || !['find', 'findOne', 'findById', 'singleton', 'count'].includes(declaration))) {
+    invalid('Unsupported operation.', inherited.key, 'operation')
+  }
+  const hasCollection = Object.hasOwn(input, 'collection')
+  const hasSingleton = Object.hasOwn(input, 'singleton')
+  if (hasCollection === hasSingleton) invalid('Specify exactly one collection or singleton target.', inherited.key)
+  const target = hasCollection ? 'collection' : 'singleton'
+  const modelId = input[target]
+  if (typeof modelId !== 'string' || !modelId) invalid('The content target must be a model identifier.', inherited.key, target)
+  const operation = (declaration ?? (hasSingleton ? 'singleton' : 'find')) as ContentOperation
+  if ((operation === 'singleton') !== hasSingleton || operation !== 'findById' && input.id !== undefined) {
+    invalid('Operation declaration conflicts with its target.', inherited.key)
+  }
+  const model = schema.models.find(candidate => candidate.id === modelId && candidate.contentPublic)
+  if (!model) throw new ContentError(404, 'UNKNOWN_MODEL', 'Content model is unavailable.', { queryKey: inherited.key })
+  if (model.singleton !== hasSingleton) invalid('Target does not match the model type.', inherited.key)
+  validateOperationOptions(input, operation, inherited.key)
+  const localeInput = Object.hasOwn(input, 'locale') ? input.locale : inherited.locale
+  const locale = normalizeLocale(schema, localeInput, inherited.key)
+  const draft = input.draft === undefined ? inherited.draft : input.draft
+  if (typeof draft !== 'boolean') invalid('draft must be a boolean.', inherited.key)
+  if (draft && !grant) throw new ContentError(401, 'DRAFT_UNAUTHORIZED', 'Draft content requires a valid trusted preview grant.', { path: 'draft', queryKey: inherited.key })
+  if (operation === 'findById' && !isDocumentId(input.id)) {
+    throw new ContentError(400, 'INVALID_REQUEST', 'Logical document id is invalid.', { path: 'id', queryKey: inherited.key })
+  }
+
+  const where = input.where === undefined ? undefined : parseWhere(schema, model, input.where, inherited.key)
+  const search = input.search === undefined ? undefined : parseSearch(model, input.search, inherited.key)
+  const sort = parseSort(model, input.sort, inherited.key)
+  const pagination = parsePagination(input.pagination, operation, inherited.key)
+  const projection = operation === 'count' ? undefined : parseProjection(schema, model, input.select, inherited.key)
+  return {
+    ...(inherited.key ? { key: inherited.key } : {}), operation, model,
+    ...(operation === 'findById' ? { id: input.id as string } : {}),
+    ...(locale ? { locale } : {}), draft, ...(where ? { where } : {}), ...(search !== undefined ? { search } : {}),
+    sort, ...(search !== undefined ? { searchFields: publicSearchFields(model) } : {}), ...(projection ? { projection } : {}), ...(pagination ? { pagination } : {}),
+  }
+}
+
+function validateOperationOptions(input: Record<string, unknown>, operation: ContentOperation, key?: string): void {
+  const common = new Set(['operation', 'collection', 'singleton', 'id', 'locale', 'draft', 'where', 'search', 'select', 'sort', 'pagination'])
+  for (const name of Object.keys(input)) if (!common.has(name) || forbiddenKeys.has(name)) invalid('Unknown query option.', key, name)
+  if (operation === 'findById' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findById does not accept filters, search, sort or pagination.', key)
+  if (operation === 'findOne' && ['sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findOne does not accept sort or pagination.', key)
+  if (operation === 'singleton' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('singleton does not accept filters, search, sort or pagination.', key)
+  if (operation === 'count' && ['select', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('count does not accept selection, sort or pagination.', key)
+}
+
+function normalizeLocale(schema: CompiledSchema, value: unknown, key?: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new ContentError(400, 'INVALID_LOCALE', 'Content locale is unavailable.', { path: 'locale', queryKey: key })
+  try { return canonicalLocaleCode(value) }
+  catch { throw new ContentError(400, 'INVALID_LOCALE', 'Content locale is unavailable.', { path: 'locale', queryKey: key }) }
+}
+
+/** Resolve omitted locales and validate explicit locales against one operation-scoped registry snapshot. */
+export function resolveContentPlanLocales(plan: ContentQueryPlan, state: ProjectLocalizationState): ContentQueryPlan {
+  const defaultLocale = state.defaultLocale
+  if (!state.initialized || !defaultLocale) throw new ContentError(503, 'INTERNAL_ERROR', 'The CMS project has not been initialized.')
+  const registered = new Set(state.locales.map(locale => locale.code))
+  return {
+    ...plan,
+    queries: plan.queries.map(query => {
+      if (query.model.localization === 'none') {
+        if (query.locale !== undefined) throw new ContentError(400, 'INVALID_LOCALE', 'This content model does not support a locale.', { path: 'locale', queryKey: query.key })
+        return query
+      }
+      const locale = query.locale ?? defaultLocale
+      if (!registered.has(locale)) throw new ContentError(400, 'INVALID_LOCALE', 'Content locale is unavailable.', { path: 'locale', queryKey: query.key })
+      if (!effectiveModelLocales(query.model, state).includes(locale)) {
+        if (query.locale === undefined) throw new ContentError(400, 'MODEL_LOCALE_REQUIRED', 'The global default locale is not available for this model; request an explicit applicable locale.', { path: 'locale', queryKey: query.key })
+        throw new ContentError(400, 'MODEL_LOCALE_UNAVAILABLE', 'This registered locale is not available for the requested model.', { path: 'locale', queryKey: query.key })
+      }
+      return { ...query, locale }
+    }),
+  }
+}
+
+function parseSearch(model: CompiledModel, value: unknown, key?: string): string {
+  if (typeof value !== 'string' || value.length > CONTENT_QUERY_LIMITS.searchLength || value.includes('\0') ||
+      (value.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0) > CONTENT_QUERY_LIMITS.searchTerms) {
+    throw new ContentError(400, 'INVALID_REQUEST', 'Search text exceeds the supported query limits.', { path: 'search', limit: CONTENT_QUERY_LIMITS.searchLength, queryKey: key })
+  }
+  if (!model.search) throw new ContentError(400, 'INVALID_REQUEST', 'Search is unavailable for this model.', { path: 'search', queryKey: key })
+  const eligible = publicSearchFields(model).length > 0
+  if (!eligible) throw new ContentError(400, 'INVALID_REQUEST', 'Search is unavailable for this model.', { path: 'search', queryKey: key })
+  return value
+}
+
+export function publicSearchFields(model: CompiledModel) {
+  if (!model.search) return []
+  return model.search.fields.filter(searchField => {
+    let fields = model.fields
+    let lastField: CompiledField | undefined
+    for (let index = 0; index < searchField.steps.length; index++) {
+      const step = searchField.steps[index]!
+      if ('field' in step) {
+        lastField = fields.find(candidate => candidate.name === step.field)
+        if (!lastField) return false
+        const isLeaf = searchField.steps.slice(index + 1).every(next => !('field' in next))
+        if (isLeaf) {
+          if (!isPublicContentField(lastField, 'search') || lastField.type === 'richText' && lastField.richTextFeatures?.length) return false
+        } else if (!isPublicContentField(lastField)) return false
+        fields = lastField.fields ?? []
+      } else if ('block' in step) {
+        const block = lastField?.blocks?.find(candidate => candidate.id === step.block)
+        if (!block) return false
+        fields = block.fields
+      }
+    }
+    return true
+  })
+}
+
+function parseSort(model: CompiledModel, value: unknown, key?: string): ContentSort[] {
+  if (value === undefined) return []
+  const entries = typeof value === 'string' ? [value] : value
+  if (!Array.isArray(entries) || !entries.length || entries.length > CONTENT_QUERY_LIMITS.selectionFields) invalid('sort must be a field or a non-empty field list.', key, 'sort')
+  const seen = new Set<string>()
+  return entries.map((entry, index) => {
+    if (typeof entry !== 'string' || !entry || entry.length > 200) invalid('Invalid sort field.', key, `sort.${index}`)
+    const descending = entry.startsWith('-')
+    const path = (descending ? entry.slice(1) : entry).split('.')
+    const field = fieldAt(model.fields, path)
+    if (!field || !isPublicContentSortField(field) || seen.has(path.join('.'))) {
+      throw new ContentError(400, 'INVALID_SORT', 'Sort field is unavailable.', { path: `sort.${index}`, queryKey: key })
+    }
+    seen.add(path.join('.'))
+    return { field, path, direction: descending ? 'desc' : 'asc' }
+  })
+}
+
+function parsePagination(value: unknown, operation: ContentOperation, key?: string): ContentPagination | undefined {
+  if (value === undefined) return operation === 'find' ? { mode: 'page', page: 1, limit: 20, includeTotal: false } : undefined
+  if (!isRecord(value) || !isPlainRecord(value)) invalid('pagination must be an object.', key, 'pagination')
+  const mode = value.mode
+  if (mode === 'page') {
+    if (Object.keys(value).some(name => !['mode', 'page', 'limit', 'includeTotal'].includes(name))) invalid('Unknown page pagination option.', key, 'pagination')
+    const page = value.page === undefined ? 1 : value.page
+    const limit = value.limit === undefined ? 20 : value.limit
+    if (!Number.isSafeInteger(page) || (page as number) < 1 || !Number.isSafeInteger(limit) || (limit as number) < 1 ||
+        (page as number - 1) * (limit as number) > 100_000 || (limit as number) > CONTENT_QUERY_LIMITS.pageSize ||
+        value.includeTotal !== undefined && typeof value.includeTotal !== 'boolean') {
+      throw new ContentError(400, 'INVALID_PAGINATION', 'Invalid page pagination.', { path: 'pagination', limit: CONTENT_QUERY_LIMITS.pageSize, queryKey: key })
+    }
+    return { mode, page: page as number, limit: limit as number, includeTotal: value.includeTotal === true }
+  }
+  if (mode === 'cursor') {
+    if (Object.keys(value).some(name => !['mode', 'after', 'limit'].includes(name))) invalid('Unknown cursor pagination option.', key, 'pagination')
+    const limit = value.limit === undefined ? 20 : value.limit
+    if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > CONTENT_QUERY_LIMITS.pageSize ||
+        value.after !== undefined && (typeof value.after !== 'string' || byteLength(value.after) > CONTENT_QUERY_LIMITS.cursorBytes)) {
+      throw new ContentError(400, 'INVALID_PAGINATION', 'Invalid cursor pagination.', { path: 'pagination', limit: CONTENT_QUERY_LIMITS.pageSize, queryKey: key })
+    }
+    return { mode, limit: limit as number, ...(value.after === undefined ? {} : { after: value.after as string }) }
+  }
+  throw new ContentError(400, 'INVALID_PAGINATION', 'Pagination mode must be page or cursor.', { path: 'pagination.mode', queryKey: key })
+}
+
+function parseProjection(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string): ContentProjection {
+  if (value === undefined) {
+    const fields = model.fields.filter(field => isPublicContentProjectionField(schema, field)).map(field => projectField(schema, model, field, undefined, key, `select.${field.name}`))
+    return { fields: [{ name: 'id', mode: 'identity', identity: true }, ...fields] }
+  }
+  if (!isRecord(value) || !isPlainRecord(value)) invalid('select must be an object.', key, 'select')
+  return parseSelection(schema, model, model.fields, value as ContentSelect, key, 'select', 1, true, 0)
+}
+
+function parseSelection(schema: CompiledSchema, model: CompiledModel, fields: readonly CompiledField[], input: ContentSelect,
+  key: string | undefined, path: string, depth: number, allowIdentity = false, relationDepth = 0): ContentProjection {
+  if (depth > CONTENT_QUERY_LIMITS.selectionDepth) limited(path, CONTENT_QUERY_LIMITS.selectionDepth, key)
+  const entries = Object.entries(input)
+  if (entries.length > CONTENT_QUERY_LIMITS.selectionFields) limited(path, CONTENT_QUERY_LIMITS.selectionFields, key)
+  const output: ContentProjectionField[] = []
+  for (const [name, selection] of entries) {
+    if (forbiddenKeys.has(name)) invalid('Unsafe selection key.', key, `${path}.${name}`)
+    if (name.startsWith('$')) invalid('Unsupported selection directive.', key, `${path}.${name}`)
+    if (name === 'id' && allowIdentity) {
+      if (selection !== true) invalid('Logical id selection must be true.', key, `${path}.id`)
+      output.push({ name, mode: 'identity', identity: true })
+      continue
+    }
+    const field = fields.find(candidate => candidate.name === name)
+    if (!field || !isPublicContentProjectionField(schema, field)) throw new ContentError(400, 'INVALID_SELECTION', 'Selected field is unavailable.', { path: `${path}.${name}`, queryKey: key })
+    if (selection !== true && (!isRecord(selection) || !isPlainRecord(selection))) invalid('Field selection must be true or an object.', key, `${path}.${name}`)
+    output.push(projectField(schema, model, field, selection === true ? undefined : selection as ContentNestedSelect, key, `${path}.${name}`, depth + 1, relationDepth))
+  }
+  if (!entries.length) invalid('select must contain at least one field.', key, path)
+  return { fields: output }
+}
+
+function projectField(schema: CompiledSchema, model: CompiledModel, field: CompiledField, selection: ContentNestedSelect | undefined,
+  key?: string, path = field.name, depth = 1, relationDepth = 0): ContentProjectionField {
+  if (field.type === 'assetUsage') {
+    const allowed = field.content?.media ?? []
+    if (!selection) return { name: field.name, field, mode: 'media', media: [...allowed] }
+    const media = Object.keys(selection)
+    if (!media.length || media.some(name => !allowed.includes(name as ContentMediaField) || forbiddenKeys.has(name) || selection[name] !== true)) invalid('Invalid asset usage projection. Select each explicitly public media property with true.', key, path)
+    return { name: field.name, field, mode: 'media', media }
+  }
+  if (field.type === 'relationship') {
+    if (!field.relationTo) invalid('Relationship target is unavailable.', key, path)
+    const target = schema.models.find(candidate => candidate.id === field.relationTo && candidate.contentPublic)
+    if (!target) throw new ContentError(400, 'INVALID_SELECTION', 'Related content is unavailable.', { path, queryKey: key })
+    if (!selection) return { name: field.name, field, mode: 'relation', target, projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } }
+    if (relationDepth >= CONTENT_QUERY_LIMITS.relationDepth) limited(path, CONTENT_QUERY_LIMITS.relationDepth, key)
+    const { directives, fields } = splitNested(selection)
+    const projection = parseSelection(schema, target, target.fields, fields, key, path, depth, true, relationDepth + 1)
+    const where = directives.$where === undefined ? undefined : parseWhere(schema, target, directives.$where, key, path + '.$where')
+    const sort = directives.$sort === undefined ? undefined : parseSort(target, directives.$sort, key)
+    const limit = directives.$limit === undefined ? undefined : normalizeNestedLimit(directives.$limit, key, path)
+    if (!field.hasMany && (where || sort?.length || limit !== undefined)) invalid('Nested query directives require a to-many relationship.', key, path)
+    return { name: field.name, field, mode: 'relation', target, projection, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }) }
+  }
+  if (field.type === 'richText') {
+    if (selection && (Object.keys(selection).length !== 1 || selection.toc !== true)) {
+      invalid('Rich Text selection supports only toc: true.', key, path)
+    }
+    return { name: field.name, field, mode: 'value', ...(selection?.toc === true ? { toc: true } : {}) }
+  }
+  if (field.type === 'group' || field.type === 'array') {
+    const publicChildren = (field.fields ?? []).filter(child => isPublicContentProjectionField(schema, child))
+    const childSelection = selection ?? Object.fromEntries(publicChildren.map(child => [child.name, true]))
+    if (field.type === 'array' && selection && Object.keys(selection).some(name => name.startsWith('$'))) invalid('Array query directives are unsupported.', key, path)
+    const projection = publicChildren.length || selection ? parseSelection(schema, model, field.fields ?? [], childSelection as ContentSelect, key, path, depth, false, relationDepth)
+      : { fields: [] }
+    return { name: field.name, field, mode: 'nested', projection }
+  }
+  if (field.type === 'blocks') {
+    if (!selection) {
+      const blocks: Record<string, ContentProjection> = Object.create(null) as Record<string, ContentProjection>
+      for (const block of field.blocks ?? []) {
+        const publicFields = block.fields.filter(child => isPublicContentProjectionField(schema, child))
+        if (publicFields.length) blocks[block.id] = parseSelection(schema, model, block.fields, Object.fromEntries(publicFields.map(child => [child.name, true])), key, `${path}.$on.${block.id}`, depth, false, relationDepth)
+      }
+      return { name: field.name, field, mode: 'nested', blocks }
+    }
+    const directives = selection.$on
+    if (!directives || !isRecord(directives) || !isPlainRecord(directives) || Object.keys(selection).some(name => name !== '$on')) invalid('Blocks require a type-specific $on selection.', key, path)
+    const blocks: Record<string, ContentProjection> = Object.create(null) as Record<string, ContentProjection>
+    for (const [blockId, selected] of Object.entries(directives)) {
+      const block = field.blocks?.find(candidate => candidate.id === blockId)
+      if (!block || !isRecord(selected) || !isPlainRecord(selected)) throw new ContentError(400, 'INVALID_SELECTION', 'Block type is unavailable.', { path: `${path}.$on.${blockId}`, queryKey: key })
+      blocks[blockId] = parseSelection(schema, model, block.fields, selected as ContentSelect, key, `${path}.$on.${blockId}`, depth + 1, false, relationDepth)
+    }
+    if (!Object.keys(blocks).length) invalid('At least one block type must be selected.', key, path)
+    return { name: field.name, field, mode: 'nested', blocks }
+  }
+  if (field.dataType === 'json' || field.type === 'mediaFraming') invalid('This field does not have a safe public projection.', key, path)
+  if (selection) invalid('Scalar field selection must be true.', key, path)
+  return { name: field.name, field, mode: 'value' }
+}
+
+function splitNested(input: ContentNestedSelect): { directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number }; fields: ContentSelect } {
+  const directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number } = {}
+  const fields: Record<string, true | ContentNestedSelect> = Object.create(null) as Record<string, true | ContentNestedSelect>
+  for (const [name, value] of Object.entries(input)) {
+    if (name === '$where') {
+      if (!isRecord(value) || !isPlainRecord(value)) invalid('Nested $where must be an object.', undefined, name)
+      directives.$where = value as ContentWhere
+    } else if (name === '$sort') {
+      if (typeof value !== 'string' && (!Array.isArray(value) || !value.every(item => typeof item === 'string'))) invalid('Nested $sort is invalid.', undefined, name)
+      directives.$sort = value as string | readonly string[]
+    } else if (name === '$limit') {
+      if (typeof value !== 'number') invalid('Nested $limit must be an integer.', undefined, name)
+      directives.$limit = value
+    } else fields[name] = value as true | ContentNestedSelect
+  }
+  return { directives, fields }
+}
+
+function normalizeNestedLimit(value: number, key: string | undefined, path: string): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > CONTENT_QUERY_LIMITS.nestedLimit) {
+    throw new ContentError(400, 'QUERY_LIMIT', 'Nested relationship limit is invalid.', { path: `${path}.$limit`, limit: CONTENT_QUERY_LIMITS.nestedLimit, queryKey: key })
+  }
+  return value
+}
+
+function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string, path = 'where'): ContentPredicate {
+  if (!isRecord(value) || !isPlainRecord(value)) invalid('where must be an object.', key, path)
+  let count = 0
+  const parse = (fields: readonly CompiledField[], node: Record<string, unknown>, currentPath: string, depth: number, allowIdentity: boolean): ContentPredicate => {
+    count += Object.keys(node).length
+    if (depth > CONTENT_QUERY_LIMITS.filterDepth || count > CONTENT_QUERY_LIMITS.filterNodes) limited(currentPath, depth > CONTENT_QUERY_LIMITS.filterDepth ? CONTENT_QUERY_LIMITS.filterDepth : CONTENT_QUERY_LIMITS.filterNodes, key)
+    const parts: ContentPredicate[] = []
+    for (const [name, condition] of Object.entries(node)) {
+      if (forbiddenKeys.has(name)) invalid('Unsafe filter key.', key, `${currentPath}.${name}`)
+      if (name === 'and' || name === 'or') {
+        if (!Array.isArray(condition) || !condition.length) invalid(`${name} requires a non-empty list.`, key, `${currentPath}.${name}`)
+        parts.push({ kind: name, predicates: condition.map((item, index) => {
+          if (!isRecord(item) || !isPlainRecord(item)) invalid('Logical filter branches must be objects.', key, `${currentPath}.${name}.${index}`)
+          return parse(fields, item, `${currentPath}.${name}.${index}`, depth + 1, allowIdentity)
+        }) })
+        continue
+      }
+      if (name === 'not') {
+        if (!isRecord(condition) || !isPlainRecord(condition)) invalid('not requires an object.', key, `${currentPath}.not`)
+        parts.push({ kind: 'not', predicate: parse(fields, condition, `${currentPath}.not`, depth + 1, allowIdentity) })
+        continue
+      }
+      if (name === 'id') {
+        if (!allowIdentity) throw new ContentError(400, 'INVALID_FILTER', 'Logical ids are available only on document records.', { path: `${currentPath}.id`, queryKey: key })
+        const filter = parseOperators(condition, ['equals', 'notEquals', 'in'], `${currentPath}.id`, key)
+        for (const [operator, operand] of filter) {
+          if (typeof operand === 'string' && isDocumentId(operand)) parts.push({ kind: 'identity', operator: operator as 'equals' | 'notEquals', value: operand })
+          else if (Array.isArray(operand) && operand.length > 0 && operand.length <= 100 && operand.every(item => typeof item === 'string' && isDocumentId(item))) parts.push({ kind: 'identity', operator: operator as 'in', value: operand })
+          else invalid('Logical identity filters require string IDs.', key, `${currentPath}.id.${operator}`)
+        }
+        continue
+      }
+      const field = fields.find(candidate => candidate.name === name)
+      if (!field || !isPublicContentFilterField(schema, field)) throw new ContentError(400, 'INVALID_FILTER', 'Filter field is unavailable.', { path: `${currentPath}.${name}`, queryKey: key })
+      const fieldPath = `${currentPath}.${name}`
+      if (field.type === 'group') {
+        if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Nested group filters must be objects.', key, fieldPath)
+        parts.push(parse(field.fields ?? [], condition, fieldPath, depth + 1, false))
+        continue
+      }
+      if (field.type === 'blocks') {
+        invalid('Filtering block content is not supported.', key, fieldPath)
+      }
+      if (field.type === 'array' || field.type === 'relationship' && field.hasMany) {
+        if (!isRecord(condition) || !isPlainRecord(condition)) invalid('To-many filters require some, none or every.', key, fieldPath)
+        const quantifiers = Object.entries(condition)
+        if (quantifiers.length !== 1 || !['some', 'none', 'every'].includes(quantifiers[0]![0])) invalid('To-many filters require one quantifier.', key, fieldPath)
+        const [quantifier, nested] = quantifiers[0]!
+        if (!isRecord(nested) || !isPlainRecord(nested)) invalid('Quantifier condition must be an object.', key, `${fieldPath}.${quantifier}`)
+        const related = field.type === 'relationship'
+        const nestedFields = related ? targetModel(schema, field, key, fieldPath).fields : field.fields ?? []
+        parts.push({ kind: 'quantifier', field, path: [field.name], quantifier: quantifier as 'some' | 'none' | 'every', predicate: parse(nestedFields, nested, `${fieldPath}.${quantifier}`, depth + 1, related) })
+        continue
+      }
+      if (field.type === 'relationship') {
+        if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Relationship filters must select public target fields.', key, fieldPath)
+        const target = targetModel(schema, field, key, fieldPath)
+        const directOperators = new Set(['equals', 'notEquals', 'in', 'exists'])
+        const isDirect = Object.entries(condition).length > 0 && Object.entries(condition).every(([operator, operand]) => {
+          if (!directOperators.has(operator) || !field.content?.filter?.includes(operator as ContentFilterOperator)) return false
+          if (operator === 'exists') return typeof operand === 'boolean'
+          if (operator === 'in') return Array.isArray(operand) && operand.length > 0 && operand.length <= 100 && operand.every(id => id === null || typeof id === 'string')
+          return operand === null || typeof operand === 'string'
+        })
+        if (isDirect) {
+          const operations = parseOperators(condition, (field.content?.filter ?? []).filter(operator => ['equals', 'notEquals', 'in', 'exists'].includes(operator)), fieldPath, key)
+          for (const [operator, operand] of operations) {
+            if (operator !== 'exists') {
+              const ids = operator === 'in' ? operand as unknown[] : [operand]
+              if (ids.some(id => id !== null && (typeof id !== 'string' || !isDocumentId(id)))) {
+                invalid('Relationship filters require logical document IDs.', key, `${fieldPath}.${operator}`)
+              }
+            }
+            parts.push({ kind: 'condition', field, path: [field.name], operator: operator as ContentFilterOperator, ...(operand === undefined ? {} : { value: operand as JsonValue }) })
+          }
+          continue
+        }
+        parts.push({ kind: 'relation', field, path: [field.name], target, predicate: parse(target.fields, condition, fieldPath, depth + 1, true) })
+        continue
+      }
+      if (!scalarTypes.has(field.type)) invalid('This field type does not support scalar filtering.', key, fieldPath)
+      const ops = parseOperators(condition, [...(field.content?.filter ?? [])], fieldPath, key)
+      for (const [operator, operand] of ops) {
+        validateOperator(field, operator as ContentFilterOperator, operand, key, fieldPath)
+        parts.push({ kind: 'condition', field, path: [field.name], operator: operator as ContentFilterOperator, ...(operand === undefined ? {} : { value: operand as JsonValue }) })
+      }
+    }
+    if (!parts.length) invalid('Filter groups cannot be empty.', key, currentPath)
+    return parts.length === 1 ? parts[0]! : { kind: 'and', predicates: parts }
+  }
+  return parse(model.fields, value, path, 1, true)
+}
+
+function parseOperators(condition: unknown, allowed: readonly string[], path: string, key?: string): [string, unknown][] {
+  if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Field conditions must be operator objects.', key, path)
+  const entries = Object.entries(condition)
+  if (!entries.length) invalid('Field conditions cannot be empty.', key, path)
+  return entries.map(([operator, value]) => {
+    if (forbiddenKeys.has(operator) || !filterOperators.has(operator as ContentFilterOperator) || !allowed.includes(operator)) {
+      throw new ContentError(400, 'INVALID_FILTER', 'Filter operator is unavailable.', { path: `${path}.${operator}`, queryKey: key })
+    }
+    if (operator === 'in') {
+      if (!Array.isArray(value) || !value.length || value.length > 100 || !value.every(scalarValue)) invalid('in requires a non-empty bounded scalar list.', key, `${path}.${operator}`)
+    } else if (operator === 'exists') {
+      if (typeof value !== 'boolean') invalid('exists requires a boolean.', key, `${path}.${operator}`)
+    } else if (!scalarValue(value)) invalid('Filter operators accept scalar values.', key, `${path}.${operator}`)
+    return [operator, value]
+  })
+}
+
+function validateOperator(field: CompiledField, operator: ContentFilterOperator, value: unknown, key: string | undefined, path: string): void {
+  if (field.type === 'relationship') return
+  if (operator === 'exists' && typeof value !== 'boolean') invalid('exists requires a boolean.', key, `${path}.exists`)
+  if (operator === 'in' && (!Array.isArray(value) || !value.length || value.length > 100 || value.some(item => !scalarValue(item)))) invalid('in requires a non-empty bounded scalar list.', key, `${path}.in`)
+  if (operator !== 'in' && operator !== 'exists' && !scalarValue(value)) invalid('Filter operators accept scalar values.', key, `${path}.${operator}`)
+  if (value === null && !['equals', 'notEquals', 'in'].includes(operator)) invalid('Null is supported only by equality and membership operators.', key, `${path}.${operator}`)
+  if (operator !== 'exists') {
+    const values = operator === 'in' && Array.isArray(value) ? value : [value]
+    const matchesType = (item: unknown) => item === null ||
+      (['string', 'date', 'datetime'].includes(field.dataType) && typeof item === 'string') ||
+      (field.dataType === 'number' && typeof item === 'number') ||
+      (field.dataType === 'boolean' && typeof item === 'boolean')
+    if (!values.every(matchesType)) invalid('Filter value does not match the field type.', key, `${path}.${operator}`)
+  }
+  if (['startsWith', 'endsWith', 'contains'].includes(operator) && field.dataType !== 'string') invalid('Text operators require a string field.', key, `${path}.${operator}`)
+  if (['gt', 'gte', 'lt', 'lte'].includes(operator) && !['number', 'date', 'datetime'].includes(field.dataType)) invalid('Range operators require a number or date field.', key, `${path}.${operator}`)
+  if (operator !== 'exists') {
+    const values = operator === 'in' && Array.isArray(value) ? value : [value]
+    for (const item of values) {
+      if (item === null) continue
+      if (field.type === 'date' && (typeof item !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item) || !validCalendarDate(item))) invalid('Date filters require a valid YYYY-MM-DD value.', key, `${path}.${operator}`)
+      if (field.type === 'datetime' && !validDateTime(item)) invalid('Date-time filters require a valid ISO timestamp with an explicit timezone.', key, `${path}.${operator}`)
+    }
+  }
+}
+
+function validCalendarDate(value: string): boolean {
+  if (value.startsWith('0000-')) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
+function validDateTime(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !validCalendarDate(value.slice(0, 10))) return false
+  const time = value.slice(11, 19).split(':').map(Number)
+  if (time.length !== 3 || time[0]! > 23 || time[1]! > 59 || time[2]! > 59) return false
+  const zone = value.endsWith('Z') ? undefined : value.slice(-6)
+  if (zone && (Number(zone.slice(1, 3)) > 15 || Number(zone.slice(4, 6)) > 59)) return false
+  return Number.isFinite(Date.parse(value))
+}
+
+export function isPublicContentField(field: CompiledField, capability?: 'filter' | 'sort' | 'search'): boolean {
+  const access = field.content as ContentFieldAccess | undefined
+  if (!access?.public) return false
+  if (capability === undefined) return true
+  if (capability === 'filter') return (access.filter?.length ?? 0) > 0
+  if (capability === 'sort') return access.sort === true
+  return access.search === true
+}
+
+export function isPublicContentSortField(field: CompiledField): boolean {
+  return isPublicContentField(field, 'sort') && scalarTypes.has(field.type)
+}
+
+export function isPublicContentProjectionField(schema: CompiledSchema, field: CompiledField): boolean {
+  if (!isPublicContentField(field) || field.type === 'mediaFraming' || field.dataType === 'json' && field.type !== 'assetUsage') return false
+  if (field.type === 'assetUsage' && !(field.content?.media?.length)) return false
+  if (field.type === 'relationship') return schema.models.some(model => model.id === field.relationTo && model.contentPublic)
+  return true
+}
+
+export function isPublicContentFilterField(schema: CompiledSchema, field: CompiledField): boolean {
+  if (!isPublicContentField(field, 'filter') || field.type === 'blocks' || field.type === 'link' || field.type === 'richText' ||
+      field.type === 'assetUsage' || field.type === 'mediaFraming') return false
+  if (field.type === 'relationship') return schema.models.some(model => model.id === field.relationTo && model.contentPublic)
+  return scalarTypes.has(field.type) || field.type === 'group' || field.type === 'array'
+}
+
+function fieldAt(fields: readonly CompiledField[], path: readonly string[]): CompiledField | undefined {
+  let children = fields
+  let match: CompiledField | undefined
+  for (const [index, name] of path.entries()) {
+    match = children.find(field => field.name === name)
+    if (!match || !isPublicContentField(match) || index < path.length - 1 && match.type !== 'group') return undefined
+    children = match.fields ?? []
+  }
+  return match
+}
+
+function targetModel(schema: CompiledSchema, field: CompiledField, key: string | undefined, path: string): CompiledModel {
+  const target = schema.models.find(model => model.id === field.relationTo && model.contentPublic)
+  if (!target) throw new ContentError(400, 'INVALID_FILTER', 'Related content is unavailable.', { path, queryKey: key })
+  return target
+}
+
+function validateDraftRequest(input: Record<string, unknown>, grant?: ContentDraftGrant): void {
+  if (input.draft !== true) return
+  if (!isValidDraftGrant(grant)) {
+    throw new ContentError(401, 'DRAFT_UNAUTHORIZED', 'Draft content requires a valid trusted preview grant.', { path: 'draft' })
+  }
+}
+
+function isValidDraftGrant(grant: ContentDraftGrant | undefined): grant is ContentDraftGrant {
+  return Boolean(grant && Number.isFinite(grant.expiresAt) && grant.expiresAt > Date.now() && Array.isArray(grant.resources) &&
+    grant.resources.length <= CONTENT_QUERY_LIMITS.compositeQueries && grant.resources.every(resource =>
+      isRecord(resource) && typeof resource.model === 'string' && resource.model.length <= 128 &&
+      (resource.ids === 'all' || Array.isArray(resource.ids) && resource.ids.length > 0 && resource.ids.every(isDocumentId)) &&
+      (resource.locales === 'all' || Array.isArray(resource.locales) && resource.locales.every(locale => typeof locale === 'string' && locale.length <= 64)) &&
+      (resource.fields === undefined || Array.isArray(resource.fields) && resource.fields.every(path => typeof path === 'string' && path.length <= 256))))
+}
+
+export function isDraftResourceGranted(grant: ContentDraftGrant | undefined, model: string, id: string, locale?: string): boolean {
+  if (!grant || grant.expiresAt <= Date.now()) return false
+  return grant.resources.some(resource => resource.model === model &&
+    (resource.ids === 'all' || resource.ids.includes(id)) &&
+    (locale === undefined || resource.locales === 'all' || resource.locales.includes(locale)))
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+function scalarValue(value: unknown): value is string | number | boolean | null { return value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value) }
+function byteLength(value: string): number { return new TextEncoder().encode(value).byteLength }
+function measureInput(value: unknown): number {
+  const active = new WeakSet<object>()
+  let count = 0
+  const visit = (item: unknown, depth: number): void => {
+    if (depth > CONTENT_QUERY_LIMITS.selectionDepth + CONTENT_QUERY_LIMITS.filterDepth + 4) {
+      limited('request', CONTENT_QUERY_LIMITS.selectionDepth + CONTENT_QUERY_LIMITS.filterDepth + 4)
+    }
+    count++
+    if (count > CONTENT_QUERY_LIMITS.aggregateRequestNodes) limited('request', CONTENT_QUERY_LIMITS.aggregateRequestNodes)
+    if (item === null || typeof item !== 'object') return
+    if (active.has(item)) invalid('Request contains a circular object.')
+    active.add(item)
+    for (const child of Array.isArray(item) ? item : Object.values(item)) visit(child, depth + 1)
+    active.delete(item)
+  }
+  visit(value, 0)
+  return count
+}
+function measureSelectionFields(value: unknown): number {
+  let count = 0
+  const visit = (item: unknown): void => {
+    if (!isRecord(item) || !isPlainRecord(item)) return
+    for (const [name, child] of Object.entries(item)) {
+      if (name === 'select' && isRecord(child) && isPlainRecord(child)) count += countSelection(child)
+      visit(child)
+      if (count > CONTENT_QUERY_LIMITS.aggregateFields) return
+    }
+  }
+  visit(value)
+  return count
+}
+function countSelection(selection: Record<string, unknown>): number {
+  let count = 0
+  for (const [name, value] of Object.entries(selection)) {
+    if (['$where', '$sort', '$limit'].includes(name)) continue
+    if (name === '$on') {
+      if (isRecord(value)) for (const blockProjection of Object.values(value)) if (isRecord(blockProjection)) count += countSelection(blockProjection)
+      continue
+    }
+    count++
+    if (isRecord(value)) count += countSelection(value)
+    if (count > CONTENT_QUERY_LIMITS.aggregateFields) return count
+  }
+  return count
+}
+function invalid(message: string, queryKey?: string, path?: string): never {
+  throw new ContentError(400, 'INVALID_REQUEST', message, { ...(path ? { path } : {}), ...(queryKey ? { queryKey } : {}) })
+}
+function limited(path: string, limit: number, queryKey?: string): never {
+  throw new ContentError(400, 'QUERY_LIMIT', 'Content query exceeds a structural limit.', { path, limit, ...(queryKey ? { queryKey } : {}) })
+}

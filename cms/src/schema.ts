@@ -1,0 +1,452 @@
+import { normalizeDashboardText } from './admin/i18n/config.js'
+import type { LocalizedDashboardText } from './admin/i18n/types.js'
+import { hasFlag } from 'country-flag-icons'
+import * as flagSvgs from 'country-flag-icons/string/3x2'
+import { fail } from './errors.js'
+import { BlockRegistry } from './registry.js'
+import { compileModelSearch } from './search.js'
+import type { CompiledModelSearch } from './search.js'
+import type { ArrayField, Block, BlocksField, Config, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
+import type { FieldRegistry, ModelRegistry } from './registry.js'
+import { canonicalLocaleCode, prepareContentLocale } from './localization.js'
+
+export interface CompiledField {
+  readonly name: string
+  readonly path: string
+  readonly type: string
+  readonly dataType: LogicalDataType
+  readonly opaqueReferences?: true
+  readonly searchText?: true
+  /** Module that owns a safe custom Dashboard renderer for this explicitly reference-free scalar field. */
+  readonly rendererModule?: string
+  readonly localized: boolean
+  readonly required: boolean
+  readonly unique: boolean
+  readonly trackChanges: boolean
+  readonly content?: import('./types.js').ContentFieldAccess
+  readonly label?: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly admin?: import('./types.js').FieldAdminConfig
+  readonly defaultValue?: import('./types.js').JsonValue
+  readonly min?: number
+  readonly max?: number
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minRows?: number
+  readonly maxRows?: number
+  readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
+  readonly relationTo?: string
+  readonly hasMany?: boolean
+  readonly richTextFeatures?: readonly string[]
+  readonly excludedRichTextFeatures?: readonly string[]
+  readonly fields?: readonly CompiledField[]
+  readonly blocks?: readonly CompiledBlock[]
+}
+
+export interface CompiledBlock {
+  readonly id: string
+  readonly label?: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly icon?: import('./types.js').BlockIcon
+  readonly summary?: readonly string[]
+  readonly fields: readonly CompiledField[]
+}
+
+export interface CompiledModel {
+  readonly search?: CompiledModelSearch
+  readonly manualOrderField?: string
+  readonly id: string
+  readonly singleton: boolean
+  readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
+  readonly publishing: boolean
+  readonly contentPublic: boolean
+  readonly localization: LocalizationMode
+  readonly label?: LocalizedDashboardText
+  readonly labels?: { readonly singular: LocalizedDashboardText; readonly plural: LocalizedDashboardText }
+  readonly description?: LocalizedDashboardText
+  readonly admin?: import('./types.js').ModelAdminConfig
+  readonly upload?: { readonly storage: string; readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
+  readonly fields: readonly CompiledField[]
+}
+
+export interface CompiledSchema {
+  readonly version: 1
+  readonly translationDrift?: { readonly sourceLocale: string }
+  readonly models: readonly CompiledModel[]
+}
+
+export function compileLogicalSchema(config: Config, models: ModelRegistry, fields: FieldRegistry, blocks: BlockRegistry = new BlockRegistry(), richTextFeatureNames: readonly string[] = []): CompiledSchema {
+  validateRegisteredBlockGraph(blocks)
+  const localization = config.localization
+  if (config.translationDrift && localization?.translationDrift) {
+    fail('INVALID_CONFIG', 'Set translationDrift at the project root or use its legacy localization compatibility field, not both.')
+  }
+  const translationDrift = config.translationDrift ?? localization?.translationDrift
+  const localizedModels = models.getAll().filter(model => (model.localization ?? 'document') !== 'none')
+  if (localization) {
+    const canonicalLocales = localization.locales.map(canonicalLocaleCode)
+    if (new Set(canonicalLocales).size !== canonicalLocales.length) {
+      fail('INVALID_LOCALIZATION', 'Legacy localization initialization input contains duplicate canonical locale codes.')
+    }
+    for (const [code, metadata] of Object.entries(localization.localeMetadata ?? {})) {
+      const canonical = canonicalLocaleCode(code)
+      if (!canonicalLocales.includes(canonical) || canonical !== code ||
+        (metadata.label !== undefined && !metadata.label.trim()) ||
+        (metadata.flag !== undefined && (!/^[A-Z]{2}$/.test(metadata.flag) || !hasFlag(metadata.flag)))) {
+        fail('INVALID_LOCALIZATION', `Invalid locale metadata for "${code}".`)
+      }
+    }
+    if (localization.locales.length === 0) {
+      fail('INVALID_LOCALIZATION', 'Legacy localization initialization input must contain at least one locale.')
+    }
+    if (canonicalLocales.includes('all')) {
+      fail('INVALID_LOCALIZATION', 'Locale identifier "all" is reserved for the Dashboard locale scope.')
+    }
+    const defaultLocale = canonicalLocaleCode(localization.defaultLocale)
+    if (!canonicalLocales.includes(defaultLocale)) {
+      fail('INVALID_LOCALIZATION', `Default locale "${localization.defaultLocale}" is not included in legacy initialization locales.`)
+    }
+  }
+  if (translationDrift) canonicalLocaleCode(translationDrift.sourceLocale)
+  if (config.initialization) {
+    if (!config.initialization.locale && !config.localization) {
+      fail('INVALID_CONFIG', 'Config.initialization requires an initial locale. A project name alone is only accepted alongside legacy Config.localization backfill.')
+    }
+    if (config.initialization.projectName !== undefined && (!config.initialization.projectName.trim() || config.initialization.projectName.trim().length > 120)) {
+      fail('INVALID_CONFIG', 'Project initialization projectName must contain 1 to 120 characters.')
+    }
+    if (config.initialization.locale) prepareContentLocale(config.initialization.locale)
+  }
+  const compiledModels = localizedModelsAndNone(models, fields, blocks).map(model => {
+    const contributions = config.modules?.flatMap(module => module.searchableFields?.filter(item => item.model === model.id).flatMap(item => item.fields) ?? []) ?? []
+    const search = compileModelSearch(models.get(model.id)!, model.fields, contributions)
+    return { ...model, ...(search ? { search } : {}) }
+  })
+  const configuredStorageIds = new Set((config.storage ?? []).map(adapter => adapter.id))
+  for (const adapter of config.storage ?? []) {
+    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(adapter.id)) fail('INVALID_CONFIG', `Storage adapter ID "${adapter.id}" is invalid.`)
+    if (typeof adapter.capabilities?.rangeReads !== 'boolean' || typeof adapter.capabilities?.directUpload !== 'boolean' || typeof adapter.capabilities?.imageTransformations !== 'boolean' || typeof adapter.capabilities?.videoTransformations !== 'boolean' || typeof adapter.capabilities?.signedDelivery !== 'boolean') fail('INVALID_CONFIG', `Storage adapter "${adapter.id}" must declare all storage capabilities explicitly.`)
+  }
+  const defaultStorage = config.defaultStorage ?? config.storage?.[0]?.id ?? 'local'
+  if (defaultStorage !== 'local' && !configuredStorageIds.has(defaultStorage)) fail('INVALID_CONFIG', `Default storage adapter "${defaultStorage}" is not registered.`)
+  if (configuredStorageIds.size !== (config.storage ?? []).length) fail('INVALID_CONFIG', 'Storage adapter IDs must be unique.')
+  for (const model of compiledModels) {
+    const definition = models.get(model.id)
+    if (definition?.labels && (typeof definition.labels.singular === 'string' && !definition.labels.singular.trim() || typeof definition.labels.plural === 'string' && !definition.labels.plural.trim())) {
+      fail('INVALID_MODEL', `Model "${model.id}" labels.singular and labels.plural must be non-empty.`)
+    }
+    if (!definition || definition.singleton) {
+      if (definition && 'upload' in definition && definition.upload) fail('INVALID_MODEL', `Singleton "${model.id}" cannot enable uploads.`)
+      continue
+    }
+    const upload = definition.upload
+    if (!upload) continue
+    const options = upload === true ? {} : upload
+    const storage = options.storage ?? defaultStorage
+    if (storage !== 'local' && !configuredStorageIds.has(storage)) fail('INVALID_CONFIG', `Upload model "${model.id}" selects unknown storage adapter "${storage}".`)
+    if (storage === 'local' && config.storage?.length && !configuredStorageIds.has('local') && options.storage) fail('INVALID_CONFIG', `Upload model "${model.id}" selects unregistered storage adapter "local".`)
+    const maxSizeBytes = options.maxSizeBytes ?? 100 * 1024 * 1024
+    if (!Number.isSafeInteger(maxSizeBytes) || maxSizeBytes < 1) fail('INVALID_CONFIG', `Upload model "${model.id}" maxSizeBytes must be a positive safe integer.`)
+    const mimeTypes = options.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream']
+    if (!mimeTypes.length || mimeTypes.some(value => typeof value !== 'string' || !/^[\w.+-]+\/(?:[\w.+*-]+)$/.test(value))) fail('INVALID_CONFIG', `Upload model "${model.id}" must define valid MIME types.`)
+    Object.assign(model, { upload: { storage, mimeTypes: [...mimeTypes], maxSizeBytes } })
+  }
+  const knownRichTextFeatures = new Set(['table', 'taskList', 'media', ...richTextFeatureNames])
+  for (const model of compiledModels) for (const field of flattenFields(model.fields)) if (field.type === 'richText') {
+    for (const feature of field.richTextFeatures ?? []) if (!knownRichTextFeatures.has(feature)) fail('INVALID_FIELD', `Rich text field "${model.id}.${field.path}" references unknown feature "${feature}".`)
+    for (const feature of field.excludedRichTextFeatures ?? []) if (!['table', 'taskList'].includes(feature)) fail('INVALID_FIELD', `Rich text field "${model.id}.${field.path}" cannot exclude unknown built-in feature "${feature}".`)
+  }
+  const modelIds = new Set(compiledModels.map(model => model.id))
+  for (const model of compiledModels) for (const field of flattenFields(model.fields)) {
+    if (field.type === 'assetUsage' && !compiledModels.some(target => target.id === field.relationTo && target.upload)) {
+      fail('INVALID_FIELD', `Asset usage "${model.id}.${field.path}" must target an upload collection.`)
+    }
+    if (field.type === 'relationship' && field.relationTo && !modelIds.has(field.relationTo)) {
+      fail('INVALID_FIELD', `Relationship "${model.id}.${field.path}" targets unknown model "${field.relationTo}".`)
+    }
+  }
+  return {
+    version: 1,
+    ...(translationDrift ? { translationDrift: { sourceLocale: canonicalLocaleCode(translationDrift.sourceLocale) } } : {}),
+    models: compiledModels,
+  }
+}
+
+function validateRegisteredBlockGraph(registry: BlockRegistry): void {
+  const state = new Map<string, 'visiting' | 'done'>()
+  const visit = (block: Block, stack: readonly string[]): void => {
+    const current = state.get(block.id)
+    if (current === 'done') return
+    if (current === 'visiting') fail('INVALID_FIELD', `Circular block definitions: ${[...stack, block.id].join(' -> ')}.`)
+    state.set(block.id, 'visiting')
+    for (const reference of referencedBlocks(block.fields)) {
+      const nested = typeof reference === 'string' ? registry.get(reference) : reference
+      if (!nested) fail('INVALID_FIELD', `Block "${block.id}" references unknown block "${reference}".`)
+      visit(nested, [...stack, block.id])
+    }
+    state.set(block.id, 'done')
+  }
+  for (const block of registry.getAll()) visit(block, [])
+}
+
+function referencedBlocks(fields: readonly Field[]): (string | Block)[] {
+  return fields.flatMap(field => {
+    if (isBlocksField(field)) return [...field.blocks]
+    if (isGroupField(field) || isArrayField(field)) return referencedBlocks(field.fields)
+    return []
+  })
+}
+
+function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, blocks: BlockRegistry): CompiledModel[] {
+  return models.getAll().map(model => {
+    const mode = model.localization ?? 'document'
+    const inherited = mode === 'document'
+    const policy = model.publicationCompleteness
+    if (policy !== undefined && (!model.publishing || mode === 'none' || (policy !== 'all-locales' && policy !== 'started-locales'))) {
+      fail('INVALID_LOCALIZATION', `Invalid publication completeness policy for "${model.id}".`)
+    }
+    const compiledFields = model.fields.map(field => compileField(field, model.id, '', inherited, mode, fields, blocks, new Set(), new Set()))
+    validateFieldConditions(compiledFields, compiledFields, model.id)
+    const manualOrderField = 'manualOrderField' in model ? model.manualOrderField : undefined
+    if (manualOrderField !== undefined && (!model.publishing || model.singleton ||
+        !compiledFields.some(field => field.name === manualOrderField && field.type === 'number' && !field.localized && !field.unique))) {
+      fail('INVALID_FIELD', `Manual ordering for "${model.id}" requires a shared, non-unique number field on a publishing collection.`)
+    }
+    return {
+      id: model.id,
+      singleton: model.singleton === true,
+      publishing: model.publishing === true,
+      contentPublic: model.content?.public === true,
+      ...(policy ? { publicationCompleteness: policy } : {}),
+      localization: mode,
+      ...(model.label !== undefined ? { label: normalizeDashboardText(model.label, `${model.id}.label`) } : {}),
+      ...(model.labels !== undefined ? { labels: { singular: normalizeDashboardText(model.labels.singular, `${model.id}.labels.singular`), plural: normalizeDashboardText(model.labels.plural, `${model.id}.labels.plural`) } } : {}),
+      ...(model.description !== undefined ? { description: normalizeDashboardText(model.description, `${model.id}.description`) } : {}),
+      ...(model.admin !== undefined ? { admin: compileModelAdmin(model, compiledFields) } : {}),
+      ...('upload' in model && model.upload ? { upload: model.upload === true ? { storage: 'local', mimeTypes: ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: 100 * 1024 * 1024 } : { storage: model.upload.storage ?? 'local', mimeTypes: model.upload.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: model.upload.maxSizeBytes ?? 100 * 1024 * 1024 } } : {}),
+      fields: compiledFields,
+      ...(manualOrderField !== undefined ? { manualOrderField } : {}),
+    }
+  })
+}
+
+function compileField(
+  field: Field,
+  modelId: string,
+  parentPath: string,
+  inheritedLocalization: boolean,
+  mode: LocalizationMode,
+  fieldTypes: FieldRegistry,
+  blockTypes: BlockRegistry,
+  activeFields: Set<object>,
+  activeBlocks: Set<string>,
+): CompiledField {
+  if (activeFields.has(field)) fail('INVALID_FIELD', `Circular field definition in model "${modelId}" at "${parentPath}.${field.name}".`)
+  activeFields.add(field)
+  const path = parentPath ? `${parentPath}.${field.name}` : field.name
+  const localized = field.localized ?? inheritedLocalization
+  if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
+  const definition = fieldTypes.get(field.type)
+  if (!definition) fail('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at "${modelId}.${path}".`)
+  let children: CompiledField[] | undefined
+  let compiledBlocks: CompiledBlock[] | undefined
+  if (isGroupField(field) || isArrayField(field)) {
+    children = field.fields.map(child => compileField(child, modelId, field.type === 'array' ? `${path}[]` : path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks))
+  }
+  if (isBlocksField(field)) {
+    compiledBlocks = field.blocks.map(blockRef => {
+      const block = typeof blockRef === 'string' ? blockTypes.get(blockRef) : blockRef
+      if (!block) fail('INVALID_FIELD', `Blocks field "${modelId}.${path}" references unknown block "${blockRef}".`)
+      if (activeBlocks.has(block.id)) fail('INVALID_FIELD', `Circular block definition in model "${modelId}" at "${path}.${block.id}".`)
+      activeBlocks.add(block.id)
+      const blockFields = block.fields.map(child => compileField(child, modelId, `${path}{${block.id}}`, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks))
+      activeBlocks.delete(block.id)
+      return {
+        id: block.id,
+        ...(block.label !== undefined ? { label: normalizeDashboardText(block.label, `${modelId}.${path}.${block.id}.label`) } : {}),
+        ...(block.description !== undefined ? { description: normalizeDashboardText(block.description, `${modelId}.${path}.${block.id}.description`) } : {}),
+        ...(block.icon !== undefined ? { icon: block.icon } : {}),
+        ...(block.summary !== undefined ? { summary: compileBlockSummary(block, modelId, path) } : {}),
+        fields: blockFields,
+      }
+    })
+  }
+  activeFields.delete(field)
+  const rendererModule = fieldTypes.dashboardRendererOwner(field.type)
+  return {
+    name: field.name,
+    path,
+    type: field.type,
+    dataType: definition.dataType,
+    ...(definition.searchText ? { searchText: true } : {}),
+    ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
+    ...(rendererModule ? { rendererModule } : {}),
+    localized,
+    required: field.required === true,
+    unique: field.unique === true,
+    trackChanges: field.trackChanges !== false,
+    ...(field.content !== undefined ? { content: {
+      ...field.content,
+      ...(field.content.filter ? { filter: [...field.content.filter] } : {}),
+      ...(field.content.media ? { media: [...field.content.media] } : {}),
+    } } : {}),
+    ...(field.label !== undefined ? { label: normalizeDashboardText(field.label, `${modelId}.${path}.label`) } : {}),
+    ...(field.description !== undefined ? { description: normalizeDashboardText(field.description, `${modelId}.${path}.description`) } : {}),
+    ...(field.admin !== undefined ? { admin: {
+      ...structuredClone(field.admin),
+      ...(field.admin.conditionDescription === undefined ? {} : { conditionDescription: normalizeDashboardText(field.admin.conditionDescription, `${modelId}.${path}.admin.conditionDescription`) }),
+      ...(field.admin.section === undefined ? {} : { section: {
+        ...field.admin.section,
+        label: normalizeDashboardText(field.admin.section.label, `${modelId}.${path}.admin.section.label`),
+        ...(field.admin.section.description === undefined ? {} : { description: normalizeDashboardText(field.admin.section.description, `${modelId}.${path}.admin.section.description`) }),
+      } }),
+    } } : {}),
+    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
+    ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
+    ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
+    ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
+    ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
+    ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
+    ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
+    ...(isRelationshipField(field) ? { relationTo: field.relationTo, hasMany: field.hasMany === true } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
+    ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
+    ...(children ? { fields: children } : {}),
+    ...(compiledBlocks ? { blocks: compiledBlocks } : {}),
+  }
+}
+
+function compileModelAdmin(model: Model, fields: readonly CompiledField[]): import('./types.js').ModelAdminConfig {
+  const raw = model.admin as unknown
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('INVALID_MODEL', `Model "${model.id}" admin configuration must be an object.`)
+  const admin = raw as import('./types.js').ModelAdminConfig
+  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns') {
+    fail('INVALID_MODEL', `Model "${model.id}" admin configuration does not support "${key}".`)
+  }
+  const known = new Map(fields.map(field => [field.name, field]))
+  if (admin.tabs !== undefined) {
+    if (!Array.isArray(admin.tabs) || admin.tabs.length < 2) {
+      fail('INVALID_MODEL', `Model "${model.id}" admin.tabs must contain at least two tabs.`)
+    }
+    const ids = new Set<string>()
+    const assigned = new Set<string>()
+    for (const [index, tab] of admin.tabs.entries()) {
+      const path = `${model.id}.admin.tabs[${index}]`
+      if (!tab || typeof tab !== 'object' || Array.isArray(tab) || typeof tab.id !== 'string' ||
+        !/^[a-z][a-z0-9-]{0,62}$/.test(tab.id) || ids.has(tab.id)) fail('INVALID_MODEL', `${path}.id must be a unique lowercase path-safe identifier.`)
+      for (const key of Object.keys(tab)) if (!['id', 'label', 'description', 'fields'].includes(key)) {
+        fail('INVALID_MODEL', `${path}.${key} is not a supported tab option.`)
+      }
+      ids.add(tab.id)
+      const tabFields: unknown = tab.fields
+      if (!Array.isArray(tabFields) || !tabFields.length || tabFields.some((name: unknown) => typeof name !== 'string')) fail('INVALID_MODEL', `${path}.fields must include at least one root field name.`)
+      for (const name of tabFields as string[]) {
+        if (!known.has(name)) fail('INVALID_MODEL', `${path}.fields references unknown root field "${name}".`)
+        if (assigned.has(name)) fail('INVALID_MODEL', `${path}.fields assigns root field "${name}" more than once.`)
+        assigned.add(name)
+      }
+    }
+  }
+  if (admin.columns !== undefined) {
+    if (model.singleton) fail('INVALID_MODEL', `Model "${model.id}" is a singleton and cannot define collection columns.`)
+    if (!Array.isArray(admin.columns) || admin.columns.length > 32) fail('INVALID_MODEL', `Model "${model.id}" admin.columns must contain at most 32 entries.`)
+    const columns = new Set<string>()
+    for (const [index, column] of admin.columns.entries()) {
+      const path = `${model.id}.admin.columns[${index}]`
+      if (!column || typeof column !== 'object' || Array.isArray(column) || typeof column.field !== 'string') {
+        fail('INVALID_MODEL', `${path}.field must be a root field name.`)
+      }
+      for (const key of Object.keys(column)) if (!['field', 'label', 'visible', 'width'].includes(key)) {
+        fail('INVALID_MODEL', `${path}.${key} is not a supported collection column option.`)
+      }
+      const field = known.get(column.field)
+      if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
+      if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
+      columns.add(column.field)
+      if (!['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type) || field.admin?.condition) {
+        fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar collection field.`)
+      }
+      if (column.visible !== undefined && typeof column.visible !== 'boolean') fail('INVALID_MODEL', `${path}.visible must be boolean.`)
+      if (column.width !== undefined && !['compact', 'standard', 'wide'].includes(column.width)) fail('INVALID_MODEL', `${path}.width must be compact, standard or wide.`)
+    }
+  }
+  return {
+    ...(admin.tabs ? { tabs: admin.tabs.map((tab, index) => ({
+      id: tab.id,
+      label: normalizeDashboardText(tab.label, `${model.id}.admin.tabs[${index}].label`),
+      ...(tab.description === undefined ? {} : { description: normalizeDashboardText(tab.description, `${model.id}.admin.tabs[${index}].description`) }),
+      fields: [...tab.fields],
+    })) } : {}),
+    ...(admin.columns ? { columns: admin.columns.map((column, index) => ({
+      field: column.field,
+      ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),
+      ...(column.visible === undefined ? {} : { visible: column.visible }),
+      ...(column.width === undefined ? {} : { width: column.width }),
+    })) } : {}),
+  }
+}
+
+function compileBlockSummary(block: Block, modelId: string, path: string): readonly string[] {
+  if (!Array.isArray(block.summary) || block.summary.length > 4) {
+    fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" must contain at most four field names.`)
+  }
+  const names = new Set<string>()
+  for (const name of block.summary) {
+    if (typeof name !== 'string') fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" entries must be field names.`)
+    const field = block.fields.find(candidate => candidate.name === name)
+    if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
+    if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
+    names.add(name)
+    if (field.admin?.condition || !['text', 'textarea', 'number', 'checkbox', 'select'].includes(field.type)) {
+      fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
+    }
+  }
+  return [...block.summary]
+}
+
+function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
+function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
+function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
+function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
+function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
+
+function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
+  return fields.flatMap(field => [field, ...(field.fields ? flattenFields(field.fields) : []), ...(field.blocks?.flatMap(block => flattenFields(block.fields)) ?? [])])
+}
+
+function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string): void {
+  for (const field of fields) {
+    const condition = field.admin?.condition
+    if (condition) {
+      const rootRelative = condition.field.startsWith('$root.')
+      const reference = rootRelative ? condition.field.slice(6) : condition.field
+      if (!resolveConditionDefinition(rootRelative ? rootFields : fields, reference.split('.'))) {
+        fail('INVALID_FIELD', `Condition at "${modelId}.${field.path}.admin.condition.field" references an unknown field or traverses a non-group field: "${condition.field}".`)
+      }
+    }
+    if (field.fields) validateFieldConditions(field.fields, rootFields, modelId)
+    for (const block of field.blocks ?? []) validateFieldConditions(block.fields, rootFields, modelId)
+  }
+}
+
+function resolveConditionDefinition(fields: readonly CompiledField[], path: readonly string[]): CompiledField | undefined {
+  let candidates = fields
+  let target: CompiledField | undefined
+  for (const [index, segment] of path.entries()) {
+    target = candidates.find(field => field.name === segment)
+    if (!target) return undefined
+    if (index < path.length - 1) {
+      if (target.type !== 'group') return undefined
+      candidates = target.fields ?? []
+    }
+  }
+  return target
+}
+
+
+/** Resolve only developer-configured flags. The Dashboard receives the selected SVGs. */
+export function localeFlagUrl(flag: string): string | undefined {
+  const svg = (flagSvgs as Readonly<Record<string, string | undefined>>)[flag]
+  return typeof svg === 'string' ? `data:image/svg+xml,${encodeURIComponent(svg)}` : undefined
+}

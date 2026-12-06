@@ -1,0 +1,79 @@
+import type { CompiledField, CompiledSchema } from '../schema.js'
+import { isPublicContentFilterField, isPublicContentProjectionField, isPublicContentSortField, publicSearchFields } from './plan.js'
+
+export interface Preset {
+  id: string
+  name: string
+  source: string
+  variables: string
+  groupId: string | null
+  isFavorite: boolean
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+export interface PresetGroup { id: string; name: string; version: number }
+export interface PresetLibrary { presets: Preset[]; groups: PresetGroup[] }
+export interface PresetStore {
+  installation(): Promise<string>
+  read(actor: string): Promise<PresetLibrary>
+  update(actor: string, change: (library: PresetLibrary) => PresetLibrary): Promise<PresetLibrary>
+}
+export interface PublicQueryField {
+  name: string
+  type: string
+  dataType: string
+  /** Field locale ownership is part of the public response contract. */
+  localized: boolean
+  /** Required according to the consumer schema; optional fields may serialize as null. */
+  required: boolean
+  /** Conservative wire nullability; required is editorial validation, not a serialization guarantee. */
+  nullable: boolean
+  /** Field may be named in where; for groups/lists this enables nested predicates rather than scalar operators. */
+  filterable: boolean
+  filter: readonly string[]
+  sort: boolean
+  /** Indicates the Rich Text field selection extension `{ toc: true }`. */
+  toc?: true
+  /** Public select field values, when the field is an enum-like select. */
+  options?: readonly string[]
+  relationTo?: string
+  hasMany?: boolean
+  fields?: readonly PublicQueryField[]
+  blocks?: readonly { id: string; fields: readonly PublicQueryField[] }[]
+  media?: readonly string[]
+}
+export interface PublicQuerySchema {
+  locales: readonly string[]
+  defaultLocale?: string
+  cursor: boolean
+  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; fields: readonly PublicQueryField[] }[]
+}
+export interface QueryPlaygroundData extends PresetLibrary { schema: PublicQuerySchema }
+
+const filterableScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])
+
+export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, localization: { readonly locales: readonly string[]; readonly defaultLocale?: string } = { locales: [] }): PublicQuerySchema {
+  const exposed = new Set(schema.models.filter(model => model.contentPublic).map(model => model.id))
+  const fields = (items: readonly CompiledField[], inList = false): PublicQueryField[] => items.flatMap(field => {
+    if (!isPublicContentProjectionField(schema, field)) return []
+    return [{ name: field.name, type: field.type, dataType: field.dataType, localized: field.localized, required: field.required,
+      nullable: !(field.type === 'relationship' && field.hasMany || field.type === 'group' && !inList),
+      filterable: isPublicContentFilterField(schema, field),
+      filter: (filterableScalarTypes.has(field.type) || field.type === 'relationship' && !field.hasMany)
+        ? (field.content?.filter ?? []).filter(operator => field.type !== 'relationship' || ['equals', 'notEquals', 'in', 'exists'].includes(operator)) : [],
+      sort: isPublicContentSortField(field),
+      ...(field.type === 'richText' ? { toc: true as const } : {}),
+      ...(field.type === 'select' && field.options ? { options: field.options.map(option => option.value) } : {}),
+      ...(field.hasMany ? { hasMany: true } : {}),
+      ...(field.type === 'relationship' && field.relationTo ? { relationTo: field.relationTo } : {}),
+      ...(field.fields ? { fields: fields(field.fields, inList || field.type === 'array') } : {}),
+      ...(field.blocks ? { blocks: field.blocks.map(block => ({ id: block.id, fields: fields(block.fields, true) })).filter(block => block.fields.length) } : {}),
+      ...(field.content?.media ? { media: field.content.media } : {}) }]
+  })
+  return { locales: localization.locales, ...(localization.defaultLocale ? { defaultLocale: localization.defaultLocale } : {}), cursor, models: schema.models.filter(model => exposed.has(model.id)).map(model => {
+    const searchFields = publicSearchFields(model).map(entry => entry.path)
+    return { id: model.id, singleton: model.singleton, publishing: model.publishing, localization: model.localization,
+      fields: fields(model.fields), search: searchFields.length > 0, searchFields }
+  }) }
+}

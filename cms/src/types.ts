@@ -1,0 +1,416 @@
+import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './admin/i18n/types.js'
+import type { OperationMessage } from './errors.js'
+
+export type LocalizationMode = 'none' | 'field' | 'document'
+
+export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+
+export interface FieldAdminConfig {
+  /** Stable display order among sibling fields. Ties retain schema declaration order. */
+  readonly order?: number
+  /** Presentation-only section shared by sibling fields with the same id. */
+  readonly section?: {
+    readonly id: string
+    readonly label: LocalizedDashboardText
+    readonly description?: LocalizedDashboardText
+  }
+  readonly conditionDescription?: LocalizedDashboardText
+  readonly condition?: {
+    /** A root field name, a path relative to this field's group, or `$root.<path>`. */
+    readonly field: string
+    readonly equals?: JsonValue
+    readonly notEquals?: JsonValue
+    readonly in?: readonly JsonValue[]
+    readonly notIn?: readonly JsonValue[]
+  }
+}
+
+/** Built-in semantic icon choices for block presentation. */
+export type BlockIcon = 'text' | 'media' | 'quote' | 'code' | 'link' | 'document'
+
+export interface AdminTabConfig {
+  readonly id: string
+  readonly label: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly fields: readonly string[]
+}
+
+export interface CollectionColumnConfig {
+  readonly field: string
+  readonly label?: LocalizedDashboardText
+  readonly visible?: boolean
+  readonly width?: 'compact' | 'standard' | 'wide'
+}
+
+/** Optional Dashboard-only organization for a model form and its collection table. */
+export interface ModelAdminConfig {
+  /** Place configured root fields in tabs. Unassigned fields remain together in a General tab. */
+  readonly tabs?: readonly AdminTabConfig[]
+  /** Additional scalar columns shown after the required document identity column. */
+  readonly columns?: readonly CollectionColumnConfig[]
+}
+
+export interface FieldBase<TType extends string = string> {
+  readonly name: string
+  readonly type: TType
+  readonly label?: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly required?: boolean
+  readonly localized?: boolean
+  readonly defaultValue?: JsonValue
+  readonly unique?: boolean
+  /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
+  readonly trackChanges?: boolean
+  /** Dashboard field presentation. A model's opt-in localized publication policy also respects conditions for localized completeness. */
+  readonly admin?: FieldAdminConfig
+  /** Explicit Content API exposure. Missing configuration denies public access. */
+  readonly content?: ContentFieldAccess
+}
+
+export type ContentFilterOperator = 'equals' | 'notEquals' | 'in' | 'contains' | 'startsWith' | 'endsWith' |
+  'gt' | 'gte' | 'lt' | 'lte' | 'exists'
+export type ContentMediaField = 'id' | 'url' | 'filename' | 'mimeType' | 'width' | 'height' | 'size' | 'duration' |
+  'alt' | 'caption' | 'poster' | 'framing' | 'crop' | 'focalPoint'
+
+export interface ContentFieldAccess {
+  readonly public: boolean
+  readonly filter?: readonly ContentFilterOperator[]
+  readonly sort?: boolean
+  readonly search?: boolean
+  /** Explicit media properties allowed for a public assetUsage field. */
+  readonly media?: readonly ContentMediaField[]
+}
+
+export interface TextField extends FieldBase<'text' | 'textarea'> {
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minRows?: number
+  readonly maxRows?: number
+}
+
+export interface NumberField extends FieldBase<'number'> {
+  readonly min?: number
+  readonly max?: number
+}
+
+export interface CheckboxField extends FieldBase<'checkbox'> {}
+
+export interface SelectOption {
+  readonly label: LocalizedDashboardText
+  readonly value: string
+}
+
+export interface SelectField extends FieldBase<'select'> {
+  readonly options: readonly SelectOption[]
+}
+
+export interface DateField extends FieldBase<'date' | 'datetime'> {}
+
+export interface LinkField extends FieldBase<'link'> {}
+
+export interface JSONField extends FieldBase<'json'> {}
+
+/** Normalized, non-destructive crop and focal-point metadata for an image, video or poster. */
+export interface AssetUsageField extends FieldBase<'assetUsage'> {
+  readonly relationTo: string
+}
+
+export interface MediaFramingField extends FieldBase<'mediaFraming'> {}
+
+export interface RichTextField extends FieldBase<'richText'> {
+  readonly editor?: {
+    /** Add registered module features to the default rich-text toolset. */
+    readonly features?: readonly string[]
+    /** Disable selected built-in features for this field. */
+    readonly exclude?: readonly ('table' | 'taskList')[]
+  }
+}
+
+export interface GroupField extends FieldBase<'group'> {
+  readonly fields: readonly Field[]
+}
+
+export interface ArrayField extends FieldBase<'array'> {
+  readonly fields: readonly Field[]
+  readonly minRows?: number
+  readonly maxRows?: number
+}
+
+export interface Block {
+  readonly id: string
+  readonly label?: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly icon?: BlockIcon
+  /** Explicit, unconditional scalar fields used to identify an item in the editor. */
+  readonly summary?: readonly string[]
+  readonly fields: readonly Field[]
+}
+
+export interface BlocksField extends FieldBase<'blocks'> {
+  readonly blocks: readonly (Block | string)[]
+  readonly minRows?: number
+  readonly maxRows?: number
+}
+
+export interface RelationshipField extends FieldBase<'relationship'> {
+  readonly relationTo: string
+  readonly hasMany?: boolean
+}
+
+export interface CustomField extends FieldBase {
+  readonly type: string
+}
+
+export type Field =
+  | TextField
+  | NumberField
+  | CheckboxField
+  | SelectField
+  | DateField
+  | JSONField
+  | LinkField
+  | MediaFramingField
+  | AssetUsageField
+  | RichTextField
+  | GroupField
+  | ArrayField
+  | BlocksField
+  | RelationshipField
+  | CustomField
+
+export interface BaseModel {
+  readonly id: string
+  readonly search?: import('./search.js').ModelSearch | false
+  readonly fields: readonly Field[]
+  readonly localization?: LocalizationMode
+  /** Enables independent working and published states with immutable revision history. */
+  readonly publishing?: boolean
+  readonly publicationCompleteness?: PublicationCompleteness
+  readonly label?: LocalizedDashboardText
+  /** Optional editorial labels used by Dashboard. Provide both forms when natural-language actions need a singular name. */
+  readonly labels?: { readonly singular: LocalizedDashboardText; readonly plural: LocalizedDashboardText }
+  readonly description?: LocalizedDashboardText
+  /** Dashboard-only presentation metadata; it never changes persisted or public content. */
+  readonly admin?: ModelAdminConfig
+  /** Enables public Content API reads; public fields must still opt in individually. */
+  readonly content?: { readonly public: boolean }
+}
+
+export interface UploadOptions {
+  readonly storage?: string
+  readonly mimeTypes?: readonly string[]
+  readonly maxSizeBytes?: number
+}
+
+export interface Collection extends BaseModel {
+  /** Optional shared numeric draft field used for editorial ordering. */
+  readonly manualOrderField?: string
+  readonly singleton?: false
+  /** Enables file upload and delivery for this collection. */
+  readonly upload?: boolean | UploadOptions
+}
+
+export interface Singleton extends BaseModel {
+  readonly singleton: true
+}
+
+export type Model = Collection | Singleton
+
+export interface ModelExtension {
+  readonly model: string
+  readonly fields: readonly Field[]
+}
+
+export type LogicalDataType = 'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'json' | 'richText' | 'group' | 'array' | 'blocks' | 'relationship'
+
+export interface RichTextFeatureDefinition {
+  /** The feature adds no references beyond standard child nodes and marks. */
+  readonly referenceFree?: true
+  readonly name: string
+  readonly extensions: readonly import('@tiptap/core').AnyExtension[]
+  /** Explicit public node and mark types and their permitted scalar attributes. */
+  readonly publicContent?: {
+    readonly nodes?: Readonly<Record<string, readonly string[]>>
+    readonly marks?: Readonly<Record<string, readonly string[]>>
+  }
+  readonly slashCommands?: readonly {
+    readonly title: string
+    readonly group: string
+    /** Registered module message keys. The literal title and group remain fallbacks. */
+    readonly messages?: { readonly title: `modules.${string}`; readonly group?: `modules.${string}` }
+    readonly keywords?: readonly string[]
+    readonly command: (editor: import('@tiptap/core').Editor) => void
+  }[]
+}
+
+export interface FieldTypeDefinition {
+  /** Opts a reference-free scalar string type into explicit model search configuration. */
+  readonly searchText?: true
+  /** Declare that a custom field stores no content references. */
+  readonly referenceFree?: true
+  readonly type: string
+  readonly dataType: LogicalDataType
+  readonly allowedProperties?: readonly string[]
+  readonly validate?: (field: Field) => void
+  /** Validate a normalized value after the core data-type checks. Return a module translation on failure. */
+  readonly validateValue?: (value: JsonValue, context: FieldValueValidationContext) => OperationMessage | undefined
+}
+
+export interface FieldValueValidationContext {
+  readonly field: import('./schema.js').CompiledField
+  readonly path: string
+}
+
+export interface SearchableFieldContribution {
+  readonly model: string
+  readonly fields: readonly string[]
+}
+
+export interface QualityRuleContext {
+  readonly model: string
+  readonly documentId: string
+  readonly stage: 'draft' | 'published'
+  readonly scope: 'shared' | 'localized'
+  readonly locale?: string
+  readonly data: Readonly<Record<string, JsonValue>>
+}
+
+export interface QualityFinding {
+  readonly field: string
+  /** Human-readable fallback retained for consumers that do not load module resources. */
+  readonly message: string
+  readonly presentation: OperationMessage
+}
+
+export interface QualityRule {
+  /** Stable identifier unique within the registering module. */
+  readonly id: string
+  /** Advisory checks only. Publication blockers remain part of authoritative validation. */
+  readonly evaluate: (context: QualityRuleContext) => readonly QualityFinding[]
+}
+
+export interface Module {
+  readonly id: string
+  readonly dependencies?: readonly string[]
+  readonly models?: readonly Model[]
+  readonly fields?: readonly FieldTypeDefinition[]
+  readonly blocks?: readonly Block[]
+  readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
+  readonly extensions?: readonly ModelExtension[]
+  readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
+  readonly searchableFields?: readonly SearchableFieldContribution[]
+  readonly qualityRules?: readonly QualityRule[]
+  readonly hooks?: readonly OperationHookRegistration[]
+}
+
+export type OperationName = 'create' | 'update' | 'delete'
+export type LifecycleOperation = 'publish' | 'unpublish' | 'discardDraft' | 'restoreRevision'
+export interface PublicContentChange {
+  readonly model: string
+  readonly id: string
+  readonly operation: LifecycleOperation | 'delete'
+  readonly locales: readonly string[]
+  readonly sharedChanged: boolean
+  readonly occurredAt: string
+}
+export type PublicContentChangeHook = (event: PublicContentChange) => void | Promise<void>
+export interface OperationHookContext {
+  readonly operation: OperationName
+  readonly model: string
+  readonly id?: string
+  readonly locale?: string
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  /** Present on before hooks while the operation's database transaction is active. */
+  readonly transaction?: import('./database/types.js').DatabaseTransaction
+}
+export type OperationHook = (context: OperationHookContext) => void | Readonly<Record<string, JsonValue>> | Promise<void | Readonly<Record<string, JsonValue>>>
+export interface OperationHookRegistration {
+  readonly model: string
+  readonly beforeCreate?: OperationHook
+  readonly afterCreate?: OperationHook
+  readonly beforeUpdate?: OperationHook
+  readonly afterUpdate?: OperationHook
+  readonly beforeDelete?: OperationHook
+  readonly afterDelete?: OperationHook
+  readonly onPublicContentChange?: PublicContentChangeHook
+}
+
+export type PublicationCompleteness = 'all-locales' | 'started-locales'
+export interface LocaleMetadata {
+  readonly label?: string
+  readonly flag?: string
+}
+
+export interface Config {
+  readonly dashboard?: { readonly i18n?: DashboardI18nConfig }
+  readonly models: readonly Model[]
+  readonly modules?: readonly Module[]
+  /** Optional, one-time developer initialization input. Persisted project state always takes precedence. */
+  readonly initialization?: {
+    readonly projectName?: string
+    readonly locale?: { readonly code: string; readonly label?: string; readonly direction?: 'ltr' | 'rtl'; readonly flag?: string }
+  }
+  /** Optional advisory translation-review baseline locale; it must be registered before review is available. */
+  readonly translationDrift?: { readonly sourceLocale: string }
+  /**
+   * @deprecated Compatibility input for one-time backfill of installations created before the runtime locale registry.
+   * This is never synchronized after the database has been initialized.
+   */
+  readonly localization?: {
+    readonly locales: readonly string[]
+    readonly defaultLocale: string
+    readonly localeMetadata?: Readonly<Record<string, LocaleMetadata>>
+    /** @deprecated Set this through Config.translationDrift instead. */
+    readonly translationDrift?: { readonly sourceLocale: string }
+  }
+  readonly database?: import('./database/types.js').DatabaseAdapterConfig
+  readonly storage?: readonly import('./storage/types.js').StorageAdapter[]
+  readonly defaultStorage?: string
+  readonly contentAPI?: ContentAPIOptions
+}
+
+export interface ContentAPIOptions {
+  /** At least 32 bytes of server-only entropy. Without it cursor pagination is unavailable. */
+  readonly cursorSecret?: string
+  /** Opt upload collections into delivery without making their documents publicly queryable. */
+  readonly publicMediaCollections?: readonly string[]
+  /**
+   * Synchronous delivery policy for a ready asset in an eligible upload collection.
+   * Return undefined for private assets. Return a stable absolute HTTP(S) URL
+   * for assets the deployment has made anonymously deliverable.
+   */
+  readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }) => string | undefined
+}
+
+export interface MediaUploadInput {
+  readonly model: string
+  readonly filename: string
+  readonly contentType: string
+  readonly kind?: import('./media/catalog.js').MediaKind
+  readonly kinds?: readonly import('./media/catalog.js').MediaKind[]
+  readonly body: ReadableStream<Uint8Array>
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly context?: import('./operations/types.js').OperationContext
+}
+
+export interface MediaReconcileReport {
+  readonly indexed: number
+  readonly cleaned: readonly { readonly model: string; readonly id: string }[]
+  readonly issues: readonly { readonly model?: string; readonly storage?: string; readonly id: string; readonly status: 'missing' | 'orphan' | 'active' | 'staged' | 'cleanup-failed' | 'index-failed' | 'storage-unavailable' }[]
+}
+
+export interface MediaAPI {
+  list(input?: import('./media/catalog.js').MediaCatalogQuery): Promise<import('./media/catalog.js').MediaCatalogPage>
+  usage(input: import('./media/catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number }): Promise<import('./media/catalog.js').MediaUsagePage>
+  deleteMany(input: readonly import('./media/catalog.js').MediaIdentity[], context?: import('./operations/types.js').OperationContext): Promise<readonly import('./media/catalog.js').MediaDeleteResult[]>
+  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video' }): Promise<{
+    readonly docs: readonly { readonly document: import('./operations/types.js').LocalDocument; readonly metadata: import('./media/api.js').MediaMetadata }[]
+    readonly hasNext: boolean
+  }>
+  delete(input: { readonly model: string; readonly id: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<boolean>
+  reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
+  upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: import('./storage/types.js').StorageObjectMetadata & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  get(input: { readonly model: string; readonly id: string; readonly start?: number; readonly end?: number }): Promise<import('./storage/types.js').StorageObjectBody | null>
+  stat(input: { readonly model: string; readonly id: string }): Promise<(import('./storage/types.js').StorageObjectMetadata & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' }) | null>
+}

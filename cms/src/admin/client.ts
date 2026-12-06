@@ -1,0 +1,692 @@
+import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
+import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
+import type { Dependency } from '../operations/integrity.js'
+import { collectionOutcomes } from './collection-types.js'
+import type { CollectionChange, CollectionChangePreview } from './collection-types.js'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '../media/catalog.js'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from './types.js'
+import type { ContentLocale, ProjectLocalizationState } from '../database/types.js'
+import type { ModelLocalePolicy } from '../database/types.js'
+import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '../localization.js'
+import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from './search-types.js'
+import type { EditorialFeedEntry, EditorialFeedMode } from '../editorial-feed.js'
+import { isDocumentId } from '../identity.js'
+import { DashboardRequestError } from './types.js'
+import type { PublishAllResult } from '../operations/types.js'
+import { fieldValidationReasons, operationErrorReasons } from '../errors.js'
+
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '../comments/types.js'
+
+export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
+export interface CommentThreadResult {
+  thread: CommentThreadView
+  access: { actorId: string; writable: boolean }
+}
+export interface CommentThreadPage extends CommentPage<CommentThreadView> {
+  access: { actorId: string; writable: boolean }
+}
+export type CommentMutationResult = { threadId?: string; commentId?: string }
+export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content: readonly CommentPart[] }
+  | { action: 'reply'; threadId: string; content: readonly CommentPart[]; replyToCommentId?: string }
+  | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
+  | { action: 'resolve' | 'reopen'; threadId: string; version: number }
+
+export class DashboardClient {
+  readonly #baseUrl: string
+
+  constructor(baseUrl = '/api/admin', private readonly fetcher: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init)) {
+    this.#baseUrl = baseUrl.replace(/\/$/, '')
+  }
+
+  get recoveryEndpoint(): string {
+    const url = new URL(this.#baseUrl, window.location.origin)
+    return url.origin + url.pathname
+  }
+
+  queryPlayground(signal?: AbortSignal): Promise<QueryPlaygroundData> {
+    return this.#request('/query-playground', signal, (value): value is QueryPlaygroundData =>
+      isRecord(value) && Array.isArray(value.presets) && Array.isArray(value.groups) && isRecord(value.schema) &&
+      Array.isArray(value.schema.models) && Array.isArray(value.schema.locales))
+  }
+
+  updateQueryPlayground(action: Record<string, unknown>): Promise<PresetLibrary> {
+    return this.#mutation('/query-playground', 'POST', action, (value): value is PresetLibrary =>
+      isRecord(value) && Array.isArray(value.presets) && Array.isArray(value.groups))
+  }
+
+  commentCounts(model: string, id: string, stage: string, signal?: AbortSignal): Promise<CommentCounts> {
+    return this.#request(commentPath(model, id, { stage, view: 'counts' }), signal, (value): value is CommentCounts =>
+      isRecord(value) && isNumber(value.total) && isRecord(value.fields) && Object.values(value.fields).every(isNumber) &&
+      typeof value.writable === 'boolean' && isString(value.actorId))
+  }
+
+  commentThreads(model: string, id: string, options: { stage: string; scope: CommentScope; status: CommentStatus; anchor?: CommentAnchor | undefined; offset: number }, signal?: AbortSignal): Promise<CommentThreadPage> {
+    const { anchor, ...params } = options
+    return this.#request(commentPath(model, id, { ...params, ...(anchor ? { anchor: JSON.stringify(anchor) } : {}) }), signal,
+      (value): value is CommentThreadPage => isRecord(value) && isCommentPage(value) && value.items.every(isCommentThreadView) && isRecord(value.access) &&
+        isString(value.access.actorId) && typeof value.access.writable === 'boolean')
+  }
+
+  commentThread(model: string, id: string, stage: string, thread: string, signal?: AbortSignal): Promise<CommentThreadResult> {
+    return this.#request(commentPath(model, id, { stage, view: 'thread', thread }), signal,
+      (value): value is CommentThreadResult => isRecord(value) && isCommentThreadView(value.thread) &&
+        isRecord(value.access) && isString(value.access.actorId) && typeof value.access.writable === 'boolean')
+  }
+
+  commentReplies(model: string, id: string, stage: string, thread: string, offset: number, signal?: AbortSignal, around?: string): Promise<CommentPage<CommentEntry>> {
+    return this.#request(commentPath(model, id, { stage, view: 'replies', thread, offset, ...(around ? { around } : {}) }), signal,
+      (value): value is CommentPage<CommentEntry> => isCommentPage(value) && value.items.every(isCommentEntry) &&
+        (value.previous === undefined || value.previous === null || isNumber(value.previous)))
+  }
+
+  mentionSuggestions(model: string, id: string, stage: string, anchor: CommentAnchor, q: string, signal?: AbortSignal): Promise<readonly CommentIdentity[]> {
+    return this.#request(commentPath(model, id, { stage, view: 'mentions', anchor: JSON.stringify(anchor), q }), signal,
+      (value): value is readonly CommentIdentity[] => Array.isArray(value) && value.every(isCommentIdentity))
+  }
+
+  changeComment(model: string, id: string, stage: string, mutation: CommentMutation): Promise<CommentMutationResult> {
+    return this.#mutation(commentPath(model, id, { stage }), 'POST', mutation,
+      (value): value is { ok: true } & CommentMutationResult => isRecord(value) && value.ok === true &&
+        (value.threadId === undefined || isString(value.threadId)) && (value.commentId === undefined || isString(value.commentId)) )
+  }
+
+  previewImpact(input: ImpactInput, signal?: AbortSignal): Promise<ImpactResult> {
+    return this.#request(integrityPath(input.model, input.id, { view: 'impact', operation: input.operation, locale: input.locale, shared: input.includeShared }), signal,
+      (value): value is ImpactResult => isRecord(value) && ['ready', 'warnings', 'blocked', 'unavailable'].includes(String(value.status)) &&
+        isString(value.token) && (value.permanentDeletion === undefined || isPurgeHistory(value.permanentDeletion)) &&
+        (value.version === undefined || isNumber(value.version)) && typeof value.sharedImpact === 'boolean' && Array.isArray(value.locales) && value.locales.every(isString) &&
+        Array.isArray(value.dependencies) && value.dependencies.every(isDependency) && Array.isArray(value.issues) && value.issues.every(isIntegrityIssue))
+  }
+
+  inspectDependencies(model: string, id: string, input: { stage: string; locale?: string | undefined; direction: 'incoming' | 'outgoing'; page: number }, signal?: AbortSignal) {
+    return this.#request(integrityPath(model, id, { view: 'dependencies', ...input }), signal,
+      (value): value is { entries: Dependency[]; complete: boolean; unsupported: boolean; hasMore: boolean } => isRecord(value) &&
+        typeof value.complete === 'boolean' && typeof value.unsupported === 'boolean' && typeof value.hasMore === 'boolean' &&
+        Array.isArray(value.entries) && value.entries.every(isDependency))
+  }
+
+  inspectQuality(model: string, id: string, input: { stage: string; locale?: string | undefined; workspace?: 'all' | undefined }, signal?: AbortSignal) {
+    return this.#request(integrityPath(model, id, { view: 'quality', ...input }), signal,
+      (value): value is { issues: IntegrityIssue[] } => isRecord(value) && Array.isArray(value.issues) && value.issues.every(isIntegrityIssue))
+  }
+
+  contentHealth(input: { model: string; stage: string; locale?: string | undefined; workspace?: 'all' | undefined; page: number; q?: string | undefined; severity?: string | undefined }, signal?: AbortSignal) {
+    return this.#request(`/content-health?${integrityQuery(input)}`, signal,
+      (value): value is { rows: { id: string; title: string; issues: IntegrityIssue[]; unavailable?: true }[]; evaluated: number; totalDocs: number; totalPages: number } =>
+        isRecord(value) && isNumber(value.evaluated) && isNumber(value.totalDocs) && isNumber(value.totalPages) && Array.isArray(value.rows) &&
+        value.rows.every(row => isRecord(row) && isString(row.id) && isString(row.title) && Array.isArray(row.issues) && row.issues.every(isIntegrityIssue)))
+  }
+
+  listTrash(input: { model?: string | undefined; q?: string | undefined; page: number }, signal?: AbortSignal) {
+    return this.#request(`/trash?${integrityQuery(input)}`, signal,
+      (value): value is { entries: TrashEntry[]; total: number } => isRecord(value) && isNumber(value.total) && Array.isArray(value.entries) &&
+        value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.id) && isString(entry.title) && isString(entry.trashedAt) &&
+          Array.isArray(entry.locales) && entry.locales.every(isString) && (entry.version === undefined || isNumber(entry.version))))
+  }
+
+  async restoreTrash(input: RestoreTrashInput): Promise<boolean> {
+    const { model, id, trashedAt, expectedVersion, impactToken } = input
+    const result = await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/restore-trash`, 'POST',
+      { trashedAt, expectedVersion, impactToken }, (value): value is { restored: boolean } => isRecord(value) && typeof value.restored === 'boolean')
+    return result.restored
+  }
+
+  purgeTrash(input: PurgeTrashInput): Promise<PurgeTrashResult> {
+    const { model, id, trashedAt, expectedVersion, impactToken } = input
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/trash`, 'DELETE',
+      { trashedAt, expectedVersion, impactToken }, (value): value is PurgeTrashResult => isRecord(value) &&
+        value.deleted === true && value.model === model && value.id === id && isString(value.operationId))
+  }
+
+  getBootstrap(signal?: AbortSignal): Promise<DashboardBootstrap> {
+    return this.#request('/bootstrap', signal, isBootstrap)
+  }
+
+  getProjectLocalization(signal?: AbortSignal): Promise<ProjectLocalizationState> {
+    return this.#request('/locales', signal, isProjectLocalizationState)
+  }
+
+  initializeProject(input: { readonly projectName: string; readonly locale: ContentLocaleInput }, token: string): Promise<ProjectLocalizationState> {
+    return this.#mutation('/setup', 'POST', input, isProjectLocalizationState, { authorization: `Bearer ${token}` })
+  }
+
+  registerLocale(input: ContentLocaleInput): Promise<ContentLocale> {
+    return this.#mutation('/locales', 'POST', input, (value): value is { locale: ContentLocale } => isRecord(value) && isContentLocale(value.locale))
+      .then(result => result.locale)
+  }
+
+  updateLocale(input: ContentLocaleInput): Promise<ContentLocale> {
+    const { code, ...metadata } = input
+    return this.#mutation(`/locales/${encodeURIComponent(code)}`, 'PUT', metadata, (value): value is { locale: ContentLocale } => isRecord(value) && isContentLocale(value.locale))
+      .then(result => result.locale)
+  }
+
+  setDefaultLocale(code: string): Promise<ProjectLocalizationState> {
+    return this.#mutation('/default-locale', 'PUT', { code }, isProjectLocalizationState)
+  }
+
+  deleteRegisteredLocale(code: string): Promise<void> {
+    return this.#mutation(`/locales/${encodeURIComponent(code)}`, 'DELETE', {}, (value): value is { deleted: true } => isRecord(value) && value.deleted === true).then(() => undefined)
+  }
+
+  getModelLocalePolicy(model: string, signal?: AbortSignal): Promise<ModelLocalePolicyResult> {
+    return this.#request(`/models/${encodeURIComponent(model)}/locales`, signal, isModelLocalePolicyResult)
+  }
+
+  listModelLocalePolicies(signal?: AbortSignal): Promise<readonly ModelLocalePolicyEntry[]> {
+    return this.#request('/model-locales', signal, (value): value is { policies: readonly ModelLocalePolicyEntry[] } =>
+      isRecord(value) && Array.isArray(value.policies) && value.policies.every(isModelLocalePolicyEntry)).then(value => value.policies)
+  }
+
+  setModelLocalePolicy(model: string, policy: ModelLocalePolicy, expectedPolicy: ModelLocalePolicy): Promise<ModelLocalePolicyResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'PUT', { ...policy, expectedPolicy }, isModelLocalePolicyResult)
+  }
+
+  resetModelLocalePolicy(model: string, expectedPolicy: ModelLocalePolicy): Promise<ModelLocalePolicyResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'DELETE', { expectedPolicy }, isModelLocalePolicyResult)
+  }
+
+  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('../operations/types.js').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
+    if (params.locale) query.set('locale', params.locale)
+    if (params.stage) query.set('stage', params.stage)
+    if (params.publication) query.set('publication', params.publication)
+    if (params.sort) query.set('sort', params.sort)
+    if (params.search) query.set('q', params.search)
+    if (params.view) query.set('view', params.view)
+    if (params.allLocales) query.set('workspace', 'all')
+    if (params.translation) query.set('translation', params.translation)
+    for (const [field, value] of Object.entries(params.filters ?? {})) query.set(`filter.${field}`, value)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents?${query}`, signal, isFindResult)
+  }
+
+  editorialFeed(mode: EditorialFeedMode, locale: string | undefined, allLocales: boolean, signal?: AbortSignal): Promise<{ entries: readonly EditorialFeedEntry[] }> {
+    const query = new URLSearchParams({ mode })
+    if (allLocales) query.set('workspace', 'all')
+    else if (locale) query.set('locale', locale)
+    return this.#request(`/editorial-feed?${query}`, signal, isEditorialFeed)
+  }
+
+  searchDashboard(input: DashboardSearchInput, signal?: AbortSignal): Promise<DashboardSearchResponse> {
+    const query = new URLSearchParams({ q: input.q, stage: input.stage })
+    if (input.locale) query.set('locale', input.locale)
+    if (input.allLocales) query.set('workspace', 'all')
+    if (input.scope) query.set('scope', input.scope)
+    return this.#request(`/search?${query}`, signal, isDashboardSearchResponse)
+  }
+
+  resolveSearchReferences(input: { readonly ids: readonly { readonly model: string; readonly id: string; readonly locale?: string }[]; readonly locale?: string; readonly allLocales?: boolean; readonly stage: 'draft' | 'published' }, signal?: AbortSignal): Promise<DashboardSearchReferencesResponse> {
+    const query = new URLSearchParams({ refs: JSON.stringify(input.ids), stage: input.stage })
+    if (input.locale) query.set('locale', input.locale)
+    if (input.allLocales) query.set('workspace', 'all')
+    return this.#request(`/search/references?${query}`, signal, isDashboardSearchReferencesResponse)
+  }
+
+  async reorderCollection(model: string, first: string, second: string, firstVersion: number, secondVersion: number, locale?: string): Promise<void> {
+    await this.#mutation(`/models/${encodeURIComponent(model)}/order`, 'POST', { first, second, firstVersion, secondVersion, ...(locale ? { locale } : {}) },
+      (value): value is { ok: true } => isRecord(value) && value.ok === true)
+  }
+
+  changeCollection(model: string, ids: readonly string[], change: CollectionChange, reviewed?: { token: string; confirmShared: boolean }): Promise<CollectionChangePreview> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/collection-changes/${reviewed ? 'execute' : 'preview'}`, 'POST',
+      { ids, change, ...reviewed }, (value): value is CollectionChangePreview => isRecord(value) && typeof value.token === 'string'
+      && Array.isArray(value.records) && value.records.length === ids.length
+      && value.records.every((row, index) => isRecord(row) && row.id === ids[index] && typeof row.title === 'string'
+        && collectionOutcomes.some(status => status === row.status) && (!reviewed || row.status !== 'ready')))
+  }
+
+  getDocument(model: string, id: string, locale?: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft', allLocales = false): Promise<DashboardDocumentResult> {
+    const params = new URLSearchParams()
+    if (locale) params.set('locale', locale)
+    if (stage !== 'draft') params.set('stage', stage)
+    if (allLocales) params.set('workspace', 'all')
+    const query = params.size ? `?${params}` : ''
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}${query}`, signal, isDocumentResult)
+  }
+
+  getSingleton(model: string, locale?: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft', allLocales = false): Promise<DashboardDocumentResult> {
+    const params = new URLSearchParams()
+    if (locale) params.set('locale', locale)
+    if (stage !== 'draft') params.set('stage', stage)
+    if (allLocales) params.set('workspace', 'all')
+    const query = params.size ? `?${params}` : ''
+    return this.#request(`/models/${encodeURIComponent(model)}/singleton${query}`, signal, isDocumentResult)
+  }
+
+  getTranslations(model: string, id: string, signal?: AbortSignal, stage: 'draft' | 'published' = 'draft'): Promise<DashboardTranslationDetails> {
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translations?stage=${stage}`, signal, isTranslationDetails)
+  }
+
+  createDocument(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>> }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, isDocumentResult)
+  }
+
+  uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[]): Promise<DashboardDocumentResult> {
+    const params = new URLSearchParams({ filename: file.name })
+    if (kind) params.set('kind', kind)
+    if (kinds?.length) params.set('kinds', kinds.join(','))
+    const path = `/models/${encodeURIComponent(model)}/assets?${params}`
+    return this.#request(path, undefined, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
+  }
+
+  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('./types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
+    const query = new URLSearchParams({ page: String(params.page), q: params.search })
+    if (params.kind) query.set('kind', params.kind)
+    return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
+  }
+
+  mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, String(value))
+    return this.#request(`/media?${params}`, signal, isMediaCatalog)
+  }
+
+  mediaUsage(asset: MediaIdentity, page: number, signal?: AbortSignal): Promise<MediaUsagePage> {
+    return this.#request(`/media/${encodeURIComponent(asset.model)}/${encodeURIComponent(asset.id)}/usage?page=${page}`, signal, isMediaUsage)
+  }
+
+  async deleteAssets(assets: readonly MediaIdentity[]): Promise<readonly MediaDeleteResult[]> {
+    const result = await this.#mutation('/media/delete', 'POST', { assets }, isMediaDeletion)
+    return result.results
+  }
+
+  assetDeliveryURL(model: string, id: string): string {
+    return `${this.#baseUrl}/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}`
+  }
+
+  getAssetMetadata(model: string, id: string, signal?: AbortSignal): Promise<DashboardMediaMetadata> {
+    return this.#request(`/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}/metadata`, signal, isMediaMetadata)
+  }
+
+  createSingleton(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>> }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/singleton`, 'POST', input, isDocumentResult)
+  }
+
+  updateDocument(model: string, id: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; expectedUpdatedAt?: string; mode?: 'autosave'; scope?: 'shared' | 'localized' }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'PATCH', input, isDocumentResult)
+  }
+
+  createLocale(model: string, id: string, input: { locale: string; data: Readonly<Record<string, unknown>>; expectedVersion?: number; explicitOnly?: boolean }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/locales`, 'POST', input, isDocumentResult)
+  }
+
+  async reviewTranslation(model: string, id: string, input: { locale: string; field: string; baseline: string; expectedVersion: number }): Promise<void> {
+    await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translation-review`, 'POST', input,
+      (value): value is { reviewed: true } => isRecord(value) && value.reviewed === true)
+  }
+
+  lifecycleAction(model: string, id: string, action: 'publish' | 'unpublish' | 'discard', input: { locale?: string; expectedVersion?: number; includeShared?: boolean; impactToken?: string }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/${action}`, 'POST', input, isDocumentResult)
+  }
+
+  publishAll(model: string, id: string, expectedVersion: number, confirmShared: boolean, impactToken?: string): Promise<PublishAllResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/publish`, 'POST',
+      { scope: 'all', expectedVersion, confirmShared, impactToken }, (value): value is PublishAllResult =>
+        isRecord(value) && isNumber(value.version) && Number.isSafeInteger(value.version) && value.version > 0 &&
+        Array.isArray(value.publishedLocales) && value.publishedLocales.every(isString) && typeof value.sharedChanged === 'boolean')
+  }
+
+  async deleteDocument(model: string, id: string, expectedVersion?: number, impactToken?: string): Promise<boolean> {
+    const result = await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'DELETE', { expectedVersion, impactToken }, isDeleted)
+    return result.deleted
+  }
+
+  async deleteLocale(model: string, id: string, locale: string, expectedVersion?: number): Promise<boolean> {
+    const result = await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/locales/${encodeURIComponent(locale)}`, 'DELETE', expectedVersion === undefined ? {} : { expectedVersion }, isDeleted)
+    return result.deleted
+  }
+
+  getRevisions(model: string, id: string, locale?: string, page = 1, signal?: AbortSignal): Promise<DashboardRevisionResult> {
+    const query = new URLSearchParams({ page: String(page), limit: '20' })
+    if (locale) query.set('locale', locale)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions?${query}`, signal, isRevisionResult)
+  }
+
+  getRevision(model: string, id: string, revisionId: string, signal?: AbortSignal): Promise<DashboardRevision> {
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}`, signal, isRevision)
+  }
+
+  getRevisionCheckpoint(model: string, id: string, revision: string, signal?: AbortSignal): Promise<CheckpointResponse> {
+    return this.#request(this.#checkpointPath(model, id, revision), signal, isCheckpointResponse)
+  }
+
+  saveRevisionCheckpoint(model: string, id: string, revision: string, name: string | null): Promise<CheckpointResponse> {
+    return this.#mutation(this.#checkpointPath(model, id, revision), 'PUT', { name }, isCheckpointResponse)
+  }
+
+  #checkpointPath(model: string, id: string, revision: string): string {
+    return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revision)}/checkpoint`
+  }
+
+  getRevisionComparison(model: string, id: string, left: string, right: string, locale?: string, signal?: AbortSignal): Promise<DashboardComparisonResult> {
+    const query = new URLSearchParams({ left, right })
+    if (locale) query.set('locale', locale)
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/comparison?${query}`, signal, isComparisonResult)
+  }
+
+  getActivity(model: string, id: string, params: { locale?: string; shared?: boolean; action?: string; field?: string; fieldIdentity?: readonly string[]; from?: string; to?: string; page?: number; limit?: number }, signal?: AbortSignal): Promise<DashboardActivityResult> {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, key === 'fieldIdentity' ? JSON.stringify(value) : String(value))
+    return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/activity${query.size ? `?${query}` : ''}`, signal, isActivityResult)
+  }
+
+  restoreRevision(model: string, id: string, revisionId: string, input: { locale?: string; expectedVersion: number; includeShared?: boolean }): Promise<DashboardDocumentResult> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/restore`, 'POST', input, isDocumentResult)
+  }
+
+  #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}): Promise<T> {
+    return this.#request(path, undefined, isResponse, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  }
+
+  async #request<T>(path: string, signal: AbortSignal | undefined, isResponse: (value: unknown) => value is T, init: RequestInit = {}): Promise<T> {
+    let response: Response
+    try {
+      response = await this.fetcher(`${this.#baseUrl}${path}`, { ...init, ...(signal ? { signal } : {}), headers: { accept: 'application/json', ...init.headers } })
+    } catch (error) {
+      if (signal?.aborted) throw error
+      throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
+    }
+    const body: unknown = await response.json().catch(() => undefined)
+    if (!response.ok) {
+      const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
+      throw new DashboardRequestError(response.status, payload.code, payload.message, 'issues' in payload && Array.isArray(payload.issues) ? payload.issues.filter(isFieldIssue) : [],
+        'validation' in payload && isFieldValidation(payload.validation) ? payload.validation : undefined,
+        'params' in payload && isOperationParameters(payload.params) ? payload.params : undefined,
+        'presentation' in payload && isOperationMessage(payload.presentation) ? payload.presentation : undefined,
+        'errorReason' in payload && isOperationErrorReason(payload.errorReason) ? payload.errorReason : undefined)
+    }
+    if (!isResponse(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')
+    return body
+  }
+}
+
+function isErrorBody(value: unknown): value is DashboardErrorBody {
+  if (typeof value !== 'object' || value === null || !('error' in value)) return false
+  const error = value.error
+  return typeof error === 'object' && error !== null && 'code' in error && 'message' in error && typeof error.code === 'string' && typeof error.message === 'string'
+}
+
+function isFieldValidation(value: unknown): value is import('../errors.js').FieldValidation {
+  if (!isRecord(value) || typeof value.path !== 'string' || typeof value.reason !== 'string') return false
+  const knownReason = (fieldValidationReasons as readonly string[]).includes(value.reason) ||
+    ['minLength', 'maxLength', 'minValue', 'maxValue', 'minRows', 'maxRows'].includes(value.reason) &&
+    typeof value.limit === 'number' && Number.isFinite(value.limit)
+  return knownReason && (value.literalMessage === undefined || isString(value.literalMessage) && value.literalMessage.trim().length > 0 && value.literalMessage.length <= 2000) && (value.presentation === undefined || isOperationMessage(value.presentation))
+}
+
+function isOperationParameters(value: unknown): value is import('../errors.js').OperationParameters {
+  if (!isRecord(value) || Object.keys(value).length > 32) return false
+  return Object.entries(value).every(([key, item]) => /^[\w-]{1,64}$/.test(key) &&
+    !['__proto__', 'prototype', 'constructor'].includes(key) &&
+    (typeof item === 'string' && item.length <= 2000 || typeof item === 'number' && Number.isFinite(item) || typeof item === 'boolean'))
+}
+
+function isOperationMessage(value: unknown): value is import('../errors.js').OperationMessage {
+  if (!isRecord(value) || typeof value.key !== 'string') return false
+  const parts = value.key.split('.')
+  return parts.length >= 3 && parts[0] === 'modules' && parts.slice(1).every(part =>
+    /^[\w-]{1,64}$/.test(part) && !['__proto__', 'prototype', 'constructor'].includes(part)) &&
+    (value.params === undefined || isOperationParameters(value.params))
+}
+
+function isOperationErrorReason(value: unknown): value is import('../errors.js').OperationErrorReason {
+  return typeof value === 'string' && (operationErrorReasons as readonly string[]).includes(value)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+
+function isDashboardSearchResult(value: unknown): value is DashboardSearchResult {
+  return isRecord(value) && isString(value.model) && isString(value.id) && isString(value.title) && isString(value.collection) &&
+    (value.kind === 'document' || value.kind === 'singleton' || value.kind === 'media') &&
+    value.singleton === (value.kind === 'singleton') && (value.stage === 'draft' || value.stage === 'published') &&
+    (value.locale === undefined || isString(value.locale))
+}
+
+function isDashboardSearchResponse(value: unknown): value is DashboardSearchResponse {
+  return isRecord(value) && Array.isArray(value.results) && value.results.every(isDashboardSearchResult) && typeof value.truncated === 'boolean'
+}
+
+function isDashboardSearchReferencesResponse(value: unknown): value is DashboardSearchReferencesResponse {
+  return isRecord(value) && Array.isArray(value.references) && value.references.every(reference => isRecord(reference) && isString(reference.model) &&
+    isString(reference.id) && typeof reference.available === 'boolean' && (reference.title === undefined || isString(reference.title)) &&
+    (reference.collection === undefined || isString(reference.collection)) && (reference.singleton === undefined || typeof reference.singleton === 'boolean') &&
+    (reference.stage === 'draft' || reference.stage === 'published') && (reference.locale === undefined || isString(reference.locale)))
+}
+function isDeleted(value: unknown): value is { deleted: boolean } { return isRecord(value) && typeof value.deleted === 'boolean' }
+function isString(value: unknown): value is string { return typeof value === 'string' }
+function isNumber(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) }
+function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
+function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }
+function isTranslation(value: unknown): value is { readonly locale: string; readonly localeId: string } { return isRecord(value) && isString(value.locale) && isString(value.localeId) }
+function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) }
+function isMediaMetadata(value: unknown): value is DashboardMediaMetadata { return isRecord(value) && isString(value.contentType) && isString(value.filename) && isNumber(value.size) && isString(value.createdAt) && ['image', 'video', 'audio', 'file'].includes(String(value.kind)) && optionalNumber(value, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) && optionalString(value, ['format', 'videoCodec', 'audioCodec']) }
+function isDocumentResult(value: unknown): value is DashboardDocumentResult { return isRecord(value) && (value.document === null || isDocument(value.document)) && Array.isArray(value.translations) && value.translations.every(isTranslation) && (value.workspace === undefined || isWorkspace(value.workspace)) }
+function isWorkspace(value: unknown): boolean {
+  return isRecord(value) && isString(value.id) && (value.shared === null || isRecord(value.shared)) && typeof value.hasSharedChanges === 'boolean' && Array.isArray(value.locales) && value.locales.every(item => isRecord(item) && isString(item.locale) && (item.values === null || isRecord(item.values)) && isNumber(item.required) && isNumber(item.complete) && Array.isArray(item.issues))
+}
+function isTranslationDetails(value: unknown): value is DashboardTranslationDetails { return isRecord(value) && isString(value.id) && Array.isArray(value.translations) && value.translations.every(isTranslation) }
+function isFindResult(value: unknown): value is DashboardFindResult {
+  return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isDocument) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
+}
+function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && isString(value.scope) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
+function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
+function isActivityResult(value: unknown): value is DashboardActivityResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(item => isRecord(item) && isString(item.id) && isString(item.action) && isString(item.createdAt) && isRecord(item.resource) && Array.isArray(item.changes)) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }
+function isComparisonResult(value: unknown): value is DashboardComparisonResult {
+  if (!isRecord(value) || !isRecord(value.left) || !isString(value.left.label) || !(value.left.snapshot === null || isRecord(value.left.snapshot)) || !isRecord(value.right) || !isString(value.right.label) || !(value.right.snapshot === null || isRecord(value.right.snapshot)) || !['all', 'shared', 'localized'].includes(String(value.scope)) || !isRecord(value.diff)) return false
+  return Array.isArray(value.diff.changes) && Array.isArray(value.diff.changedFields) && value.diff.changedFields.every(isString) && typeof value.diff.comparable === 'boolean'
+}
+function isDashboardField(value: unknown): boolean {
+  return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
+    (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
+    (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
+    (value.admin === undefined || isDashboardFieldAdmin(value.admin)) &&
+    (value.richTextFeatures === undefined || Array.isArray(value.richTextFeatures) && value.richTextFeatures.every(isString)) &&
+    (value.excludedRichTextFeatures === undefined || Array.isArray(value.excludedRichTextFeatures) && value.excludedRichTextFeatures.every(item => item === 'table' || item === 'taskList')) &&
+    (value.fields === undefined || Array.isArray(value.fields) && value.fields.every(isDashboardField)) &&
+    (value.blocks === undefined || Array.isArray(value.blocks) && value.blocks.every(block => isRecord(block) && isString(block.id) &&
+      (block.icon === undefined || ['text', 'media', 'quote', 'code', 'link', 'document'].includes(String(block.icon))) &&
+      (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
+}
+function isDashboardFieldAdmin(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section'].includes(key)) ||
+    value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
+    value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
+  if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
+      !isString(value.section.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(value.section.id) || !isString(value.section.label) ||
+      value.section.description !== undefined && !isString(value.section.description) ||
+      value.section.dashboardText !== undefined && (!isRecord(value.section.dashboardText) || Object.keys(value.section.dashboardText).some(key => key !== 'label' && key !== 'description') ||
+        value.section.dashboardText.label !== undefined && !isLocalizedText(value.section.dashboardText.label) ||
+        value.section.dashboardText.description !== undefined && !isLocalizedText(value.section.dashboardText.description)))) return false
+  if (value.condition === undefined) return value.conditionDescription === undefined
+  const condition = value.condition
+  if (!isRecord(condition) || Object.keys(condition).some(key => !['field', 'equals', 'notEquals', 'in', 'notIn'].includes(key)) ||
+    !isString(condition.field) || !/^(?:\$root\.)?[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)*$/.test(condition.field)) return false
+  const operators = ['equals', 'notEquals', 'in', 'notIn'].filter(key => Object.hasOwn(condition, key))
+  if (operators.length !== 1) return false
+  const operator = operators[0]!
+  const expected = condition[operator]
+  return operator === 'in' || operator === 'notIn'
+    ? Array.isArray(expected) && expected.length > 0 && expected.every(isJsonPayload)
+    : isJsonPayload(expected)
+}
+function isLocalizedText(value: unknown): boolean {
+  return isString(value) || isRecord(value) && Object.values(value).length > 0 && Object.values(value).every(isString)
+}
+function isJsonPayload(value: unknown): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isJsonPayload)
+  return isRecord(value) && Object.values(value).every(isJsonPayload)
+}
+function isDashboardAdmin(value: unknown): boolean {
+  return isRecord(value) &&
+    (value.tabs === undefined || Array.isArray(value.tabs) && value.tabs.every(tab => isRecord(tab) && isString(tab.id) && isString(tab.label) &&
+      (tab.description === undefined || isString(tab.description)) && Array.isArray(tab.fields) && tab.fields.every(isString))) &&
+    (value.columns === undefined || Array.isArray(value.columns) && value.columns.every(column => isRecord(column) && isString(column.field) &&
+      (column.label === undefined || isString(column.label)) && (column.visible === undefined || typeof column.visible === 'boolean') &&
+      (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide')))
+}
+function isDashboardModel(value: unknown): boolean {
+  return isRecord(value) && isString(value.id) && isString(value.label) && typeof value.singleton === 'boolean' &&
+    (value.searchable === undefined || typeof value.searchable === 'boolean') && ['none', 'field', 'document'].includes(String(value.localization)) &&
+    (value.admin === undefined || isDashboardAdmin(value.admin)) &&
+    (value.effectiveLocales === undefined || Array.isArray(value.effectiveLocales) && value.effectiveLocales.every(isString)) &&
+    (value.localePolicy === undefined || isModelLocalePolicy(value.localePolicy)) &&
+    (value.upload === undefined || isRecord(value.upload) && Array.isArray(value.upload.mimeTypes) && value.upload.mimeTypes.every(isString) && isNumber(value.upload.maxSizeBytes)) &&
+    Array.isArray(value.fields) && value.fields.every(isDashboardField)
+}
+interface CheckpointResponse { checkpoint: { name: string; createdAt: string; creator?: string } | null }
+function isCheckpointResponse(value: unknown): value is CheckpointResponse {
+  if (!isRecord(value)) return false
+  const checkpoint = value.checkpoint
+  return checkpoint === null || isRecord(checkpoint) && isString(checkpoint.name) && isString(checkpoint.createdAt)
+    && (checkpoint.creator === undefined || isString(checkpoint.creator))
+}
+
+function isBootstrap(value: unknown): value is DashboardBootstrap {
+  if (!isRecord(value) || !isProjectLocalizationState(value.project)) return false
+  const project = value.project
+  return (value.comments === undefined || typeof value.comments === 'boolean') &&
+    (value.dashboardModules === undefined || Array.isArray(value.dashboardModules) && value.dashboardModules.every(isString)) &&
+    (value.queryPlayground === undefined || typeof value.queryPlayground === 'boolean') &&
+    (value.queryPlaygroundScope === undefined || isString(value.queryPlaygroundScope)) &&
+    (value.workspaceIdentity === undefined || isString(value.workspaceIdentity)) &&
+    (value.dashboardSearch === undefined || typeof value.dashboardSearch === 'boolean') &&
+    (value.dashboardEditorialFeed === undefined || typeof value.dashboardEditorialFeed === 'boolean') &&
+    (value.recoveryIdentity === undefined || isString(value.recoveryIdentity)) &&
+    (value.mutationsAllowed === undefined || typeof value.mutationsAllowed === 'boolean') &&
+    (value.permanentDeletionAllowed === undefined || typeof value.permanentDeletionAllowed === 'boolean') &&
+    typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean' &&
+    value.projectInitialized === project.initialized && (!value.projectInitialized || !value.setupAvailable) &&
+    Array.isArray(value.locales) && value.locales.every(isString) && value.locales.length === project.locales.length &&
+    value.locales.every((code, index) => code === project.locales[index]?.code) &&
+    value.defaultLocale === project.defaultLocale && Array.isArray(value.models) && value.models.every(isDashboardModel)
+}
+
+function isContentLocale(value: unknown): value is ContentLocale {
+  return isRecord(value) && isString(value.code) && isString(value.label) && (value.direction === 'ltr' || value.direction === 'rtl') &&
+    (value.flag === undefined || /^[A-Z]{2}$/.test(String(value.flag)))
+}
+
+function isProjectLocalizationState(value: unknown): value is ProjectLocalizationState {
+  return isRecord(value) && typeof value.initialized === 'boolean' &&
+    (value.projectName === undefined || isString(value.projectName)) && (value.defaultLocale === undefined || isString(value.defaultLocale)) &&
+    (value.initializedAt === undefined || isString(value.initializedAt)) && Array.isArray(value.locales) && value.locales.every(isContentLocale) &&
+    Array.isArray(value.modelLocaleSelections) && value.modelLocaleSelections.every(item => isRecord(item) && isString(item.model) &&
+      Array.isArray(item.locales) && item.locales.length > 0 && item.locales.every(isString)) &&
+    (!value.initialized || isString(value.projectName) && isString(value.defaultLocale) && value.locales.some(locale => locale.code === value.defaultLocale))
+}
+
+function isModelLocalePolicy(value: unknown): value is ModelLocalePolicy {
+  return isRecord(value) && (value.mode === 'all' || value.mode === 'selected' && Array.isArray(value.locales) &&
+    value.locales.length > 0 && value.locales.every(isString))
+}
+
+function isModelLocalePolicyResult(value: unknown): value is ModelLocalePolicyResult {
+  return isRecord(value) && isModelLocalePolicy(value.policy) && Array.isArray(value.effectiveLocales) && value.effectiveLocales.every(isString)
+}
+
+function isModelLocalePolicyEntry(value: unknown): value is ModelLocalePolicyEntry {
+  return isRecord(value) && isString(value.model) && isModelLocalePolicy(value.policy) &&
+    Array.isArray(value.effectiveLocales) && value.effectiveLocales.every(isString)
+}
+
+function isEditorialFeed(value: unknown): value is { entries: readonly EditorialFeedEntry[] } {
+  return isRecord(value) && Array.isArray(value.entries) && value.entries.every(row =>
+    isRecord(row) && isString(row.model) && isDocumentId(row.id) &&
+    isString(row.occurredAt) && Number.isFinite(Date.parse(row.occurredAt)) &&
+    (row.locale === undefined || isString(row.locale)) && (row.title === undefined || isString(row.title)) &&
+    (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
+}
+
+function isAssetPage(value: unknown): value is { docs: { document: import('./types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
+  return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
+    value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
+}
+
+function isMediaCatalog(value: unknown): value is MediaCatalogPage {
+  return isRecord(value) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit) &&
+    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.id) && isString(row.model) &&
+      isString(row.filename) && isString(row.createdAt) && (row.file === null || isRecord(row.file) &&
+        isString(row.file.filename) && isString(row.file.contentType) && isNumber(row.file.size)))
+}
+function isMediaUsage(value: unknown): value is MediaUsagePage {
+  return isRecord(value) && typeof value.ready === 'boolean' &&
+    ['total', 'documents', 'working', 'published', 'historical', 'posters'].every(key => isNumber(value[key])) &&
+    Array.isArray(value.docs) && value.docs.every(row => isRecord(row) && isString(row.model) && isString(row.id) &&
+      isString(row.recordId) && isString(row.path) && ['working', 'published', 'revision'].includes(String(row.scope)))
+}
+function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
+  return isRecord(value) && Array.isArray(value.results) && value.results.every(row => isRecord(row) && isString(row.model) &&
+    isString(row.id) && ['deleted', 'pending', 'blocked', 'failed'].includes(String(row.status)))
+}
+
+function commentPath(model: string, id: string, input: Readonly<Record<string, string | number>>): string {
+  const search = new URLSearchParams(Object.entries(input).map(([key, value]) => [key, String(value)]))
+  return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/comments?${search}`
+}
+
+function isCommentPage(value: unknown): value is CommentPage<unknown> {
+  return isRecord(value) && Array.isArray(value.items) && (value.next === null || isNumber(value.next))
+}
+
+function isCommentAnchor(value: unknown): value is CommentAnchor {
+  if (!isRecord(value)) return false
+  if (value.scope === 'document') return true
+  return Array.isArray(value.path) && value.path.length > 0 && value.path.every(isString) &&
+    (value.scope === 'shared' || value.scope === 'localized' && isString(value.locale))
+}
+
+function isCommentIdentity(value: unknown): value is CommentIdentity {
+  return isRecord(value) && isString(value.id) && isString(value.name)
+}
+
+function isCommentEntry(value: unknown): value is CommentEntry {
+  return isRecord(value) && isString(value.id) && isCommentIdentity(value.author) && isString(value.createdAt) &&
+    (value.editedAt === null || isString(value.editedAt)) && isNumber(value.version) && Array.isArray(value.content) && value.content.every(part => isRecord(part) &&
+      (part.type === 'text' && isString(part.text) || part.type === 'mention' && isString(part.id) && isString(part.label))) &&
+      (value.replyToCommentId === undefined || isString(value.replyToCommentId)) &&
+      (value.replyReference === undefined || value.replyReference === null || isRecord(value.replyReference) &&
+        isString(value.replyReference.authorName) && isString(value.replyReference.excerpt))
+}
+
+function isCommentThreadView(value: unknown): value is CommentThreadView {
+  return isRecord(value) && isString(value.id) && isCommentAnchor(value.anchor) && isCommentEntry(value.root) &&
+    isNumber(value.replies) && isString(value.label) && typeof value.unavailable === 'boolean' && isNumber(value.version) &&
+    (value.resolvedAt === null || isString(value.resolvedAt)) && (value.resolvedBy === null || isCommentIdentity(value.resolvedBy)) &&
+    (value.writable === undefined || typeof value.writable === 'boolean')
+}
+
+function integrityQuery(input: Record<string, string | number | boolean | undefined>): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, String(value))
+  return params
+}
+
+function integrityPath(model: string, id: string, input: Record<string, string | number | boolean | undefined>): string {
+  return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/integrity?${integrityQuery(input)}`
+}
+
+function isFieldIssue(value: unknown): value is import('../errors.js').FieldIssue {
+  return isRecord(value) && isString(value.documentId) && isString(value.field) && isString(value.message) &&
+    ['shared', 'localized'].includes(String(value.scope)) &&
+    ['REQUIRED_FIELD', 'INVALID_FIELD', 'REFERENCE_UNAVAILABLE', 'REFERENCE_NOT_PUBLISHED', 'REFERENCE_UNSUPPORTED',
+      'MEDIA_UNAVAILABLE', 'TRANSLATION_MISSING', 'TRANSLATION_REVIEW_NEEDED', 'QUALITY_RULE'].includes(String(value.code)) &&
+    (value.validation === undefined || isFieldValidation(value.validation))
+}
+
+function isIntegrityIssue(value: unknown): value is IntegrityIssue {
+  return isFieldIssue(value) && 'severity' in value && (value.severity === 'blocking' || value.severity === 'warning')
+}
+
+function isPurgeHistory(value: unknown): value is NonNullable<ImpactResult['permanentDeletion']> {
+  const count = (entry: unknown) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0
+  return isRecord(value) && [value.revisions, value.checkpoints, value.comments, value.threads].every(count) &&
+    (value.historicalReferences === undefined || count(value.historicalReferences))
+}
+
+function isDependency(value: unknown): value is Dependency {
+  return isRecord(value) && ['draft', 'published'].includes(String(value.stage)) && ['shared', 'localized'].includes(String(value.scope)) &&
+    ['relationship', 'link', 'media'].includes(String(value.kind)) &&
+    [value.model, value.id, value.path, value.sourceModel, value.sourceId, value.sourceTitle].every(isString)
+}

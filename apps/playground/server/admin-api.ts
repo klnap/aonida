@@ -1,0 +1,2040 @@
+import { parseByteRange } from './media-range.js'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { effectiveModelLocales, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
+import { changePresetLibrary, PresetError } from './query-playground.js'
+import { mediaKinds, mediaSorts } from '@klnap/cms/media'
+import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
+import { Hono } from 'hono'
+import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
+import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
+import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
+import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms/database'
+
+import { collectionChanges } from './collection-changes.js'
+import { discussion } from './comments.js'
+import type { CommentAccess } from './comments.js'
+
+class PayloadTooLargeError extends Error {}
+
+export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly localEditorId?: string; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> } = {}): Hono {
+  const app = new Hono()
+  const setupToken = process.env.DASHBOARD_SETUP_TOKEN
+  if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
+    throw new Error('DASHBOARD_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
+  }
+  const dashboardContext = { source: 'studio' as const, ...(options.localEditorId ? { actor: { type: 'user' as const, id: options.localEditorId } } : {}) }
+
+  const canPurgeTrash = () => process.env.NODE_ENV !== 'production' && options.allowLocalMutations === true &&
+    Boolean(options.localEditorId && runtime.database?.documents.integrity?.permanentDeletion)
+  const canSearchDashboard = () => process.env.NODE_ENV !== 'production' && options.allowLocalSearch === true && Boolean(options.localEditorId)
+  const editorialFeed = process.env.NODE_ENV !== 'production' && options.allowLocalEditorialFeed === true && options.localEditorId
+    ? runtime.database?.editorialFeed : undefined
+
+  const presetStore = process.env.NODE_ENV !== 'production' && options.allowLocalMutations && options.allowQueryPlayground && options.localEditorId
+    ? runtime.database?.queryPresets : undefined
+  const installation = presetStore?.installation().catch(() => undefined)
+  const dashboardI18n = resolveDashboardI18n(runtime.config.dashboard?.i18n, runtime.modules.ordered)
+  const models = new Map(runtime.schema.models.map(model => [model.id, projectModel(model)]))
+  // The trusted Playground is the only caller that grants all configured editorial fields.
+  const searchGrants = runtime.schema.models.flatMap(model => model.search ? [{
+    model: model.id, fields: [...model.search.fields.map(field => field.path), ...(model.search.filename ? [searchFilename] : [])],
+    matchIdentity: true, ids: 'all' as const,
+  }] : [])
+
+  app.use('/api/admin/*', async (context, next) => {
+    const host = context.req.header('host') ?? ''
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)) return errorResponse(context, 403, 'LOCAL_ONLY', 'The local admin API only accepts loopback Host values.')
+    const origin = context.req.header('origin')
+    if (context.req.method !== 'GET' && context.req.method !== 'HEAD') {
+      const path = new URL(context.req.url).pathname
+      const setupRequest = path === '/api/admin/setup'
+      const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
+      if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
+      if (!authorizedSetup && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
+      if (authorizedSetup && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
+      if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
+      const fetchSite = context.req.header('sec-fetch-site')
+      if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
+      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path))
+      const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+      if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
+      const contentLengthHeader = context.req.header('content-length')
+      if (contentLengthHeader !== undefined && (!/^\d+$/.test(contentLengthHeader) || Number(contentLengthHeader) > (uploadRequest ? 100 * 1024 * 1024 : 1_048_576))) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
+    }
+    if (origin) {
+      try {
+        const parsed = new URL(origin)
+        if (parsed.protocol !== 'http:' || parsed.host.toLowerCase() !== host.toLowerCase()) return errorResponse(context, 403, 'ORIGIN_REJECTED', 'The request Origin does not match the local Dashboard origin.')
+      } catch {
+        return errorResponse(context, 403, 'ORIGIN_REJECTED', 'The request Origin is invalid.')
+      }
+    }
+    await next()
+  })
+
+  app.get('/api/admin/bootstrap', async context => {
+    const queryPlaygroundScope = await installation
+    const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
+    const project = await runtime.project.get()
+    return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized,
+      setupAvailable: !project.initialized && setupToken !== undefined,
+      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(process.env.NODE_ENV !== 'production' && options.localEditorId ? {
+      workspaceIdentity: options.localEditorId,
+      dashboardModules: runtime.modules.ordered.map(module => module.id),
+    } : {}), mutationsAllowed: options.allowLocalMutations === true, permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations && options.localEditorId ? { recoveryIdentity: options.localEditorId } : {}) })
+  })
+
+  // Versioned, machine-oriented discovery for trusted local development clients.
+  // This remains inside the Playground's loopback-only boundary; it is not production auth.
+  app.use('/api/admin/management/v1/*', async (context, next) => {
+    context.header('Cache-Control', 'private, no-store')
+    if (process.env.NODE_ENV === 'production') return errorResponse(context, 403, 'LOCAL_ONLY', 'This management adapter is available only in the local Playground.')
+    await next()
+  })
+
+  app.get('/api/admin/management/v1/project', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const project = await runtime.project.get()
+      return context.json(managementProjectResponse(project))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/diagnostics', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const project = await runtime.project.get()
+      const response: ManagementDiagnosticsResponse = {
+        contractVersion: 1,
+        process: 'responding',
+        projectInitialized: project.initialized,
+        databaseConfigured: runtime.database !== undefined,
+        projectRegistryRead: runtime.database?.localization ? 'succeeded' : 'unavailable',
+        localizationConfigured: runtime.database?.localization !== undefined,
+        mediaConfigured: runtime.database?.documents.media !== undefined,
+        outboxConfigured: runtime.database?.outbox !== undefined,
+        unavailableChecks: ['migration-status', 'outbox-backlog', 'dispatcher-health'],
+      }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const project = await runtime.project.get()
+      const models = managementModelSummaries(runtime.schema, project)
+      const response: ManagementModelListResponse = { contractVersion: 1, models, total: models.length }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const project = await runtime.project.get()
+      const model = managementModelSchema(runtime.schema, project, context.req.param('model'))
+      if (!model) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', `Model "${context.req.param('model')}" does not exist.`)
+      const response: ManagementModelResponse = { contractVersion: 1, model }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const response: ManagementLocalesResponse = managementLocalesResponse(await runtime.project.get())
+      return context.json(response)
+    }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/locales/:code', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const project = await runtime.project.get()
+      const code = canonicalLocaleCode(context.req.param('code'))
+      const locale = project.locales.find(item => item.code === code)
+      if (!locale) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/locales', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const locale = await runtime.project.registerLocale(await managementBody(context.req.raw, 'localeCreate'))
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale }
+      return context.json(response, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/management/v1/locales/:code', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const metadata = await managementBody(context.req.raw, 'localeUpdate')
+      const response: ManagementLocaleResponse = { contractVersion: 1, locale: await runtime.project.updateLocale({ code: context.req.param('code'), ...metadata }) }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/management/v1/default-locale', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'defaultLocale')
+      return context.json(managementProjectResponse(await runtime.project.setDefaultLocale(requiredString(body.code, 'code'))))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/management/v1/locales/:code', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      await runtime.project.deleteLocale(context.req.param('code'))
+      const response: ManagementLocaleDeleteResponse = { contractVersion: 1, deleted: canonicalLocaleCode(context.req.param('code')) }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const result = await runtime.project.getModelLocalePolicy(context.req.param('model'))
+      const response: ManagementModelLocalePolicyResponse = { contractVersion: 1, ...result }
+      return context.json(response)
+    }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/management/v1/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const input = await managementBody(context.req.raw, 'modelLocalePolicyUpdate')
+      const result = await runtime.project.setModelLocalePolicy(context.req.param('model'), input.policy, input.expectedPolicy)
+      const response: ManagementModelLocalePolicyResponse = { contractVersion: 1, ...result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/management/v1/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await managementBody(context.req.raw, 'modelLocalePolicyReset')
+      const result = await runtime.project.resetModelLocalePolicy(context.req.param('model'), body.expectedPolicy)
+      const response: ManagementModelLocalePolicyResponse = { contractVersion: 1, ...result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/media', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const result = await runtime.media.list(mediaCatalogQuery(context.req.url))
+      const response: ManagementMediaListResponse = { contractVersion: 1, result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/media/:model/:id/metadata', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
+      const { key: _key, ...safeMetadata } = metadata
+      const response: ManagementMediaMetadataResponse = { contractVersion: 1, metadata: safeMetadata }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/media/:model/:id/usage', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const query = requireSearch(context.req.url, ['page', 'limit'])
+      const page = optionalQueryInt(query, 'page')
+      const limit = optionalQueryInt(query, 'limit')
+      const usage = await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
+        ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }) })
+      const response: ManagementMediaUsageResponse = { contractVersion: 1, usage }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.on(['GET', 'HEAD'], '/api/admin/management/v1/media/:model/:id/file', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const query = requireSearch(context.req.url, ['download'])
+      const download = query.get('download')
+      if (download !== null && download !== '1' && download !== '0') throw new OperationError('QUERY_VALIDATION_ERROR', 'download must be 1 or 0.')
+      const identity = { model: context.req.param('model'), id: context.req.param('id') }
+      const metadata = await runtime.media.stat(identity)
+      if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
+      const range = parseByteRange(context.req.header('range'), metadata.size)
+      if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
+      if (context.req.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, download === '1') })
+      const file = await runtime.media.get({ ...identity, ...(range ? { start: range.start, end: range.end } : {}) })
+      if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset file is unavailable.')
+      return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, download === '1') })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/upload', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.upload) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not an upload collection.`)
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const filename = params.get('filename')
+      if (!filename) throw new OperationError('INVALID_OPERATION', 'filename is required.')
+      const kind = params.get('kind') as MediaKind | null
+      if (kind !== null && !mediaKinds.includes(kind)) throw new OperationError('INVALID_OPERATION', 'Invalid media kind.', { errorReason: 'mediaTypeUnsupported' })
+      const kinds = mediaKindList(params.get('kinds'))
+      const body = context.req.raw.body
+      if (!body) throw new OperationError('INVALID_OPERATION', 'Upload body is required.')
+      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream',
+        body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
+      const { key: _key, ...file } = uploaded.file
+      const response: ManagementMediaUploadResponse = { contractVersion: 1, model: model.id, id: uploaded.document.id, file }
+      return context.json(response, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.patch('/api/admin/management/v1/media/:model/:id/metadata', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.upload) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not an upload collection.`)
+      const body = await managementBody(context.req.raw, 'mediaUpdate')
+      const data = requireData(body.data)
+      const expectedUpdatedAt = requiredString(body.expectedUpdatedAt, 'expectedUpdatedAt')
+      if (!Number.isFinite(Date.parse(expectedUpdatedAt))) throw new OperationError('INVALID_OPERATION', 'expectedUpdatedAt must be a valid timestamp.')
+      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), data: data as Record<string, JsonValue>,
+        expectedUpdatedAt, context: dashboardContext })
+      return context.json({ contractVersion: 1, model: model.id, id: document.id, updatedAt: document.updatedAt })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/management/v1/media/:model/:id', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      await managementBody(context.req.raw, 'mediaDelete')
+      const deleted = await runtime.media.delete({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
+      return context.json({ contractVersion: 1, model: context.req.param('model'), id: context.req.param('id'), deleted })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
+      const params = requireSearch(context.req.url, ['page', 'limit', 'locale', 'stage', 'fields', 'where', 'sort'])
+      const page = parseInteger(params.get('page'), 1, 'page')
+      const limit = parseInteger(params.get('limit'), 20, 'limit')
+      if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
+      const selectedFields = params.has('fields') ? params.get('fields')!.split(',') : undefined
+      if (selectedFields && (selectedFields.length === 0 || selectedFields.length > 50 || selectedFields.some(field => !field) || new Set(selectedFields).size !== selectedFields.length)) {
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'fields must contain at most 50 unique top-level field names.')
+      }
+      if (selectedFields?.some(name => !model.fields.some(field => field.name === name))) {
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'fields may select only known top-level schema fields.')
+      }
+      const where = params.has('where') ? parseWhereParameter(params.get('where')!) : undefined
+      const sort = params.get('sort')?.split(',')
+      if (sort && (sort.length > 8 || sort.some(field => !field || field.length > 128))) throw new OperationError('QUERY_VALIDATION_ERROR', 'sort must contain at most eight schema field names.')
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
+      const result = await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), ...(where ? { where } : {}),
+        stage, sort: sort ?? ['-updatedAt'], page, limit })
+      const items: readonly ManagementDocumentListItem[] = selectedFields ? result.docs.map(document => {
+        const projection = Object.create(null) as Record<string, JsonValue>
+        projection.id = document.id
+        projection.createdAt = document.createdAt
+        projection.updatedAt = document.updatedAt
+        if (document.locale !== undefined) projection.locale = document.locale
+        if (document.localeId !== undefined) projection.localeId = document.localeId
+        if (document.version !== undefined) projection.version = document.version
+        if (document.status !== undefined) projection.status = document.status
+        for (const field of selectedFields) {
+          const value = document[field]
+          if (value !== undefined) projection[field] = value
+        }
+        return projection as ManagementDocumentListItem
+      }) : result.docs
+      const response: ManagementDocumentListResponse = { contractVersion: 1, items, total: result.totalDocs, page, limit }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const params = requireSearch(context.req.url, ['locale', 'stage'])
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
+      if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
+      const response: ManagementDocumentResponse = { contractVersion: 1, document }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/singleton', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.singleton) throw new OperationError('INVALID_OPERATION', 'This model is a collection.')
+      const params = requireSearch(context.req.url, ['locale', 'stage'])
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
+      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}) })
+      if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
+      return context.json({ contractVersion: 1, document } satisfies ManagementDocumentResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/management/v1/models/:model/singleton', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.singleton) throw new OperationError('INVALID_OPERATION', 'This model is a collection.')
+      const { locale, data } = await managementBody(context.req.raw, 'documentCreate')
+      const target = await requestedLocale(model, locale, runtime)
+      // Core handles first-write uniqueness and rejects unversioned updates to existing versioned records.
+      const document = await runtime.api.update({ model: model.id, ...(target ? { locale: target } : {}), data: requireData(data) as Record<string, JsonValue>, context: dashboardContext })
+      return context.json({ contractVersion: 1, result: managementMutationResult(model.id, document) } satisfies ManagementDocumentMutationResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/localization', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', 'This model does not have localized content.')
+      const params = requireSearch(context.req.url, ['stage'])
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage })
+      if (!workspace) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document is unavailable.')
+      return context.json({ contractVersion: 1, workspace })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/quality', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const params = requireSearch(context.req.url, ['stage', 'locale'])
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
+      const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}) })
+      return context.json({ contractVersion: 1, issues })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/lifecycle', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publication state.`)
+      const params = requireSearch(context.req.url, ['locale'])
+      const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
+      const [lifecycle] = await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) })
+      if (!lifecycle) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
+      const response: ManagementDocumentLifecycleResponse = { contractVersion: 1, lifecycle }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/dependencies', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const params = requireSearch(context.req.url, ['direction', 'stage', 'locale', 'page'])
+      const direction = params.get('direction')
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'direction must be incoming or outgoing.')
+      const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
+      const result = await runtime.api.inspectDependencies({ model: model.id, id: context.req.param('id'), direction, stage,
+        ...(locale ? { locale } : {}), page: parseInteger(params.get('page'), 1, 'page') })
+      const response: ManagementDocumentDependenciesResponse = { contractVersion: 1, direction, stage, ...result }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/impact', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const params = requireSearch(context.req.url, ['operation', 'locale', 'includeShared'])
+      const operation = params.get('operation')
+      if (operation !== 'publish' && operation !== 'publish-all' && operation !== 'unpublish' && operation !== 'trash' && operation !== 'restore') {
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'operation must be publish, publish-all, unpublish, trash or restore.')
+      }
+      const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
+      const includeShared = params.get('includeShared')
+      if (includeShared !== null && includeShared !== 'true' && includeShared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'includeShared must be true or false.')
+      const impact = await runtime.api.previewImpact({ model: model.id, id: context.req.param('id'), operation,
+        ...(locale ? { locale } : {}), ...(includeShared === null ? {} : { includeShared: includeShared === 'true' }) })
+      const response: ManagementDocumentImpactResponse = { contractVersion: 1, impact }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/revisions', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      const params = requireSearch(context.req.url, ['locale', 'page', 'limit'])
+      const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
+      const page = parseInteger(params.get('page'), 1, 'page')
+      const limit = parseInteger(params.get('limit'), 20, 'limit')
+      if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
+      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true })
+      return context.json({ contractVersion: 1, result })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/models/:model/documents/:id/revisions/:revisionId', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      if (!revision) return errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
+      return context.json({ contractVersion: 1, revision })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/revisions/:revisionId/restore', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not support revision restoration.`)
+      const body = await managementBody(context.req.raw, 'revisionRestore')
+      if (body.includeShared !== undefined && typeof body.includeShared !== 'boolean') throw new OperationError('INVALID_OPERATION', 'includeShared must be a boolean.')
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const document = await runtime.api.restoreRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'),
+        ...(locale ? { locale } : {}), expectedVersion: requiredVersion(body.expectedVersion, true)!,
+        ...(body.includeShared === true ? { includeShared: true } : {}), context: dashboardContext })
+      const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/trash', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const params = requireSearch(context.req.url, ['model', 'q', 'page'])
+      const model = params.get('model')
+      if (model) requireModel(models, model)
+      const query = params.get('q')
+      if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be at most 120 characters.')
+      const page = parseInteger(params.get('page'), 1, 'page')
+      if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000.')
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page })
+      const response: ManagementTrashResponse = { contractVersion: 1, ...result, page }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/trash', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.upload || model.singleton) throw new OperationError('INVALID_OPERATION', 'This model does not support Trash.')
+      const body = await managementBody(context.req.raw, 'documentTrash')
+      const impactToken = readImpactToken(body.impactToken)
+      if (!impactToken) throw new OperationError('INVALID_OPERATION', 'Acquire and review the Trash impact before confirming.')
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const deleted = await runtime.api.delete({ model: model.id, id: context.req.param('id'), context: dashboardContext,
+        impactToken, ...(expectedVersion === undefined ? {} : { expectedVersion }) })
+      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), trashed: deleted })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/trash/restore', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await managementBody(context.req.raw, 'trashRestore')
+      const trashedAt = requiredString(body.trashedAt, 'trashedAt')
+      if (!Number.isFinite(Date.parse(trashedAt))) throw new OperationError('INVALID_OPERATION', 'trashedAt must be a valid timestamp.')
+      const impactToken = readImpactToken(body.impactToken)
+      if (!impactToken) throw new OperationError('INVALID_OPERATION', 'Acquire and review the restoration impact before confirming.')
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const restored = await runtime.api.restoreTrash({ model: model.id, id: context.req.param('id'), trashedAt, impactToken,
+        context: dashboardContext, ...(expectedVersion === undefined ? {} : { expectedVersion }) })
+      const response: ManagementTrashRestoreResponse = { contractVersion: 1, restored, model: model.id, id: context.req.param('id') }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
+      const body = await managementBody(context.req.raw, 'documentCreate')
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const input: ManagementDocumentCreateInput = { ...(locale ? { locale } : {}), data: requireData(body.data) as Record<string, JsonValue> }
+      const document = await runtime.api.create({ model: model.id, ...input, context: dashboardContext })
+      const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
+      return context.json(response, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/locales', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" does not support localized variants.`)
+      const body = await managementBody(context.req.raw, 'documentCreateLocale')
+      const locale = await resolveLocale(model, requiredString(body.locale, 'locale'), runtime)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const document = await runtime.api.createLocale({ model: model.id, id: context.req.param('id'), locale: locale!,
+        data: requireData(body.data) as Record<string, JsonValue>, context: dashboardContext,
+        ...(expectedVersion === undefined ? {} : { expectedVersion }) })
+      const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
+      return context.json(response, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/management/v1/models/:model/documents/:id/locales/:locale', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await managementBody(context.req.raw, 'documentDeleteLocale')
+      const locale = await resolveLocale(model, context.req.param('locale'), runtime)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const deleted = await runtime.api.deleteLocale({ model: model.id, id: context.req.param('id'), locale: locale!, context: dashboardContext,
+        ...(expectedVersion === undefined ? {} : { expectedVersion }) })
+      return context.json({ contractVersion: 1, model: model.id, id: context.req.param('id'), locale, deleted })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.patch('/api/admin/management/v1/models/:model/documents/:id', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.upload) throw new OperationError('INVALID_OPERATION', 'Use the media metadata operation with an expected timestamp.')
+      const body = await managementBody(context.req.raw, 'documentUpdate')
+      const scope = body.scope
+      if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'scope must be "shared" or "localized".')
+      if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
+      const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const input: ManagementDocumentUpdateInput = { ...(locale ? { locale } : {}), ...(scope ? { scope } : {}),
+        data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion === undefined ? {} : { expectedVersion }) }
+      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
+      const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/publish-all', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const input = await managementBody(context.req.raw, 'documentPublishAll')
+      const result = await runtime.api.publishAll({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
+      return context.json({ contractVersion: 1, result })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/models/:model/documents/:id/discard-draft', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const { locale, expectedVersion, includeShared } = await managementBody(context.req.raw, 'revisionRestore')
+      const target = await requestedLocale(model, locale, runtime)
+      const document = await runtime.api.discardDraft({ model: model.id, id: context.req.param('id'), expectedVersion,
+        ...(target ? { locale: target } : {}), ...(includeShared === undefined ? {} : { includeShared }), context: dashboardContext })
+      return context.json({ contractVersion: 1, result: managementMutationResult(model.id, document) } satisfies ManagementDocumentMutationResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  for (const action of ['publish', 'unpublish'] as const) {
+    app.post(`/api/admin/management/v1/models/:model/documents/:id/${action}`, async context => {
+      context.header('Cache-Control', 'no-store')
+      try {
+        const model = requireModel(models, context.req.param('model'))
+        const body = await managementBody(context.req.raw, action === 'publish' ? 'documentPublish' : 'documentUnpublish')
+        const locale = await requestedLocale(model, body.locale, runtime)
+        const { expectedVersion, impactToken } = body
+        if (action === 'publish') {
+          const input: ManagementDocumentLifecycleInput = { ...(locale ? { locale } : {}), expectedVersion,
+            ...('includeShared' in body && body.includeShared === true ? { includeShared: true } : {}), ...(impactToken ? { impactToken } : {}) }
+          const document = await runtime.api.publish({ model: model.id, id: context.req.param('id'), ...input, context: dashboardContext })
+          const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: managementMutationResult(model.id, document) }
+          return context.json(response)
+        }
+        const changed = await runtime.api.unpublish({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion, ...(impactToken ? { impactToken } : {}) })
+        const response: ManagementDocumentMutationResponse = { contractVersion: 1, result: { model: model.id, id: context.req.param('id'), changed, version: changed ? expectedVersion + 1 : expectedVersion } }
+        return context.json(response)
+      } catch (error) { return handleError(context, error) }
+    })
+  }
+
+  app.post('/api/admin/setup', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['projectName', 'locale'])
+      if (!isRecord(body.locale)) throw new OperationError('INVALID_LOCALIZATION', 'Choose the initial content locale.')
+      assertKeys(body.locale, ['code', 'label', 'direction', 'flag'])
+      const locale = {
+        code: requiredString(body.locale.code, 'locale.code'),
+        ...(body.locale.label === undefined ? {} : { label: requiredString(body.locale.label, 'locale.label') }),
+        ...(body.locale.direction === undefined ? {} : { direction: body.locale.direction as 'ltr' | 'rtl' }),
+        ...(body.locale.flag === undefined ? {} : { flag: requiredString(body.locale.flag, 'locale.flag') }),
+      }
+      return context.json(await runtime.project.initialize({ projectName: requiredString(body.projectName, 'projectName'), locale }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try { return context.json(await runtime.project.get()) }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/locales', async context => {
+    context.header('Cache-Control', 'no-store')
+    try { return context.json({ locale: await runtime.project.registerLocale(parseLocaleMetadata(await readObjectBody(context.req.raw))) }) }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/locales/:code', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['label', 'direction', 'flag'])
+      return context.json({ locale: await runtime.project.updateLocale({ code: context.req.param('code'), ...parseLocaleMetadata(body, false) }) })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/default-locale', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['code'])
+      return context.json(await runtime.project.setDefaultLocale(requiredString(body.code, 'code')))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/locales/:code', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      await runtime.project.deleteLocale(context.req.param('code'))
+      return context.json({ deleted: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/model-locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try { return context.json({ policies: await runtime.project.listModelLocalePolicies() }) }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try { return context.json(await runtime.project.getModelLocalePolicy(context.req.param('model'))) }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['mode', 'locales', 'expectedPolicy'])
+      const requested = { mode: body.mode, ...(body.locales !== undefined ? { locales: body.locales } : {}) }
+      return context.json(await runtime.project.setModelLocalePolicy(context.req.param('model'), parseModelLocalePolicy(requested),
+        parseModelLocalePolicy(body.expectedPolicy)))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/models/:model/locales', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['expectedPolicy'])
+      return context.json(await runtime.project.resetModelLocalePolicy(context.req.param('model'), parseModelLocalePolicy(body.expectedPolicy)))
+    }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/editorial-feed', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    if (!editorialFeed) return errorResponse(context, 404, 'METHOD_UNAVAILABLE', 'The editorial feed is unavailable.')
+    try {
+      const params = requireSearch(context.req.url, ['mode', 'locale', 'workspace', 'limit'])
+      const mode = editorialFeedModes.find(candidate => candidate === params.get('mode'))
+      const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
+      const requestedLocale = params.get('locale')
+      const limit = parseInteger(params.get('limit'), editorialFeedDefaultLimit, 'limit')
+      const project = await runtime.project.get()
+      if (!mode || limit > editorialFeedMaxLimit || (requestedLocale !== null && (allLocales || !project.locales.some(locale => locale.code === requestedLocale)))) {
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid editorial feed mode, locale or limit.')
+      }
+      const locale = allLocales ? undefined : requestedLocale ?? project.defaultLocale
+      const perspective = mode === 'published' ? 'published' : 'draft'
+      // The loopback Playground actor has the same editorial model and field access as the document routes.
+      // A host with restricted access must issue an equivalent SQL-representable grant or omit the scope.
+      const grants = [...models.values()].filter(model => !model.upload && (mode === 'edited' || model.publishing))
+        .map((model): EditorialFeedGrant => ({ model: model.id, ids: 'all', locales: model.localization === 'none' ? 'unlocalized'
+          : modelLocalePolicy(model.id, project).mode === 'selected' ? effectiveModelLocales(model, project) : 'all', perspective,
+          ...(perspective === 'draft' ? { comparePublication: true } : {}),
+          ...(model.titleField && !model.singleton ? { titleField: model.titleField } : {}) }))
+      const entries = await editorialFeed({ mode, limit, grants, ...(locale !== undefined ? { locale } : {}), signal: context.req.raw.signal })
+      return context.json({ entries })
+    } catch (error) {
+      if (context.req.raw.signal.aborted) return new Response(null, { status: 499 })
+      return handleError(context, error)
+    }
+  })
+
+  app.on(['GET', 'POST'], '/api/admin/query-playground', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    if (!presetStore || !options.localEditorId || !await installation) {
+      return errorResponse(context, 404, 'QUERY_PLAYGROUND_UNAVAILABLE', 'Query Playground is unavailable.')
+    }
+    try {
+      if (context.req.method === 'GET') {
+        const project = await runtime.project.get()
+        return context.json({
+          ...await presetStore.read(options.localEditorId),
+          schema: publicQuerySchema(runtime.schema, runtime.content.cursorAvailable === true, {
+            locales: project.locales.map(locale => locale.code),
+            ...(project.defaultLocale === undefined ? {} : { defaultLocale: project.defaultLocale }),
+          }),
+        })
+      }
+      const input = await readObjectBody(context.req.raw)
+      return context.json(await presetStore.update(options.localEditorId, current => changePresetLibrary(current, input)))
+    } catch (error) {
+      if (error instanceof PresetError) return errorResponse(context, error.status, error.code, error.message)
+      if (error instanceof PayloadTooLargeError) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
+      if (error instanceof OperationError) return errorResponse(context, 400, 'INVALID_PRESET', 'Preset input is invalid.')
+      return errorResponse(context, 503, 'QUERY_PLAYGROUND_UNAVAILABLE', 'Query Playground is unavailable.')
+    }
+  })
+
+  app.get('/api/admin/search', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    if (!canSearchDashboard()) return errorResponse(context, 403, 'SEARCH_DISABLED', 'Dashboard search is unavailable for this server.')
+    try {
+      const params = requireSearch(context.req.url, ['q', 'locale', 'stage', 'workspace', 'scope'])
+      const stage = params.get('stage')
+      if (stage !== 'draft' && stage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
+      const locale = params.get('locale') ?? undefined
+      const area = params.get('scope') ?? 'all'
+      const scope = area === 'all' || area === 'media' ? area : area.startsWith('model:') ? { model: area.slice(6) } : undefined
+      if (!scope) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid search scope.')
+      const result = await runtime.search({
+        query: params.get('q') ?? '', stage, scope, allLocales: workspaceRequested(params.get('workspace') ?? undefined),
+        ...(locale !== undefined ? { locale } : {}),
+        visibility: { grants: searchGrants }, signal: context.req.raw.signal,
+      })
+      return context.json({ ...result, results: result.results.map(hit => ({
+        kind: hit.kind, model: hit.model, id: hit.id, title: hit.title, collection: models.get(hit.model)!.label,
+        singleton: hit.kind === 'singleton', stage, ...(hit.locale ? { locale: hit.locale } : {}),
+      })) })
+    } catch (error) {
+      if (context.req.raw.signal.aborted) return new Response(null, { status: 499 })
+      if (error instanceof OperationError && (error.code === 'SEARCH_TIMEOUT' || error.code === 'SEARCH_INCOMPLETE' || error.code === 'SEARCH_INDEX_INCOMPLETE' || error.code === 'SEARCH_UNAVAILABLE')) {
+        const feedback = {
+          SEARCH_TIMEOUT: [504, 'Search timed out. Narrow your search and try again.'],
+          SEARCH_INCOMPLETE: [422, 'The search scope is too large. Select fewer areas or one locale.'],
+          SEARCH_INDEX_INCOMPLETE: [503, 'Content search is being prepared. Try again after indexing is complete.'],
+          SEARCH_UNAVAILABLE: [503, 'Content search is unavailable. Check search setup with your administrator.'],
+        } as const
+        const [status, message] = feedback[error.code]
+        return errorResponse(context, status, error.code, message)
+      }
+      return handleError(context, error)
+    }
+  })
+
+  app.get('/api/admin/search/references', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    if (!canSearchDashboard()) return errorResponse(context, 403, 'SEARCH_DISABLED', 'Dashboard search is unavailable for this server.')
+    try {
+      const params = requireSearch(context.req.url, ['refs', 'locale', 'stage', 'workspace'])
+      const requestedStage = params.get('stage')
+      if (requestedStage !== 'draft' && requestedStage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
+      const rawRefs = params.get('refs') ?? '[]'
+      if (rawRefs.length > 8192) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search references exceed the supported request size.')
+      let decoded: unknown
+      try { decoded = JSON.parse(rawRefs) } catch { throw new OperationError('QUERY_VALIDATION_ERROR', 'refs must be a JSON array.') }
+      if (!Array.isArray(decoded) || decoded.length > SEARCH_REFERENCE_LIMIT || !decoded.every(item => isRecord(item) && typeof item.model === 'string' && item.model.length <= 160 && typeof item.id === 'string' && item.id.length <= 240 &&
+        (item.locale === undefined || typeof item.locale === 'string' && item.locale.length <= 128))) {
+        throw new OperationError('QUERY_VALIDATION_ERROR', `Resolve no more than ${SEARCH_REFERENCE_LIMIT} valid document references at a time.`)
+      }
+      const localeParam = params.get('locale') ?? undefined
+      const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
+      const project = await runtime.project.get()
+      if (localeParam && !project.locales.some(locale => locale.code === localeParam)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${localeParam}" is not registered.`)
+      const refs = await Promise.all(decoded.map(async item => {
+        const ref = item as { model: string; id: string; locale?: string }
+        const model = models.get(ref.model)
+        if (!model || model.upload || requestedStage === 'published' && !model.publishing) return unavailableSearchReference(ref.model, ref.id, requestedStage)
+        try {
+          const stage = requestedStage
+          const effectiveLocales = model.localization === 'none' ? [] : effectiveModelLocales(model, project)
+          const requestedForReference = allLocales
+            ? ref.locale ?? (localeParam && effectiveLocales.includes(localeParam) ? localeParam :
+              project.defaultLocale && effectiveLocales.includes(project.defaultLocale) ? project.defaultLocale : undefined)
+            : localeParam
+          if (allLocales && model.localization !== 'none' && requestedForReference === undefined) {
+            return unavailableSearchReference(ref.model, ref.id, stage)
+          }
+          const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedForReference, runtime)
+          const document = allLocales && model.localization !== 'none'
+            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1 })).docs[0] ?? null
+            : model.singleton
+              ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
+              : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage })
+          if (!document || document.id !== ref.id) return unavailableSearchReference(ref.model, ref.id, stage, locale)
+          const titleValue = model.titleField ? document[model.titleField] : undefined
+          const reference: DashboardSearchReference = { model: model.id, id: document.id,
+            title: typeof titleValue === 'string' && titleValue.trim() ? titleValue : document.id,
+            collection: model.label, singleton: model.singleton, available: true, stage,
+            ...(document.locale ? { locale: document.locale } : {}) }
+          return reference
+        } catch { return unavailableSearchReference(ref.model, ref.id, requestedStage) }
+      }))
+      return context.json({ references: refs })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.on(['GET', 'POST'], '/api/admin/models/:model/documents/:id/comments', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const stage = resolveStage(model, context.req.query('stage'))
+      const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
+      return context.json(await discussion(runtime, await options.comments?.(context.req.raw), { model: model.id, id: context.req.param('id'), stage },
+        new URL(context.req.url).searchParams, body))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id/integrity', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const params = requireSearch(context.req.url, ['view', 'stage', 'locale', 'workspace', 'direction', 'operation', 'shared', 'page'])
+      const view = params.get('view')
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
+      const target = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}) }
+      const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
+      if (view === 'quality') return context.json({ issues: await runtime.api.inspectQuality({ ...target, stage, allLocales }) })
+      if (view === 'dependencies') {
+        const direction = params.get('direction')
+        if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a dependency direction.')
+        return context.json(await runtime.api.inspectDependencies({ ...target, stage, direction, page: parseInteger(params.get('page'), 1, 'page') }))
+      }
+      if (view !== 'impact') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown integrity view.')
+      if (stage === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Operation impact requires the working perspective.')
+      const operation = impactOperation(params.get('operation'))
+      if (operation === 'purge' && !canPurgeTrash()) return errorResponse(context, 403, 'PERMANENT_DELETION_DISABLED', 'Permanent deletion is unavailable for this editor or database.')
+      const shared = params.get('shared')
+      if (shared !== null && shared !== 'true' && shared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'shared must be true or false.')
+      return context.json(await runtime.api.previewImpact({ ...target, operation, ...(shared !== null ? { includeShared: shared === 'true' } : {}) }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/content-health', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const params = requireSearch(context.req.url, ['model', 'locale', 'workspace', 'stage', 'page', 'q', 'severity'])
+      const model = requireModel(models, params.get('model') ?? '')
+      const stage = resolveStage(model, params.get('stage') ?? undefined)
+      const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, params.get('locale') ?? undefined, runtime)
+      const page = parseInteger(params.get('page'), 1, 'page')
+      if (page > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Health page must be at most 1000.')
+      const search = params.get('q')?.trim() ?? ''
+      if (search.length > 200 || search && !model.titleField) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search requires a configured title field and at most 200 characters.')
+      const severity = params.get('severity')
+      if (severity !== null && severity !== 'blocking' && severity !== 'warning') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
+      const result = await runtime.api.find({ model: model.id, stage, page, limit: 10, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
+        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}) })
+      const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []
+      for (const document of result.docs) {
+        const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
+        const base = { id: document.id, title }
+        try {
+          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}) })
+          const matching = severity ? issues.filter(issue => issue.severity === severity) : issues
+          if (matching.length) rows.push({ ...base, issues: matching })
+        } catch {
+          rows.push({ ...base, issues: [], unavailable: true })
+        }
+      }
+      return context.json({ rows, evaluated: result.docs.length, totalDocs: result.totalDocs, totalPages: result.totalPages })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/trash', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const params = requireSearch(context.req.url, ['model', 'page', 'q', 'stage'])
+      if (params.get('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Trash requires the working perspective.')
+      const model = params.get('model')
+      if (model) requireModel(models, model)
+      const query = params.get('q')
+      if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search must be at most 120 characters.')
+      return context.json(await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page') }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/documents/:id/restore-trash', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['trashedAt', 'expectedVersion', 'impactToken'])
+      const trashedAt = requiredString(body.trashedAt, 'trashedAt')
+      if (!Number.isFinite(Date.parse(trashedAt))) throw new OperationError('INVALID_OPERATION', 'Invalid Trash timestamp.')
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const impactToken = readImpactToken(body.impactToken)
+      const restored = await runtime.api.restoreTrash({ model: model.id, id: context.req.param('id'), trashedAt, context: dashboardContext,
+        ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(impactToken ? { impactToken } : {}) })
+      return context.json({ restored })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/models/:model/documents/:id/trash', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (!canPurgeTrash() || context.req.query('stage') === 'published') {
+        return errorResponse(context, 403, 'PERMANENT_DELETION_DISABLED', 'Permanent deletion requires a trusted local editor in the working perspective.')
+      }
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['trashedAt', 'expectedVersion', 'impactToken'])
+      const trashedAt = requiredString(body.trashedAt, 'trashedAt')
+      if (!Number.isFinite(Date.parse(trashedAt))) throw new OperationError('INVALID_OPERATION', 'Invalid Trash timestamp.')
+      const impactToken = readImpactToken(body.impactToken)
+      if (!impactToken) throw new OperationError('INVALID_OPERATION', 'Review the permanent deletion impact before confirming.', { errorReason: 'permanentDeletionReviewRequired' })
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      return context.json(await runtime.api.purgeTrash({ model: model.id, id: context.req.param('id'), trashedAt, impactToken,
+        context: dashboardContext, ...(expectedVersion !== undefined ? { expectedVersion } : {}) }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/media', async context => {
+    try {
+      return context.json(await runtime.media.list(mediaCatalogQuery(context.req.url)))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/media/:model/:id/usage', async context => {
+    try {
+      const query = requireSearch(context.req.url, ['page', 'limit'])
+      const page = optionalQueryInt(query, 'page')
+      const limit = optionalQueryInt(query, 'limit')
+      return context.json(await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
+        ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}) }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/media/delete', async context => {
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['assets'])
+      if (!Array.isArray(body.assets) || body.assets.length < 1 || body.assets.length > 100) {
+        throw new OperationError('INVALID_OPERATION', 'Select between 1 and 100 assets.', { errorReason: 'mediaSelectionCountInvalid' })
+      }
+      const assets = body.assets.map(asset => {
+        if (!isRecord(asset)) throw new OperationError('INVALID_OPERATION', 'Invalid asset identity.', { errorReason: 'mediaAssetUnavailable' })
+        assertKeys(asset, ['model', 'id'])
+        return { model: requiredString(asset.model, 'model'), id: requiredString(asset.id, 'id') }
+      })
+      return context.json({ results: await runtime.media.deleteMany(assets, { source: 'studio' }) })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/assets', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', 'This model does not accept uploads.')
+      const query = new URL(context.req.url).searchParams
+      const page = Number(query.get('page') ?? '1')
+      const q = (query.get('q') ?? '').trim()
+      const kind = query.get('kind')
+      if (!Number.isSafeInteger(page) || page < 1 || page > 10000 || q.length > 200 ||
+        (kind !== null && kind !== 'image' && kind !== 'video')) {
+        return errorResponse(context, 400, 'INVALID_QUERY', 'Invalid asset search.')
+      }
+      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}) })
+      return context.json({ ...result, docs: result.docs.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/assets', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.upload) return errorResponse(context, 400, 'UPLOAD_DISABLED', `Model "${model.id}" is not an upload collection.`)
+      const params = requireSearch(context.req.url, ['filename', 'kind', 'kinds'])
+      const filename = params.get('filename')
+      const kind = params.get('kind') as MediaKind | null
+      const kinds = mediaKindList(params.get('kinds'))
+      if (kind !== null && !mediaKinds.includes(kind)) return errorResponse(context, 400, 'INVALID_KIND', 'Invalid upload kind.')
+      if (!filename) return errorResponse(context, 400, 'INVALID_FILENAME', 'A filename query parameter is required.')
+      const body = context.req.raw.body
+      if (!body) return errorResponse(context, 400, 'BODY_REQUIRED', 'Upload body is required.')
+      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: { source: 'studio' } })
+      return context.json(await readDocumentResult(runtime, model, uploaded.document.id, undefined, 'draft'), 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/assets/:id/metadata', async context => {
+    try {
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      return metadata ? context.json(dashboardMediaMetadata(metadata)) : errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.on(['GET', 'HEAD'], '/api/admin/models/:model/assets/:id', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const id = context.req.param('id')
+      const metadata = await runtime.media.stat({ model: model.id, id })
+      if (!metadata) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
+      const range = parseByteRange(context.req.header('range'), metadata.size)
+      if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
+      if (context.req.method === 'HEAD') {
+        return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, context.req.query('download') === '1') })
+      }
+      const file = await runtime.media.get({ model: model.id, id, ...(range ? { start: range.start, end: range.end } : {}) })
+      if (!file) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset file is unavailable.')
+      return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, context.req.query('download') === '1') })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  const changeCollection = collectionChanges(runtime, dashboardContext)
+  app.post('/api/admin/models/:model/collection-changes/:step', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const step = context.req.param('step')
+      if (step !== 'preview' && step !== 'execute') return errorResponse(context, 404, 'INVALID_OPERATION', 'Unknown collection operation.')
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['ids', 'change', 'token', 'confirmShared'])
+      return context.json(await changeCollection(model, body, step === 'execute'))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/order', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const field = model.manualOrderField
+      if (!field || model.singleton || !model.publishing) throw new OperationError('INVALID_OPERATION', 'Manual ordering is disabled for this collection.', { errorReason: 'manualOrderingUnavailable' })
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['first', 'second', 'firstVersion', 'secondVersion', 'locale'])
+      if (typeof body.first !== 'string' || typeof body.second !== 'string' || body.first === body.second
+          || !/^doc_[0-9a-hjkmnp-tv-z]{26}$/.test(body.first) || !/^doc_[0-9a-hjkmnp-tv-z]{26}$/.test(body.second)) throw new OperationError('INVALID_OPERATION', 'Choose two different adjacent records.', { errorReason: 'manualOrderingAdjacent' })
+      const first = body.first, second = body.second
+      const firstVersion = requiredVersion(body.firstVersion, true)!
+      const secondVersion = requiredVersion(body.secondVersion, true)!
+      const requestedLocale = body.locale === undefined ? undefined : requiredString(body.locale, 'locale')
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedLocale, runtime)
+      await runtime.api.transaction(async tx => {
+        const { docs, totalDocs } = await tx.find({ model: model.id, stage: 'draft', sort: [field], limit: 20,
+          ...(locale ? { locale, allLocales: true } : {}) })
+        const a = docs.findIndex(doc => doc.id === first), b = docs.findIndex(doc => doc.id === second)
+        if (totalDocs > docs.length || a < 0 || b < 0 || Math.abs(a - b) !== 1) throw new OperationError('CONCURRENCY_CONFLICT', 'The complete order changed or the records are no longer adjacent.')
+        const ranks = docs.map(doc => doc[field])
+        if (ranks.some(rank => typeof rank !== 'number' || !Number.isFinite(rank)) || new Set(ranks).size !== ranks.length) {
+          throw new OperationError('INVALID_OPERATION', 'Assign distinct numeric ranks before reordering.', { errorReason: 'manualOrderingRanks' })
+        }
+        const changes = [{ id: first, version: firstVersion, value: ranks[b]! }, { id: second, version: secondVersion, value: ranks[a]! }]
+        changes.sort((one, two) => one.id.localeCompare(two.id))
+        for (const change of changes) await tx.update({
+          model: model.id, id: change.id, expectedVersion: change.version, context: dashboardContext,
+          ...(locale ? { scope: 'shared' as const } : {}), data: { [field]: change.value },
+        })
+      })
+      return context.json({ ok: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/documents', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
+      const query = getStrictQuery(context.req.url, model)
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, query.locale, runtime)
+      const stage = resolveStage(model, query.stage)
+      const whereParts: Where[] = []
+      const searchTerm = query.q.trim()
+      if (searchTerm) {
+        if (!model.titleField) return errorResponse(context, 400, 'SEARCH_UNSUPPORTED', `Model "${model.id}" has no scalar text field for search.`)
+        whereParts.push({ [model.titleField]: { containsInsensitive: searchTerm } })
+      }
+      for (const [fieldId, rawValue] of Object.entries(query.filters)) {
+        const field = model.fields.find(candidate => candidate.name === fieldId)
+        if (!field) return errorResponse(context, 400, 'INVALID_FILTER', `Unknown filter field "${fieldId}".`)
+        if (!isFilterable(field)) return errorResponse(context, 400, 'INVALID_FILTER', `Field "${fieldId}" cannot be filtered in Dashboard.`)
+        if (field.type === 'number') {
+          const filter = readNumericCollectionFilter(rawValue, field)
+          if (!filter) return errorResponse(context, 400, 'INVALID_FILTER', `Invalid numeric filter for "${fieldId}".`)
+          whereParts.push({ [fieldId]: { [filter.operator]: filter.value } })
+        } else {
+          const filter = parseFilterValue(field, rawValue)
+          whereParts.push({ [fieldId]: field.type === 'text' || field.type === 'textarea' ? { contains: String(filter) } : { eq: filter } })
+        }
+      }
+      const result = await runtime.api.find({
+        model: model.id,
+        ...(locale ? { locale } : {}),
+        stage,
+        ...(query.allLocales ? { allLocales: true } : {}),
+        ...(query.translation ? { translation: query.translation } : {}),
+        ...(query.publication ? { publication: query.publication } : {}),
+        ...(whereParts.length === 1 ? { where: whereParts[0] } : whereParts.length > 1 ? { where: { and: whereParts } } : {}),
+        sort: [query.sort ?? '-updatedAt'],
+        page: query.page,
+        limit: query.limit,
+      })
+      if (query.selection) {
+        const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
+        return context.json({ ...result, docs, translations: {} })
+      }
+      if (query.relationship) {
+        const docs = result.docs.map(({ id, createdAt, updatedAt, title, name, label }) => ({ id, createdAt, updatedAt, title, name, label }))
+        return context.json({ ...result, docs, translations: {} })
+      }
+      const ids = result.docs.map(document => document.id)
+      const [counts, lifecycle] = await Promise.all([
+        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage }),
+        stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}) }) : [],
+      ])
+      return context.json({
+        ...result,
+        translations: Object.fromEntries(counts.map(summary => [summary.id, summary.available])),
+        ...(lifecycle.length ? { lifecycle: Object.fromEntries(lifecycle.map(item => [item.id, item])) } : {}),
+      })
+    } catch (error) {
+      return handleError(context, error)
+    }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id/translations', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.localization === 'none') return errorResponse(context, 400, 'LOCALIZATION_DISABLED', `Model "${model.id}" is not localized.`)
+      const stage = resolveStage(model, context.req.query('stage'))
+      const result = await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage })
+      if (!result) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
+      return context.json(result)
+    } catch (error) {
+      return handleError(context, error)
+    }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id/activity', async context => {
+    try {
+      if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
+      const model = requireModel(models, context.req.param('model'))
+      const params = new URL(context.req.url).searchParams
+      for (const key of params.keys()) if (!['locale', 'shared', 'action', 'field', 'fieldIdentity', 'from', 'to', 'page', 'limit'].includes(key)) return errorResponse(context, 400, 'INVALID_QUERY', `Unknown activity query parameter "${key}".`)
+      const requestedLocale = optionalString(params.get('locale') ?? undefined, 'locale')
+      const sharedValue = params.get('shared')
+      const locale = !requestedLocale && sharedValue === 'true' ? undefined : await resolveLocale(model, requestedLocale, runtime)
+      if (sharedValue !== null && sharedValue !== 'true' && sharedValue !== 'false') return errorResponse(context, 400, 'INVALID_QUERY', 'shared must be true or false.')
+      const page = parseInteger(params.get('page'), 1, 'page')
+      const limit = parseInteger(params.get('limit'), 20, 'limit')
+      if (limit > 100) return errorResponse(context, 400, 'INVALID_QUERY', 'limit cannot exceed 100.')
+      const rawIdentity = params.get('fieldIdentity')
+      let fieldIdentity: string[] | undefined
+      if (rawIdentity !== null) {
+        try {
+          const decoded: unknown = JSON.parse(rawIdentity)
+          if (!Array.isArray(decoded) || !decoded.every(segment => typeof segment === 'string')) throw new Error('Invalid field identity')
+          fieldIdentity = decoded
+        } catch { return errorResponse(context, 400, 'INVALID_QUERY', 'fieldIdentity must be an array of stable path segments.') }
+      }
+      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
+      const allLocalesWorkspace = workspaceRequested(context.req.query('workspace'))
+      const locale = model.localization === 'none' || allLocalesWorkspace && context.req.query('locale') === undefined
+        ? undefined : await resolveLocale(model, context.req.query('locale'), runtime)
+      const stage = resolveStage(model, context.req.query('stage'))
+      if (allLocalesWorkspace) {
+        return context.json(await readLocalization(runtime, model, context.req.param('id'), stage))
+      }
+      const translations = model.localization === 'none'
+        ? []
+        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage }))?.translations
+      if (model.localization !== 'none' && translations === undefined) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) }))[0] : undefined
+      const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage }) : null
+      return context.json({ document, translations: translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
+    } catch (error) {
+      return handleError(context, error)
+    }
+  })
+
+  app.get('/api/admin/models/:model/singleton', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.singleton) return errorResponse(context, 400, 'SINGLETON_REQUIRED', `Model "${model.id}" is a collection.`)
+      const allLocalesWorkspace = workspaceRequested(context.req.query('workspace'))
+      const locale = model.localization === 'none' || allLocalesWorkspace && context.req.query('locale') === undefined
+        ? undefined : await resolveLocale(model, context.req.query('locale'), runtime)
+      const stage = resolveStage(model, context.req.query('stage'))
+      if (allLocalesWorkspace) {
+        const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+        return context.json(identity ? await readLocalization(runtime, model, identity.id, stage) : { document: null, translations: [] })
+      }
+      if (model.localization === 'none') {
+        const document = await runtime.api.get({ model: model.id, stage })
+        const lifecycle = stage === 'draft' && model.publishing && document ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [document.id] }))[0] : undefined
+        return context.json({ document, translations: [], ...(lifecycle ? { lifecycle } : {}) })
+      }
+      const baseLocale = (await runtime.project.get()).defaultLocale
+      if (!baseLocale) return errorResponse(context, 500, 'INVALID_SCHEMA', 'The localized Singleton has no registered default locale.')
+      const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+      if (!identity) return context.json({ document: null, translations: [] })
+      const summary = await runtime.api.getTranslations({ model: model.id, id: identity.id, stage })
+      // Resolve identity independently so a singleton first created in a non-default
+      // locale remains addressable, and always read content from the requested stage.
+      const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [identity.id], ...(locale ? { locale } : {}) }))[0] : undefined
+      const workspace = await runtime.api.getLocalization({ model: model.id, id: identity.id, stage })
+      return context.json({ document, translations: summary?.translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
+    } catch (error) {
+      return handleError(context, error)
+    }
+  })
+
+  app.post('/api/admin/models/:model/documents', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'data'])
+      const data = requireData(body.data)
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const document = await runtime.api.create({ model: model.id, ...(locale ? { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> })
+      return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'), 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/singleton', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.singleton) return errorResponse(context, 400, 'SINGLETON_REQUIRED', `Model "${model.id}" is a collection.`)
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'data'])
+      const data = requireData(body.data)
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const document = await runtime.api.update({ model: model.id, ...(locale ? { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> })
+      return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'), 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.patch('/api/admin/models/:model/documents/:id', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'expectedUpdatedAt', 'mode', 'scope'])
+      const scope = body.scope
+      if (scope !== undefined && scope !== 'shared' && scope !== 'localized') throw new OperationError('INVALID_OPERATION', 'Unknown edit scope.')
+      if (scope === 'shared' && body.locale !== undefined) throw new OperationError('INVALID_OPERATION', 'Shared edits must omit locale.')
+      const locale = scope === 'shared' ? undefined : await requestedLocale(model, scope === 'localized' ? requiredString(body.locale, 'locale') : optionalString(body.locale, 'locale'), runtime)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const expectedUpdatedAt = optionalString(body.expectedUpdatedAt, 'expectedUpdatedAt')
+      const document = await runtime.api.update({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), ...(scope ? { scope } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}), ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(body.mode === 'autosave' ? { mode: 'autosave' as const } : {}) })
+      return context.json(scope ? { document, translations: [] } : await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/documents/:id/locales', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'data', 'expectedVersion', 'explicitOnly'])
+      if (body.explicitOnly !== undefined && typeof body.explicitOnly !== 'boolean') throw new OperationError('INVALID_OPERATION', 'explicitOnly must be a boolean.')
+      const locale = await resolveLocale(model, requiredString(body.locale, 'locale'), runtime)
+      if (!locale) throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" does not support locales.`)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const document = await runtime.api.createLocale({ model: model.id, id: context.req.param('id'), locale, ...(body.explicitOnly === true ? { explicitOnly: true } : {}), context: dashboardContext, data: requireData(body.data) as Record<string, JsonValue>, ...(expectedVersion !== undefined ? { expectedVersion } : {}) })
+      return context.json(body.explicitOnly === true ? { document, translations: [] } : await readDocumentResult(runtime, model, document.id, locale, 'draft'), 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/documents/:id/translation-review', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'field', 'baseline', 'expectedVersion'])
+      await runtime.api.reviewTranslation({
+        model: model.id, id: context.req.param('id'), locale: requiredString(body.locale, 'locale'),
+        field: requiredString(body.field, 'field'), baseline: requiredString(body.baseline, 'baseline'),
+        expectedVersion: requiredVersion(body.expectedVersion, true)!, context: dashboardContext,
+      })
+      return context.json({ reviewed: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  for (const action of ['publish', 'unpublish', 'discard'] as const) {
+    app.post(`/api/admin/models/:model/documents/:id/${action}`, async context => {
+      try {
+        const model = requireModel(models, context.req.param('model'))
+        const body = await readObjectBody(context.req.raw)
+        assertKeys(body, action === 'publish' ? ['locale', 'expectedVersion', 'includeShared', 'scope', 'confirmShared', 'impactToken'] : ['locale', 'expectedVersion', 'includeShared', 'impactToken'])
+        const impactToken = readImpactToken(body.impactToken)
+        if (action === 'publish' && body.scope === 'all') {
+          if (body.locale !== undefined || body.includeShared !== undefined || (body.confirmShared !== undefined && typeof body.confirmShared !== 'boolean')) {
+            throw new OperationError('INVALID_OPERATION', 'Publish all accepts an expected version and optional shared field confirmation.')
+          }
+          return context.json(await runtime.api.publishAll({ model: model.id, id: context.req.param('id'),
+            expectedVersion: requiredVersion(body.expectedVersion, true)!, confirmShared: body.confirmShared === true, ...(impactToken ? { impactToken } : {}), context: dashboardContext }))
+        }
+        if (body.scope !== undefined || body.confirmShared !== undefined) throw new OperationError('INVALID_OPERATION', 'Unknown publication scope.')
+        const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+        const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+        if (action === 'publish') {
+          if (body.includeShared !== undefined && typeof body.includeShared !== 'boolean') throw new OperationError('INVALID_OPERATION', 'includeShared must be a boolean.')
+          const document = await runtime.api.publish({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: expectedVersion!, ...(body.includeShared === true ? { includeShared: true } : {}), ...(impactToken ? { impactToken } : {}) })
+          return context.json({ ...(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft')), mutationVersion: document.version })
+        }
+        if (action === 'unpublish') {
+          const changed = await runtime.api.unpublish({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: expectedVersion!, ...(impactToken ? { impactToken } : {}) })
+          return context.json({ changed, mutationVersion: changed ? expectedVersion! + 1 : expectedVersion, ...(await readDocumentResult(runtime, model, context.req.param('id'), locale, 'draft')) })
+        }
+        const document = await runtime.api.discardDraft({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: expectedVersion!, ...(body.includeShared === true ? { includeShared: true } : {}) })
+        return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
+      } catch (error) { return handleError(context, error) }
+    })
+  }
+
+  app.get('/api/admin/models/:model/documents/:id/revisions', async context => {
+    try {
+      if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
+      const model = requireModel(models, context.req.param('model'))
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
+      const locale = await resolveLocale(model, context.req.query('locale'), runtime)
+      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id/revisions/:revisionId', async context => {
+    try {
+      if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
+      const model = requireModel(models, context.req.param('model'))
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      return revision ? context.json(revision) : errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/documents/:id/comparison', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.publishing) return errorResponse(context, 400, 'PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
+      const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
+      if (!compiled) throw new OperationError('INVALID_MODEL', `Model "${model.id}" is not compiled.`)
+      if (context.req.query('perspective') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision comparisons require the working perspective.')
+      const params = new URL(context.req.url).searchParams
+      for (const key of params.keys()) if (!['left', 'right', 'locale', 'perspective'].includes(key) && !['revisionId', 'stage'].includes(key)) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown comparison query parameter "${key}".`)
+      const locale = await resolveLocale(model, context.req.query('locale'), runtime)
+      const id = context.req.param('id')
+      const legacyRevision = context.req.query('revisionId')
+      const left = context.req.query('left') ?? (legacyRevision ? `revision:${legacyRevision}` : 'draft')
+      const right = context.req.query('right') ?? (legacyRevision ? resolveStage(model, context.req.query('stage')) : 'published')
+      const pointPattern = /^(draft|published|revision:rev_[0-9a-hjkmnp-tv-z]{26})$/
+      if (!pointPattern.test(left) || !pointPattern.test(right) || left === right) throw new OperationError('QUERY_VALIDATION_ERROR', 'Comparison sides must be distinct current perspectives or revision IDs.')
+      const resolvePoint = async (point: string) => {
+        if (point.startsWith('revision:')) {
+          const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length) })
+          if (!revision) throw new OperationError('INVALID_REVISION', 'A selected revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
+          if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'A selected revision belongs to a different locale.', { errorReason: 'revisionLocaleMismatch' })
+          return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.scope === 'shared' ? ' · Shared' : revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: revision.operation === 'unpublish' ? null : safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
+        }
+        const stage = point as 'draft' | 'published'
+        const document = await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage })
+        return { label: stage === 'draft' ? 'Current draft' : 'Current published', snapshot: document ? safeHistorySnapshot(compiled.fields, document as Readonly<Record<string, JsonValue>>) : null, revision: undefined, stage }
+      }
+      const [leftSide, rightSide] = await Promise.all([resolvePoint(left), resolvePoint(right)])
+      const revisions = [leftSide.revision, rightSide.revision].filter((revision): revision is NonNullable<typeof revision> => Boolean(revision))
+      if (revisions.length === 2 && (revisions[0]!.scope !== revisions[1]!.scope || revisions[0]!.locale !== revisions[1]!.locale)) throw new OperationError('INVALID_REVISION', 'Revisions from different content scopes cannot be compared.', { errorReason: 'revisionScopeMismatch' })
+      const scopeRevision = revisions[0]
+      const comparisonScope = scopeRevision?.scope === 'shared' ? 'shared' : scopeRevision?.scope === 'locale' ? 'localized' : 'all'
+      const stage = rightSide.stage ?? leftSide.stage ?? 'draft'
+      const before = leftSide.snapshot ?? {}
+      const after = rightSide.snapshot ?? {}
+      const compare = (shared?: boolean) => diffContent(compiled, before as Readonly<Record<string, JsonValue>>, after as Readonly<Record<string, JsonValue>>, { stage, ...(locale ? { locale } : {}), ...(shared !== undefined ? { shared } : {}) })
+      const diffs = scopeRevision?.scope === 'shared' ? [compare(true)] : scopeRevision?.scope === 'locale' ? [compare(false)] : model.localization === 'none' ? [compare()] : [compare(false), compare(true)]
+      const diff = { changes: diffs.flatMap(item => item.changes), changedFields: [...new Set(diffs.flatMap(item => item.changedFields))].sort(), comparable: diffs.every(item => item.comparable) }
+      return context.json({ left: { label: leftSide.label, snapshot: leftSide.snapshot, ...(leftSide.revision?.unavailablePaths?.length ? { unavailablePaths: leftSide.revision.unavailablePaths } : {}), ...(leftSide.stage ? { stage: leftSide.stage } : {}) }, right: { label: rightSide.label, snapshot: rightSide.snapshot, ...(rightSide.revision?.unavailablePaths?.length ? { unavailablePaths: rightSide.revision.unavailablePaths } : {}), ...(rightSide.stage ? { stage: rightSide.stage } : {}) }, scope: comparisonScope, diff })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.on(['GET', 'PUT'], '/api/admin/models/:model/documents/:id/revisions/:revisionId/checkpoint', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
+      const model = requireModel(models, context.req.param('model'))
+      const revision = { model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') }
+      if (context.req.method === 'GET') return context.json({ checkpoint: await runtime.api.getRevisionCheckpoint(revision) })
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['name'])
+      if (body.name !== null && typeof body.name !== 'string') throw new OperationError('INVALID_OPERATION', 'Checkpoint name must be text or null.', { errorReason: 'checkpointNameInvalid' })
+      return context.json({ checkpoint: await runtime.api.setRevisionCheckpoint({ ...revision, name: body.name, context: dashboardContext }) })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/models/:model/documents/:id/revisions/:revisionId/restore', async context => {
+    try {
+      if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['locale', 'expectedVersion', 'includeShared'])
+      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
+      const document = await runtime.api.restoreRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), ...(locale ? { locale } : {}), context: dashboardContext, expectedVersion: requiredVersion(body.expectedVersion, model.publishing)!, ...(body.includeShared === true ? { includeShared: true } : {}) })
+      return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/models/:model/documents/:id/locales/:locale', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['expectedVersion'])
+      const locale = await resolveLocale(model, context.req.param('locale'), runtime)
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const deleted = await runtime.api.deleteLocale({ model: model.id, id: context.req.param('id'), locale: locale!, context: dashboardContext, ...(expectedVersion !== undefined ? { expectedVersion } : {}) })
+      return context.json({ deleted })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/models/:model/documents/:id', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['expectedVersion', 'impactToken'])
+      const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
+      const impactToken = readImpactToken(body.impactToken)
+      const deleted = await runtime.api.delete({ model: model.id, id: context.req.param('id'), context: dashboardContext, ...(impactToken ? { impactToken } : {}), ...(expectedVersion !== undefined ? { expectedVersion } : {}) })
+      return context.json({ deleted })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.all('/api/admin/*', context => {
+    context.header('Allow', 'GET, HEAD, POST, PUT, PATCH, DELETE')
+    return errorResponse(context, 405, 'METHOD_NOT_ALLOWED', 'This Dashboard API operation is not available.')
+  })
+
+  return app
+}
+
+const SEARCH_REFERENCE_LIMIT = 20
+
+function unavailableSearchReference(model: string, id: string, stage: 'draft' | 'published', locale?: string): DashboardSearchReference {
+  return { model, id, available: false, stage, ...(locale ? { locale } : {}) }
+}
+
+function managementMutationResult(model: string, document: LocalDocument): ManagementDocumentMutationResult {
+  return {
+    model,
+    id: document.id,
+    ...(document.locale === undefined ? {} : { locale: document.locale }),
+    ...(document.version === undefined ? {} : { version: document.version }),
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
+    ...(document.status === undefined ? {} : { status: document.status }),
+  }
+}
+
+function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<Runtime['project']['get']>>): DashboardBootstrap {
+  return {
+    locales: project.locales.map(locale => locale.code),
+    localeMetadata: Object.fromEntries(project.locales.map(locale => {
+      const flagUrl = locale.flag ? localeFlagUrl(locale.flag) : undefined
+      return [locale.code, { label: locale.label, direction: locale.direction, ...(locale.flag ? { flag: locale.flag } : {}), ...(flagUrl ? { flagUrl } : {}) }]
+    })),
+    ...(project.defaultLocale ? { defaultLocale: project.defaultLocale } : {}),
+    project,
+    projectInitialized: project.initialized,
+    setupAvailable: !project.initialized && process.env.DASHBOARD_SETUP_TOKEN !== undefined,
+    models: schema.models.map(model => projectModel(model, project)),
+  }
+}
+
+function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime['project']['get']>>): DashboardModel {
+  const titleField = model.fields.find(field => field.name === model.search?.titleField) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
+    ?? model.fields.find(field => field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
+  return {
+    id: model.id,
+    label: resolveDashboardText(model.label, 'en') ?? humanize(model.id),
+    ...(model.labels ? { labels: { singular: resolveDashboardText(model.labels.singular, 'en') ?? humanize(model.id),
+      plural: resolveDashboardText(model.labels.plural, 'en') ?? humanize(model.id) } } : {}),
+    ...projectDisplayText({ label: model.label, description: model.description, singular: model.labels?.singular, plural: model.labels?.plural }),
+    singleton: model.singleton,
+    localization: model.localization,
+    ...(model.localization !== 'none' && project ? {
+      localePolicy: modelLocalePolicy(model.id, project),
+      effectiveLocales: [...effectiveModelLocales(model, project)],
+    } : {}),
+    publishing: Boolean(model.publishing),
+    searchable: Boolean(model.search),
+    ...(model.upload ? { upload: { mimeTypes: model.upload.mimeTypes, maxSizeBytes: model.upload.maxSizeBytes } } : {}),
+    fields: model.fields.map(projectField),
+    ...(model.admin ? { admin: {
+      ...(model.admin.tabs ? { tabs: model.admin.tabs.map(tab => ({
+        id: tab.id,
+        label: resolveDashboardText(tab.label, 'en') ?? tab.id,
+        ...projectDisplayText({ label: tab.label, description: tab.description }),
+        fields: [...tab.fields],
+      })) } : {}),
+      ...(model.admin.columns ? { columns: model.admin.columns.map(column => ({
+        field: column.field,
+        ...(column.label === undefined ? {} : { label: resolveDashboardText(column.label, 'en') ?? column.field, ...projectDisplayText({ label: column.label }) }),
+        ...(column.visible === undefined ? {} : { visible: column.visible }),
+        ...(column.width === undefined ? {} : { width: column.width }),
+      })) } : {}),
+    } } : {}),
+    ...(model.manualOrderField ? { manualOrderField: model.manualOrderField } : {}),
+    ...(titleField ? { titleField: titleField.name } : {}),
+  }
+}
+
+function projectDisplayText(text: { [K in keyof import('@klnap/cms/admin').DashboardDisplayText]?: import('@klnap/cms/admin/i18n').LocalizedDashboardText | undefined }) {
+  const { description } = text
+  const fallback = resolveDashboardText(description, 'en')
+  const localized = Object.fromEntries(Object.entries(text).filter(([, value]) => typeof value === 'object'))
+  return { ...(fallback === undefined ? {} : { description: fallback }), ...(Object.keys(localized).length ? { dashboardText: localized } : {}) }
+}
+
+function projectField(field: CompiledField): DashboardField {
+  const label = resolveDashboardText(field.label, 'en')
+  const { conditionDescription, section, ...admin } = field.admin ?? {}
+  const conditionLabel = resolveDashboardText(conditionDescription, 'en')
+  const sectionDescription = section ? resolveDashboardText(section.description, 'en') : undefined
+  return {
+    name: field.name,
+    path: field.path,
+    type: field.type,
+    dataType: field.dataType,
+    ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
+    localized: field.localized,
+    required: field.required,
+    trackChanges: field.trackChanges,
+    unique: field.unique,
+    ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...(label === undefined ? {} : { label }),
+    ...projectDisplayText({ label: field.label, description: field.description, conditionDescription }),
+    ...(field.admin ? { admin: {
+      ...admin,
+      ...(conditionLabel === undefined ? {} : { conditionDescription: conditionLabel }),
+      ...(section ? { section: {
+        id: section.id,
+        label: resolveDashboardText(section.label, 'en') ?? section.id,
+        ...(sectionDescription === undefined ? {} : { description: sectionDescription }),
+        dashboardText: {
+          label: section.label,
+          ...(section.description === undefined ? {} : { description: section.description }),
+        },
+      } } : {}),
+    } } : {}),
+    ...(field.options ? { options: field.options.map(option => ({ value: option.value,
+      label: resolveDashboardText(option.label, 'en') ?? option.value, ...projectDisplayText({ label: option.label }) })) } : {}),
+    ...(field.relationTo ? { relationTo: field.relationTo } : {}),
+    ...(field.hasMany ? { hasMany: field.hasMany } : {}),
+    ...(field.min !== undefined ? { min: field.min } : {}),
+    ...(field.max !== undefined ? { max: field.max } : {}),
+    ...(field.minLength !== undefined ? { minLength: field.minLength } : {}),
+    ...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
+    ...(field.minRows !== undefined ? { minRows: field.minRows } : {}),
+    ...(field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
+    ...(field.richTextFeatures ? { richTextFeatures: field.richTextFeatures } : {}),
+    ...(field.excludedRichTextFeatures ? { excludedRichTextFeatures: field.excludedRichTextFeatures } : {}),
+    ...(field.fields ? { fields: field.fields.map(projectField) } : {}),
+    ...(field.blocks ? { blocks: field.blocks.map(block => ({ id: block.id, ...projectDisplayText({ label: block.label, description: block.description }), ...(resolveDashboardText(block.label, 'en') ? { label: resolveDashboardText(block.label, 'en')! } : {}), ...(block.icon ? { icon: block.icon } : {}), ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(projectField) })) } : {}),
+  }
+}
+
+function getStrictQuery(url: string, model: DashboardModel): { page: number; limit: number; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean; relationship: boolean; selection: boolean; translation?: TranslationFilter; publication?: 'draft' | 'published' | 'modified'; q: string; sort?: string; filters: Record<string, string> } {
+  const params = new URL(url).searchParams
+  for (const key of params.keys()) if (params.getAll(key).length > 1) throw new OperationError('QUERY_VALIDATION_ERROR', `Query parameter "${key}" must not be repeated.`)
+  const filters: Record<string, string> = {}
+  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view'])
+  for (const [key, value] of params) {
+    if (key.startsWith('filter.')) {
+      const name = key.slice('filter.'.length)
+      if (!name || !model.fields.some(field => field.name === name)) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown filter field "${name}".`)
+      filters[name] = value
+      continue
+    }
+    if (!allowed.has(key)) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown query parameter "${key}".`)
+  }
+  const page = parseInteger(params.get('page'), 1, 'page')
+  const limit = parseInteger(params.get('limit'), 20, 'limit')
+  if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be no greater than 1000000.')
+  if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
+  const search = params.get('q') ?? ''
+  if (search.length > 200) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be no longer than 200 characters.')
+  const stage = params.get('stage')
+  if (stage !== null && stage !== 'draft' && stage !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
+  if (stage === 'published' && !model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publishing enabled.`)
+  const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
+  const translation = params.get('translation')
+  if (translation !== null && translation !== 'missing' && translation !== 'exists' && translation !== 'published' && translation !== 'unpublished') {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown translation filter.')
+  }
+  const publication = params.get('publication')
+  if (publication !== null && (publication !== 'draft' && publication !== 'published' && publication !== 'modified' || stage === 'published' || !model.publishing)) {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid working publication filter.')
+  }
+  const view = params.get('view')
+  if (view !== null && view !== 'relationship' && view !== 'selection') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown document list view.')
+  return { page, limit, ...(publication ? { publication } : {}), relationship: view === 'relationship', selection: view === 'selection', ...(allLocales ? { allLocales } : {}), ...(translation ? { translation } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(stage ? { stage } : {}), q: search, ...(params.get('sort') ? { sort: params.get('sort')! } : {}), filters }
+}
+
+function workspaceRequested(value: string | undefined): boolean {
+  if (value !== undefined && value !== 'all') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown localization workspace.')
+  return value === 'all'
+}
+
+async function readLocalization(runtime: Runtime, model: DashboardModel, id: string, stage: 'draft' | 'published') {
+  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage })
+  if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'Document does not exist.')
+  return { document: null, translations: [], workspace }
+}
+
+function safeHistorySnapshot(fields: readonly CompiledField[], input: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
+  const output: Record<string, JsonValue> = {}
+  for (const field of fields) {
+    if (!field.trackChanges || !Object.hasOwn(input, field.name)) continue
+    const value = input[field.name]!
+    if (field.type === 'group' && isJsonRecord(value)) output[field.name] = safeHistorySnapshot(field.fields ?? [], value)
+    else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) {
+      output[field.name] = value.map(item => {
+        if (!isJsonRecord(item)) return item
+        const nestedFields = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
+        const nested = safeHistorySnapshot(nestedFields ?? [], item)
+        if (typeof item.id === 'string') nested.id = item.id
+        if (field.type === 'blocks' && typeof item.type === 'string') nested.type = item.type
+        return nested
+      })
+    } else output[field.name] = value
+  }
+  return output
+}
+
+function isJsonRecord(value: JsonValue): value is Readonly<Record<string, JsonValue>> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+
+function resolveStage(model: DashboardModel, requested: string | undefined): 'draft' | 'published' {
+  if (requested !== undefined && requested !== 'draft' && requested !== 'published') throw new OperationError('QUERY_VALIDATION_ERROR', 'stage must be draft or published.')
+  if (requested === 'published' && !model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publishing enabled.`)
+  return requested ?? 'draft'
+}
+
+async function readDocumentResult(runtime: Runtime, model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
+  const document = model.singleton
+    ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
+    : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage })
+  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage }))?.translations ?? []
+  const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}) }))[0] : undefined
+  const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false })
+  return { document, translations, ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) }
+}
+
+async function managementBody<K extends ManagementInputName>(request: Request, name: K) {
+  return validateManagementInput(name, await readObjectBody(request))
+}
+
+function parseWhereParameter(value: string): Where {
+  if (new TextEncoder().encode(value).length > 8192) throw new OperationError('QUERY_VALIDATION_ERROR', 'where must fit in 8 KiB.')
+  let parsed: unknown
+  try { parsed = JSON.parse(value) } catch { throw new OperationError('QUERY_VALIDATION_ERROR', 'where must be valid JSON.') }
+  if (!isRecord(parsed)) throw new OperationError('QUERY_VALIDATION_ERROR', 'where must be a JSON object.')
+  let nodes = 0
+  function visit(value: unknown, depth: number) {
+    if (++nodes > 2048 || depth > 16) throw new OperationError('QUERY_VALIDATION_ERROR', 'where exceeds its complexity limit.')
+    if (Array.isArray(value)) for (const child of value) visit(child, depth + 1)
+    else if (isRecord(value)) for (const [key, child] of Object.entries(value)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new OperationError('QUERY_VALIDATION_ERROR', 'where contains a reserved key.')
+      visit(child, depth + 1)
+    }
+  }
+  visit(parsed, 0)
+  return parsed as Where
+}
+
+async function readObjectBody(request: Request): Promise<Record<string, unknown>> {
+  const reader = request.body?.getReader()
+  if (!reader) throw new OperationError('INVALID_OPERATION', 'Request body is required.')
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > 1_048_576) {
+        await reader.cancel().catch(() => undefined)
+        throw new PayloadTooLargeError('Mutation payloads are limited to 1 MiB.')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+  let text: string
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  catch { throw new OperationError('INVALID_OPERATION', 'Request body must be valid UTF-8 JSON.') }
+  let value: unknown
+  try { value = JSON.parse(text) } catch { throw new OperationError('INVALID_OPERATION', 'Request body must contain valid JSON.') }
+  if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'Request body must be a JSON object.')
+  return value
+}
+
+function assertKeys(value: Record<string, unknown>, allowed: readonly string[]): void {
+  const valid = new Set(allowed)
+  const unknown = Object.keys(value).find(key => !valid.has(key))
+  if (unknown) throw new OperationError('INVALID_OPERATION', `Unknown request property "${unknown}".`)
+}
+
+function parseLocaleMetadata(value: Record<string, unknown>): ContentLocaleInput
+function parseLocaleMetadata(value: Record<string, unknown>, includeCode: false): Omit<ContentLocaleInput, 'code'>
+function parseLocaleMetadata(value: Record<string, unknown>, includeCode?: true): ContentLocaleInput
+function parseLocaleMetadata(value: Record<string, unknown>, includeCode = true): ContentLocaleInput | Omit<ContentLocaleInput, 'code'> {
+  assertKeys(value, includeCode ? ['code', 'label', 'direction', 'flag'] : ['label', 'direction', 'flag'])
+  return {
+    ...(includeCode ? { code: requiredString(value.code, 'code') } : {}),
+    ...(value.label === undefined ? {} : { label: requiredString(value.label, 'label') }),
+    ...(value.direction === undefined ? {} : { direction: value.direction as 'ltr' | 'rtl' }),
+    ...(value.flag === undefined ? {} : { flag: value.flag === null ? null : requiredString(value.flag, 'flag') }),
+  } as ContentLocaleInput | Omit<ContentLocaleInput, 'code'>
+}
+
+function hasSetupCredential(request: Request, expected: string): boolean {
+  const authorization = request.headers.get('authorization')
+  if (!authorization || authorization.length > 1024) return false
+  const match = /^Bearer ([A-Za-z0-9_-]{43,})$/.exec(authorization)
+  if (!match) return false
+  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest()
+  const suppliedDigest = createHash('sha256').update(match[1]!, 'utf8').digest()
+  return timingSafeEqual(expectedDigest, suppliedDigest)
+}
+
+function requireData(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'data must be an object.')
+  validateJsonValue(value, 0)
+  return value
+}
+
+function validateJsonValue(value: unknown, depth: number): void {
+  if (depth > 32) throw new OperationError('INVALID_OPERATION', 'Request data exceeds the maximum nesting depth.')
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return
+  if (typeof value === 'number' && Number.isFinite(value)) return
+  if (Array.isArray(value)) { for (const item of value) validateJsonValue(item, depth + 1); return }
+  if (isRecord(value)) { for (const item of Object.values(value)) validateJsonValue(item, depth + 1); return }
+  throw new OperationError('INVALID_OPERATION', 'Request data must contain only JSON values.')
+}
+
+function requiredString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || !value) throw new OperationError('INVALID_OPERATION', `${name} must be a non-empty string.`)
+  return value
+}
+
+function optionalString(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined
+  return requiredString(value, name)
+}
+
+function requiredVersion(value: unknown, publishing: boolean): number | undefined {
+  if (value === undefined && !publishing) return undefined
+  if (!Number.isSafeInteger(value) || Number(value) < 1) throw new OperationError('CONCURRENCY_CONFLICT', 'A valid expectedVersion is required for this operation.')
+  return Number(value)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+
+function parseModelLocalePolicy(value: unknown): ModelLocalePolicy {
+  if (!isRecord(value)) throw new OperationError('INVALID_LOCALIZATION', 'Choose All locales or provide at least one registered locale for Selected locales.')
+  const keys = Object.keys(value)
+  if (value.mode === 'all' && keys.length === 1 && keys[0] === 'mode') return { mode: 'all' }
+  if (value.mode === 'selected' && keys.length === 2 && keys.includes('mode') && keys.includes('locales') &&
+      Array.isArray(value.locales) && value.locales.every(locale => typeof locale === 'string')) {
+    return { mode: 'selected', locales: value.locales as string[] }
+  }
+  throw new OperationError('INVALID_LOCALIZATION', 'Choose All locales or provide at least one registered locale for Selected locales.')
+}
+
+function parseInteger(value: string | null, fallback: number, name: string): number {
+  if (value === null) return fallback
+  if (!/^\d+$/.test(value)) throw new OperationError('QUERY_VALIDATION_ERROR', `${name} must be a positive integer.`)
+  const number = Number(value)
+  if (!Number.isSafeInteger(number) || number < 1) throw new OperationError('QUERY_VALIDATION_ERROR', `${name} must be a positive integer.`)
+  return number
+}
+
+function parseFilterValue(field: DashboardField, value: string): JsonValue {
+  if (field.type === 'checkbox') {
+    if (value !== 'true' && value !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', `Filter "${field.name}" must be true or false.`)
+    return value === 'true'
+  }
+  return value
+}
+
+function isFilterable(field: DashboardField): boolean {
+  return !['group', 'array', 'blocks', 'json'].includes(field.type) && !field.hasMany
+}
+
+async function resolveLocale(model: Pick<DashboardModel, 'id' | 'localization'>, requested: string | undefined, runtime: Runtime): Promise<string | undefined> {
+  if (model.localization === 'none') {
+    if (requested !== undefined) throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" is not localized.`)
+    return undefined
+  }
+  const project = await runtime.project.get()
+  if (!project.initialized || !project.defaultLocale) throw new OperationError('PROJECT_NOT_INITIALIZED', 'The project must be initialized before localized content is available.')
+  const locale = requested === undefined ? project.defaultLocale : canonicalLocaleCode(requested)
+  if (!project.locales.some(item => item.code === locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not registered for model "${model.id}".`)
+  if (!effectiveModelLocales(model, project).includes(locale)) throw new OperationError('INVALID_LOCALIZATION', requested === undefined
+    ? `The global default locale "${locale}" is not available for model "${model.id}". Choose an explicit applicable locale.`
+    : `Locale "${locale}" is registered but is not available for model "${model.id}".`,
+  { errorReason: requested === undefined ? 'localeRequired' : 'localeNotSupported' })
+  return locale
+}
+
+/** Validate an explicit locale but preserve omission so Core resolves the default inside its mutation transaction. */
+async function requestedLocale(model: Pick<DashboardModel, 'id' | 'localization'>, requested: string | undefined, runtime: Runtime): Promise<string | undefined> {
+  if (requested === undefined) return undefined
+  return resolveLocale(model, requested, runtime)
+}
+
+function requireModel(models: ReadonlyMap<string, DashboardModel>, id: string): DashboardModel {
+  const model = models.get(id)
+  if (!model) throw new OperationError('OPERATION_NOT_FOUND', `Model "${id}" does not exist.`)
+  return model
+}
+
+function humanize(value: string): string {
+  return value.replace(/[-_]+/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
+}
+
+function handleError(context: { json: (body: unknown, status?: number) => Response }, error: unknown): Response {
+  if (error instanceof PayloadTooLargeError) return context.json({ error: { code: 'REQUEST_TOO_LARGE', message: error.message } }, 413)
+  if (error instanceof OperationError && error.code === 'UPLOAD_TOO_LARGE') return context.json({ error: operationErrorBody(error) }, 413)
+  if (!(error instanceof OperationError)) {
+    logDashboardFailure('INTERNAL_ERROR', error)
+    return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The Dashboard request failed.' } }, 500)
+  }
+  const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
+  const notFound = error.code === 'OPERATION_NOT_FOUND'
+  const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR'
+  const status = error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
+  const database = error.code.startsWith('DATABASE_')
+  if (status >= 500) logDashboardFailure(error.code, error)
+  return context.json({ error: operationErrorBody(error, database) }, status)
+}
+
+function logDashboardFailure(code: string, error: unknown): void {
+  // Exception messages can carry storage credentials, document values or SQL parameters.
+  const frames = error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 12) : undefined
+  console.error('Dashboard request failed', { code, frames })
+}
+
+function operationErrorBody(error: OperationError, database = false) {
+  return {
+    code: error.code,
+    message: database ? 'The database operation failed.' : error.message.replace(/^\[[A-Z_]+\] /, ''),
+    ...(!database && error.params ? { params: error.params } : {}),
+    ...(!database && error.presentation ? { presentation: error.presentation } : {}),
+    ...(!database && error.errorReason ? { errorReason: error.errorReason } : {}),
+    ...(!database && error.issues?.length ? { issues: error.issues } : {}),
+    ...(!database && error.validation ? { validation: error.validation } : {}),
+  }
+}
+
+function errorResponse(context: { json: (body: unknown, status?: number) => Response }, status: number, code: string, message: string,
+  details?: { readonly params?: import('@klnap/cms').OperationParameters; readonly presentation?: import('@klnap/cms').OperationMessage; readonly errorReason?: import('@klnap/cms').OperationErrorReason }): Response {
+  return context.json({ error: { code, message, ...details } }, status)
+}
+
+function mediaHeaders(file: { contentType: string; size: number; filename: string; width?: number; height?: number }, range?: { start: number; end: number }, download = false): Headers {
+  const inline = (file.contentType.startsWith('image/') && Boolean(file.width && file.height)) ||
+    file.contentType.startsWith('video/') || file.contentType.startsWith('audio/')
+  return new Headers({
+    'content-type': file.contentType,
+    'content-length': String(range ? range.end - range.start + 1 : file.size),
+    'accept-ranges': 'bytes',
+    'content-disposition': `${inline && !download ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    'x-content-type-options': 'nosniff',
+    ...(range ? { 'content-range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
+  })
+}
+
+function requireSearch(url: string, allowed: readonly string[]): URLSearchParams {
+  const params = new URL(url).searchParams
+  for (const key of params.keys()) if (!allowed.includes(key) || params.getAll(key).length !== 1) {
+    throw new OperationError('INVALID_OPERATION', 'Unknown or duplicate query parameter.')
+  }
+  return params
+}
+function optionalQueryInt(params: URLSearchParams, key: string): number | undefined {
+  const value = params.get(key)
+  if (value === null) return undefined
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new OperationError('INVALID_OPERATION', 'Invalid media numeric filter.')
+  }
+  return Number(value)
+}
+function mediaKindList(value: string | null): readonly MediaKind[] | undefined {
+  if (value === null) return undefined
+  const kinds = value.split(',') as MediaKind[]
+  if (kinds.length > mediaKinds.length || kinds.some(kind => !mediaKinds.includes(kind))) {
+    throw new OperationError('INVALID_OPERATION', 'Invalid media kind.', { errorReason: 'mediaTypeUnsupported' })
+  }
+  return kinds
+}
+function mediaCatalogQuery(url: string): MediaCatalogQuery {
+  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes'])
+  const models = params.get('models')?.split(',')
+  if (models && (models.length > 100 || models.some(model => !model || model.length > 100))) {
+    throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
+  }
+  const kinds = mediaKindList(params.get('kinds'))
+  const sort = params.get('sort') as MediaSort | null
+  if (sort !== null && !mediaSorts.includes(sort)) throw new OperationError('INVALID_OPERATION', 'Invalid media sort.', { errorReason: 'mediaSearchInvalid' })
+  const numbers = Object.fromEntries(['page', 'limit', 'minBytes', 'maxBytes'].flatMap(key => {
+    const value = optionalQueryInt(params, key)
+    return value !== undefined ? [[key, value]] : []
+  }))
+  const strings = Object.fromEntries(['search', 'from', 'to'].flatMap(key => {
+    const value = params.get(key)
+    return value !== null ? [[key, value]] : []
+  }))
+  return { ...numbers, ...strings, ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
+}
+
+function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@klnap/cms').MediaAPI['stat']>>>) {
+  const { filename, size, contentType, createdAt, width, height, kind } = metadata
+  return { filename, size, contentType, createdAt, width, height, kind }
+}
+
+function impactOperation(value: string | null): ImpactInput['operation'] {
+  if (value === 'publish' || value === 'publish-all' || value === 'unpublish' || value === 'trash' || value === 'restore' || value === 'purge') return value
+  throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown integrity operation.')
+}
+
+function readImpactToken(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new OperationError('INVALID_OPERATION', 'The operation impact token is invalid.')
+  return value
+}

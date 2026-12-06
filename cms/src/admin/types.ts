@@ -1,0 +1,228 @@
+import type { DashboardI18nResources, LocalizedDashboardText } from './i18n/types.js'
+import type { ModelLocalePolicy, ProjectLocalizationState } from '../database/types.js'
+
+export interface DashboardDisplayText {
+  readonly label?: LocalizedDashboardText
+  readonly description?: LocalizedDashboardText
+  readonly singular?: LocalizedDashboardText
+  readonly plural?: LocalizedDashboardText
+  readonly conditionDescription?: LocalizedDashboardText
+}
+
+export interface DashboardField {
+  readonly dashboardText?: DashboardDisplayText
+  readonly name: string
+  readonly path: string
+  readonly type: string
+  readonly dataType: string
+  readonly rendererModule?: string
+  readonly localized: boolean
+  readonly required: boolean
+  readonly trackChanges?: boolean
+  readonly unique?: boolean
+  readonly defaultValue?: import('../types.js').JsonValue
+  readonly label?: string
+  readonly description?: string
+  readonly admin?: Omit<import('../types.js').FieldAdminConfig, 'conditionDescription' | 'section'> & {
+    readonly conditionDescription?: string
+    readonly section?: { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
+  }
+  readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
+  readonly relationTo?: string
+  readonly hasMany?: boolean
+  readonly min?: number
+  readonly max?: number
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minRows?: number
+  readonly maxRows?: number
+  readonly richTextFeatures?: readonly string[]
+  readonly excludedRichTextFeatures?: readonly string[]
+  readonly fields?: readonly DashboardField[]
+  readonly blocks?: readonly { readonly id: string; readonly label?: string; readonly description?: string; readonly icon?: import('../types.js').BlockIcon; readonly dashboardText?: DashboardDisplayText; readonly summary?: readonly string[]; readonly fields: readonly DashboardField[] }[]
+}
+
+export interface DashboardModelAdmin {
+  readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
+  readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide' }[]
+}
+
+export interface DashboardModel {
+  readonly dashboardText?: DashboardDisplayText
+  readonly admin?: DashboardModelAdmin
+  readonly manualOrderField?: string
+  readonly id: string
+  readonly label: string
+  readonly singleton: boolean
+  readonly localization: 'none' | 'field' | 'document'
+  /** Present for localized models in runtime bootstrap; absent for source-only UI fixtures. */
+  readonly localePolicy?: ModelLocalePolicy
+  readonly effectiveLocales?: readonly string[]
+  readonly publishing: boolean
+  readonly description?: string
+  readonly labels?: { readonly singular: string; readonly plural: string }
+  readonly upload?: { readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
+  readonly fields: readonly DashboardField[]
+  readonly titleField?: string
+  readonly searchable?: boolean
+}
+
+export interface DashboardBootstrap {
+  readonly dashboardI18n?: DashboardI18nResources
+  readonly dashboardSearch?: boolean
+  readonly dashboardEditorialFeed?: boolean
+  readonly queryPlayground?: boolean
+  readonly queryPlaygroundScope?: string
+  readonly workspaceIdentity?: string
+  readonly dashboardModules?: readonly string[]
+  readonly recoveryIdentity?: string
+  readonly mutationsAllowed?: boolean
+  readonly permanentDeletionAllowed?: boolean
+  readonly comments?: boolean
+  readonly project: ProjectLocalizationState
+  readonly projectInitialized: boolean
+  readonly setupAvailable: boolean
+  readonly locales: readonly string[]
+  readonly localeMetadata?: Readonly<Record<string, { readonly label?: string; readonly flag?: string; readonly flagUrl?: string; readonly direction?: 'ltr' | 'rtl' }>>
+  readonly defaultLocale?: string
+  readonly models: readonly DashboardModel[]
+}
+
+export interface DashboardDocument {
+  readonly [key: string]: unknown
+  readonly id: string
+  readonly localeId?: string
+  readonly locale?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version?: number
+  readonly status?: 'draft' | 'published' | 'modified'
+  readonly publishedAt?: string
+  readonly hasLocalizedChanges?: boolean
+  readonly hasSharedChanges?: boolean
+}
+
+export interface DashboardFindResult {
+  readonly docs: readonly DashboardDocument[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+  readonly translations: Readonly<Record<string, number>>
+  readonly lifecycle?: Readonly<Record<string, import('../operations/types.js').LifecycleMetadata>>
+}
+
+export interface DashboardRevision {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'document' | 'shared' | 'locale'
+  readonly locale?: string
+  readonly operation: string
+  readonly version: number
+  readonly actorId?: string
+  readonly changedFields?: readonly string[]
+  readonly checkpoint?: { readonly name: string; readonly createdAt: string; readonly creator?: string }
+  readonly unavailablePaths?: readonly string[]
+  readonly snapshot?: Readonly<Record<string, unknown>>
+  readonly createdAt: string
+}
+
+export interface DashboardRevisionResult {
+  readonly docs: readonly DashboardRevision[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+}
+
+export interface DashboardComparisonResult {
+  readonly left: { readonly label: string; readonly snapshot: Readonly<Record<string, unknown>> | null; readonly unavailablePaths?: readonly string[]; readonly stage?: 'draft' | 'published' }
+  readonly right: { readonly label: string; readonly snapshot: Readonly<Record<string, unknown>> | null; readonly unavailablePaths?: readonly string[]; readonly stage?: 'draft' | 'published' }
+  readonly scope: 'all' | 'shared' | 'localized'
+  readonly diff: import('../operations/diff.js').ContentDiff
+}
+
+export interface DashboardActivityRecord {
+  readonly id: string
+  readonly operationId: string
+  readonly correlationId?: string
+  readonly action: string
+  readonly actor: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
+  readonly source: 'studio' | 'local-api' | 'system'
+  readonly resource: { readonly type: string; readonly model?: string; readonly id: string }
+  readonly locale?: string
+  readonly scope?: 'shared' | 'localized' | 'document'
+  readonly versionBefore?: number
+  readonly versionAfter?: number
+  readonly changedFields: readonly string[]
+  readonly changes: readonly import('../types.js').JsonValue[]
+  readonly revisionReferences: readonly string[]
+  readonly createdAt: string
+}
+export interface DashboardActivityResult {
+  readonly docs: readonly DashboardActivityRecord[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+}
+
+export interface DashboardTranslationDetails {
+  readonly id: string
+  readonly translations: readonly { readonly locale: string; readonly localeId: string }[]
+  readonly lifecycle?: import('../operations/types.js').LifecycleMetadata
+}
+
+export interface DashboardDocumentResult {
+  readonly mutationVersion?: number
+  readonly workspace?: import('../operations/types.js').LocalizationWorkspace
+  readonly document: DashboardDocument | null
+  readonly translations: readonly { readonly locale: string; readonly localeId: string }[]
+  readonly lifecycle?: import('../operations/types.js').LifecycleMetadata
+}
+
+export interface DashboardMediaMetadata {
+  readonly contentType: string
+  readonly filename: string
+  readonly size: number
+  readonly createdAt: string
+  readonly kind: 'image' | 'video' | 'audio' | 'file'
+  readonly width?: number
+  readonly height?: number
+  readonly duration?: number
+  readonly format?: string
+  readonly orientation?: number
+  readonly rotation?: number
+  readonly videoCodec?: string
+  readonly audioCodec?: string
+  readonly trackCount?: number
+}
+
+export interface DashboardErrorBody {
+  readonly error: {
+    readonly code: string
+    readonly message: string
+    readonly params?: import('../errors.js').OperationParameters
+    readonly presentation?: import('../errors.js').OperationMessage
+    readonly errorReason?: import('../errors.js').OperationErrorReason
+    readonly issues?: readonly import('../errors.js').FieldIssue[]
+    readonly validation?: import('../errors.js').FieldValidation
+  }
+}
+
+export class DashboardRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly issues: readonly import('../errors.js').FieldIssue[] = [],
+    readonly validation?: import('../errors.js').FieldValidation,
+    readonly params?: import('../errors.js').OperationParameters,
+    readonly presentation?: import('../errors.js').OperationMessage,
+    readonly errorReason?: import('../errors.js').OperationErrorReason,
+  ) {
+    super(message)
+    this.name = 'DashboardRequestError'
+  }
+}

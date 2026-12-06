@@ -1,0 +1,213 @@
+import { resolveDashboardI18n } from './admin/i18n/config.js'
+import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from './registry.js'
+import { compileLogicalSchema } from './schema.js'
+import type { ArrayField, BlocksField, Config, Field, GroupField, MediaAPI, Model, Module, SelectField } from './types.js'
+import type { DatabaseAdapter } from './database/types.js'
+import type { CompiledSchema } from './schema.js'
+import type { RunLocalTransaction } from './operations/local-api.js'
+import { createLocalAPI } from './operations/local-api.js'
+import type { LocalAPI } from './operations/types.js'
+import { RichTextFeatureRegistry } from './rich-text/features.js'
+import { createMediaAPI } from './media/api.js'
+import { localStorage } from './storage/local.js'
+import type { StorageAdapter } from './storage/types.js'
+import { createContentSearch } from './search.js'
+import type { ContentSearchInput, ContentSearchResult } from './search.js'
+import { createContentAPI } from './content/index.js'
+import type { ContentAPI } from './content/index.js'
+import { backfillLegacyLocalization, createProjectAPI } from './localization.js'
+export { managementCapabilities, managementInputSchemas, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, managementProjectSummary, validateManagementInput } from './management.js'
+export type { ManagementCapability, ManagementDefaultLocaleInput, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+import { OperationError } from './errors.js'
+import type { ProjectAPI } from './localization.js'
+
+export { ContentError, CONTENT_QUERY_LIMITS } from './content/types.js'
+export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from './content/http.js'
+export type { ContentAPI } from './content/index.js'
+export type { ContentDraftGrant, ContentErrorCode, ContentExecutionContext, ContentOperation, ContentPagination, ContentQueryRequest, ContentSelect, ContentSubquery, ContentWhere } from './content/types.js'
+export type { ContentAPIOptions, ContentFieldAccess, ContentFilterOperator, ContentMediaField } from './types.js'
+
+export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSearch, SearchGrant, SearchWeight } from './search.js'
+export { searchFilename } from './search.js'
+
+export { validateValue as validateContentFieldValue } from './operations/validation.js'
+export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, UploadOptions } from './types.js'
+export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
+export { OperationError } from './errors.js'
+/** @deprecated Use OperationError. */
+export { OperationError as CMSError } from './errors.js'
+export { createArrayItemId, createBlockInstanceId, createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from './identity.js'
+export type { ArrayItemId, BlockInstanceId, DocumentId, LocalizedDocumentId, OperationId, OperationRecordId, RevisionId } from './identity.js'
+export { FieldRegistry, ModelRegistry, ModuleRegistry }
+export { BlockRegistry }
+export { compileLogicalSchema }
+export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
+export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails } from './database/types.js'
+export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
+export { canonicalLocaleCode, defaultLocaleLabel, effectiveModelLocales, inferDirection, modelLocalePolicy, prepareContentLocale } from './localization.js'
+export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult, ProjectAPI } from './localization.js'
+export type { ActivityFindResult, ActivityQueryInput, ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FieldCondition, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LifecycleStatus, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, SingletonUpdateInput, LocalizationWorkspace, LocalizationVariant, TranslationReviewState, TranslationReviewInput, TranslationFilter, TranslationCounts, TranslationDetails, UpdateInput, Where } from './operations/types.js'
+export { diffContent } from './operations/diff.js'
+export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from './operations/diff.js'
+export { RichTextFeatureRegistry } from './rich-text/features.js'
+export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StoragePutInput } from './storage/types.js'
+export { localStorage } from './storage/local.js'
+export type { LocalStorageOptions } from './storage/local.js'
+export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'
+export type { MediaCrop, MediaFocalPoint, MediaFraming } from './media/framing.js'
+
+export interface Runtime {
+  readonly content: ContentAPI
+  search(input: ContentSearchInput): Promise<ContentSearchResult>
+  readonly config: Config
+  readonly fields: FieldRegistry
+  readonly models: ModelRegistry
+  readonly modules: ModuleRegistry
+  readonly blocks: BlockRegistry
+  readonly schema: CompiledSchema
+  readonly richText: RichTextFeatureRegistry
+  readonly database?: DatabaseAdapter
+  readonly project: ProjectAPI
+  readonly api: LocalAPI
+  readonly media: MediaAPI
+  close(): Promise<void>
+}
+
+export async function createRuntime(config: Config): Promise<Runtime> {
+  validateConfig(config)
+  const orderedModules = resolveModules(config.modules)
+  // Validate serializable Dashboard resources before opening the database.
+  resolveDashboardI18n(config.dashboard?.i18n, orderedModules)
+  const fields = new FieldRegistry()
+  registerBuiltinFields(fields)
+  for (const module of orderedModules) for (const field of module.fields ?? []) fields.register(field, `module "${module.id}"`, module.id)
+  const blocks = new BlockRegistry()
+  for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.id, fields)
+  const richText = new RichTextFeatureRegistry(orderedModules)
+  const models = new ModelRegistry(config.models, orderedModules, fields)
+  validateModuleContributions(orderedModules, models)
+  const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  let database: DatabaseAdapter | undefined
+  let api: LocalAPI
+  let withTransaction: RunLocalTransaction
+  let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
+  let content: ContentAPI
+  let project: ProjectAPI
+  try {
+    database = config.database ? await config.database.initialize(schema) : undefined
+    project = createProjectAPI(database, { models: schema.models, protectedLocales: schema.translationDrift ? [schema.translationDrift.sourceLocale] : [] })
+    if (config.localization) await backfillLegacyLocalization(database, {
+      ...(config.initialization?.projectName ? { projectName: config.initialization.projectName } : {}),
+      locales: config.localization.locales,
+      defaultLocale: config.localization.defaultLocale,
+      ...(config.localization.localeMetadata === undefined ? {} : { localeMetadata: config.localization.localeMetadata }),
+    })
+    if (config.initialization?.locale) {
+      if (!database?.localization) throw new OperationError('DATABASE_ADAPTER_ERROR', 'Config.initialization requires a database adapter with the project locale registry.')
+      if (!(await database.localization.read()).initialized) {
+        await project.initialize({ projectName: config.initialization.projectName ?? 'TBD-CMS', locale: config.initialization.locale })
+      }
+    }
+    if (database?.localization) {
+      const state = await database.localization.read()
+      if (state.initialized) {
+        const unregistered = await database.transaction(async tx => {
+          await tx.localization!.lockConfiguration(false)
+          const current = await tx.localization!.read()
+          return tx.localization!.findUnregisteredStoredLocale(current.locales.map(locale => locale.code))
+        })
+        if (unregistered) throw new OperationError('DATABASE_MIGRATION_ERROR', `Stored content uses locale "${unregistered}" which is not present in the runtime locale registry. Preserve the legacy locale identity and add it through the documented migration/backfill path before starting the CMS.`)
+      }
+    }
+    content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization)
+    ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI))
+  } catch (error) {
+    await database?.close()
+    throw error
+  }
+  const normalized: Config = {
+    models: config.models.map(copyModel),
+    ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
+    ...(schema.translationDrift ? { translationDrift: schema.translationDrift } : {}),
+    modules: orderedModules.map(copyModule),
+    ...(config.database ? { database: config.database } : {}),
+    ...(config.storage?.length ? { storage: [...config.storage] } : {}),
+    ...(config.defaultStorage ? { defaultStorage: config.defaultStorage } : {}),
+  }
+  const uploadEnabled = schema.models.some(model => model.upload)
+  const configured = normalized.storage ?? []
+  const needsLocal = schema.models.some(model => model.upload?.storage === 'local')
+  const storage: readonly StorageAdapter[] = needsLocal && !configured.some(adapter => adapter.id === 'local')
+    ? [...configured, localStorage()]
+    : configured.length ? configured : uploadEnabled ? [localStorage()] : []
+  const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI)
+  cleanupMedia = cleanup
+  return {
+    config: normalized,
+    fields,
+    models,
+    modules: new ModuleRegistry(orderedModules),
+    blocks,
+    schema,
+    richText,
+    api,
+    project,
+    content,
+    search: createContentSearch(schema, database?.search, database?.localization),
+    media,
+    ...(database ? { database } : {}),
+    async close() { await database?.close() },
+  }
+}
+
+/** @deprecated Use Runtime. */
+export type CMS = Runtime
+
+/** @deprecated Use createRuntime. */
+export const createCMS = createRuntime
+
+function copyModel(model: Model): Model {
+  return { ...model, ...(model.search ? { search: structuredClone(model.search) } : {}), ...(model.admin ? { admin: structuredClone(model.admin) } : {}), ...(model.content ? { content: { ...model.content } } : {}), fields: model.fields.map(copyField) }
+}
+
+function copyModule(module: Module): Module {
+  return {
+    ...module,
+    ...(module.dashboardTranslations ? { dashboardTranslations: structuredClone(module.dashboardTranslations) } : {}),
+    ...(module.dependencies ? { dependencies: [...module.dependencies] } : {}),
+    ...(module.models ? { models: module.models.map(copyModel) } : {}),
+    ...(module.fields ? { fields: module.fields.map(field => ({ ...field })) } : {}),
+    ...(module.extensions ? { extensions: module.extensions.map(extension => ({ model: extension.model, fields: extension.fields.map(copyField) })) } : {}),
+    ...(module.blocks ? { blocks: module.blocks.map(block => ({ ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(copyField) })) } : {}),
+    ...(module.richTextFeatures ? { richTextFeatures: [...module.richTextFeatures] } : {}),
+    ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
+    ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
+    ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+  }
+}
+
+function copyField(field: Field): Field {
+  const adminProperty = field.admin ? { admin: structuredClone(field.admin) } : {}
+  if (isGroupField(field) || isArrayField(field)) return { ...field, ...adminProperty, fields: field.fields.map(copyField) }
+  if (isBlocksField(field)) return { ...field, ...adminProperty, blocks: field.blocks.map(block => typeof block === 'string' ? block : ({ ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(copyField) })) }
+  if (isSelectField(field)) return { ...field, ...adminProperty, options: field.options.map(option => ({ ...option })) }
+  return { ...field, ...adminProperty }
+}
+
+function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
+function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
+function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
+function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
+export { localeFlagUrl } from './schema.js'
+export { commentAnchorKey } from './comments/types.js'
+export type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThread, CommentThreadView } from './comments/types.js'
+
+export type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityOperation, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from './operations/integrity-types.js'
+export type { Dependency } from './operations/integrity.js'
+
+export type { LinkField } from './types.js'
+
+export { resolveDashboardI18n, resolveDashboardText } from './admin/i18n/config.js'
+
+export { publicQuerySchema } from './content/query-presets.js'
+export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } from './content/query-presets.js'

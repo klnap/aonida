@@ -1,0 +1,11 @@
+These WOFF2 webfonts are compressed from the original typography assets bundled by @medusajs/dashboard 2.23.1:
+
+- Inter-Regular.woff2 and Inter-Medium.woff2
+- RobotoMono-Regular.woff2 and RobotoMono-Medium.woff2
+
+Source package: https://unpkg.com/@medusajs/dashboard@2.23.1/src/assets/fonts/
+Inter project: https://github.com/rsms/inter
+Roboto Mono project: https://github.com/googlefonts/robotomono
+
+Each family is distributed under the SIL Open Font License 1.1. The corresponding
+license text is included beside the font files in this directory.

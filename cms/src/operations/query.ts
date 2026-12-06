@@ -1,0 +1,153 @@
+import { OperationError } from '../errors.js'
+import type { CompiledField, CompiledModel } from '../schema.js'
+import type { JsonValue } from '../types.js'
+import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from '../database/types.js'
+import type { FindInput, Where } from './types.js'
+
+const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'containsInsensitive', 'isNull'])
+const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
+type QueryableField = Pick<CompiledField, 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
+
+export function compileWhere(model: CompiledModel, where?: Where): DatabasePredicate | undefined {
+  if (where === undefined) return undefined
+  if (!isRecord(where)) throw queryError('where must be an object')
+  const predicates: DatabasePredicate[] = []
+  for (const [key, value] of Object.entries(where)) {
+    if (key === 'and' || key === 'or') {
+      if (!Array.isArray(value) || value.length === 0) throw queryError(`where.${key} must be a non-empty array`)
+      const nested = value.map((child, index) => {
+        if (!isRecord(child)) throw queryError(`where.${key}[${index}] must be an object`)
+        const compiled = compileWhere(model, child as Where)
+        if (!compiled) throw queryError(`where.${key}[${index}] cannot be empty`)
+        return compiled
+      })
+      predicates.push({ kind: key, predicates: nested })
+      continue
+    }
+    if (!isRecord(value)) throw queryError(`where.${key} must contain operator conditions`)
+    const field = resolveQueryableField(model, key)
+    const conditions: DatabasePredicate[] = []
+    for (const [operatorName, operand] of Object.entries(value)) {
+      if (!operators.has(operatorName as QueryOperator)) throw queryError(`unknown operator "${operatorName}" at where.${key}`)
+      const operator = operatorName as QueryOperator
+      validateOperator(field, operator, operand, `where.${key}.${operator}`)
+      const condition: DatabasePredicateCondition = {
+        kind: 'condition',
+        path: field.path ? field.path.split('.') : [key],
+        localized: field.localized ?? false,
+        operator,
+        value: operand as JsonValue | readonly JsonValue[],
+      }
+      conditions.push(condition)
+    }
+    if (conditions.length === 0) throw queryError(`where.${key} needs at least one operator`)
+    if (conditions.length === 1) predicates.push(conditions[0]!)
+    else predicates.push({ kind: 'and', predicates: conditions })
+  }
+  if (predicates.length === 0) return undefined
+  if (predicates.length === 1) return predicates[0]
+  return { kind: 'and', predicates }
+}
+
+export function compileSort(model: CompiledModel, sort?: readonly string[]): readonly DatabaseSort[] {
+  const entries = sort?.length ? sort : ['-createdAt']
+  const result: DatabaseSort[] = []
+  for (const value of entries) {
+    if (typeof value !== 'string' || value.length < 1) throw queryError('sort fields must be non-empty strings')
+    const direction = value.startsWith('-') ? 'desc' : 'asc'
+    const name = value.startsWith('-') ? value.slice(1) : value
+    const field = resolveQueryableField(model, name)
+    result.push({ path: field.path ? field.path.split('.') : [name], localized: field.localized ?? false, direction })
+  }
+  if (!result.some(entry => entry.path.length === 1 && entry.path[0] === 'id')) result.push({ path: ['id'], localized: false, direction: 'asc' })
+  return result
+}
+
+export function validatePage(page: number | undefined, limit: number | undefined): { page: number; limit: number; offset: number } {
+  const resolvedPage = page ?? 1
+  const resolvedLimit = limit ?? 20
+  if (!Number.isInteger(resolvedPage) || resolvedPage < 1) throw queryError('page must be a positive integer')
+  if (!Number.isInteger(resolvedLimit) || resolvedLimit < 1 || resolvedLimit > 100) throw queryError('limit must be an integer between 1 and 100')
+  const offset = (resolvedPage - 1) * resolvedLimit
+  if (!Number.isSafeInteger(offset)) throw queryError('pagination offset exceeds the supported range')
+  return { page: resolvedPage, limit: resolvedLimit, offset }
+}
+
+export function validateFindInput(model: CompiledModel, input: FindInput): void {
+  if (input.publication !== undefined && (!model.publishing || input.stage === 'published' || !['draft', 'published', 'modified'].includes(input.publication))) {
+    throw queryError('Publication filtering requires a valid working status on a publishing model')
+  }
+  if (input.translation !== undefined && !['missing', 'exists', 'published', 'unpublished'].includes(input.translation)) throw queryError('Unsupported translation filter')
+  if ((input.translation === 'published' || input.translation === 'unpublished') && !model.publishing) throw queryError('Publication filtering requires a publishing model')
+  if ((input.locale !== undefined || input.allLocales || input.translation) && model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not use localization; do not pass locale.`)
+}
+
+function resolveQueryableField(model: CompiledModel, path: string): QueryableField {
+  if (path === 'id') return { path: undefined, type: 'system', dataType: 'string', localized: false }
+  if (path === 'createdAt' || path === 'updatedAt') return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
+  const field = findField(model.fields, path)
+  if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"`)
+  if (field.type === 'group' || field.type === 'array' || field.type === 'blocks' || field.dataType === 'json' || field.dataType === 'richText' || (field.type === 'relationship' && field.hasMany)) {
+    throw queryError(`field "${model.id}.${path}" cannot be queried at this stage`)
+  }
+  return field
+}
+
+function findField(fields: readonly CompiledField[], path: string): CompiledField | undefined {
+  for (const field of fields) {
+    if (field.path === path && !field.path.includes('[]') && !field.path.includes('{')) return field
+    const nested = findField(field.fields ?? [], path)
+    if (nested) return nested
+  }
+  return undefined
+}
+
+function validateOperator(field: QueryableField, operator: QueryOperator, value: unknown, path: string): void {
+  if (operator === 'isNull') {
+    if (typeof value !== 'boolean') throw queryError(`${path} expects a boolean`)
+    return
+  }
+  if (operator === 'contains' || operator === 'containsInsensitive') {
+    if (field.dataType !== 'string' || typeof value !== 'string') throw queryError(`${path} is only supported for string fields`)
+    return
+  }
+  if (ordered.has(operator) && !['string', 'number', 'date', 'datetime'].includes(field.dataType)) throw queryError(`${operator} is not supported for ${field.dataType} fields`)
+  if (operator === 'in' || operator === 'notIn') {
+    if (!Array.isArray(value) || value.length === 0) throw queryError(`${path} expects a non-empty array`)
+    for (const item of value) {
+      if (item === null) throw queryError(`${path} lists cannot contain null; use isNull`)
+      validateValue(field, item, path)
+    }
+    return
+  }
+  validateValue(field, value, path)
+}
+
+function validateValue(field: QueryableField, value: unknown, path: string): void {
+  if (value === null) {
+    if (field.type !== 'system' && field.dataType === 'relationship') return
+    throw queryError(`${path} cannot compare null; use isNull`)
+  }
+  const matches = field.dataType === 'string' ? typeof value === 'string'
+    : field.dataType === 'number' ? typeof value === 'number' && Number.isFinite(value)
+      : field.dataType === 'boolean' ? typeof value === 'boolean'
+        : field.dataType === 'date' ? typeof value === 'string' && isDate(value)
+      : field.dataType === 'datetime' ? typeof value === 'string' && isDateTime(value)
+            : field.dataType === 'relationship' ? typeof value === 'string' && /^doc_[0-9a-hjkmnp-tv-z]{26}$/.test(value)
+              : false
+  if (!matches) throw queryError(`${path} value does not match ${field.dataType}`)
+  if (field.type === 'select' && typeof value === 'string' && !field.options?.some(option => option.value === value)) throw queryError(`${path} value is not a configured select option`)
+  if (field.dataType === 'number' && typeof value === 'number') {
+    if (field.min !== undefined && value < field.min) throw queryError(`${path} value is below the configured minimum`)
+    if (field.max !== undefined && value > field.max) throw queryError(`${path} value exceeds the configured maximum`)
+  }
+}
+
+function isDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value
+}
+function isDateTime(value: string): boolean { return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value)) }
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function queryError(message: string): OperationError { return new OperationError('QUERY_VALIDATION_ERROR', message) }

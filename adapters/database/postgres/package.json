@@ -1,0 +1,27 @@
+{
+  "name": "@klnap/database-postgres",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "generate-schema": "bun run ../../../apps/playground/scripts/generate-schema.ts",
+    "generate-migration": "drizzle-kit generate --config ../../../apps/playground/drizzle.config.ts",
+    "migrate": "bun run migrate.ts"
+  },
+  "dependencies": {
+    "@klnap/cms": "workspace:*",
+    "drizzle-orm": "^0.44.7",
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.5"
+  }
+}
