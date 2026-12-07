@@ -3,8 +3,10 @@ import { useTranslation } from 'react-i18next'
 // Copyright (c) 2021 Medusajs. MIT License, see MEDUSA-LICENSE.txt.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { PropsWithChildren, ReactNode, Ref } from 'react'
-import { SidebarLeft } from '@medusajs/icons'
-import { clx, Drawer, IconButton } from '@medusajs/ui'
+import { Drawer } from '@base-ui/react/drawer'
+import { IconLayoutSidebar, IconX } from '@tabler/icons-react'
+import { cn } from 'cn'
+import { Button } from '../components/ui/button.js'
 import { Outlet, useRouterState } from '@tanstack/react-router'
 
 export function Shell({ sidebar, collapsedSidebar, rail, sidebarOpen, onSidebarOpenChange, breadcrumbs, published, children }: PropsWithChildren<{
@@ -17,7 +19,7 @@ export function Shell({ sidebar, collapsedSidebar, rail, sidebarOpen, onSidebarO
   breadcrumbs: ReactNode
   published: boolean
 }>) {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const [desktopViewport, setDesktopViewport] = useState(() => globalThis.matchMedia?.('(min-width: 64rem)').matches ?? false)
   const [mobileOpen, setMobileOpen] = useState(false)
   const mainId = useId()
@@ -50,42 +52,51 @@ export function Shell({ sidebar, collapsedSidebar, rail, sidebarOpen, onSidebarO
     return () => desktop.removeEventListener('change', sync)
   }, [])
 
-  return <Drawer open={mobileOpen} onOpenChange={setMobileOpen}>
+  return <Drawer.Root open={mobileOpen} onOpenChange={setMobileOpen} swipeDirection={i18n.dir() === 'rtl' ? 'right' : 'left'}
+    onOpenChangeComplete={open => {
+      if (open) return
+      const launch = afterMobileClose.current
+      afterMobileClose.current = null
+      launch?.()
+    }}>
     <div ref={shell} data-dashboard-shell className="relative isolate flex h-dvh min-h-0 flex-col overflow-clip bg-ui-bg-subtle lg:flex-row">
       <a href={`#${mainId}`} className="sr-only focus:not-sr-only focus:absolute focus:start-3 focus:top-2 focus:z-20 focus:rounded-md focus:bg-ui-bg-base focus:p-2 focus:text-ui-fg-base focus:shadow-borders-focus"
         onClick={event => { if (main.current) { event.preventDefault(); main.current.focus({ preventScroll: true }) } }}>{t('navigation.skipToContent')}</a>
       {loading && <progress aria-label={t('editor.fields.loadingContent')} className="pointer-events-none absolute inset-x-0 top-0 z-10 h-1 w-full accent-ui-fg-interactive" />}
       {desktopViewport && rail && <div className="hidden h-full shrink-0 lg:flex">{rail}</div>}
-      {desktopViewport && <div className={clx('hidden h-full shrink-0 border-e border-ui-border-base lg:flex', sidebarOpen ? 'w-[220px]' : 'w-10 flex-col items-center pt-3')}>
+      {desktopViewport && <div className={cn('hidden h-full shrink-0 border-e border-ui-border-base lg:flex', sidebarOpen ? 'w-[220px]' : 'w-10 flex-col items-center pt-3')}>
         {sidebarOpen ? sidebar() : collapsedSidebar}
       </div>}
-      <Drawer.Content className="start-2 end-auto max-w-[304px] overflow-hidden sm:end-auto sm:max-w-[304px]" onCloseAutoFocus={event => {
-        const open = afterMobileClose.current
-        afterMobileClose.current = null
-        if (!open) return
-        event.preventDefault()
-        mobileTrigger.current?.focus({ preventScroll: true })
-        open()
-      }}>
-        <Drawer.Header>
-          <Drawer.Title>{t('navigation.primary')}</Drawer.Title>
-          <Drawer.Description className="sr-only">{t('navigation.navigationDescription')}</Drawer.Description>
-        </Drawer.Header>
-        <Drawer.Body className="flex min-h-0 flex-col overflow-hidden p-0">{sidebar(open => {
-          afterMobileClose.current = open
-          setMobileOpen(false)
-        })}</Drawer.Body>
-      </Drawer.Content>
+      <Drawer.Portal>
+        <Drawer.Backdrop className="fixed inset-0 z-30 bg-black/50 transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
+        <Drawer.Viewport className="rhea fixed inset-0 z-30">
+          <Drawer.Popup finalFocus={mobileTrigger}
+            className="absolute inset-y-2 start-2 flex w-[calc(100%-1rem)] max-w-[304px] flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-lg outline-none
+              [transform:translateX(var(--drawer-swipe-movement-x,0px))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none">
+            <Drawer.Content className="flex min-h-0 flex-1 flex-col">
+              <header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
+                <Drawer.Title className="text-sm font-semibold">{t('navigation.primary')}</Drawer.Title>
+                <Drawer.Description className="sr-only">{t('navigation.navigationDescription')}</Drawer.Description>
+                <Drawer.Close render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} />}>
+                  <IconX aria-hidden="true" />
+                </Drawer.Close>
+              </header>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{sidebar(open => {
+                afterMobileClose.current = open
+                setMobileOpen(false)
+              })}</div>
+            </Drawer.Content>
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-clip">
         <Topbar ref={topbar} published={published} navigation={<>
-          <IconButton type="button" className="hidden lg:inline-flex" variant="transparent" size="small"
+          <Button type="button" className="hidden lg:inline-flex" variant="ghost" size="icon-sm"
             aria-label={t('navigation.toggleSidebar')} aria-expanded={sidebarOpen} onClick={() => onSidebarOpenChange(!sidebarOpen)}>
-            <SidebarLeft />
-          </IconButton>
-          <Drawer.Trigger asChild>
-            <IconButton ref={mobileTrigger} type="button" className="lg:hidden" variant="transparent" size="small" aria-label={t('navigation.openNavigation')}>
-              <SidebarLeft />
-            </IconButton>
+            <IconLayoutSidebar aria-hidden="true" />
+          </Button>
+          <Drawer.Trigger ref={mobileTrigger} render={<Button type="button" className="lg:hidden" variant="ghost" size="icon-sm" aria-label={t('navigation.openNavigation')} />}>
+            <IconLayoutSidebar aria-hidden="true" />
           </Drawer.Trigger>
           {breadcrumbs}
         </>}>{children}</Topbar>
@@ -97,7 +108,7 @@ export function Shell({ sidebar, collapsedSidebar, rail, sidebarOpen, onSidebarO
         </main>
       </div>
     </div>
-  </Drawer>
+  </Drawer.Root>
 }
 
 export function Topbar({ navigation, published, children, ref }: PropsWithChildren<{ navigation: ReactNode; published: boolean; ref?: Ref<HTMLElement> }>) {
