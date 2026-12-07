@@ -2,14 +2,14 @@
 name: tbd-cms
 description: Operate a running TBD-CMS installation (editorial content, locales and translations, publication, references and recovery, declarative configuration) through its local MCP tools or the tbd CLI. Use when asked to create, edit, translate, publish, restore or configure content in a TBD-CMS project, or to inspect its models and locales.
 license: Proprietary
-compatibility: Needs a running TBD-CMS Playground on loopback and either the tbd MCP server or the tbd CLI. Development only. The Management API requires a scoped machine credential (TBD_API_KEY) or an administrator session.
+compatibility: Needs a running TBD-CMS application and either its local tbd MCP server or project-local tbd CLI. Local management targets loopback by default. The Management API requires a scoped machine credential (TBD_API_KEY) or an administrator session.
 ---
 
 # Operating TBD-CMS
 
 TBD-CMS is a code-first headless CMS. Content models are defined in code; you manage **content** and **runtime configuration** (locales, locale policies) through the Management API, exposed as MCP tools (`tbd mcp`) and the `tbd` CLI. Never use the database, the browser UI or direct HTTP.
 
-This skill covers the local development setup only: the target is a loopback Playground, the Management API requires a signed-in administrator or a scoped machine credential (`TBD_API_KEY`, issued under Account > Access tokens). Your credential decides what you may do: 401 means it is missing, invalid, expired or revoked, 403 means it lacks that permission, model or locale. Report either to the user; never look for a way around it, and never ask to be given a broader one than the task needs.
+This skill operates a configured TBD-CMS application, including the reference Playground. Invoke the project-local CLI with `bun run tbd ...`; local MCP targets the loopback Management API. The Management API requires a signed-in administrator or a scoped machine credential (`TBD_API_KEY`, issued under Account > Access tokens). Your credential decides what you may do: 401 means it is missing, invalid, expired or revoked, 403 means it lacks that permission, model or locale. Report either to the user; never look for a way around it, and never ask to be given a broader one than the task needs.
 
 ## Remote MCP
 
@@ -33,7 +33,7 @@ Write (`--allow-writes`): `tbd_create_document`, `tbd_update_document`, `tbd_sav
 
 Translation (`--allow-translation`): `tbd_translate`.
 
-Not available through MCP: permanent deletion (nowhere), media upload/download (use the CLI: `tbd media upload`, `tbd media download`), locale registration, update and deletion (use `tbd locales ...` or declarative configuration). Run `tbd --help` for every CLI command.
+Not available through MCP: permanent deletion (nowhere), media upload/download (use the CLI: `tbd media upload`, `tbd media download`), locale registration, update and deletion (use `tbd locales ...` or declarative configuration). Run `bun run tbd management --help` for all Management commands.
 
 ## Workflows
 

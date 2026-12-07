@@ -28,5 +28,7 @@ artifacts/
 *.dump
 # External reference application (separate Medusa Commerce project)
 apps/medusa-reference/
+# Historical workspace references
+docs/archive/
 # Applied migration SQL is storage history, not architecture
 apps/playground/migrations/*.sql
