@@ -10,7 +10,7 @@ export type { DashboardSearchInput, DashboardSearchReference, DashboardSearchRef
 export type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@klnap/cms-backend/browser'
 export { collectionBatchLimit } from '@klnap/cms-backend/dashboard-contract'
 export type { CollectionChange, CollectionChangePreview, CollectionChangeRecord } from '@klnap/cms-backend/dashboard-contract'
-export type { DashboardAction, DashboardActionContext, DashboardActionIcon, DashboardActionSurface, DashboardExtension, DashboardExtensionRoute } from './core/extensions/dashboard-actions.js'
+export type { DashboardAction, DashboardActionContext, DashboardActionIcon, DashboardActionSurface, DashboardExtension, DashboardExtensionRoute, DashboardHomeWidget, DashboardHomeWidgetProps } from './core/extensions/dashboard-actions.js'
 export type { DashboardInspectorExtension, InspectorContext, InspectorItem } from './core/extensions/inspector-extensions.js'
 export type { CustomFieldEditor, CustomFieldEditorProps } from './core/extensions/custom-fields.js'
 export { mountDashboard } from './app/mount.js'

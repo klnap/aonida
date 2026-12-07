@@ -26,6 +26,20 @@ import { formatDate } from '../../components/dashboard-format.js'
 import { editorialTabs } from '../../core/workspace/workspace-preferences.js'
 import type { EditorialTab } from '../../core/workspace/workspace-preferences.js'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@klnap/cms-backend/browser'
+import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from '../../core/layout/resolve-layout.js'
+import type { LayoutDefinition, LayoutEntry, LayoutPreference } from '../../core/layout/types.js'
+import type { DashboardHomeWidget } from '../../core/extensions/dashboard-actions.js'
+import { DashboardExtensionsContext } from '../../core/extensions/dashboard-actions.js'
+
+const homeLayout: LayoutDefinition = {
+  id: 'dashboard.home',
+  zones: [{ id: 'main' }, { id: 'sidebar' }],
+  entries: [
+    { id: 'continue-working', zone: 'main', required: true },
+    { id: 'favorites', zone: 'sidebar', hideable: true },
+    { id: 'saved-views', zone: 'sidebar', hideable: true },
+  ],
+}
 
 type PreferenceStatus = 'loading' | 'ready' | 'unavailable'
 export interface HomePreferences {
@@ -51,6 +65,8 @@ export function EditorialHome({ bootstrap, preferences, destinations, stage, loc
 }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
+  const extensions = useContext(DashboardExtensionsContext)
+  const widgets = extensions.flatMap(extension => (extension.homeWidgets ?? []).map(widget => ({ extension: extension.id, ...widget })))
   const models = useMemo(() => workspaceAccess(bootstrap.models, stage).models, [bootstrap.models, stage])
   const collections = models.filter(model => !model.singleton)
   const writable = stage === 'draft' && bootstrap.mutationsAllowed === true
@@ -62,19 +78,157 @@ export function EditorialHome({ bootstrap, preferences, destinations, stage, loc
     </>} />
     {writable && bootstrap.recoveryIdentity && <RecoveryNotice bootstrap={bootstrap} recents={preferences.recents} locale={locale}
       actor={bootstrap.recoveryIdentity} />}
-    <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
-      <ContinueWorking bootstrap={bootstrap} preferences={preferences} stage={stage} locale={locale} onOpen={onEditorialEntry} />
-      <div className="grid min-w-0 gap-3">
-        <Container className="min-w-0 p-0">
-          <Heading level="h2" className="px-4 py-3">{t('productivity.favorites')}</Heading>
-          <PreferenceRows entries={preferences.favorites} status={preferences.favoriteStatus} empty={t('productivity.noFavorites')}
-            emptyDescription={t('navigation.home.favoritesHelp')} scrollClass="max-h-72" />
-        </Container>
-        {bootstrap.recoveryIdentity && <HomeSavedViews models={models} destinations={destinations} stage={stage}
-          actor={bootstrap.recoveryIdentity} onOpen={onSavedView} />}
-      </div>
-    </div>
+    <HomeLayout bootstrap={bootstrap} stage={stage} locale={locale} preferences={preferences} destinations={destinations}
+      widgets={widgets} models={models} onSavedView={onSavedView} onEditorialEntry={onEditorialEntry} />
   </Page>
+}
+
+function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widgets, models, onSavedView, onEditorialEntry }: {
+  bootstrap: DashboardBootstrap; stage: 'draft' | 'published'; locale?: string | undefined; preferences: HomePreferences
+  destinations: ReadonlyMap<string, WorkspaceNavigationEntry>; widgets: readonly (DashboardHomeWidget & { extension: string })[]; models: readonly DashboardModel[]
+  onSavedView(model: string, search: SearchState): void; onEditorialEntry: OpenEditorialEntry
+}) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const confirm = useDashboardPrompt()
+  const scopeIdentity = bootstrap.workspaceIdentity
+  const layoutQueryKey = ['dashboard', 'layouts', client.recoveryEndpoint, scopeIdentity, homeLayout.id]
+  const layouts = useQuery({
+    queryKey: layoutQueryKey,
+    queryFn: ({ signal }) => client.getLayouts(homeLayout.id, signal),
+    enabled: bootstrap.authentication?.status === 'authenticated' && Boolean(scopeIdentity),
+  })
+  const [draft, setDraft] = useState<{ preference: LayoutPreference; projectRevision: number | null }>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const definition: LayoutDefinition = {
+    ...homeLayout,
+    entries: [...homeLayout.entries, ...widgets.map(widget => ({
+      id: `extension.${widget.extension}.${widget.id}`,
+      zone: 'sidebar',
+      required: widget.required === true,
+      hideable: widget.required !== true,
+    }))],
+  }
+  validateLayoutDefinition(definition)
+  const state = layouts.data?.layouts
+  const resolved = resolveLayout(definition, {
+    personal: draft?.preference ?? state?.personal?.preference,
+    project: state?.project?.preference,
+  })
+  const canEdit = Boolean(scopeIdentity) && layouts.isSuccess
+  const label = (entry: LayoutEntry) => {
+    if (entry.id === 'continue-working') return t('navigation.home.continueWorking')
+    if (entry.id === 'favorites') return t('productivity.favorites')
+    if (entry.id === 'saved-views') return t('navigation.home.savedViews')
+    const widget = widgets.find(item => `extension.${item.extension}.${item.id}` === entry.id)
+    return widget ? t(widget.label) : entry.id
+  }
+
+  async function persist(operation: () => Promise<unknown>) {
+    setSaving(true)
+    setError(undefined)
+    try {
+      await operation()
+      setDraft(undefined)
+    } catch (reason) { setError(reason) }
+    finally {
+      try { await queryClient.invalidateQueries({ queryKey: layoutQueryKey }) }
+      finally { setSaving(false) }
+    }
+  }
+
+  function changeEntry(entry: LayoutEntry, direction: 'up' | 'down' | 'toggle') {
+    if (!draft) return
+    const entries = [...(resolved.zones[entry.zone] ?? [])]
+    const hidden = [...resolved.hidden]
+    const index = entries.findIndex(item => item.id === entry.id)
+    if (direction === 'toggle') {
+      if (!entry.hideable || entry.required) return
+      if (index >= 0) { entries.splice(index, 1); hidden.push(entry) }
+      else { hidden.splice(hidden.findIndex(item => item.id === entry.id), 1); entries.push(entry) }
+    } else {
+      const next = index + (direction === 'up' ? -1 : 1)
+      if (index < 0 || next < 0 || next >= entries.length) return
+      entries.splice(index, 1)
+      entries.splice(next, 0, entry)
+    }
+    setDraft({ ...draft, preference: toLayoutPreference({ zones: { ...resolved.zones, [entry.zone]: entries }, hidden }) })
+  }
+
+  async function updateProject(edit: NonNullable<typeof draft>, reset = false) {
+    if (!await confirm(t => ({
+      title: t(reset ? 'navigation.home.resetProject' : 'navigation.home.saveProject'),
+      description: t(reset ? 'navigation.home.resetProjectDescription' : 'navigation.home.saveProjectDescription'),
+      confirmText: t(reset ? 'navigation.home.resetProject' : 'navigation.home.saveProject'),
+      cancelText: t('common.actions.cancel'),
+    }))) return
+    const revision = edit.projectRevision
+    if (reset) {
+      if (revision !== null) await persist(() => client.resetProjectLayout(homeLayout.id, revision))
+    } else await persist(() => client.saveProjectLayout(homeLayout.id, edit.preference, revision))
+  }
+
+  const render = (entry: LayoutEntry) => {
+    if (entry.id === 'continue-working') return <ContinueWorking bootstrap={bootstrap} preferences={preferences} stage={stage} locale={locale} onOpen={onEditorialEntry} />
+    if (entry.id === 'favorites') return <Container className="min-w-0 p-0"><Heading level="h2" className="px-4 py-3">{t('productivity.favorites')}</Heading>
+      <PreferenceRows entries={preferences.favorites} status={preferences.favoriteStatus} empty={t('productivity.noFavorites')} emptyDescription={t('navigation.home.favoritesHelp')} scrollClass="max-h-72" /></Container>
+    if (entry.id === 'saved-views') return bootstrap.recoveryIdentity ? <HomeSavedViews models={models} destinations={destinations} stage={stage} actor={bootstrap.recoveryIdentity} onOpen={onSavedView} /> : null
+    const widget = widgets.find(item => `extension.${item.extension}.${item.id}` === entry.id)
+    if (!widget) return null
+    const Widget = widget.component
+    return <Widget stage={stage} locale={locale} />
+  }
+  const rows = [...(resolved.zones.main ?? []), ...(resolved.zones.sidebar ?? []), ...resolved.hidden]
+  return <div className="grid min-w-0 gap-3">
+    {!draft && <div className="flex justify-end">
+      <Button type="button" size="small" variant="secondary" disabled={!canEdit} onClick={() => {
+        setError(undefined)
+        setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
+      }}>{t('navigation.home.customizeLayout')}</Button>
+    </div>}
+    {layouts.isError && <InlineError error={message('navigation.home.layoutUnavailable')} retry={() => void layouts.refetch()} />}
+    {error !== undefined && <InlineError error={error} />}
+    {draft && <Container className="grid gap-3 p-4">
+      <Heading level="h2">{t('navigation.home.customizeLayout')}</Heading>
+      <ul className="grid gap-2">
+        {rows.map(entry => {
+          const index = (resolved.zones[entry.zone] ?? []).findIndex(item => item.id === entry.id)
+          const hidden = index < 0
+          const name = label(entry)
+          return <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
+            <Text>{name}</Text>
+            <div className="flex gap-1">
+              <Button size="small" variant="secondary" disabled={saving || index <= 0}
+                onClick={() => changeEntry(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}>↑</Button>
+              <Button size="small" variant="secondary" disabled={saving || hidden || index === (resolved.zones[entry.zone]?.length ?? 0) - 1}
+                onClick={() => changeEntry(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}>↓</Button>
+              <Button size="small" variant="secondary" disabled={saving || !entry.hideable || entry.required}
+                onClick={() => changeEntry(entry, 'toggle')} aria-label={t(hidden ? 'navigation.home.showWidgetName' : 'navigation.home.hideWidgetName', { name })}>
+                {t(hidden ? 'navigation.home.showWidget' : 'navigation.home.hideWidget')}
+              </Button>
+            </div>
+          </li>
+        })}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button size="small" variant="secondary" disabled={!canEdit || saving} onClick={() => void persist(() => client.savePersonalLayout(homeLayout.id, draft.preference))}>
+          {t('navigation.home.savePersonal')}
+        </Button>
+        <Button size="small" variant="secondary" disabled={!canEdit || saving} onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
+        {state?.personal && <Button size="small" variant="transparent" disabled={!canEdit || saving}
+          onClick={() => void persist(() => client.resetPersonalLayout(homeLayout.id))}>{t('navigation.home.resetPersonal')}</Button>}
+        {state?.project && <Button size="small" variant="transparent" disabled={!canEdit || saving}
+          onClick={() => void updateProject(draft, true)}>{t('navigation.home.resetProject')}</Button>}
+        <Button size="small" variant="transparent" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
+      </div>
+    </Container>}
+    <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+      <div className="grid min-w-0 gap-3">{(resolved.zones.main ?? []).map(entry => <div key={entry.id} className="min-w-0">{render(entry)}</div>)}</div>
+      <div className="grid min-w-0 gap-3">{(resolved.zones.sidebar ?? []).map(entry => <div key={entry.id} className="min-w-0">{render(entry)}</div>)}</div>
+    </div>
+  </div>
 }
 
 const editorialLabels = {

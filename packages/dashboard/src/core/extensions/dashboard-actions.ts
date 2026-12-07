@@ -57,6 +57,18 @@ export interface DashboardExtensionRoute {
   readonly available?: (context: DashboardActionContext) => boolean
 }
 
+/** A trusted React contribution rendered as a movable item on the Dashboard Home surface. */
+export interface DashboardHomeWidgetProps {
+  readonly stage: 'draft' | 'published'
+  readonly locale?: string | undefined
+}
+export interface DashboardHomeWidget {
+  readonly id: string
+  readonly label: `modules.${string}.${string}`
+  readonly component: ComponentType<DashboardHomeWidgetProps>
+  readonly required?: boolean
+}
+
 /** Contributions are supplied by trusted Dashboard application code. */
 export interface DashboardExtension {
   readonly id: string
@@ -64,6 +76,7 @@ export interface DashboardExtension {
   readonly routes?: readonly DashboardExtensionRoute[]
   readonly inspector?: DashboardInspectorExtension
   readonly fields?: readonly CustomFieldEditor[]
+  readonly homeWidgets?: readonly DashboardHomeWidget[]
 }
 
 export const DashboardExtensionsContext = createContext<readonly DashboardExtension[]>([])
@@ -86,6 +99,13 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
         }
         entryIds.add(entry.id)
       }
+    }
+    const widgetIds = new Set<string>()
+    for (const widget of extension.homeWidgets ?? []) {
+      if (!segment.test(widget.id) || widgetIds.has(widget.id) || !widget.component || typeof widget.label !== 'string' || !widget.label.startsWith(`modules.${extension.id}.`)) {
+        throw new Error(`Invalid or duplicate Dashboard Home widget: ${extension.id}.${widget.id}`)
+      }
+      widgetIds.add(widget.id)
     }
     for (const route of extension.routes ?? []) {
       if (!route.component || route.available !== undefined && typeof route.available !== 'function') {

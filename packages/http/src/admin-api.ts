@@ -89,7 +89,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
       const layoutPreference = path.startsWith('/api/admin/layouts/')
-      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
+      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -309,6 +309,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     return { preference, expectedRevision: (expected as number | null | undefined) ?? null }
   }
   const layoutConflict = (context: Parameters<typeof errorResponse>[0]) => errorResponse(context, 409, 'CONCURRENCY_CONFLICT', 'The project default layout changed. Reload it and apply your change again.')
+  app.use('/api/admin/layouts/*', async (context, next) => {
+    context.header('Cache-Control', 'private, no-store')
+    await next()
+  })
   app.get('/api/admin/layouts/:scope', async context => {
     try { return context.json({ contractVersion: 1, layouts: await authentication.layouts.get(layoutScope(context), humanIssuer()) }) }
     catch (error) { return handleError(context, error) }

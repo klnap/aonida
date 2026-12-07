@@ -219,8 +219,8 @@ export class DashboardClient {
   removeApplication(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
   }
-  getLayouts(scope: string): Promise<{ layouts: LayoutPreferenceState }> {
-    return this.#request(`/layouts/${encodeURIComponent(scope)}`, undefined, (value): value is { layouts: LayoutPreferenceState } => isRecord(value) && isRecord(value.layouts))
+  getLayouts(scope: string, signal?: AbortSignal): Promise<{ layouts: LayoutPreferenceState }> {
+    return this.#request(`/layouts/${encodeURIComponent(scope)}`, signal, (value): value is { layouts: LayoutPreferenceState } => isRecord(value) && isRecord(value.layouts))
   }
   savePersonalLayout(scope: string, preference: LayoutPreference): Promise<{ saved: StoredLayoutPreference }> {
     return this.#mutation(`/layouts/${encodeURIComponent(scope)}/personal`, 'PUT', { preference }, (value): value is { saved: StoredLayoutPreference } => isRecord(value) && isRecord(value.saved))
