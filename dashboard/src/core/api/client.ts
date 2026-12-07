@@ -3,6 +3,7 @@ import { DashboardAuthRequiredError } from '@klnap/cms/dashboard-contract'
 import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@klnap/cms/browser'
 import type { Permission } from '@klnap/cms/browser'
 import type { AuthenticationState } from '@klnap/cms/dashboard-contract'
+import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@klnap/cms/dashboard-contract'
 import type { QueryPlaygroundData, PresetLibrary } from '@klnap/cms/browser'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@klnap/cms/browser'
 import type { Dependency } from '@klnap/cms/browser'
@@ -217,6 +218,22 @@ export class DashboardClient {
   }
   removeApplication(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
+  }
+  getLayouts(scope: string): Promise<{ layouts: LayoutPreferenceState }> {
+    return this.#request(`/layouts/${encodeURIComponent(scope)}`, undefined, (value): value is { layouts: LayoutPreferenceState } => isRecord(value) && isRecord(value.layouts))
+  }
+  savePersonalLayout(scope: string, preference: LayoutPreference): Promise<{ saved: StoredLayoutPreference }> {
+    return this.#mutation(`/layouts/${encodeURIComponent(scope)}/personal`, 'PUT', { preference }, (value): value is { saved: StoredLayoutPreference } => isRecord(value) && isRecord(value.saved))
+  }
+  resetPersonalLayout(scope: string): Promise<unknown> {
+    return this.#mutation(`/layouts/${encodeURIComponent(scope)}/personal`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
+  }
+  /** `expectedRevision` is `null` while no project default exists. A stale revision is rejected with a concurrency conflict. */
+  saveProjectLayout(scope: string, preference: LayoutPreference, expectedRevision: number | null): Promise<{ saved: StoredLayoutPreference }> {
+    return this.#mutation(`/layouts/${encodeURIComponent(scope)}/project`, 'PUT', { preference, expectedRevision }, (value): value is { saved: StoredLayoutPreference } => isRecord(value) && isRecord(value.saved))
+  }
+  resetProjectLayout(scope: string, expectedRevision: number): Promise<unknown> {
+    return this.#mutation(`/layouts/${encodeURIComponent(scope)}/project?expectedRevision=${expectedRevision}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
   }
   /** The server verifies the signed query; nothing in it is trusted by the browser. */
   getAuthorization(oauthQuery: string): Promise<OAuthAuthorizationView> {

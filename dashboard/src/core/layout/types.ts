@@ -24,15 +24,7 @@ export interface LayoutDefinition {
   readonly entries: readonly LayoutEntry[]
 }
 
-export const layoutPreferenceVersion = 1
-
-/** A stored customization. It records placement only, never rendered content. */
-export interface LayoutPreference {
-  readonly version: typeof layoutPreferenceVersion
-  /** Ordered entry identifiers per zone. */
-  readonly zones: Readonly<Record<string, readonly string[]>>
-  readonly hidden: readonly string[]
-}
+export type { LayoutPreference } from '@klnap/cms/dashboard-contract'
 
 export type LayoutSource = 'personal' | 'project' | 'developer'
 

@@ -7,6 +7,7 @@ import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@klnap/cms'
+import { createLayoutPreferences } from './layout-preferences.js'
 import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms'
 
 /**
@@ -272,6 +273,8 @@ export function createAuthentication(options: AuthenticationOptions) {
   return {
     recoveryEnabled,
     minPasswordLength,
+    /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
+    layouts: createLayoutPreferences(pool),
     /** Present only when Remote MCP is enabled. */
     remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
@@ -417,7 +420,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

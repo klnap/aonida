@@ -13,7 +13,8 @@ import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/dashboard-contract'
-import { readNumericCollectionFilter } from '@klnap/cms/dashboard-contract'
+import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@klnap/cms/dashboard-contract'
+import type { LayoutPreference } from '@klnap/cms/dashboard-contract'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms/database'
 
@@ -85,7 +86,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
       // Deciding on a connection request changes no content, so a read-only installation can still connect read-only clients.
       const consentDecision = path === '/api/admin/oauth/consent'
-      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
+      // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
+      const layoutPreference = path.startsWith('/api/admin/layouts/')
+      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Local Dashboard mutations are disabled. Set DASHBOARD_LOCAL_MUTATIONS=1, remove any conflicting legacy setting, and restart the Playground server.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -288,6 +291,56 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
       return context.json({ contractVersion: 1, request, models: runtime.schema.models.map(model => ({ id: model.id })), locales: managementLocalesResponse(project).locales.map(locale => ({ code: locale.code })) })
     } catch (error) { return handleError(context, error) }
   })
+  // Dashboard layout customization. Humans only: the gate refuses restricted principals on every non-Management route.
+  // A personal layout belongs to the signed-in administrator; the project default is shared and uses a revision check.
+  const layoutScope = (context: { req: { param(name: string): string } }): string => {
+    const scope = context.req.param('scope')
+    if (!layoutScopePattern.test(scope) || scope.length > 120) throw new OperationError('INVALID_OPERATION', 'Invalid layout scope.')
+    return scope
+  }
+  const layoutBody = async (request: Request): Promise<{ preference: LayoutPreference; expectedRevision: number | null }> => {
+    let raw: unknown
+    try { raw = await request.json() } catch { throw new OperationError('INVALID_OPERATION', 'The request body must be valid JSON.') }
+    const input = isRecord(raw) ? raw : {}
+    const preference = parseLayoutPreference(input.preference)
+    const expected = input.expectedRevision
+    if (!preference || expected !== null && expected !== undefined && !(Number.isSafeInteger(expected) && (expected as number) > 0)) throw new OperationError('INVALID_OPERATION', 'Invalid layout preference.')
+    return { preference, expectedRevision: (expected as number | null | undefined) ?? null }
+  }
+  const layoutConflict = (context: Parameters<typeof errorResponse>[0]) => errorResponse(context, 409, 'CONCURRENCY_CONFLICT', 'The project default layout changed. Reload it and apply your change again.')
+  app.get('/api/admin/layouts/:scope', async context => {
+    try { return context.json({ contractVersion: 1, layouts: await authentication.layouts.get(layoutScope(context), humanIssuer()) }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/layouts/:scope/personal', async context => {
+    try {
+      const scope = layoutScope(context), user = humanIssuer()
+      const { preference } = await layoutBody(context.req.raw)
+      return context.json({ contractVersion: 1, saved: await authentication.layouts.savePersonal(scope, user, preference) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/layouts/:scope/personal', async context => {
+    try { await authentication.layouts.deletePersonal(layoutScope(context), humanIssuer()); return context.json({ contractVersion: 1, removed: true }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/layouts/:scope/project', async context => {
+    try {
+      const scope = layoutScope(context), user = humanIssuer()
+      const { preference, expectedRevision } = await layoutBody(context.req.raw)
+      const saved = await authentication.layouts.saveProject(scope, user, preference, expectedRevision)
+      return saved === 'conflict' ? layoutConflict(context) : context.json({ contractVersion: 1, saved })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/layouts/:scope/project', async context => {
+    try {
+      const scope = layoutScope(context)
+      humanIssuer()
+      const expected = Number(context.req.query('expectedRevision'))
+      if (!Number.isSafeInteger(expected) || expected < 1) throw new OperationError('INVALID_OPERATION', 'expectedRevision is required.')
+      return await authentication.layouts.deleteProject(scope, expected) === 'conflict' ? layoutConflict(context) : context.json({ contractVersion: 1, removed: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.post('/api/admin/oauth/consent', async context => {
     try {
       const remote = remoteOf()

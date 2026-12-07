@@ -1,3 +1,4 @@
+import type { LayoutPreference } from '@klnap/cms/dashboard-contract'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
@@ -57,6 +58,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       handle: async () => new Response(null, { status: 404 }),
       status: async () => ({ schema: 'available' as const, administrator: 'provisioned' as const }),
       provisionFirstAdministrator: async () => { throw new Error('Not available in the fixture.') },
+      layouts: {
+        get: async () => ({}),
+        savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
+        deletePersonal: async () => undefined,
+        saveProject: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
+        deleteProject: async () => 'ok' as const,
+      },
     }
     const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
     const assets = join(import.meta.dir, '../dist/dashboard/')
