@@ -1227,22 +1227,24 @@ export function DocumentEditor(props: {
     {copyMissingOpen && props.workspace && <FocusModal open onOpenChange={open => { if (!open && !copyMissingBusy) setCopyMissingOpen(false) }}>
       <FocusModal.Content>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.copyMissingTitle')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="grid min-h-0 gap-4 overflow-auto px-6 py-4">
-          <FocusModal.Description className="text-muted-foreground">{t('localization.copyMissingDescription')}</FocusModal.Description>
-          <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.sourceLocale')}</Text>
-            <Select value={copyMissingSource} onValueChange={setCopyMissingSource} disabled={copyMissingBusy}>
-              <Select.Trigger aria-label={t('localization.sourceLocale')}><Select.Value /></Select.Trigger><Select.Content>
-                {props.workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
-              </Select.Content>
-            </Select>
-          </label>
-          <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.targetLocale')}</Text>
-            <Select value={copyMissingTarget} onValueChange={setCopyMissingTarget} disabled={copyMissingBusy}>
-              <Select.Trigger aria-label={t('localization.targetLocale')}><Select.Value /></Select.Trigger><Select.Content>
-                {props.workspace.locales.filter(item => item.locale !== copyMissingSource).map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
-              </Select.Content>
-            </Select>
-          </label>
+        <FocusModal.Body>
+          <div className="mx-auto grid max-w-xl gap-4 px-4 py-6 sm:px-6">
+            <FocusModal.Description className="text-muted-foreground">{t('localization.copyMissingDescription')}</FocusModal.Description>
+            <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.sourceLocale')}</Text>
+              <Select value={copyMissingSource} onValueChange={setCopyMissingSource} disabled={copyMissingBusy}>
+                <Select.Trigger aria-label={t('localization.sourceLocale')}><Select.Value /></Select.Trigger><Select.Content>
+                  {props.workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
+                </Select.Content>
+              </Select>
+            </label>
+            <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.targetLocale')}</Text>
+              <Select value={copyMissingTarget} onValueChange={setCopyMissingTarget} disabled={copyMissingBusy}>
+                <Select.Trigger aria-label={t('localization.targetLocale')}><Select.Value /></Select.Trigger><Select.Content>
+                  {props.workspace.locales.filter(item => item.locale !== copyMissingSource).map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
+                </Select.Content>
+              </Select>
+            </label>
+          </div>
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary" disabled={copyMissingBusy}>{t('common.actions.cancel')}</Button></FocusModal.Close>

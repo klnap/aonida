@@ -5,6 +5,7 @@ import { isValidElement } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button.js";
+import { Kbd } from "./kbd.js";
 
 type FocusLifecycleHandler = (event: Event) => void;
 type KeyLifecycleHandler = (event: React.KeyboardEvent<HTMLDivElement>) => void;
@@ -44,8 +45,12 @@ function FocusModalContent({
 }: FocusModalContentProps) {
   return (
     <Dialog.Portal>
-      <Dialog.Backdrop className="fixed inset-0 isolate z-[60] bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
-      <Dialog.Viewport className="rhea fixed inset-0 z-[61] flex items-center justify-center overflow-y-auto overscroll-contain p-2 sm:p-5">
+      <Dialog.Backdrop className="fixed inset-0 isolate z-[60] backdrop-blur-sm duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+      <Dialog.Viewport className="rhea fixed inset-0 z-[61] grid grid-cols-1 grid-rows-1 overflow-hidden [--focus-modal-inset:0px] sm:[--focus-modal-inset:0.5rem]
+        pt-[max(var(--focus-modal-inset),env(safe-area-inset-top))]
+        pr-[max(var(--focus-modal-inset),env(safe-area-inset-right))]
+        pb-[max(var(--focus-modal-inset),env(safe-area-inset-bottom))]
+        pl-[max(var(--focus-modal-inset),env(safe-area-inset-left))]">
         <Dialog.Popup
           {...props}
           data-slot="focus-modal"
@@ -68,7 +73,7 @@ function FocusModalContent({
             }
           }}
           className={cn(
-            "flex max-h-[calc(100dvh-1rem)] w-[min(100%,56rem)] flex-col overflow-hidden rounded-[min(var(--radius-4xl),24px)] bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-foreground/5 duration-100 outline-none sm:max-h-[calc(100dvh-2.5rem)] dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-foreground/5 duration-100 outline-none sm:rounded-[min(var(--radius-4xl),24px)] dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
             className,
           )}
         >
@@ -90,23 +95,27 @@ function FocusModalHeader({
       {...props}
       data-slot="focus-modal-header"
       className={cn(
-        "flex shrink-0 items-center justify-between gap-4 border-b border-border bg-popover px-5 py-3 text-start",
+        "flex shrink-0 items-center justify-between gap-4 border-b border-border bg-popover px-4 py-2",
         className,
       )}
     >
-      <div className="min-w-0 flex-1">{children}</div>
-      <Dialog.Close
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("common.actions.close")}
-          />
-        }
-      >
-        <IconX aria-hidden="true" />
-      </Dialog.Close>
+      <div className="flex shrink-0 items-center gap-2">
+        <Dialog.Close
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("common.actions.close")}
+              aria-keyshortcuts="Escape"
+            />
+          }
+        >
+          <IconX aria-hidden="true" />
+        </Dialog.Close>
+        <Kbd aria-hidden="true">{t("productivity.escapeKey")}</Kbd>
+      </div>
+      <div className="min-w-0 flex-1 text-end">{children}</div>
     </header>
   );
 }
@@ -156,7 +165,7 @@ function FocusModalBody({
       {...props}
       data-slot="focus-modal-body"
       className={cn(
-        "min-h-0 flex-1 overflow-auto overscroll-contain",
+        "min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain",
         className,
       )}
     >
@@ -175,7 +184,7 @@ function FocusModalFooter({
       {...props}
       data-slot="focus-modal-footer"
       className={cn(
-        "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-popover px-5 py-3",
+        "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-popover p-4",
         className,
       )}
     >

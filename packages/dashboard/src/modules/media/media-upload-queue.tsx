@@ -51,17 +51,19 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
         trigger.current.focus({ preventScroll: true })
       }}>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('media.uploadFiles')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="overflow-auto overscroll-contain p-4 sm:p-6">
-          <FocusModal.Description className="sr-only">{t('media.dropFiles')}</FocusModal.Description>
-          {open && <MediaUploadQueue client={client} models={models} collection={collection} kinds={kinds} droppedFiles={droppedFiles}
-            onAssetUploaded={onAssetUploaded} onBusyChange={pending => {
-              uploading.current = pending
-              setBusy(pending)
-              onBusyChange?.(pending)
-            }} onUploaded={model => {
-              void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
-              void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model] })
-            }} />}
+        <FocusModal.Body>
+          <div className="mx-auto max-w-3xl p-4 sm:p-6">
+            <FocusModal.Description className="sr-only">{t('media.dropFiles')}</FocusModal.Description>
+            {open && <MediaUploadQueue client={client} models={models} collection={collection} kinds={kinds} droppedFiles={droppedFiles}
+              onAssetUploaded={onAssetUploaded} onBusyChange={pending => {
+                uploading.current = pending
+                setBusy(pending)
+                onBusyChange?.(pending)
+              }} onUploaded={model => {
+                void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
+                void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model] })
+              }} />}
+          </div>
         </FocusModal.Body>
         <FocusModal.Footer><Button type="button" variant="secondary" disabled={busy}
           onClick={() => changeOpen(false)}>{t('common.actions.done')}</Button></FocusModal.Footer>
