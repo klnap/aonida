@@ -20,30 +20,34 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const uploaded = await upload('reference-check.png')
     const target = { model: 'assets', id: uploaded.document.id }
     assert.equal((await cms.media.usage(target)).ready, false)
-    assert.match((await cms.media.deleteMany([target]))[0]?.message ?? '', /index is rebuilt/)
+    assert.equal((await cms.media.deleteMany([target]))[0]?.errorReason, 'mediaReferenceIndexUnavailable')
     const illustration = { model: 'assets', assetId: target.id, framing: {} }
     const owner = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Media reference owner', illustration } })
     const rebuild = await cms.media.reconcile()
     assert(!rebuild.issues.some(issue => issue.status === 'index-failed' || issue.status === 'cleanup-failed'))
     assert.equal((await cms.media.usage(target)).ready, true)
     assert.equal((await cms.media.usage(target)).working, 1)
-    assert.match((await cms.media.deleteMany([target]))[0]?.message ?? '', /referenced/)
+    assert.equal((await cms.media.deleteMany([target]))[0]?.errorReason, 'mediaDeleteReferences')
     const removed = await cms.api.update({ model: 'articles', id: owner.id, locale: 'pl', expectedVersion: owner.version!, data: { illustration: null } })
     const afterRemoval = await cms.media.usage(target)
     assert.equal(afterRemoval.working, 0)
     assert(afterRemoval.historical > 0)
     assert.equal((await cms.media.deleteMany([target]))[0]?.status, 'blocked')
     await cms.api.delete({ model: 'articles', id: owner.id, expectedVersion: removed.version! })
-    assert.equal((await cms.media.usage(target)).total, 0)
-    assert.equal((await cms.media.deleteMany([target]))[0]?.status, 'deleted')
-    assert.equal(await cms.media.stat(target), null)
-    console.log('Media reference lifecycle passed: fail closed, reconcile, live and historical protection, owner cleanup and physical deletion.')
+    assert((await cms.media.usage(target)).historical > 0)
+    assert.equal((await cms.media.deleteMany([target]))[0]?.status, 'blocked')
+    const unreferenced = await upload('unreferenced.png')
+    const unusedTarget = { model: 'assets', id: unreferenced.document.id }
+    assert.equal((await cms.media.deleteMany([unusedTarget]))[0]?.status, 'deleted')
+    assert.equal(await cms.media.stat(unusedTarget), null)
+    console.log('Media reference lifecycle passed: fail closed, reconcile, retained history, and unreferenced physical deletion.')
 
     const fixtureMedia = await upload('browser-fixture.png')
     const category = await cms.api.create({ model: 'categories', data: { code: 'browser' } })
     await cms.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
     const draft = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
+    const keyboardPublish = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Keyboard publish' } })
     const english = await cms.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
     const published = await cms.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
     await cms.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
@@ -77,7 +81,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id }) },
+        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }
