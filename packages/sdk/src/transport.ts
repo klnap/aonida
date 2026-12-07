@@ -1,5 +1,5 @@
-import { CONTENT_QUERY_PATH } from '../content/types.js'
-import type { ContentErrorCode } from '../content/types.js'
+import { CONTENT_QUERY_PATH } from './contracts.js'
+import type { ContentErrorCode } from './contracts.js'
 
 export type ContentProblemCode = ContentErrorCode | 'JSON_REQUIRED' | 'CONTENT_ENCODING_UNSUPPORTED' | 'METHOD_NOT_ALLOWED' | 'INVALID_JSON'
 

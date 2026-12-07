@@ -3,14 +3,11 @@
   "compilerOptions": {
     "incremental": false,
     "paths": {
-      "@klnap/cms": [
-        "../../packages/backend/src/index.ts"
-      ],
-      "@klnap/cms/sdk": [
-        "../../packages/backend/src/sdk/index.ts"
-      ],
       "@/*": [
         "./src/*"
+      ],
+      "@klnap/cms-sdk": [
+        "../../packages/sdk/src/index.ts"
       ]
     }
   }

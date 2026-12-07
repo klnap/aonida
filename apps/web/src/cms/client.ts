@@ -1,6 +1,6 @@
 import 'server-only'
 import * as v from 'valibot'
-import { ContentRequestError, createClient } from '@klnap/cms/sdk'
+import { ContentRequestError, createClient } from '@klnap/cms-sdk'
 import { websiteConfig } from './config'
 import type { ContentSchema } from './schema.generated'
 

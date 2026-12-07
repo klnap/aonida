@@ -1,9 +1,12 @@
+import type { ContentMediaField } from '@klnap/cms-sdk/contracts'
+import type { JsonValue } from '@klnap/cms-sdk/contracts'
 import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from './errors.js'
 
 export type LocalizationMode = 'none' | 'field' | 'document'
 
-export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+export type { JsonValue } from '@klnap/cms-sdk/contracts'
+
 
 export interface FieldAdminConfig {
   /** Set to false to exclude this field from provider translation. Shared, unique and slug fields are always excluded. */
@@ -71,9 +74,7 @@ export interface FieldBase<TType extends string = string> {
 
 export type ContentFilterOperator = 'equals' | 'notEquals' | 'in' | 'contains' | 'startsWith' | 'endsWith' |
   'gt' | 'gte' | 'lt' | 'lte' | 'exists'
-export type ContentMediaField = 'id' | 'url' | 'filename' | 'mimeType' | 'width' | 'height' | 'size' | 'duration' |
-  'alt' | 'caption' | 'poster' | 'framing' | 'crop' | 'focalPoint'
-
+export type { ContentMediaField } from '@klnap/cms-sdk/contracts'
 export interface ContentFieldAccess {
   readonly public: boolean
   readonly filter?: readonly ContentFilterOperator[]

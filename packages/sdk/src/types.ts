@@ -1,7 +1,7 @@
-import type { PublicQueryField, PublicQuerySchema } from '../content/query-presets.js'
-import type { ContentMediaField, JsonValue } from '../types.js'
-import type { MediaCrop, MediaFocalPoint, MediaFraming } from '../media/framing.js'
-import type { TableOfContentsItem } from '../rich-text/heading-anchors.js'
+import type { PublicQueryField, PublicQuerySchema } from './contracts.js'
+import type { ContentMediaField, JsonValue } from './contracts.js'
+import type { MediaCrop, MediaFocalPoint, MediaFraming } from './contracts.js'
+import type { TableOfContentsItem } from './contracts.js'
 import type { CursorPaginationOptions, PagePaginationOptions } from './pagination.js'
 
 export type ContentSchemaDefinition = PublicQuerySchema

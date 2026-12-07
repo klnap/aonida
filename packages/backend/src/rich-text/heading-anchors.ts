@@ -1,10 +1,5 @@
-/** Public heading identity, separate from the editor's internal node ID. */
-export interface TableOfContentsItem {
-  readonly id: string
-  readonly level: number
-  readonly text: string
-}
-
+import type { TableOfContentsItem } from '@klnap/cms-sdk/contracts'
+export type { TableOfContentsItem } from '@klnap/cms-sdk/contracts'
 const anchorLimit = 80
 const headingTextLimit = 512
 export function headingLevel(value: unknown): number {

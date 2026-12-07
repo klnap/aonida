@@ -465,7 +465,7 @@ Other workflows include `locales add de --label German`, `models locales set pag
 
 ### Next.js consumer (`apps/web`)
 
-`apps/web` is the official Next.js 16.5.0 consumer example (App Router, React Server Components, Cache Components). It talks only to the public Content API of a running CMS (`CMS_URL`): no CMS runtime, no database adapter, no Management API, no credentials. The CMS Core stays framework-independent. Copy `apps/web/.env.example`; run it against the Playground with `bun run web` (source development; nothing is published, and `@klnap/cms/sdk` resolves from the built package, so run `bun run build` first). `bun run --filter @klnap/cms-web-example content:typegen` regenerates `src/cms/schema.generated.ts` from the CMS's public query schema, which gives the typed SDK client (`createClient<ContentSchema>`) its inference. The types describe the schema at generation time; locales are runtime data and stay plain strings.
+`apps/web` is the official Next.js 16.5.0 consumer example (App Router, React Server Components, Cache Components). It talks only to the public Content API of a running CMS (`CMS_URL`): no CMS runtime, no database adapter, no Management API, no credentials. The CMS Core stays framework-independent. Copy `apps/web/.env.example`; run it against the Playground with `bun run web` (source development; nothing is published, and `@klnap/cms-sdk` resolves from the built package, so run `bun run build` first). `bun run --filter @klnap/cms-web-example content:typegen` regenerates `src/cms/schema.generated.ts` from the CMS's public query schema, which gives the typed SDK client (`createClient<ContentSchema>`) its inference. The types describe the schema at generation time; locales are runtime data and stay plain strings.
 
 **Locales are four separate things.** The CMS registry says which locales exist, each model's policy says which of them it supports, the application says which it exposes, and the website has a default. Exposure is application-owned content: the published `site-settings` singleton carries `websiteLocales` (comma-separated, for example `pl,en`) and `defaultWebsiteLocale`, edited in the Dashboard and published like any content. `WEBSITE_LOCALES` and `WEBSITE_DEFAULT_LOCALE` are only the deployment fallback (used while the singleton list is empty) and the prerender sample. A request locale is served only if it is exposed, registered in the CMS and, for the page's model, supported by that model's policy (`resolveLocale`, `modelSupportsLocale` in `src/cms/locales.ts`); otherwise the page answers 404, with no fallback to another language. Registering a CMS locale never makes it public. To add German: register it (or apply declarative configuration), let the relevant models support it, add `de` to `websiteLocales` and publish the singleton. The Outbox events invalidate the localization and site-settings tags immediately (site-settings is an immediate-expiry model, never stale-while-revalidate), so `/de` becomes routable and a removed locale stops being accepted without a rebuild, after delivery. For example, with CMS locales pl, en, de, Pages `Selected(pl, en)`, museum objects `All` and a website exposing pl and en, German museum-object content can exist without a German website. A CMS outage throws `CmsUnavailableError` instead of looking like a missing page, and it is never cached. The added fields need migration `0023_site_settings_website_locales` (authored, applied by you).
 
@@ -869,8 +869,8 @@ try {
 The generated module contains public query capabilities and imports only the SDK type contract. It can be committed and used from server or frontend TypeScript.
 
 ```ts
-import { createClient, pagination } from '@klnap/cms/sdk'
-import type { Select } from '@klnap/cms/sdk'
+import { createClient, pagination } from '@klnap/cms-sdk'
+import type { Select } from '@klnap/cms-sdk'
 import type { ContentSchema } from './cms.generated'
 
 const content = createClient<ContentSchema>({
@@ -960,7 +960,7 @@ Import public components from `@klnap/cms/ui` or its equivalent `@klnap/cms/ui/r
 
 ```tsx
 // app/articles/[slug]/page.tsx
-import { createClient } from '@klnap/cms/sdk'
+import { createClient } from '@klnap/cms-sdk'
 import { RichText, TableOfContents } from '@klnap/cms/ui'
 import type { ContentSchema } from '@/cms.generated'
 

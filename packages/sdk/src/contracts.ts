@@ -1,0 +1,53 @@
+export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
+  'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
+  'DRAFT_UNAUTHORIZED' | 'FIND_ONE_MULTIPLE' | 'QUERY_LIMIT' | 'REQUEST_TOO_LARGE' | 'SEARCH_UNAVAILABLE' | 'SEARCH_INCOMPLETE' |
+  'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
+
+export const CONTENT_QUERY_PATH = '/api/content/v1/query'
+
+export interface PublicQueryField {
+  name: string
+  type: string
+  dataType: string
+  /** Field locale ownership is part of the public response contract. */
+  localized: boolean
+  /** Required according to the consumer schema; optional fields may serialize as null. */
+  required: boolean
+  /** Conservative wire nullability; required is editorial validation, not a serialization guarantee. */
+  nullable: boolean
+  /** Field may be named in where; for groups/lists this enables nested predicates rather than scalar operators. */
+  filterable: boolean
+  filter: readonly string[]
+  sort: boolean
+  /** Indicates the Rich Text field selection extension `{ toc: true }`. */
+  toc?: true
+  /** Public select field values, when the field is an enum-like select. */
+  options?: readonly string[]
+  relationTo?: string
+  hasMany?: boolean
+  fields?: readonly PublicQueryField[]
+  blocks?: readonly { id: string; fields: readonly PublicQueryField[] }[]
+  media?: readonly string[]
+}
+export interface PublicQuerySchema {
+  locales: readonly string[]
+  defaultLocale?: string
+  cursor: boolean
+  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; fields: readonly PublicQueryField[] }[]
+}
+
+export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+
+export type ContentMediaField = 'id' | 'url' | 'filename' | 'mimeType' | 'width' | 'height' | 'size' | 'duration' |
+  'alt' | 'caption' | 'poster' | 'framing' | 'crop' | 'focalPoint'
+
+export interface MediaCrop { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export interface MediaFocalPoint { readonly x: number; readonly y: number }
+export interface MediaFraming { readonly crop?: MediaCrop; readonly focalPoint?: MediaFocalPoint; readonly aspectRatio?: number | null }
+
+/** Public heading identity, separate from the editor's internal node ID. */
+export interface TableOfContentsItem {
+  readonly id: string
+  readonly level: number
+  readonly text: string
+}

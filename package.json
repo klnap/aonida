@@ -11,7 +11,7 @@
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "bun run --filter @klnap/cms build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground build:dashboard",
+    "build": "bun run --filter @klnap/cms-sdk build && bun run --filter @klnap/cms build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground build:dashboard",
     "typecheck": "bun run build && bun run --filter @klnap/cms typecheck && bun run --filter @klnap/dashboard typecheck && bun run --filter @klnap/database-postgres typecheck && bun run --filter @klnap/cms-playground typecheck",
     "playground": "bun run --filter @klnap/cms-playground start",
     "dashboard": "bun run --filter @klnap/dashboard generate-icon-catalog && bun run --filter @klnap/dashboard generate-typography-catalog && bun run --filter @klnap/cms-playground dashboard",
@@ -31,7 +31,7 @@
     "graphify:query": "graphify query",
     "graphify:path": "graphify path",
     "graphify:explain": "graphify explain",
-    "check:architecture": "depcruise packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
+    "check:architecture": "depcruise packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
     "test": "bun run --filter @klnap/dashboard test && bun run --filter @klnap/cms test && bun run --filter @klnap/database-postgres test"
   },
   "devDependencies": {

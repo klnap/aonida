@@ -77,6 +77,12 @@
       ],
       "@klnap/cms-example-module/rich-text": [
         "./modules/example/rich-text.ts"
+      ],
+      "@klnap/cms-sdk": [
+        "./packages/sdk/src/index.ts"
+      ],
+      "@klnap/cms-sdk/contracts": [
+        "./packages/sdk/src/contracts.ts"
       ]
     }
   }

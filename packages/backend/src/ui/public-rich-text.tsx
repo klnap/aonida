@@ -4,7 +4,7 @@ import { parsePublicMediaUrl } from '../content/media-delivery.js'
 import { composeHeadingAnchor, headingLevel, isHeadingAnchor } from '../rich-text/heading-anchors.js'
 import { isSafeRichTextUrl, parseContentLink } from '../rich-text/url.js'
 import type { ContentLinkResolver } from '../rich-text/url.js'
-import type { RichTextData, RichTextDataWithToc, RichTextMark, RichTextNode } from '../sdk/types.js'
+import type { RichTextData, RichTextDataWithToc, RichTextMark, RichTextNode } from '@klnap/cms-sdk'
 import { Image, Video } from './public-media.js'
 import type { PublicMediaData } from './public-media.js'
 

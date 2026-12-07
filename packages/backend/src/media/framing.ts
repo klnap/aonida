@@ -1,6 +1,6 @@
-export interface MediaCrop { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-export interface MediaFocalPoint { readonly x: number; readonly y: number }
-export interface MediaFraming { readonly crop?: MediaCrop; readonly focalPoint?: MediaFocalPoint; readonly aspectRatio?: number | null }
+import type { MediaCrop, MediaFocalPoint, MediaFraming } from '@klnap/cms-sdk/contracts'
+export type { MediaCrop, MediaFocalPoint, MediaFraming } from '@klnap/cms-sdk/contracts'
+
 
 /** Coordinates are normalized to the oriented source: origin is top-left, and values are in [0, 1]. */
 export function normalizeMediaFraming(value: unknown): MediaFraming {

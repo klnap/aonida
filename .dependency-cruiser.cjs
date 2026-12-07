@@ -1,7 +1,14 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/sdk', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
 module.exports = {
   forbidden: [
+    {
+      name: 'sdk-independent',
+      comment: 'The SDK owns the wire contract and transports it without runtime or package dependencies.',
+      severity: 'error',
+      from: { path: '^packages/sdk/src/' },
+      to: { pathNot: '^packages/sdk/src/' },
+    },
     {
       name: 'backend-not-dashboard',
       comment: 'The backend, adapters and SDK never import the Dashboard application.',

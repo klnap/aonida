@@ -1,3 +1,4 @@
+import type { PublicQueryField, PublicQuerySchema } from '@klnap/cms-sdk/contracts'
 import type { CompiledField, CompiledSchema } from '../schema.js'
 import { isPublicContentFilterField, isPublicContentProjectionField, isPublicContentSortField, publicSearchFields } from './plan.js'
 
@@ -19,36 +20,7 @@ export interface PresetStore {
   read(actor: string): Promise<PresetLibrary>
   update(actor: string, change: (library: PresetLibrary) => PresetLibrary): Promise<PresetLibrary>
 }
-export interface PublicQueryField {
-  name: string
-  type: string
-  dataType: string
-  /** Field locale ownership is part of the public response contract. */
-  localized: boolean
-  /** Required according to the consumer schema; optional fields may serialize as null. */
-  required: boolean
-  /** Conservative wire nullability; required is editorial validation, not a serialization guarantee. */
-  nullable: boolean
-  /** Field may be named in where; for groups/lists this enables nested predicates rather than scalar operators. */
-  filterable: boolean
-  filter: readonly string[]
-  sort: boolean
-  /** Indicates the Rich Text field selection extension `{ toc: true }`. */
-  toc?: true
-  /** Public select field values, when the field is an enum-like select. */
-  options?: readonly string[]
-  relationTo?: string
-  hasMany?: boolean
-  fields?: readonly PublicQueryField[]
-  blocks?: readonly { id: string; fields: readonly PublicQueryField[] }[]
-  media?: readonly string[]
-}
-export interface PublicQuerySchema {
-  locales: readonly string[]
-  defaultLocale?: string
-  cursor: boolean
-  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; fields: readonly PublicQueryField[] }[]
-}
+export type { PublicQueryField, PublicQuerySchema } from '@klnap/cms-sdk/contracts'
 export interface QueryPlaygroundData extends PresetLibrary { schema: PublicQuerySchema }
 
 const filterableScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])

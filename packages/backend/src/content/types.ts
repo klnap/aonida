@@ -1,3 +1,4 @@
+import type { ContentErrorCode } from '@klnap/cms-sdk/contracts'
 import type { CompiledField, CompiledModel } from '../schema.js'
 import type { CompiledSearchField } from '../search.js'
 import type { ContentFilterOperator, JsonValue } from '../types.js'
@@ -110,10 +111,7 @@ export interface ContentQueryPlan {
 }
 export type ContentExecutor = (plan: ContentQueryPlan, context: ContentExecutionContext) => Promise<unknown>
 
-export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
-  'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
-  'DRAFT_UNAUTHORIZED' | 'FIND_ONE_MULTIPLE' | 'QUERY_LIMIT' | 'REQUEST_TOO_LARGE' | 'SEARCH_UNAVAILABLE' | 'SEARCH_INCOMPLETE' |
-  'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
+export type { ContentErrorCode } from '@klnap/cms-sdk/contracts'
 export class ContentError extends Error {
   constructor(
     readonly status: number,
@@ -127,7 +125,7 @@ export class ContentError extends Error {
   }
 }
 
-export const CONTENT_QUERY_PATH = '/api/content/v1/query'
+export { CONTENT_QUERY_PATH } from '@klnap/cms-sdk/contracts'
 export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
 
 export const CONTENT_QUERY_LIMITS = Object.freeze({
