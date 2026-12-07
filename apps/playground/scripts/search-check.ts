@@ -1,0 +1,23 @@
+import { createCMS, localStorage } from '@klnap/cms'
+import { backfillPostgresSearch, postgres, preparePostgresSearch } from '@klnap/database-postgres'
+import { config } from '../cms.config.js'
+import { withIsolatedFixture } from './isolated-fixture.js'
+
+/** Provisions content search on a disposable database, backfills it and finds a document. Run with `bun run search:check`. */
+await withIsolatedFixture(async ({ url, storageDirectory }) => {
+  const cms = await createCMS({ ...config, storage: [localStorage({ directory: storageDirectory })], database: postgres({ url, maxConnections: 3 }) })
+  try {
+    const suffix = Date.now().toString(36)
+    await cms.api.create({ model: 'articles', locale: 'pl', data: { title: `Wyszukiwarka ${suffix}`, slug: `search-${suffix}` } })
+    await preparePostgresSearch({ url, schema: cms.schema })
+    let progress = await backfillPostgresSearch({ url, schema: cms.schema }, 50)
+    for (let guard = 0; !progress.ready && guard < 50; guard++) progress = await backfillPostgresSearch({ url, schema: cms.schema }, 50)
+    if (!progress.ready) throw new Error('Search backfill did not finish.')
+    const found = await cms.search({
+      query: `Wyszukiwarka ${suffix}`, stage: 'draft', locale: 'pl', limit: 5,
+      visibility: { grants: [{ model: 'articles', fields: ['title'], matchIdentity: false, ids: 'all' }] },
+    })
+    if (!found.results.length) throw new Error(`Search found nothing: ${JSON.stringify(found).slice(0, 200)}`)
+    console.log(`Search check passed: ${found.results.length} hit(s).`)
+  } finally { await cms.close() }
+})

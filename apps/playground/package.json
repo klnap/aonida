@@ -48,6 +48,7 @@
     "auth:reset-password": "bun --tsconfig-override tsconfig.dashboard-dev.json scripts/reset-administrator-password.ts",
     "persistence:check": "bun run scripts/persistence-check.ts",
     "schema:check": "bun run scripts/schema-check.ts",
-    "db:generate": "bun run scripts/generate-migration.ts"
+    "db:generate": "bun run scripts/generate-migration.ts",
+    "search:check": "bun run scripts/search-check.ts"
   }
 }
