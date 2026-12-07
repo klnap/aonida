@@ -1,7 +1,7 @@
 import { OperationError } from './errors.js'
 import type { ErrorCode } from './errors.js'
 import {
-  canonicalLocaleCode, effectiveModelLocales, modelLocaleUsageLabel, modelLocalePolicy, prepareContentLocale, prepareModelLocalePolicy,
+  canonicalLocaleCode, effectiveModelLocales, modelLocaleUsageLabel, modelLocalePolicy, prepareContentLocale, prepareModelLocalePolicy, prepareNewContentLocale,
   projectTransactions, sameLocale, sameModelLocalePolicy,
 } from './localization.js'
 import type { CompiledModel } from './schema.js'
@@ -153,7 +153,7 @@ export function parseConfiguration(input: unknown): CmsConfiguration {
 export function exportConfigurationFrom(state: ProjectLocalizationState, models: ReadonlyMap<string, CompiledModel>): CmsConfiguration {
   if (!state.initialized || !state.defaultLocale) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before exporting its configuration.')
   const locales = [...state.locales].sort((left, right) => left.code < right.code ? -1 : 1)
-    .map(locale => ({ code: locale.code, label: locale.label, direction: locale.direction, ...(locale.flag ? { flag: locale.flag } : {}) }))
+    .map(locale => ({ code: locale.code, label: locale.label, direction: locale.direction, flag: locale.flag ?? null }))
   const entries = [...models.values()].filter(model => model.localization !== 'none').sort((left, right) => left.id < right.id ? -1 : 1)
     // Dynamic All stays { mode: 'all' }; it is never expanded into the current locale list.
     .map(model => [model.id, { locales: modelLocalePolicy(model.id, state) }] as const)
@@ -178,7 +178,7 @@ export async function buildPlan(desired: CmsConfiguration, state: ProjectLocaliz
   for (const declared of desired.localization?.locales ?? []) {
     const existing = current.get(declared.code)
     if (!existing) {
-      const locale = prepareContentLocale(declared)
+      const locale = prepareNewContentLocale(declared)
       registrations.push({ op: 'locale.register', locale, description: `Register locale ${locale.code} (${locale.label})` })
       known.add(locale.code)
       continue

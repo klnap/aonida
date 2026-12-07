@@ -35,7 +35,7 @@ async function main(databaseUrl: string) {
 async function prepareLocales(runtime: Runtime) {
   const project = await runtime.project.get()
   if (!project.initialized) throw new Error('Initialize the local Playground project before running the editorial seed.')
-  for (const locale of [{ code: 'pl', label: 'Polski', flag: 'pl' }, { code: 'en', label: 'English', flag: 'gb' }]) {
+  for (const locale of [{ code: 'pl', label: 'Polski', flag: 'PL' }, { code: 'en', label: 'English', flag: 'GB' }]) {
     if (!project.locales.some(existing => existing.code === locale.code)) await runtime.project.registerLocale(locale)
   }
   for (const model of ['articles', 'pages', 'categories']) {

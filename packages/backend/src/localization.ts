@@ -45,6 +45,14 @@ export function prepareContentLocale(input: {
   return { code, label, direction, ...(typeof input.flag === 'string' ? { flag: input.flag } : {}) }
 }
 
+export function prepareNewContentLocale(input: ContentLocaleInput): ContentLocale {
+  const locale = prepareContentLocale(input)
+  if (input.flag !== undefined) return locale
+
+  const flag = locale.code === 'en' ? 'GB' : locale.code === 'pl' ? 'PL' : undefined
+  return flag ? { ...locale, flag } : locale
+}
+
 export function inferDirection(code: string): 'ltr' | 'rtl' {
   try {
     const locale = new Intl.Locale(canonicalLocaleCode(code))
@@ -265,11 +273,11 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
       return requireLocalization().read()
     },
     async initialize(input) {
-      const locale = prepareContentLocale(input.locale)
+      const locale = prepareNewContentLocale(input.locale)
       return initializeProject(database, { projectName: input.projectName, defaultLocale: locale.code, locales: [locale] }, false)
     },
     async registerLocale(input) {
-      const locale = prepareContentLocale(input)
+      const locale = prepareNewContentLocale(input)
       return mutate(tx => transactions.registerLocale(tx, locale))
     },
     async updateLocale(input) {
