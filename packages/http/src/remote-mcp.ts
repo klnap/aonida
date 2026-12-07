@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { createRemoteMcpEndpoint } from '@klnap/cms-mcp'
-import type { Runtime } from '@klnap/cms'
+import type { Runtime } from '@klnap/cms-backend'
 import type { RemoteMcp } from '@klnap/database-postgres/authentication'
 import { request as managementRequest } from '@klnap/cms-mcp/management-client'
 import { trustInternalRequest } from './admin-api.js'
@@ -10,9 +10,9 @@ import { trustInternalRequest } from './admin-api.js'
  * reach the existing Management API in-process, with the principal established by the access-token check and no other:
  * the request object itself is registered as trusted, so no header, cookie or body can supply an identity.
  */
-export function mountRemoteMcp(app: Hono, remote: RemoteMcp, options: { readonly port: number; readonly allowLocalMutations: boolean; readonly logger: Runtime['logger'] }): { readonly close: () => Promise<void> } {
+export function mountRemoteMcp(app: Hono, remote: RemoteMcp, options: { readonly port: number; readonly origin?: string; readonly allowLocalMutations: boolean; readonly logger: Runtime['logger'] }): { readonly close: () => Promise<void> } {
   const resource = new URL(remote.resource)
-  const internal = new URL(`http://127.0.0.1:${options.port}`)
+  const internal = new URL(options.origin ?? `http://127.0.0.1:${options.port}`)
   const endpoint = createRemoteMcpEndpoint({
     protect: (request, serve) => remote.protect(request, serve),
     callFor: principal => (method, path, body, signal) => managementRequest(internal, method, path, body, signal, async (input, init) => {

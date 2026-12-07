@@ -1,6 +1,6 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import type { DatabaseMediaOperations, MediaCatalogEntry, MediaReferenceEntry } from '@klnap/cms/database'
+import type { DatabaseMediaOperations, MediaCatalogEntry, MediaReferenceEntry } from '@klnap/cms-backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]

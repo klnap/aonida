@@ -4,7 +4,7 @@ import type { ReactNode, RefObject } from 'react'
 import { ChatBubble, ChevronDownMini, EllipsisHorizontal, GlobeEurope, History, ArrowsPointingOut, Link, SquareTwoStack, ArrowUturnLeft, ArrowUpTray, Language } from '@medusajs/icons'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
-import type { DashboardBootstrap, DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 import { Button, clx, DropdownMenu, Heading, IconButton, Label, StatusBadge, Text, Tooltip } from '@medusajs/ui'
 
 export function PageHeading({ title, subtitle, titleActions, actions }: { title: string; subtitle?: string | undefined; titleActions?: ReactNode; actions?: ReactNode }) {

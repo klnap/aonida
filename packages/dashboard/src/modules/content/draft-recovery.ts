@@ -1,4 +1,4 @@
-import type { DashboardField, DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardField, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 import type { RevisionChange } from './revision-review.js'
 import { revisionChanges } from './revision-review.js'
 import type { RevisionScope } from './revision-review.js'

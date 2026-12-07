@@ -1,4 +1,4 @@
-import type { DashboardBootstrap, DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 import { isRecord } from '../../components/dashboard-format.js'
 
 export const allLocaleOption = 'all'

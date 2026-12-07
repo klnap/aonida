@@ -3,12 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { localizeDashboardSchema } from '../../i18n/schema.js'
 import { createContext, useCallback, useContext } from 'react'
 import { QueryClient, queryOptions, useQuery } from '@tanstack/react-query'
-import type { TranslationFilter } from '@klnap/cms/browser'
+import type { TranslationFilter } from '@klnap/cms-backend/browser'
 import { DashboardClient } from './client.js'
 import { allLocaleOption, resolveLocaleScope } from '../workspace/locale-scope.js'
 import type { MediaViewState } from './media-state.js'
 import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
-import type { DashboardBootstrap, DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 
 export type SearchState = {
   publication?: 'draft' | 'published' | 'modified' | undefined

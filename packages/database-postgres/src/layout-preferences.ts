@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
-import { parseLayoutPreference } from '@klnap/cms/dashboard-contract'
-import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@klnap/cms/dashboard-contract'
+import { parseLayoutPreference } from '@klnap/cms-backend/dashboard-contract'
+import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@klnap/cms-backend/dashboard-contract'
 
 export type LayoutSaveResult = StoredLayoutPreference | 'conflict'
 

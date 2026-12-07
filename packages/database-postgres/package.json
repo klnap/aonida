@@ -16,18 +16,18 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp src/framework-schema.sql dist/framework-schema.sql",
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/framework-schema.sql dist/framework-schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "bun run migrate.ts",
     "test": "bun test test"
   },
   "dependencies": {
-    "@klnap/cms": "workspace:*",
     "@mikro-orm/core": "7.2.13",
     "@mikro-orm/migrations": "7.2.13",
     "@mikro-orm/postgresql": "7.2.13",
     "kysely": "0.29.9",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "@klnap/cms-backend": "workspace:*"
   },
   "devDependencies": {
     "@better-auth/api-key": "1.7.29",

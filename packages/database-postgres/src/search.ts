@@ -1,7 +1,7 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import { isDocumentId, OperationError, searchFilename } from '@klnap/cms'
-import type { SearchDatabase } from '@klnap/cms/database'
+import { isDocumentId, OperationError, searchFilename } from '@klnap/cms-backend'
+import type { SearchDatabase } from '@klnap/cms-backend/database'
 import type { PostgresSchema } from './schema.js'
 import { searchFingerprint, searchLanguages } from './search-schema.js'
 

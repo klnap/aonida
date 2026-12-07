@@ -11,11 +11,11 @@
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "bun run --filter @klnap/cms-sdk build && bun run --filter @klnap/cms build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-mcp build && bun run --filter @klnap/cms-http build && bun run --filter @klnap/cms-cli build && bun run --filter @klnap/cms-playground build:dashboard",
-    "typecheck": "bun run build && bun run --filter @klnap/cms typecheck && bun run --filter @klnap/dashboard typecheck && bun run --filter @klnap/database-postgres typecheck && bun run --filter @klnap/cms-playground typecheck",
+    "build": "bun run --filter @klnap/cms-sdk build && bun run --filter @klnap/cms-backend build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-mcp build && bun run --filter @klnap/cms-http build && bun run --filter @klnap/cms-cli build && bun run --filter @klnap/cms build && bun run --filter @klnap/cms-playground build:dashboard",
+    "typecheck": "bun run build && bun run --filter @klnap/cms-backend typecheck && bun run --filter @klnap/dashboard typecheck && bun run --filter @klnap/database-postgres typecheck && bun run --filter @klnap/cms-playground typecheck",
     "playground": "bun run --filter @klnap/cms-playground start",
     "dashboard": "bun run --filter @klnap/dashboard generate-icon-catalog && bun run --filter @klnap/dashboard generate-typography-catalog && bun run --filter @klnap/cms-playground dashboard",
-    "dashboard:serve": "bun run --filter @klnap/cms build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground dashboard:serve",
+    "dashboard:serve": "bun run --filter @klnap/cms-backend build && bun run --filter @klnap/dashboard build && bun run --filter @klnap/database-postgres build && bun run --filter @klnap/cms-playground dashboard:serve",
     "db:up": "bun run --filter @klnap/cms-playground db:up",
     "db:generate": "bun run --filter @klnap/cms-playground db:generate",
     "db:migrate": "bun run --filter @klnap/database-postgres migrate",
@@ -31,8 +31,8 @@
     "graphify:query": "graphify query",
     "graphify:path": "graphify path",
     "graphify:explain": "graphify explain",
-    "check:architecture": "depcruise packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
-    "test": "bun run --filter @klnap/dashboard test && bun run --filter @klnap/cms test && bun run --filter @klnap/database-postgres test"
+    "check:architecture": "depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
+    "test": "bun run --filter @klnap/dashboard test && bun run --filter @klnap/cms-backend test && bun run --filter @klnap/database-postgres test"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -107,7 +107,7 @@ export interface Runtime {
   close(): Promise<void>
 }
 
-export async function createRuntime(config: Config): Promise<Runtime> {
+function compileRuntime(config: Omit<Config, 'database'>) {
   validateConfig(config)
   const orderedModules = resolveModules(config.modules)
   // Validate serializable Dashboard resources before opening the database.
@@ -121,6 +121,15 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const models = new ModelRegistry(config.models, orderedModules, fields)
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  return { orderedModules, fields, blocks, richText, models, schema }
+}
+
+export function compileApplicationSchema(config: Omit<Config, 'database'>): CompiledSchema {
+  return compileRuntime(config).schema
+}
+
+export async function createRuntime(config: Config): Promise<Runtime> {
+  const { orderedModules, fields, blocks, richText, models, schema } = compileRuntime(config)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
   let withTransaction: RunLocalTransaction

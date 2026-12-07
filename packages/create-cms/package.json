@@ -1,0 +1,12 @@
+{
+  "name": "@klnap/create-cms",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "create-cms": "./create.js"
+  },
+  "files": ["create.js", "dist/starter"],
+  "scripts": {
+    "build": "bun stage-starter.js"
+  }
+}

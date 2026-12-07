@@ -20,15 +20,15 @@ import { CircleHalfSolid, Code, EllipsisHorizontal, GlobeEurope, ChevronRight, C
 import { Avatar, Button, Divider, DropdownMenu, clx, Heading, I18nProvider, IconButton, Select, Skeleton, Text, Toaster, Tooltip, TooltipProvider } from '@medusajs/ui'
 import { DashboardClient } from '../core/api/client.js'
 import { DashboardErrorBoundary, DashboardRouteError } from '../components/dashboard-error.js'
-import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '@klnap/cms/dashboard-contract'
-import { DashboardAuthRequiredError } from '@klnap/cms/dashboard-contract'
-import type { RichTextFeatureDefinition } from '@klnap/cms/browser'
+import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardAuthRequiredError } from '@klnap/cms-backend/dashboard-contract'
+import type { RichTextFeatureDefinition } from '@klnap/cms-backend/browser'
 import { RichTextFeatureLoaderContext, RichTextFeaturesContext } from '../modules/content/rich-text-context.js'
 import { LocaleLabel, localeName } from '../components/locale-label.js'
 import { Shell, Topbar } from '../layouts/shell.js'
 import { getDocumentTitle } from '../modules/content/editorial-components.js'
 import { CollectionRoute, translationFilter } from '../modules/content/collection-route.js'
-import { supportsTrash } from '@klnap/cms/dashboard-contract'
+import { supportsTrash } from '@klnap/cms-backend/dashboard-contract'
 
 const unavailableBootstrap: DashboardBootstrap = {
   project: { initialized: false, locales: [], modelLocaleSelections: [] },
@@ -64,7 +64,7 @@ import { NavigationRail, NavigationTree } from '../layouts/navigation-tree.js'
 import type { NavigationRow } from '../layouts/navigation-tree.js'
 import { resolveWorkspaceNavigation } from '../core/navigation/dashboard-workspace-navigation.js'
 import type { WorkspaceNavigationItem } from '../core/navigation/dashboard-workspace-navigation.js'
-import { isDocumentId } from '@klnap/cms/browser'
+import { isDocumentId } from '@klnap/cms-backend/browser'
 import { useDashboardNavigationState } from '../core/navigation/dashboard-navigation-state.js'
 import type { WorkspaceSession } from '../modules/query-playground/session.js'
 

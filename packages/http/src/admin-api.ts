@@ -3,20 +3,20 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@klnap/database-postgres/authentication'
 import type { AdminAuthentication } from '@klnap/database-postgres/authentication'
-import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@klnap/cms'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@klnap/cms'
-import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms'
+import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@klnap/cms-backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@klnap/cms-backend'
+import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms-backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
-import { mediaKinds, mediaSorts } from '@klnap/cms/media'
-import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
+import { mediaKinds, mediaSorts } from '@klnap/cms-backend/media'
+import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms-backend/media'
 import { Hono } from 'hono'
-import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
-import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/dashboard-contract'
-import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@klnap/cms/dashboard-contract'
-import type { LayoutPreference } from '@klnap/cms/dashboard-contract'
-import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
-import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms/database'
+import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms-backend'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms-backend'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms-backend/dashboard-contract'
+import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@klnap/cms-backend/dashboard-contract'
+import type { LayoutPreference } from '@klnap/cms-backend/dashboard-contract'
+import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms-backend/database'
+import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms-backend/database'
 
 import { collectionChanges } from './collection-changes.js'
 import { discussion } from './comments.js'
@@ -25,8 +25,7 @@ import type { CommentAccess } from './comments.js'
 class PayloadTooLargeError extends Error {}
 
 // One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
-const requestIds = new AsyncLocalStorage<string>()
-let activeLogger: Runtime['logger'] = () => undefined
+const requests = new AsyncLocalStorage<{ id: string; logger: Runtime['logger'] }>()
 // The authenticated administrator of the current request, set once by the gate below. Core never sees a session.
 const principals = new AsyncLocalStorage<TrustedPrincipal>()
 // Requests the server itself built after authenticating a principal elsewhere (Remote MCP). Membership is by object
@@ -37,13 +36,15 @@ export function trustInternalRequest(request: Request, principal: RestrictedPrin
   return request
 }
 
-export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
+export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
-  activeLogger = runtime.logger
+  const originPolicy = options.origin ? new URL(options.origin) : undefined
+  const production = options.production ?? process.env.NODE_ENV === 'production'
+  const acceptHost = (host: string) => originPolicy ? host.toLowerCase() === originPolicy.host.toLowerCase() : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
   app.use('/api/admin/*', async (context, next) => {
     const requestId = crypto.randomUUID()
     context.header('X-Request-Id', requestId)
-    await requestIds.run(requestId, next)
+    await requests.run({ id: requestId, logger: runtime.logger }, next)
   })
   const setupToken = process.env.DASHBOARD_SETUP_TOKEN
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
@@ -57,13 +58,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     return principalActor(principal)
   } }
 
-  const canPurgeTrash = () => process.env.NODE_ENV !== 'production' && options.allowLocalMutations === true &&
+  const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
     Boolean(runtime.database?.documents.integrity?.permanentDeletion)
-  const canSearchDashboard = () => process.env.NODE_ENV !== 'production' && options.allowLocalSearch === true
-  const editorialFeed = process.env.NODE_ENV !== 'production' && options.allowLocalEditorialFeed === true
+  const canSearchDashboard = () => !production && options.allowLocalSearch === true
+  const editorialFeed = !production && options.allowLocalEditorialFeed === true
     ? runtime.database?.editorialFeed : undefined
 
-  const presetStore = process.env.NODE_ENV !== 'production' && options.allowLocalMutations && options.allowQueryPlayground
+  const presetStore = !production && options.allowLocalMutations && options.allowQueryPlayground
     ? runtime.database?.queryPresets : undefined
   const installation = presetStore?.installation().catch(() => undefined)
   const dashboardI18n = resolveDashboardI18n(runtime.config.dashboard?.i18n, runtime.modules.ordered)
@@ -76,7 +77,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
 
   app.use('/api/admin/*', async (context, next) => {
     const host = context.req.header('host') ?? ''
-    if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)) return errorResponse(context, 403, 'LOCAL_ONLY', 'The local admin API only accepts loopback Host values.')
+    if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
     const origin = context.req.header('origin')
     if (context.req.method !== 'GET' && context.req.method !== 'HEAD') {
       const path = new URL(context.req.url).pathname
@@ -102,7 +103,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     if (origin) {
       try {
         const parsed = new URL(origin)
-        if (parsed.protocol !== 'http:' || parsed.host.toLowerCase() !== host.toLowerCase()) return errorResponse(context, 403, 'ORIGIN_REJECTED', 'The request Origin does not match the local Dashboard origin.')
+        if (parsed.origin !== (originPolicy?.origin ?? `http://${host.toLowerCase()}`) || origin !== parsed.origin) return errorResponse(context, 403, 'ORIGIN_REJECTED', 'The request Origin does not match the Dashboard origin.')
       } catch {
         return errorResponse(context, 403, 'ORIGIN_REJECTED', 'The request Origin is invalid.')
       }
@@ -164,7 +165,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   // Better Auth owns /api/auth. Only an allow-list of its routes is reachable (see authentication.ts).
   app.all('/api/auth/*', async context => {
     const host = context.req.header('host') ?? ''
-    if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)) return errorResponse(context, 403, 'LOCAL_ONLY', 'The local server only accepts loopback Host values.')
+    if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
     const server = context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined
     return authentication.handle(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
   })
@@ -189,7 +190,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
     return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
       setupAvailable: false,
-      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(process.env.NODE_ENV !== 'production' ? {
+      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
       workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
     } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
@@ -199,7 +200,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly allowLocalM
   // This remains inside the Playground's loopback-only boundary; it is not production auth.
   app.use('/api/admin/management/v1/*', async (context, next) => {
     context.header('Cache-Control', 'private, no-store')
-    if (process.env.NODE_ENV === 'production') return errorResponse(context, 403, 'LOCAL_ONLY', 'This management adapter is available only in the local Playground.')
+    if (!originPolicy && production) return errorResponse(context, 403, 'LOCAL_ONLY', 'This management adapter requires an explicit application origin in production.')
     await next()
   })
 
@@ -2017,7 +2018,7 @@ function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime
   }
 }
 
-function projectDisplayText(text: { [K in keyof import('@klnap/cms/dashboard-contract').DashboardDisplayText]?: import('@klnap/cms').LocalizedDashboardText | undefined }) {
+function projectDisplayText(text: { [K in keyof import('@klnap/cms-backend/dashboard-contract').DashboardDisplayText]?: import('@klnap/cms-backend').LocalizedDashboardText | undefined }) {
   const { description } = text
   const fallback = resolveDashboardText(description, 'en')
   const localized = Object.fromEntries(Object.entries(text).filter(([, value]) => typeof value === 'object'))
@@ -2341,7 +2342,7 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   if (error instanceof OperationError && error.code === 'UPLOAD_TOO_LARGE') return context.json({ error: operationErrorBody(error) }, 413)
   if (!(error instanceof OperationError)) {
     logDashboardFailure('INTERNAL_ERROR', error)
-    return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The Dashboard request failed.', requestId: requestIds.getStore() } }, 500)
+    return context.json({ error: { code: 'INTERNAL_ERROR', message: 'The Dashboard request failed.', requestId: requests.getStore()?.id } }, 500)
   }
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
@@ -2355,8 +2356,8 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
 function logDashboardFailure(code: string, error: unknown): void {
   // Exception messages can carry storage credentials, document values or SQL parameters, so only the code and stack frames are logged.
   const frames = error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 12).join(' | ') : undefined
-  const requestId = requestIds.getStore()
-  activeLogger({ level: 'error', component: 'management-api', event: 'request.failed', code, ...(requestId ? { requestId } : {}), ...(frames ? { frames } : {}) })
+  const requestId = requests.getStore()?.id
+  requests.getStore()?.logger({ level: 'error', component: 'management-api', event: 'request.failed', code, ...(requestId ? { requestId } : {}), ...(frames ? { frames } : {}) })
 }
 
 function operationErrorBody(error: OperationError, database = false) {
@@ -2372,7 +2373,7 @@ function operationErrorBody(error: OperationError, database = false) {
 }
 
 function errorResponse(context: { json: (body: unknown, status?: number) => Response }, status: number, code: string, message: string,
-  details?: { readonly params?: import('@klnap/cms').OperationParameters; readonly presentation?: import('@klnap/cms').OperationMessage; readonly errorReason?: import('@klnap/cms').OperationErrorReason }): Response {
+  details?: { readonly params?: import('@klnap/cms-backend').OperationParameters; readonly presentation?: import('@klnap/cms-backend').OperationMessage; readonly errorReason?: import('@klnap/cms-backend').OperationErrorReason }): Response {
   return context.json({ error: { code, message, ...details } }, status)
 }
 
@@ -2432,7 +2433,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
   return { ...numbers, ...strings, ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
-function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@klnap/cms').MediaAPI['stat']>>>) {
+function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@klnap/cms-backend').MediaAPI['stat']>>>) {
   const { filename, size, contentType, createdAt, width, height, kind } = metadata
   return { filename, size, contentType, createdAt, width, height, kind }
 }

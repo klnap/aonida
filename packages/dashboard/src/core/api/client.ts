@@ -1,27 +1,27 @@
-import type { TranslationSuggestion } from '@klnap/cms/browser'
-import { DashboardAuthRequiredError } from '@klnap/cms/dashboard-contract'
-import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@klnap/cms/browser'
-import type { Permission } from '@klnap/cms/browser'
-import type { AuthenticationState } from '@klnap/cms/dashboard-contract'
-import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@klnap/cms/dashboard-contract'
-import type { QueryPlaygroundData, PresetLibrary } from '@klnap/cms/browser'
-import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@klnap/cms/browser'
-import type { Dependency } from '@klnap/cms/browser'
-import { collectionOutcomes } from '@klnap/cms/dashboard-contract'
-import type { CollectionChange, CollectionChangePreview } from '@klnap/cms/dashboard-contract'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@klnap/cms/browser'
-import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@klnap/cms/dashboard-contract'
-import type { ContentLocale, ProjectLocalizationState } from '@klnap/cms/browser'
-import type { ModelLocalePolicy } from '@klnap/cms/browser'
-import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@klnap/cms/browser'
-import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@klnap/cms/dashboard-contract'
-import type { EditorialFeedEntry, EditorialFeedMode } from '@klnap/cms/browser'
-import { isDocumentId } from '@klnap/cms/browser'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
-import type { PublishAllResult } from '@klnap/cms/browser'
-import { fieldValidationReasons, operationErrorReasons } from '@klnap/cms/browser'
+import type { TranslationSuggestion } from '@klnap/cms-backend/browser'
+import { DashboardAuthRequiredError } from '@klnap/cms-backend/dashboard-contract'
+import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@klnap/cms-backend/browser'
+import type { Permission } from '@klnap/cms-backend/browser'
+import type { AuthenticationState } from '@klnap/cms-backend/dashboard-contract'
+import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@klnap/cms-backend/dashboard-contract'
+import type { QueryPlaygroundData, PresetLibrary } from '@klnap/cms-backend/browser'
+import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@klnap/cms-backend/browser'
+import type { Dependency } from '@klnap/cms-backend/browser'
+import { collectionOutcomes } from '@klnap/cms-backend/dashboard-contract'
+import type { CollectionChange, CollectionChangePreview } from '@klnap/cms-backend/dashboard-contract'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@klnap/cms-backend/browser'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@klnap/cms-backend/dashboard-contract'
+import type { ContentLocale, ProjectLocalizationState } from '@klnap/cms-backend/browser'
+import type { ModelLocalePolicy } from '@klnap/cms-backend/browser'
+import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@klnap/cms-backend/browser'
+import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@klnap/cms-backend/dashboard-contract'
+import type { EditorialFeedEntry, EditorialFeedMode } from '@klnap/cms-backend/browser'
+import { isDocumentId } from '@klnap/cms-backend/browser'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import type { PublishAllResult } from '@klnap/cms-backend/browser'
+import { fieldValidationReasons, operationErrorReasons } from '@klnap/cms-backend/browser'
 
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@klnap/cms/browser'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@klnap/cms-backend/browser'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -293,7 +293,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'DELETE', { expectedPolicy }, isModelLocalePolicyResult)
   }
 
-  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@klnap/cms/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@klnap/cms-backend/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
     const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
@@ -376,7 +376,7 @@ export class DashboardClient {
     return this.#request(path, undefined, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
   }
 
-  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@klnap/cms/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
+  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@klnap/cms-backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
     const query = new URLSearchParams({ page: String(params.page), q: params.search })
     if (params.kind) query.set('kind', params.kind)
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
@@ -521,7 +521,7 @@ function isErrorBody(value: unknown): value is DashboardErrorBody {
   return typeof error === 'object' && error !== null && 'code' in error && 'message' in error && typeof error.code === 'string' && typeof error.message === 'string'
 }
 
-function isFieldValidation(value: unknown): value is import('@klnap/cms/browser').FieldValidation {
+function isFieldValidation(value: unknown): value is import('@klnap/cms-backend/browser').FieldValidation {
   if (!isRecord(value) || typeof value.path !== 'string' || typeof value.reason !== 'string') return false
   const knownReason = (fieldValidationReasons as readonly string[]).includes(value.reason) ||
     ['minLength', 'maxLength', 'minValue', 'maxValue', 'minRows', 'maxRows'].includes(value.reason) &&
@@ -529,14 +529,14 @@ function isFieldValidation(value: unknown): value is import('@klnap/cms/browser'
   return knownReason && (value.literalMessage === undefined || isString(value.literalMessage) && value.literalMessage.trim().length > 0 && value.literalMessage.length <= 2000) && (value.presentation === undefined || isOperationMessage(value.presentation))
 }
 
-function isOperationParameters(value: unknown): value is import('@klnap/cms/browser').OperationParameters {
+function isOperationParameters(value: unknown): value is import('@klnap/cms-backend/browser').OperationParameters {
   if (!isRecord(value) || Object.keys(value).length > 32) return false
   return Object.entries(value).every(([key, item]) => /^[\w-]{1,64}$/.test(key) &&
     !['__proto__', 'prototype', 'constructor'].includes(key) &&
     (typeof item === 'string' && item.length <= 2000 || typeof item === 'number' && Number.isFinite(item) || typeof item === 'boolean'))
 }
 
-function isOperationMessage(value: unknown): value is import('@klnap/cms/browser').OperationMessage {
+function isOperationMessage(value: unknown): value is import('@klnap/cms-backend/browser').OperationMessage {
   if (!isRecord(value) || typeof value.key !== 'string') return false
   const parts = value.key.split('.')
   return parts.length >= 3 && parts[0] === 'modules' && parts.slice(1).every(part =>
@@ -544,7 +544,7 @@ function isOperationMessage(value: unknown): value is import('@klnap/cms/browser
     (value.params === undefined || isOperationParameters(value.params))
 }
 
-function isOperationErrorReason(value: unknown): value is import('@klnap/cms/browser').OperationErrorReason {
+function isOperationErrorReason(value: unknown): value is import('@klnap/cms-backend/browser').OperationErrorReason {
   return typeof value === 'string' && (operationErrorReasons as readonly string[]).includes(value)
 }
 
@@ -720,7 +720,7 @@ function isEditorialFeed(value: unknown): value is { entries: readonly Editorial
     (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
 }
 
-function isAssetPage(value: unknown): value is { docs: { document: import('@klnap/cms/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
+function isAssetPage(value: unknown): value is { docs: { document: import('@klnap/cms-backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
   return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
     value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
 }
@@ -788,7 +788,7 @@ function integrityPath(model: string, id: string, input: Record<string, string |
   return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/integrity?${integrityQuery(input)}`
 }
 
-function isFieldIssue(value: unknown): value is import('@klnap/cms/browser').FieldIssue {
+function isFieldIssue(value: unknown): value is import('@klnap/cms-backend/browser').FieldIssue {
   return isRecord(value) && isString(value.documentId) && isString(value.field) && isString(value.message) &&
     ['shared', 'localized'].includes(String(value.scope)) &&
     ['REQUIRED_FIELD', 'INVALID_FIELD', 'REFERENCE_UNAVAILABLE', 'REFERENCE_NOT_PUBLISHED', 'REFERENCE_UNSUPPORTED',

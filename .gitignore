@@ -1,4 +1,5 @@
 node_modules/
+.tbd/
 dist/
 apps/playground/.generated/
 .i18next-check/

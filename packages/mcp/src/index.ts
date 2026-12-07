@@ -1,7 +1,7 @@
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { managementInputSchemas } from '@klnap/cms/management-contracts'
-import type { DelegatedPrincipal } from '@klnap/cms'
+import { managementInputSchemas } from '@klnap/cms-backend/management-contracts'
+import type { DelegatedPrincipal } from '@klnap/cms-backend'
 
 /**
  * Semantic MCP tools over the Management API, shared by the local stdio server and the authenticated Remote MCP endpoint.

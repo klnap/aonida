@@ -20,11 +20,11 @@
     }
   },
   "dependencies": {
-    "@klnap/cms": "workspace:*",
-    "@modelcontextprotocol/server": "2.4.0"
+    "@modelcontextprotocol/server": "2.4.0",
+    "@klnap/cms-backend": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "rm -rf dist && tsc -p tsconfig.json"
   }
 }

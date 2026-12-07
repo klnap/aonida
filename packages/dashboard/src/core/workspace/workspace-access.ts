@@ -1,6 +1,6 @@
-import { supportsTrash } from '@klnap/cms/dashboard-contract'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
-import type { DashboardModel } from '@klnap/cms/dashboard-contract'
+import { supportsTrash } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 
 export function modelInPerspective(model: DashboardModel, stage: 'draft' | 'published'): boolean {
   return stage === 'draft' || model.publishing

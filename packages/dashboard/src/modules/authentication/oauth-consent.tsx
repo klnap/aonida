@@ -2,11 +2,11 @@ import { Alert, Badge, Button, Checkbox, Label, Text } from '@medusajs/ui'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Permission } from '@klnap/cms/browser'
+import type { Permission } from '@klnap/cms-backend/browser'
 import { permissionLabel } from '../account/access-tokens.js'
 import { AuthLayout } from '../../layouts/auth-layout.js'
 import { useDashboardClient } from '../../core/api/dashboard-queries.js'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
 
 /** Permissions that delete, publish, spend or restore: shown with a warning and never preselected. */
 const consequential: ReadonlySet<Permission> = new Set(['documents:delete', 'publication:publish', 'publication:unpublish', 'revisions:restore', 'trash:write', 'media:delete', 'translation:generate'])

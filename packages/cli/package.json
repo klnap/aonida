@@ -12,11 +12,11 @@
     }
   },
   "dependencies": {
-    "@klnap/cms": "workspace:*",
-    "@klnap/cms-mcp": "workspace:*"
+    "@klnap/cms-mcp": "workspace:*",
+    "@klnap/cms-backend": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "rm -rf dist && tsc -p tsconfig.json"
   }
 }

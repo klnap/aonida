@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { OutboxEvent } from '@klnap/cms/database'
+import type { OutboxEvent } from '@klnap/cms-backend/database'
 import { postgresOutbox } from '../src/outbox.js'
 import { migrate } from '../src/migrations.js'
 import { createOrm, databaseOf, sql } from '../src/orm/index.js'

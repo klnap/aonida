@@ -3,10 +3,10 @@
   "compilerOptions": {
     "paths": {
       "@klnap/cms": [
-        "../../packages/backend/src/index.ts"
+        "../../packages/cms/src/index.ts"
       ],
       "@klnap/cms/browser": [
-        "../../packages/backend/src/browser.ts"
+        "../../packages/cms/src/browser.ts"
       ],
       "@klnap/dashboard": [
         "../../packages/dashboard/src/index.ts"
@@ -15,22 +15,22 @@
         "../../packages/dashboard/src/i18n/index.ts"
       ],
       "@klnap/cms/dashboard-contract": [
-        "../../packages/backend/src/dashboard-contract/index.ts"
+        "../../packages/cms/src/dashboard-contract.ts"
       ],
       "@klnap/cms/database": [
-        "../../packages/backend/src/database/index.ts"
+        "../../packages/cms/src/database.ts"
       ],
       "@klnap/cms/sdk": [
-        "../../packages/backend/src/sdk/index.ts"
+        "../../packages/cms/src/sdk.ts"
       ],
       "@klnap/cms/sdk/typegen": [
-        "../../packages/backend/src/sdk/typegen.ts"
+        "../../packages/cms/src/sdk/typegen.ts"
       ],
       "@klnap/cms/management-contracts": [
-        "../../packages/backend/src/management-contracts.ts"
+        "../../packages/cms/src/management-contracts.ts"
       ],
       "@klnap/cms/media": [
-        "../../packages/backend/src/media/index.ts"
+        "../../packages/cms/src/media.ts"
       ],
       "@klnap/database-postgres": [
         "../../packages/database-postgres/src/index.ts"
@@ -43,6 +43,39 @@
       ],
       "@klnap/cms-example-module/rich-text": [
         "../../modules/example/rich-text.ts"
+      ],
+      "@klnap/cms-backend": [
+        "../../packages/backend/src/index.ts"
+      ],
+      "@klnap/cms-backend/browser": [
+        "../../packages/backend/src/browser.ts"
+      ],
+      "@klnap/cms-backend/dashboard-contract": [
+        "../../packages/backend/src/dashboard-contract/index.ts"
+      ],
+      "@klnap/cms-backend/database": [
+        "../../packages/backend/src/database/index.ts"
+      ],
+      "@klnap/cms-backend/sdk": [
+        "../../packages/backend/src/sdk/index.ts"
+      ],
+      "@klnap/cms-backend/sdk/typegen": [
+        "../../packages/backend/src/sdk/typegen.ts"
+      ],
+      "@klnap/cms-backend/management-contracts": [
+        "../../packages/backend/src/management-contracts.ts"
+      ],
+      "@klnap/cms-backend/media": [
+        "../../packages/backend/src/media/index.ts"
+      ],
+      "@klnap/cms/dashboard": [
+        "../../packages/cms/src/dashboard.ts"
+      ],
+      "@klnap/cms/mcp": [
+        "../../packages/cms/src/mcp.ts"
+      ],
+      "@klnap/cms/migrations": [
+        "../../packages/cms/src/migrations.ts"
       ]
     }
   }

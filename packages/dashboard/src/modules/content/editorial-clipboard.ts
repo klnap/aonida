@@ -1,6 +1,6 @@
-import type { CompiledField } from '@klnap/cms/browser'
-import type { LogicalDataType, RichTextFeatureDefinition } from '@klnap/cms/browser'
-import type { DashboardField } from '@klnap/cms/dashboard-contract'
+import type { CompiledField } from '@klnap/cms-backend/browser'
+import type { LogicalDataType, RichTextFeatureDefinition } from '@klnap/cms-backend/browser'
+import type { DashboardField } from '@klnap/cms-backend/dashboard-contract'
 import type { en } from '../../i18n/translations/en.js'
 import { isRecord } from '../../components/dashboard-format.js'
 
@@ -82,7 +82,7 @@ function withoutIdentities(field: DashboardField, value: unknown, duplicate: boo
 }
 
 async function validateEditorialValue(field: DashboardField, value: unknown, options: ClipboardOptions, duplicate: boolean): Promise<unknown> {
-  const { splitAndValidateDocument, RichTextFeatureRegistry } = await import('@klnap/cms/browser')
+  const { splitAndValidateDocument, RichTextFeatureRegistry } = await import('@klnap/cms-backend/browser')
   const needsRichText = (definition: DashboardField): boolean => definition.type === 'richText' ||
     Boolean(definition.fields?.some(needsRichText) || definition.blocks?.some(block => block.fields.some(needsRichText)))
   const supplied = options.loadFeatures && needsRichText(field) ? [...options.features, ...await options.loadFeatures()] : options.features

@@ -4,7 +4,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { Migration, Migrator } from '@mikro-orm/migrations'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { Client } from 'pg'
-import type { MigrationStatus } from '@klnap/cms/database'
+import type { MigrationStatus } from '@klnap/cms-backend/database'
 import { buildEntitySchemas } from './entities.js'
 import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
@@ -243,6 +243,7 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
 export interface CreateMigrationOptions extends SchemaDiffOptions {
   readonly folder: string
   readonly name?: string
+  readonly publicEntrypoint?: boolean
 }
 
 /** Writes the schema difference as a reviewable migration file in `<folder>/orm`. Returns undefined when there is nothing to change. */
@@ -254,7 +255,7 @@ export async function createMigration(options: CreateMigrationOptions): Promise<
   const lines = (statements: readonly string[]) => statements.map(statement => `    this.addSql(${JSON.stringify(`${statement};`)})`).join('\n')
   const file = join(options.folder, 'orm', `${name}.ts`)
   await mkdir(join(options.folder, 'orm'), { recursive: true })
-  await writeFile(file, `import { Migration } from '@klnap/database-postgres'
+  await writeFile(file, `import { Migration } from '${options.publicEntrypoint ? '@klnap/cms/migrations' : '@klnap/database-postgres'}'
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class ${name} extends Migration {

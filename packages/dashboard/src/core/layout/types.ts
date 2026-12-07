@@ -24,7 +24,7 @@ export interface LayoutDefinition {
   readonly entries: readonly LayoutEntry[]
 }
 
-export type { LayoutPreference } from '@klnap/cms/dashboard-contract'
+export type { LayoutPreference } from '@klnap/cms-backend/dashboard-contract'
 
 export type LayoutSource = 'personal' | 'project' | 'developer'
 

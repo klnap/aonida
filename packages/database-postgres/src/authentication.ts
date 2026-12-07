@@ -6,9 +6,9 @@ import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { Pool } from 'pg'
-import { isPermission, permissions as knownPermissions } from '@klnap/cms'
+import { isPermission, permissions as knownPermissions } from '@klnap/cms-backend'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms'
+import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms-backend'
 
 /**
  * Supported Better Auth integration (`@klnap/database-postgres/authentication`). Better Auth owns passwords, sessions,

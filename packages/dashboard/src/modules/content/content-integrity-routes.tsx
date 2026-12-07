@@ -2,7 +2,7 @@ import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective, workspaceAccess } from '../../core/workspace/workspace-access.js'
 import { refreshEditorialFeed, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -15,7 +15,7 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
-import { supportsTrash } from '@klnap/cms/dashboard-contract'
+import { supportsTrash } from '@klnap/cms-backend/dashboard-contract'
 import { ErrorPanel, InlineError } from '../../components/dashboard-states.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { formatDate } from '../../components/dashboard-format.js'
@@ -23,7 +23,7 @@ import { ImpactStatus, IntegrityIssues, integrityFieldKey } from './integrity-dr
 import { mediaUsageKey } from '../../core/api/media-state.js'
 import { PageHeading } from './editorial-components.js'
 import { Page } from '../../layouts/page.js'
-import type { IntegrityIssue, TrashEntry } from '@klnap/cms/browser'
+import type { IntegrityIssue, TrashEntry } from '@klnap/cms-backend/browser'
 
 type HealthRow = { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }
 const healthColumns = createDataTableColumnHelper<HealthRow>()
@@ -424,7 +424,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
   </DropdownMenu>
 }
 
-function displayFieldPath(fields: readonly import('@klnap/cms/dashboard-contract').DashboardField[], path: string): string {
+function displayFieldPath(fields: readonly import('@klnap/cms-backend/dashboard-contract').DashboardField[], path: string): string {
   const cleanPath = path.replace(/\[\d+\]/g, '[]')
   for (const field of fields) {
     if (field.path === cleanPath) return field.label ?? field.name

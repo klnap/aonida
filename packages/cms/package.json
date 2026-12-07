@@ -1,0 +1,117 @@
+{
+  "name": "@klnap/cms",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./database": {
+      "types": "./dist/database.d.ts",
+      "import": "./dist/database.js"
+    },
+    "./dashboard-contract": {
+      "types": "./dist/dashboard-contract.d.ts",
+      "import": "./dist/dashboard-contract.js"
+    },
+    "./rich-text": {
+      "types": "./dist/rich-text.d.ts",
+      "import": "./dist/rich-text.js"
+    },
+    "./rich-text/react": {
+      "types": "./dist/rich-text/react.d.ts",
+      "import": "./dist/rich-text/react.js"
+    },
+    "./rich-text/toc": {
+      "types": "./dist/rich-text/toc.d.ts",
+      "import": "./dist/rich-text/toc.js"
+    },
+    "./media": {
+      "types": "./dist/media.d.ts",
+      "import": "./dist/media.js"
+    },
+    "./media/react": {
+      "types": "./dist/media/react.d.ts",
+      "import": "./dist/media/react.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk.d.ts",
+      "import": "./dist/sdk.js"
+    },
+    "./sdk/typegen": {
+      "types": "./dist/sdk/typegen.d.ts",
+      "import": "./dist/sdk/typegen.js"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "import": "./dist/storage.js"
+    },
+    "./storage/local": {
+      "types": "./dist/storage/local.d.ts",
+      "import": "./dist/storage/local.js"
+    },
+    "./ui": {
+      "types": "./dist/ui.d.ts",
+      "import": "./dist/ui.js"
+    },
+    "./ui/react": {
+      "types": "./dist/ui/react.d.ts",
+      "import": "./dist/ui/react.js"
+    },
+    "./management-contracts": {
+      "types": "./dist/management-contracts.d.ts",
+      "import": "./dist/management-contracts.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./media/image-processing": {
+      "types": "./dist/media/image-processing.d.ts",
+      "import": "./dist/media/image-processing.js"
+    },
+    "./dashboard": {
+      "types": "./dist/dashboard.d.ts",
+      "import": "./dist/dashboard.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
+    "./migrations": {
+      "types": "./dist/migrations.d.ts",
+      "import": "./dist/migrations.js"
+    }
+  },
+  "bin": {
+    "tbd": "./dist/cli.js"
+  },
+  "dependencies": {
+    "@klnap/cms-backend": "workspace:*",
+    "@klnap/cms-cli": "workspace:*",
+    "@klnap/cms-http": "workspace:*",
+    "@klnap/cms-mcp": "workspace:*",
+    "@klnap/dashboard": "workspace:*",
+    "@klnap/database-postgres": "workspace:*",
+    "better-auth": "1.7.29",
+    "@better-auth/api-key": "1.7.29",
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@hono/bun": "1.0.1",
+    "hono": "4.13.23",
+    "vite": "8.4.1",
+    "@vitejs/plugin-react": "6.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html"
+  }
+}

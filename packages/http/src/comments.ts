@@ -1,6 +1,6 @@
-import { OperationError, commentAnchorKey, effectiveModelLocales, resolveDashboardText } from '@klnap/cms'
-import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel } from '@klnap/cms'
-import type { DatabaseTransaction, DocumentReference } from '@klnap/cms/database'
+import { OperationError, commentAnchorKey, effectiveModelLocales, resolveDashboardText } from '@klnap/cms-backend'
+import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel } from '@klnap/cms-backend'
+import type { DatabaseTransaction, DocumentReference } from '@klnap/cms-backend/database'
 
 type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
 type Action = 'read' | 'write'
@@ -16,7 +16,7 @@ const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-const invalid = (message: string, errorReason?: import('@klnap/cms').OperationErrorReason): never => {
+const invalid = (message: string, errorReason?: import('@klnap/cms-backend').OperationErrorReason): never => {
   throw new OperationError('INVALID_OPERATION', message, errorReason ? { errorReason } : undefined)
 }
 const denied = (): never => { throw new OperationError('COMMENT_ACCESS_DENIED', 'You do not have access to these comments.') }

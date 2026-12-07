@@ -1,9 +1,9 @@
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
-import { OperationError } from '@klnap/cms'
-import type { OutboxEvent } from '@klnap/cms/database'
-import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@klnap/cms/database'
-import type { Logger } from '@klnap/cms'
+import { OperationError } from '@klnap/cms-backend'
+import type { OutboxEvent } from '@klnap/cms-backend/database'
+import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@klnap/cms-backend/database'
+import type { Logger } from '@klnap/cms-backend'
 
 type Execute = (query: SQL) => PromiseLike<unknown>
 type Outcome = 'accepted' | 'skipped' | 'rejected' | 'failed' | 'unknown'

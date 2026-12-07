@@ -1,4 +1,4 @@
-import type { PresetLibrary } from '@klnap/cms'
+import type { PresetLibrary } from '@klnap/cms-backend'
 
 export class PresetError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 422, readonly code: string) { super(code) }

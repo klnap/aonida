@@ -2,7 +2,7 @@ import type { ComponentType } from 'react'
 import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } from '../extensions/dashboard-actions.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import { dashboardSegmentPattern, isDashboardReservedSegment } from './dashboard-routes.js'
-import type { DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 
 export interface DashboardPage {
   /** Stable destination identity used by navigation references. */

@@ -1,0 +1,127 @@
+#!/usr/bin/env bun
+
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { compileApplicationSchema } from '@klnap/cms-backend'
+import { generateContentTypes } from '@klnap/cms-backend/sdk/typegen'
+import { compilePostgresSchema, createMigration, migrate, postgres } from '@klnap/database-postgres'
+import { runManagementCLI } from '@klnap/cms-cli'
+import { defineConfig } from './config.js'
+import { migrationOptions } from './config.js'
+
+const commands = [
+  'dev                 Run the development Dashboard and API.',
+  'build               Build the Dashboard and server configuration.',
+  'start               Start the built application behind an HTTPS reverse proxy.',
+  'migration:create    Generate a migration against the configured database.',
+  'migrate             Apply pending migrations.',
+  'migration:status    Report migration history and pending changes.',
+  'types:generate      Generate Content API types (optionally provide an output file).',
+]
+
+const root = process.cwd()
+const source = resolve(root, 'cms.config.ts')
+const state = resolve(root, '.tbd')
+const built = resolve(state, 'build')
+const args = process.argv.slice(2)
+const [command, argument, ...extra] = args
+
+async function run(): Promise<number> {
+  if (!command || command === '--help' || command === 'help') {
+    console.log(`TBD CMS\n\nUsage: tbd <command>\n\n${commands.join('\n')}\n\nUse tbd management --help for Management API and MCP commands.`)
+    return 0
+  }
+  if (command === 'management') return runManagementCLI(args.slice(1))
+  if (!commands.some(line => line.startsWith(`${command} `))) return runManagementCLI(args)
+
+  const acceptsArgument = command === 'migration:create' || command === 'types:generate'
+  if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run tbd --help.`)
+  const filename = command === 'start' ? resolve(built, 'cms.config.js') : source
+  if (!await Bun.file(filename).exists()) {
+    throw new Error(command === 'start' ? 'Run tbd build before starting the application.' : 'Run this command from the project directory containing cms.config.ts.')
+  }
+  const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
+  const config = defineConfig(exported.default)
+  const migration = migrationOptions(config, root)
+
+  if (command === 'migrate') {
+    console.log(JSON.stringify(await migrate(migration)))
+    return 0
+  }
+  if (command === 'migration:status' || command === 'migration:create') {
+    const schema = compileApplicationSchema(config)
+    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(schema)
+    let status
+    try { status = await database.operations!.migrationStatus() }
+    finally { await database.close() }
+    if (command === 'migration:status') {
+      console.log(JSON.stringify(status))
+      return status.state === 'incompatible' || status.state === 'unavailable' ? 1 : 0
+    }
+    if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
+      throw new Error('Apply or resolve existing migrations before generating a new one. Run tbd migration:status.')
+    }
+    const file = await createMigration({ ...migration, schema: compilePostgresSchema(schema), publicEntrypoint: true, ...(argument ? { name: argument } : {}) })
+    console.log(file ? `Created ${file}. Review it before running tbd migrate.` : 'The compiled schema matches the database. Nothing to generate.')
+    return 0
+  }
+  if (command === 'types:generate') {
+    const types = generateContentTypes(compileApplicationSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
+    if (argument) await Bun.write(resolve(root, argument), types)
+    else process.stdout.write(types)
+    return 0
+  }
+  if (command === 'build') {
+    compileApplicationSchema(config)
+    const { buildDashboard } = await import('./dashboard-build.js')
+    await mkdir(state, { recursive: true })
+    const staging = await mkdtemp(join(state, 'build-'))
+    try {
+      const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'bun', packages: 'external' })
+      if (!result.success) throw new Error('Could not compile cms.config.ts and its server modules.')
+      await buildDashboard(config, root, join(staging, 'dashboard'))
+      const previous = `${staging}-previous`
+      const hadBuild = await rename(built, previous).then(() => true, error => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      })
+      try { await rename(staging, built) }
+      catch (error) {
+        if (hadBuild) await rename(previous, built)
+        throw error
+      }
+      if (hadBuild) await rm(previous, { recursive: true, force: true })
+    } finally { await rm(staging, { recursive: true, force: true }) }
+    console.log('Built .tbd/build.')
+    return 0
+  }
+
+  const port = Number(process.env.PORT ?? 4173)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.')
+  const { startApplication } = await import('./application.js')
+  const production = command === 'start'
+  const assets = resolve(built, 'dashboard')
+  if (production && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run tbd build.')
+  const application = await startApplication(config, { root, port, production, ...(production ? { assets } : { developmentProxy: true }) })
+  let dashboard: { close(): Promise<void> } | undefined
+  try {
+    if (!production) {
+      const { developDashboard } = await import('./dashboard-build.js')
+      dashboard = await developDashboard(config, root, port, application.url)
+    }
+    console.log(`TBD CMS listening on http://127.0.0.1:${port}/dashboard/`)
+    await new Promise<void>(done => {
+      process.once('SIGINT', done)
+      process.once('SIGTERM', done)
+    })
+  } finally { await Promise.all([dashboard?.close(), application.close()]) }
+  return 0
+}
+
+try { process.exitCode = await run() }
+catch (error) {
+  const message = error instanceof Error ? error.message : 'The command failed.'
+  console.error(message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|secret|token)=\S+/gi, '$1=[redacted]'))
+  process.exitCode = 1
+}

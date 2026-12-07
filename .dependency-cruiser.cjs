@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
 module.exports = {
   forbidden: [
     {
@@ -53,7 +53,7 @@ module.exports = {
       name: 'product-not-apps',
       comment: 'Reusable product code never imports an application.',
       severity: 'error',
-      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/|packages/(http|mcp|cli)/|modules/)' },
+      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/|packages/(cms|http|mcp|cli)/|modules/)' },
       to: { path: '^apps/' },
     },
     ...packages.map(directory => ({

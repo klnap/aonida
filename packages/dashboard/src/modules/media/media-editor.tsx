@@ -1,7 +1,7 @@
 import { formatDuration, formatFileSize } from '../../components/dashboard-format.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
-import { equalContent } from '@klnap/cms/browser'
-import { OperationError } from '@klnap/cms/browser'
+import { equalContent } from '@klnap/cms-backend/browser'
+import { OperationError } from '@klnap/cms-backend/browser'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
@@ -10,19 +10,19 @@ import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PointerEvent } from 'react'
 import { Button, FocusModal, Heading, Input, Select, Text } from '@medusajs/ui'
-import { mediaGeometry } from '@klnap/cms/browser'
-import type { AssetUsage } from '@klnap/cms/browser'
+import { mediaGeometry } from '@klnap/cms-backend/browser'
+import type { AssetUsage } from '@klnap/cms-backend/browser'
 import { ChooseAssetModal } from './media-usage.js'
 import { AssetUsagePreview } from './media-preview.js'
-import { normalizeMediaFraming, resolveMediaCrop } from '@klnap/cms/browser'
-import type { MediaCrop, MediaFraming } from '@klnap/cms/browser'
+import { normalizeMediaFraming, resolveMediaCrop } from '@klnap/cms-backend/browser'
+import type { MediaCrop, MediaFraming } from '@klnap/cms-backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardDocument, DashboardMediaMetadata, DashboardModel } from '@klnap/cms/dashboard-contract'
-import { MediaPlayer } from '@klnap/cms/media/react'
-import { extractMediaFrame } from '@klnap/cms/browser'
+import type { DashboardDocument, DashboardMediaMetadata, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import { MediaPlayer } from '@klnap/cms-backend/media/react'
+import { extractMediaFrame } from '@klnap/cms-backend/browser'
 import { DashboardMessageError, isDashboardMessage, message, messageText } from '../../i18n/errors.js'
 import type { StandaloneMessageKey } from '../../i18n/errors.js'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 
 type Props = {
@@ -229,7 +229,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       const response = await fetch(mediaURL, { credentials: 'same-origin' })
       if (!response.ok) { setError(message('media.errors.originalDownload', { status: response.status })); return }
       const input = await response.blob()
-      const { exportFramedImage } = await import('@klnap/cms/media/image-processing')
+      const { exportFramedImage } = await import('@klnap/cms-backend/media/image-processing')
       const output = await exportFramedImage(input, normalizeMediaFraming(framing), metadata.contentType === 'image/png' ? 'image/png' : 'image/jpeg')
       const objectURL = URL.createObjectURL(output)
       const anchor = window.document.createElement('a')

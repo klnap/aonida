@@ -1,7 +1,7 @@
-import { OperationError } from '@klnap/cms/browser'
+import { OperationError } from '@klnap/cms-backend/browser'
 import type { TFunction } from 'i18next'
-import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
-import type { ErrorCode, FieldIssue, FieldValidation, FieldIssueReason, OperationErrorReason, OperationMessage, OperationParameters } from '@klnap/cms/browser'
+import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import type { ErrorCode, FieldIssue, FieldValidation, FieldIssueReason, OperationErrorReason, OperationMessage, OperationParameters } from '@klnap/cms-backend/browser'
 import type { DashboardMessageArguments, DashboardMessageKey } from './types.js'
 import { en } from './translations/en.js'
 

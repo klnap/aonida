@@ -15,7 +15,7 @@ import { ErrorPanel, NotFound } from '../../components/dashboard-states.js'
 import { documentOptions, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { mediaCatalogOptions, mediaKey } from '../../core/api/media-state.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
-import type { MediaIdentity } from '@klnap/cms/browser'
+import type { MediaIdentity } from '@klnap/cms-backend/browser'
 type UI = ReactNode
 const detailRoute = getRouteApi(dashboardRoutes.mediaDetail)
 

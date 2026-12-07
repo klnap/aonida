@@ -12,15 +12,15 @@
     }
   },
   "dependencies": {
-    "@klnap/cms": "workspace:*",
     "@klnap/cms-mcp": "workspace:*",
     "@klnap/database-postgres": "workspace:*",
-    "hono": "4.13.23"
+    "hono": "4.13.23",
+    "@klnap/cms-backend": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "rm -rf dist && tsc -p tsconfig.json"
   }
 }

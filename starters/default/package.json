@@ -1,0 +1,16 @@
+{
+  "name": "my-cms",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tbd dev",
+    "build": "tbd build",
+    "start": "tbd start"
+  },
+  "dependencies": {
+    "@klnap/cms": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

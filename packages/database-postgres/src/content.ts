@@ -1,8 +1,8 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import { ContentError, CONTENT_QUERY_LIMITS, effectiveModelLocales } from '@klnap/cms'
-import { contentFieldUsage } from '@klnap/cms/database'
-import type { CompiledField, CompiledModel, ContentReadContext, ContentReadSession, ContentQuery, ContentPredicate, ContentProjection, ContentProjectionField, ContentSort, CursorKey, JsonValue, ProjectLocalizationState } from '@klnap/cms/database'
+import { ContentError, CONTENT_QUERY_LIMITS, effectiveModelLocales } from '@klnap/cms-backend'
+import { contentFieldUsage } from '@klnap/cms-backend/database'
+import type { CompiledField, CompiledModel, ContentReadContext, ContentReadSession, ContentQuery, ContentPredicate, ContentProjection, ContentProjectionField, ContentSort, CursorKey, JsonValue, ProjectLocalizationState } from '@klnap/cms-backend/database'
 import type { PhysicalColumn, PhysicalTable, PostgresModelSchema, PostgresSchema } from './schema.js'
 import { postgresPublicSearchMatches } from './search.js'
 

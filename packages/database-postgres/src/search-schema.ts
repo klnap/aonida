@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { OperationError, searchFilename } from '@klnap/cms'
-import type { CompiledSearchField } from '@klnap/cms/database'
+import { OperationError, searchFilename } from '@klnap/cms-backend'
+import type { CompiledSearchField } from '@klnap/cms-backend/database'
 import type { PhysicalTable, PostgresSchema } from './schema.js'
 
 export const searchSchema = 'tbd_search'

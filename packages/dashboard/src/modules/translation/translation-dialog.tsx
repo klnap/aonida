@@ -4,14 +4,14 @@ import { useRef, useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import type { FieldValues } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import type { TranslationSuggestion } from '@klnap/cms/browser'
-import type { LocalizationWorkspace } from '@klnap/cms/browser'
+import type { TranslationSuggestion } from '@klnap/cms-backend/browser'
+import type { LocalizationWorkspace } from '@klnap/cms-backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { message as uiMessage } from '../../i18n/errors.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '@klnap/cms/dashboard-contract'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
 
 /** Visible text of a value, for review only. Never rendered as markup. */
 function previewText(value: unknown): string {

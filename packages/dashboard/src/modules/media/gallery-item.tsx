@@ -3,7 +3,7 @@ import { Checkbox, DropdownMenu, IconButton, Skeleton, Text } from '@medusajs/ui
 import { lazy, Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { AssetUsage } from '@klnap/cms/browser'
+import type { AssetUsage } from '@klnap/cms-backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { ListMoveItems } from '../../components/list-item-actions.js'

@@ -1,5 +1,5 @@
-import { isDocumentId } from '@klnap/cms'
-import type { ContentAPIOptions, Runtime } from '@klnap/cms'
+import { isDocumentId } from '@klnap/cms-backend'
+import type { ContentAPIOptions, Runtime } from '@klnap/cms-backend'
 import { Hono } from 'hono'
 import { parseByteRange } from './media-range.js'
 

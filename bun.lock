@@ -71,7 +71,7 @@
       },
     },
     "packages/backend": {
-      "name": "@klnap/cms",
+      "name": "@klnap/cms-backend",
       "version": "0.1.0",
       "dependencies": {
         "@jimp/core": "2.2.2",
@@ -113,8 +113,43 @@
       "name": "@klnap/cms-cli",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@klnap/cms-mcp": "workspace:*",
+      },
+    },
+    "packages/cms": {
+      "name": "@klnap/cms",
+      "version": "0.1.0",
+      "bin": {
+        "tbd": "./dist/cli.js",
+      },
+      "dependencies": {
+        "@better-auth/api-key": "1.7.29",
+        "@better-auth/mcp": "1.7.29",
+        "@better-auth/oauth-provider": "1.7.29",
+        "@hono/bun": "1.0.1",
+        "@klnap/cms-backend": "workspace:*",
+        "@klnap/cms-cli": "workspace:*",
+        "@klnap/cms-http": "workspace:*",
+        "@klnap/cms-mcp": "workspace:*",
+        "@klnap/dashboard": "workspace:*",
+        "@klnap/database-postgres": "workspace:*",
+        "@vitejs/plugin-react": "6.3.1",
+        "better-auth": "1.7.29",
+        "hono": "4.13.23",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "vite": "8.4.1",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+      },
+    },
+    "packages/create-cms": {
+      "name": "@klnap/create-cms",
+      "version": "0.1.0",
+      "bin": {
+        "create-cms": "./create.js",
       },
     },
     "packages/dashboard": {
@@ -141,7 +176,7 @@
         "react-i18next": "17.1.13",
       },
       "devDependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@medusajs/icons": "2.23.1",
         "@medusajs/ui": "4.3.1",
         "@medusajs/ui-preset": "2.23.1",
@@ -163,7 +198,7 @@
         "vite": "8.4.1",
       },
       "peerDependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@medusajs/icons": "^2.23.1",
         "@medusajs/ui": "^4.3.1",
         "@tanstack/react-query": "^5.108.4",
@@ -178,7 +213,7 @@
       "name": "@klnap/database-postgres",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@mikro-orm/core": "7.2.13",
         "@mikro-orm/migrations": "7.2.13",
         "@mikro-orm/postgresql": "7.2.13",
@@ -209,7 +244,7 @@
       "name": "@klnap/cms-http",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@klnap/cms-mcp": "workspace:*",
         "@klnap/database-postgres": "workspace:*",
         "hono": "4.13.23",
@@ -222,7 +257,7 @@
       "name": "@klnap/cms-mcp",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
+        "@klnap/cms-backend": "workspace:*",
         "@modelcontextprotocol/server": "2.4.0",
       },
     },
@@ -416,7 +451,9 @@
 
     "@klnap/cache-invalidation": ["@klnap/cache-invalidation@0.5.0", "", { "dependencies": { "@standard-schema/spec": "^1.1.0", "standardwebhooks": "~1.3.0" }, "peerDependencies": { "next": ">=16.4.5 <17", "payload": ">=3.94.1 <4" }, "optionalPeers": ["next", "payload"] }, "sha512-TifvT+d59axHFDThz6Fo+Hpj+NGlQMcgK2/EwMVlTWshi+RVk683ky1+weRFnZAzYPMh8XFUTbDEzHYRwqHCnA=="],
 
-    "@klnap/cms": ["@klnap/cms@workspace:packages/backend"],
+    "@klnap/cms": ["@klnap/cms@workspace:packages/cms"],
+
+    "@klnap/cms-backend": ["@klnap/cms-backend@workspace:packages/backend"],
 
     "@klnap/cms-cli": ["@klnap/cms-cli@workspace:packages/cli"],
 
@@ -431,6 +468,8 @@
     "@klnap/cms-sdk": ["@klnap/cms-sdk@workspace:packages/sdk"],
 
     "@klnap/cms-web-example": ["@klnap/cms-web-example@workspace:apps/web"],
+
+    "@klnap/create-cms": ["@klnap/create-cms@workspace:packages/create-cms"],
 
     "@klnap/dashboard": ["@klnap/dashboard@workspace:packages/dashboard"],
 

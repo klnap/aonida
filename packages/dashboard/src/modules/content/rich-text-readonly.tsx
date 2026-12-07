@@ -2,11 +2,11 @@ import { AssetUsagePreview } from '../media/media-preview.js'
 import type { DashboardClient } from '../../core/api/client.js'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RichText } from '@klnap/cms/rich-text/react'
-import { extractTableOfContents, normalizeHeadingAnchors } from '@klnap/cms/browser'
+import { RichText } from '@klnap/cms-backend/rich-text/react'
+import { extractTableOfContents, normalizeHeadingAnchors } from '@klnap/cms-backend/browser'
 import { RichTextContentsMenu } from './rich-text-contents-menu.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from './rich-text-context.js'
-import type { RichTextFeatureDefinition } from '@klnap/cms/browser'
+import type { RichTextFeatureDefinition } from '@klnap/cms-backend/browser'
 
 export function RichTextReadOnly({ client, content, featureNames = [] }: { readonly client: DashboardClient; readonly content: unknown; readonly featureNames?: readonly string[] }) {
   const { t } = useTranslation('dashboard')

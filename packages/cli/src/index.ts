@@ -11,7 +11,7 @@ import type {
   ManagementConfigurationResponse,
   ManagementModelLocalePolicyResponse,
   ManagementTranslationResponse,
-} from '@klnap/cms'
+} from '@klnap/cms-backend'
 
 const maxInputBytes = 1_048_576
 const maxUploadBytes = 100 * 1_048_576
