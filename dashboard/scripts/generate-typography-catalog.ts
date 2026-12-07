@@ -8,5 +8,5 @@ const names = [...source.matchAll(/^\s*"\.([a-z0-9-]+)":\s*\{/gm)].map(match => 
 if (!names.length) throw new Error(`Could not read typography token names from ${presetTypographyPath}`)
 
 const output = `/** Generated from the installed @medusajs/ui-preset typography token source. Do not edit by hand. */\nexport const typographyScale = ${JSON.stringify(names, null, 2)} as const\n`
-await writeFile(resolve(root, 'src/typography-catalog.generated.ts'), output)
+await writeFile(resolve(root, 'src/modules/ui-playground/typography-catalog.generated.ts'), output)
 console.log(`Generated ${names.length} typography utilities from @medusajs/ui-preset.`)

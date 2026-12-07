@@ -1,1 +1,1 @@
-import '../src/ui/styles.css'
+import '../src/styles/styles.css'

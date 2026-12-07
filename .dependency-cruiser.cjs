@@ -17,6 +17,19 @@ module.exports = {
       to: { path: '^(adapters/|apps/)|^cms/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
     },
     {
+      name: 'dashboard-layers',
+      comment: 'Dashboard layering: app composes modules; modules use core, layouts and components; core and components never import modules or app.',
+      severity: 'error',
+      from: { path: '^dashboard/src/(core|components|layouts)/' },
+      to: { path: '^dashboard/src/(modules|app)/' },
+    },
+    {
+      name: 'modules-not-app',
+      severity: 'error',
+      from: { path: '^dashboard/src/modules/' },
+      to: { path: '^dashboard/src/app/' },
+    },
+    {
       name: 'dashboard-no-server-packages',
       comment: 'No database or authentication implementation in browser code.',
       severity: 'error',

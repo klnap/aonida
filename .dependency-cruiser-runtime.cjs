@@ -6,7 +6,7 @@ module.exports = {
       comment: 'Runtime import cycles hide ownership. The one exception is nested media editing: the media editor opens the asset picker, whose inspector lazily loads the editor again through import(). Cycles through that lazy boundary are accepted.',
       severity: 'error',
       from: {},
-      to: { circular: true, viaNot: '^dashboard/src/media-editor\\.tsx$' },
+      to: { circular: true, viaNot: '^dashboard/src/modules/media/media-editor\\.tsx$' },
     },
     {
       name: 'browser-entry-stays-browser-safe',

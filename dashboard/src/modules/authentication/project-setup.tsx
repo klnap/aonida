@@ -1,0 +1,80 @@
+import { Alert, Button, Input, Label, Text } from '@medusajs/ui'
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
+import { useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { bootstrapKey } from '../../core/api/dashboard-queries.js'
+import { AuthLayout, PasswordField } from '../../layouts/auth-layout.js'
+import { LocalePicker } from '../localization/locale-picker.js'
+
+/**
+ * Protected first-run setup. A fresh installation creates the project, its first content locale and the first
+ * administrator. An existing initialized project without an administrator only provisions the account and leaves
+ * its locales and content untouched. The operator setup credential authorizes it until the administrator exists.
+ */
+export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLength }: { administratorOnly: boolean; setupAvailable: boolean; minPasswordLength: number }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const [projectName, setProjectName] = useState('My CMS')
+  const [locale, setLocale] = useState('en')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [token, setToken] = useState('')
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    if (password !== confirmation) { setError(t('auth.passwordMismatch')); return }
+    setBusy(true)
+    setError(undefined)
+    const credential = token
+    setToken('')
+    const administrator = { name: name.trim(), email: email.trim(), password }
+    try {
+      if (administratorOnly) await client.provisionAdministrator(administrator, credential)
+      else await client.setupInstallation({ projectName: projectName.trim(), locale: { code: locale }, administrator }, credential)
+      setPassword(''); setConfirmation('')
+      await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+    } catch (reason) {
+      setError(reason instanceof DashboardRequestError ? reason.message : t('setup.failed'))
+      // The server may have committed part of the setup; the status decides which form comes next.
+      void queryClient.invalidateQueries({ queryKey: bootstrapKey }).catch(() => undefined)
+    } finally { setBusy(false) }
+  }
+
+  return <AuthLayout title={t(administratorOnly ? 'setup.administratorTitle' : 'setup.title')} description={t(administratorOnly ? 'setup.administratorDescription' : 'setup.description')}
+    footer={<Text size="xsmall" className="text-ui-fg-subtle">{t('setup.authNote')}</Text>}>
+    {!setupAvailable ? <Alert variant="error">{t('setup.unavailable')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+      {!administratorOnly && <>
+        <div className="grid gap-1.5"><Label htmlFor="project-name">{t('setup.projectName')}</Label>
+          <Input id="project-name" required minLength={1} maxLength={120} value={projectName} disabled={busy} onChange={event => setProjectName(event.target.value)} autoComplete="organization" />
+        </div>
+        <fieldset className="grid gap-2">
+          <legend className="text-ui-fg-base text-sm font-medium">{t('setup.language')}</legend>
+          <LocalePicker code={locale} onChange={setLocale} disabled={busy} />
+        </fieldset>
+      </>}
+      <div className="grid gap-1.5"><Label htmlFor="setup-name">{t('setup.adminName')}</Label>
+        <Input id="setup-name" required maxLength={120} value={name} disabled={busy} autoComplete="name" onChange={event => setName(event.target.value)} />
+      </div>
+      <div className="grid gap-1.5"><Label htmlFor="setup-email">{t('auth.email')}</Label>
+        <Input id="setup-email" type="email" required maxLength={254} value={email} disabled={busy} autoComplete="username" onChange={event => setEmail(event.target.value)} />
+      </div>
+      <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} help={t('auth.passwordHelp', { count: minPasswordLength })} />
+      <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
+      <div className="grid gap-1.5"><Label htmlFor="setup-token">{t('setup.credential')}</Label>
+        <Input id="setup-token" type="password" required autoComplete="off" value={token} disabled={busy} onChange={event => setToken(event.target.value)} />
+        <Text size="xsmall" className="text-ui-fg-subtle">{t('setup.credentialHelp')}</Text>
+      </div>
+      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+      <Button type="submit" isLoading={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</Button>
+    </form>}
+  </AuthLayout>
+}

@@ -48,7 +48,7 @@ export default defineConfig(({ command, mode }) => ({
     // Preserve the published package entrypoints for compiled builds.
     ...(command === 'serve' ? {
       alias: {
-        '@klnap/dashboard/styles.css': resolve(dashboardSource, 'ui/styles.css'),
+        '@klnap/dashboard/styles.css': resolve(dashboardSource, 'styles/styles.css'),
         '@klnap/dashboard': resolve(dashboardSource, 'index.ts'),
       },
     } : {}),
