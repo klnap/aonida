@@ -1,5 +1,34 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-cms', 'packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const manifests = new Map(packages.map(directory => {
+  const pkg = JSON.parse(readFileSync(join(__dirname, directory, 'package.json'), 'utf8'))
+  return [pkg.name, { pkg, directory }]
+}))
+
+function requireAcyclicPackages() {
+  const checked = new Set()
+  function visit(name, ancestors) {
+    if (ancestors.includes(name)) throw new Error(`Circular workspace dependency: ${[...ancestors, name].join(' → ')}`)
+    if (checked.has(name)) return
+    const { pkg, directory } = manifests.get(name)
+    const installed = { ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }
+    for (const dependency of Object.keys(installed)) {
+      if (!manifests.has(dependency)) continue
+      const target = manifests.get(dependency).directory
+      if (directory.startsWith('packages/') && target.startsWith('apps/')) {
+        throw new Error(`Framework package ${name} depends on application ${dependency}`)
+      }
+      visit(dependency, [...ancestors, name])
+    }
+    checked.add(name)
+  }
+  for (const name of manifests.keys()) visit(name, [])
+}
+
+requireAcyclicPackages()
+
 module.exports = {
   forbidden: [
     {
@@ -8,6 +37,18 @@ module.exports = {
       severity: 'error',
       from: { path: '^packages/sdk/src/' },
       to: { pathNot: '^packages/sdk/src/' },
+    },
+    {
+      name: 'web-consumes-sdk',
+      severity: 'error',
+      from: { path: '^apps/web/src/' },
+      to: { path: '^packages/(?!sdk/)' },
+    },
+    {
+      name: 'playground-consumes-public-facade',
+      severity: 'error',
+      from: { path: '^apps/playground/(?:cms\\.config\\.ts|config\\.ts|dashboard/|models/)' },
+      to: { path: '^packages/(?!cms/|sdk/)' },
     },
     {
       name: 'backend-not-dashboard',
@@ -81,7 +122,7 @@ module.exports = {
     tsConfig: { fileName: 'tsconfig.architecture.json' },
     tsPreCompilationDeps: true,
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(node_modules|/dist/|\\.generated/|apps/medusa-reference|/data/)' },
+    exclude: { path: '(node_modules|/dist/|/\\.tbd/|\\.generated/|apps/medusa-reference|/data/)' },
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'types', 'default'] },
   },
 }

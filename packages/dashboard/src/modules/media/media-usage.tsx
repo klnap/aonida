@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
+import { MediaEditorSlot } from './media-editor-slot.js'
+import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@medusajs/ui'
 import type { AssetUsage } from '@klnap/cms-backend/browser'
@@ -9,7 +10,6 @@ import { AssetPicker } from './media-picker.js'
 import type { AssetChoice } from './media-picker.js'
 import { AssetUsagePreview, useAssetMetadata } from './media-preview.js'
 
-const MediaEditor = lazy(() => import('./media-editor.js').then(module => ({ default: module.MediaEditor })))
 
 export function defaultUsage(choice: AssetChoice): AssetUsage {
   const { model, document, metadata, posterModel } = choice
@@ -50,7 +50,7 @@ export function AssetUsageControl({ client, model, usage, kind, disabled, crossC
       if (usage?.model !== choice.model || usage.assetId !== choice.document.id) onChange(defaultUsage(choice))
       setPicking(false)
     }} />}
-    {editing && usage && metadata.data && <Suspense fallback={null}><MediaEditor
+    {editing && usage && metadata.data && <Suspense fallback={null}><MediaEditorSlot
       model={{ id: usage.model }} document={{ id: usage.assetId, createdAt: '', updatedAt: '' }}
       initialUsage={usage} metadata={metadata.data} client={client}
       onUsageSave={next => { onChange(next); setEditing(false) }} onClose={() => setEditing(false)}

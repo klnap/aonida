@@ -1,6 +1,7 @@
+import { MediaEditorSlot } from './media-editor-slot.js'
 import { EllipsisHorizontal, Eye, Link, PencilSquare, SquareTwoStack, Trash } from '@medusajs/icons'
 import { Checkbox, DropdownMenu, IconButton, Skeleton, Text } from '@medusajs/ui'
-import { lazy, Suspense, useRef, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AssetUsage } from '@klnap/cms-backend/browser'
@@ -12,7 +13,6 @@ import { AssetPicker } from './media-picker.js'
 import { MediaThumbnail, useAssetMetadata } from './media-preview.js'
 import { defaultUsage } from './media-usage.js'
 
-const MediaEditor = lazy(() => import('./media-editor.js').then(module => ({ default: module.MediaEditor })))
 
 export interface GalleryDestination {
   readonly path: string
@@ -145,7 +145,7 @@ export function GalleryItem(props: GalleryItemProps) {
         }
         setOverlay(undefined)
       }} />}
-    {!disabled && overlay?.kind === 'edit' && overlay.original && file && <Suspense fallback={null}><MediaEditor
+    {!disabled && overlay?.kind === 'edit' && overlay.original && file && <Suspense fallback={null}><MediaEditorSlot
       model={{ id: overlay.original.model }} document={{ id: overlay.original.assetId, createdAt: '', updatedAt: '' }}
       initialUsage={overlay.original} metadata={file} client={client}
       onUsageSave={next => { props.onReplace(overlay.original, next); setOverlay(undefined) }}

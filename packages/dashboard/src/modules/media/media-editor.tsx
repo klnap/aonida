@@ -16,8 +16,8 @@ import { ChooseAssetModal } from './media-usage.js'
 import { AssetUsagePreview } from './media-preview.js'
 import { normalizeMediaFraming, resolveMediaCrop } from '@klnap/cms-backend/browser'
 import type { MediaCrop, MediaFraming } from '@klnap/cms-backend/browser'
-import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardDocument, DashboardMediaMetadata, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { MediaEditorProps } from './media-editor-slot.js'
+import type { DashboardDocument, DashboardMediaMetadata } from '@klnap/cms-backend/dashboard-contract'
 import { MediaPlayer } from '@klnap/cms-backend/media/react'
 import { extractMediaFrame } from '@klnap/cms-backend/browser'
 import { DashboardMessageError, isDashboardMessage, message, messageText } from '../../i18n/errors.js'
@@ -25,20 +25,10 @@ import type { StandaloneMessageKey } from '../../i18n/errors.js'
 import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 
-type Props = {
-  model: Pick<DashboardModel, 'id'> & Partial<Pick<DashboardModel, 'fields'>>
-  document: DashboardDocument
-  metadata: DashboardMediaMetadata
-  client: DashboardClient
-  initialUsage?: AssetUsage
-  onUsageSave?(usage: AssetUsage): void
-  onClose(): void
-  onSaved?(document: DashboardDocument): void
-}
 const ratios = [{ key: 'original', value: 0 }, { key: 'free', value: -1 }, { label: '1:1', value: 1 }, { label: '4:3', value: 4 / 3 }, { label: '3:2', value: 3 / 2 }, { label: '16:9', value: 16 / 9 }, { label: '9:16', value: 9 / 16 }] as const
 type Mode = 'preview' | 'crop' | 'focal'
 
-export function MediaEditor({ model, document, metadata, client, initialUsage, onUsageSave, onClose, onSaved }: Props) {
+export function MediaEditor({ model, document, metadata, client, initialUsage, onUsageSave, onClose, onSaved }: MediaEditorProps) {
   const { t, i18n } = useTranslation('dashboard')
   const prompt = useDashboardPrompt()
   const playerLabels = {

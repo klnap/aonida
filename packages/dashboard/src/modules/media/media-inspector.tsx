@@ -1,5 +1,6 @@
+import { MediaEditorSlot } from './media-editor-slot.js'
 import { dashboardMediaId, dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,7 +14,6 @@ import { formatDuration, formatFileSize } from '../../components/dashboard-forma
 import { assetMetadataOptions, AssetUsagePreview, MediaThumbnail, asUsage } from './media-preview.js'
 import { MediaPlayer } from '@klnap/cms-backend/media/react'
 
-const MediaEditor = lazy(() => import('./media-editor.js').then(module => ({ default: module.MediaEditor })))
 
 export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, showRecord, registerModal, placement = 'panel', previewUsage, document: knownDocument, metadata: knownMetadata }: {
   asset: MediaCatalogEntry
@@ -99,7 +99,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     </div>
     {showRecord && <MediaReferences client={client} asset={asset} bootstrap={bootstrap} />}
     {editable && editing && file && document && modelSchema && <Suspense fallback={<Skeleton className="h-8 w-full" />}>
-      <MediaEditor model={modelSchema} document={document} metadata={file} client={client}
+      <MediaEditorSlot model={modelSchema} document={document} metadata={file} client={client}
         onClose={() => setEditor(false)} onSaved={saved => {
           queryClient.setQueryData(['dashboard', 'document', model, id, undefined, 'draft'], { document: saved, translations: [] })
           void queryClient.invalidateQueries({ queryKey: mediaQueryKey })

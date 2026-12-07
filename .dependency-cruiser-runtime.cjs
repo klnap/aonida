@@ -3,10 +3,10 @@ module.exports = {
   forbidden: [
     {
       name: 'no-runtime-cycles',
-      comment: 'Runtime import cycles hide ownership. The one exception is nested media editing: the media editor opens the asset picker, whose inspector lazily loads the editor again through import(). Cycles through that lazy boundary are accepted.',
+      comment: 'Runtime import cycles hide ownership and interfere with independently loadable features.',
       severity: 'error',
       from: {},
-      to: { circular: true, viaNot: '^packages/dashboard/src/modules/media/media-editor\\.tsx$' },
+      to: { circular: true },
     },
     {
       name: 'browser-entry-stays-browser-safe',
@@ -21,7 +21,7 @@ module.exports = {
     tsConfig: { fileName: 'tsconfig.architecture.json' },
     tsPreCompilationDeps: false,
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(node_modules|/dist/|\\.generated/|apps/medusa-reference|/data/)' },
+    exclude: { path: '(node_modules|/dist/|/\\.tbd/|\\.generated/|apps/medusa-reference|/data/)' },
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'types', 'default'] },
   },
 }

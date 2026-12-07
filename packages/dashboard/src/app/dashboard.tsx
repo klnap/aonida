@@ -1,3 +1,4 @@
+import { MediaEditorContext } from '../modules/media/media-editor-slot.js'
 import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../core/workspace/workspace-access.js'
@@ -68,6 +69,7 @@ import { isDocumentId } from '@klnap/cms-backend/browser'
 import { useDashboardNavigationState } from '../core/navigation/dashboard-navigation-state.js'
 import type { WorkspaceSession } from '../modules/query-playground/session.js'
 
+const MediaEditor = lazy(() => import('../modules/media/media-editor.js').then(module => ({ default: module.MediaEditor })))
 const QueryPlayground = lazy(() => import('../modules/query-playground/workspace.js'))
 
 const UIPlayground = lazy(() => import('../modules/ui-playground/ui-playground.js').then(module => ({ default: module.UIPlayground })))
@@ -364,7 +366,9 @@ function DashboardProvider({ apiBaseUrl, richTextFeatures, richTextFeatureLoader
     <UIPlaygroundContext.Provider value={uiPlayground}>
       <DashboardExtensionsContext.Provider value={registered}>
         <RichTextFeatureLoaderContext.Provider value={richTextFeatureLoader}>
-          <RichTextFeaturesContext.Provider value={richTextFeatures}>{children}</RichTextFeaturesContext.Provider>
+          <RichTextFeaturesContext.Provider value={richTextFeatures}>
+            <MediaEditorContext.Provider value={MediaEditor}>{children}</MediaEditorContext.Provider>
+          </RichTextFeaturesContext.Provider>
         </RichTextFeatureLoaderContext.Provider>
       </DashboardExtensionsContext.Provider>
     </UIPlaygroundContext.Provider>
