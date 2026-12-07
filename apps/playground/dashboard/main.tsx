@@ -99,4 +99,4 @@ createRoot(root, {
   },
 }).render(<StrictMode><Dashboard documentLanguage uiPlayground modelIcons={modelIcons} pages={pages} extensions={extensions}
   {...(navigation ? { navigation } : {})} {...(home ? { home } : {})}
-  richTextFeatureLoader={() => import('../../../modules/example/rich-text.js').then(module => [module.CalloutFeature])} /></StrictMode>)
+  richTextFeatureLoader={() => import('@klnap/cms-example-module/rich-text').then(module => [module.CalloutFeature])} /></StrictMode>)

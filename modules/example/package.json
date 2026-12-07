@@ -2,5 +2,12 @@
   "name": "@klnap/cms-example-module",
   "private": true,
   "type": "module",
-  "dependencies": { "@klnap/cms": "workspace:*", "@tiptap/core": "3.35.1" }
+  "dependencies": {
+    "@klnap/cms": "workspace:*",
+    "@tiptap/core": "3.35.1"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./rich-text": "./rich-text.ts"
+  }
 }

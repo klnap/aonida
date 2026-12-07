@@ -33,7 +33,8 @@
     "graphify:update": "graphify update .",
     "graphify:query": "graphify query",
     "graphify:path": "graphify path",
-    "graphify:explain": "graphify explain"
+    "graphify:explain": "graphify explain",
+    "check:architecture": "depcruise cms/src dashboard/src adapters/database/postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise cms/src dashboard/src adapters/database/postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

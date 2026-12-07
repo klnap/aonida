@@ -48,6 +48,7 @@
       "dependencies": {
         "@hono/bun": "1.0.1",
         "@klnap/cms": "workspace:*",
+        "@klnap/cms-example-module": "workspace:*",
         "@klnap/dashboard": "workspace:*",
         "@klnap/database-postgres": "workspace:*",
         "@medusajs/icons": "2.23.1",

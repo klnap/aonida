@@ -1,7 +1,7 @@
 import { createCMS, createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { validateRichText } from '@klnap/cms/rich-text'
-import { renameExampleRecord } from '../../modules/example/index.js'
+import { renameExampleRecord } from '@klnap/cms-example-module'
 import { config } from './cms.config.js'
 
 import { withIsolatedFixture } from './scripts/isolated-fixture.js'
