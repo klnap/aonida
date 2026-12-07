@@ -2,7 +2,7 @@ import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
 import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms-backend'
-import { createAdminAPI, createContentHTTPAPI, mountRemoteMcp } from '@klnap/cms-http'
+import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@klnap/cms-http'
 import { postgres } from '@klnap/database-postgres'
 import { createAuthentication } from '@klnap/database-postgres/authentication'
 import { migrationOptions } from './config.js'
@@ -18,7 +18,8 @@ export interface ApplicationOptions {
 }
 
 export async function startApplication(config: ApplicationConfig, options: ApplicationOptions) {
-  const { database, dashboard, authentication: authConfig, remoteMcp: remoteConfig, ...native } = config
+  const { database, dashboard, administration, delivery, authentication: authConfig, remoteMcp: remoteConfig, ...native } = config
+  const allowWrites = administration?.readOnly !== true
   const logger = native.logger ?? jsonLogger()
   const originValue = authConfig?.baseURL ?? process.env.AUTH_BASE_URL ??
     (options.production ? undefined : `http://127.0.0.1:${options.port}`)
@@ -29,6 +30,8 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
     origin.pathname !== '/' || origin.search || origin.hash) throw new Error('AUTH_BASE_URL must be an HTTP(S) origin without credentials or a path.')
 
+  if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
+  const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
   const { url, folder } = migrationOptions(config, options.root)
   const authentication = createAuthentication({
     ...authConfig,
@@ -54,6 +57,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   try {
     const cms = await createRuntime({
       ...native,
+      ...(publicMediaUrl ? { contentAPI: { ...native.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
       ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
       logger,
       database: postgres({ url, migrations: { folder } }),
@@ -73,23 +77,24 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       authentication,
       origin: origin.origin,
       production: options.production,
-      allowLocalMutations: true,
-      allowLocalEditorialFeed: true,
-      allowLocalSearch: true,
-      allowQueryPlayground: true,
+      allowLocalMutations: allowWrites,
+      allowLocalEditorialFeed: dashboard?.developerTools?.editorialFeed ?? true,
+      allowLocalSearch: dashboard?.developerTools?.search ?? false,
+      allowQueryPlayground: dashboard?.developerTools?.queryPlayground ?? true,
       comments: async request => {
         const resolved = await authentication.humanPrincipal(request)
         if (resolved.status !== 'ok') return undefined
         const actor = { id: resolved.principal.id, name: resolved.principal.name }
-        return { actor, allows: () => true, mentionable: async () => [actor] }
+        return { actor, allows: (_subject, action) => action === 'read' || allowWrites, mentionable: async () => [actor] }
       },
     })
     const health = createHealthHandler(async () => ({ ready: await usable() }))
     app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
     if (authentication.remote) endpoint = mountRemoteMcp(app, authentication.remote, {
-      port: options.port, origin: origin.origin, allowLocalMutations: true, logger,
+      port: options.port, origin: origin.origin, allowLocalMutations: allowWrites, logger,
     })
     app.route('/', createContentHTTPAPI(cms))
+    if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(cms))
     if (options.assets) {
       const assets = options.assets
       app.get('/dashboard', context => context.redirect(`/dashboard/${new URL(context.req.url).search}`))

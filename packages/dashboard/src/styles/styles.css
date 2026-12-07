@@ -2,7 +2,6 @@
 @import "tailwindcss";
 @import "@medusajs/ui-preset/theme.css";
 @source "../";
-@source "../../../../apps/playground/dashboard";
 @source "../../../cms/src/dashboard.html";
 @source "../../node_modules/@medusajs/ui/dist";
 

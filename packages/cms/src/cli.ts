@@ -11,7 +11,7 @@ import { defineConfig } from './config.js'
 import { migrationOptions } from './config.js'
 
 const commands = [
-  'dev                 Run the development Dashboard and API.',
+  'dev [--built]       Run the development Dashboard and API.',
   'build               Build the Dashboard and server configuration.',
   'start               Start the built application behind an HTTPS reverse proxy.',
   'migration:create    Generate a migration against the configured database.',
@@ -35,11 +35,13 @@ async function run(): Promise<number> {
   if (command === 'management') return runManagementCLI(args.slice(1))
   if (!commands.some(line => line.startsWith(`${command} `))) return runManagementCLI(args)
 
-  const acceptsArgument = command === 'migration:create' || command === 'types:generate'
+  const localPreview = command === 'dev' && argument === '--built'
+  const acceptsArgument = command === 'migration:create' || command === 'types:generate' || localPreview
   if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run tbd --help.`)
-  const filename = command === 'start' ? resolve(built, 'cms.config.js') : source
+  const useBuild = command === 'start' || localPreview
+  const filename = useBuild ? resolve(built, 'cms.config.js') : source
   if (!await Bun.file(filename).exists()) {
-    throw new Error(command === 'start' ? 'Run tbd build before starting the application.' : 'Run this command from the project directory containing cms.config.ts.')
+    throw new Error(useBuild ? 'Run tbd build before starting the application.' : 'Run this command from the project directory containing cms.config.ts.')
   }
   const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
   const config = defineConfig(exported.default)
@@ -97,16 +99,17 @@ async function run(): Promise<number> {
     return 0
   }
 
+  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('tbd dev requires a development environment.')
   const port = Number(process.env.PORT ?? 4173)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.')
   const { startApplication } = await import('./application.js')
   const production = command === 'start'
   const assets = resolve(built, 'dashboard')
-  if (production && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run tbd build.')
-  const application = await startApplication(config, { root, port, production, ...(production ? { assets } : { developmentProxy: true }) })
+  if (useBuild && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run tbd build.')
+  const application = await startApplication(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
   let dashboard: { close(): Promise<void> } | undefined
   try {
-    if (!production) {
+    if (!useBuild) {
       const { developDashboard } = await import('./dashboard-build.js')
       dashboard = await developDashboard(config, root, port, application.url)
     }

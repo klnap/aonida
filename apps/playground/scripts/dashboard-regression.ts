@@ -67,8 +67,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       },
     }
     const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
-    const assets = join(import.meta.dir, '../dist/dashboard/')
-    app.get('/dashboard/assets/*', serveStatic({
+    const assets = join(import.meta.dir, '../.tbd/build/dashboard/')
+    app.get('/dashboard/_assets/*', serveStatic({
       root: assets,
       rewriteRequestPath: path => path.slice('/dashboard/'.length),
     }), context => context.notFound())

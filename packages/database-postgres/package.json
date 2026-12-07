@@ -18,7 +18,6 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && cp src/framework-schema.sql dist/framework-schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "migrate": "bun run migrate.ts",
     "test": "bun test test"
   },
   "dependencies": {

@@ -1,19 +1,6 @@
-/// <reference types="vite/client" />
-
-import { lazy, StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { isNotFound } from '@tanstack/react-router'
+import { lazy } from 'react'
 import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Images, Newspaper, SquaresPlus, Tag } from '@medusajs/icons'
-import { Dashboard } from '@klnap/dashboard'
-import type { DashboardExtension, DashboardNavigation, DashboardPage } from '@klnap/dashboard'
-import '@klnap/dashboard/styles.css'
-
-type DevelopmentWindow = Window & {
-  __visulima_overlay__?: {
-    sendError(error: Error): Promise<void>
-    getInstance(): HTMLElement | null
-  }
-}
+import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from '@klnap/cms/dashboard'
 
 const modelIcons = {
   articles: Newspaper,
@@ -75,28 +62,18 @@ const sectionSidebar = {
   ],
 } satisfies DashboardNavigation
 
-const layout = import.meta.env.VITE_DASHBOARD_NAVIGATION
+const env = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env
+const layout = env.TBD_PUBLIC_DASHBOARD_NAVIGATION
 const custom = layout !== 'automatic'
 const navigation = layout === 'sections' ? sectionSidebar : custom ? singleSidebar : undefined
-const home = import.meta.env.VITE_DASHBOARD_HOME === 'example' ? ExampleHome : undefined
+const home = env.TBD_PUBLIC_DASHBOARD_HOME === 'example' ? ExampleHome : undefined
 
-const root = document.getElementById('root')
-if (!root) throw new Error('Dashboard root element was not found.')
-if (import.meta.env.DEV && import.meta.hot) {
-  import.meta.hot.on('vite:beforeUpdate', () => {
-    // Visulima hides its element. Removing it also avoids Vite's first-update reload
-    // once the Dashboard entry has mounted and can recover through Fast Refresh.
-    const { __visulima_overlay__: overlay } = window as DevelopmentWindow
-    overlay?.getInstance()?.remove()
-  })
-}
-createRoot(root, {
-  onCaughtError(error) {
-    if (import.meta.env.DEV && !isNotFound(error)) {
-      const { __visulima_overlay__: overlay } = window as DevelopmentWindow
-      void overlay?.sendError(error instanceof Error ? error : new Error(typeof error === 'string' ? error : 'Unknown runtime error'))
-    }
-  },
-}).render(<StrictMode><Dashboard documentLanguage uiPlayground modelIcons={modelIcons} pages={pages} extensions={extensions}
-  {...(navigation ? { navigation } : {})} {...(home ? { home } : {})}
-  richTextFeatureLoader={() => import('@klnap/cms-example-module/rich-text').then(module => [module.CalloutFeature])} /></StrictMode>)
+export default {
+  uiPlayground: true,
+  modelIcons,
+  pages,
+  extensions,
+  ...(navigation ? { navigation } : {}),
+  ...(home ? { home } : {}),
+  richTextFeatureLoader: () => import('@klnap/cms-example-module/rich-text').then(module => [module.CalloutFeature]),
+} satisfies DashboardConfig

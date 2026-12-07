@@ -106,7 +106,8 @@
     "vite": "8.4.1",
     "@vitejs/plugin-react": "6.3.1",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "@visulima/vite-overlay": "2.0.42"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"

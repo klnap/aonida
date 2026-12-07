@@ -1,6 +1,5 @@
 import { resolve } from 'node:path'
 import type { Config, Permission } from '@klnap/cms-backend'
-import type { AuthenticationOptions } from '@klnap/database-postgres/authentication'
 
 export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'> {
   readonly database: {
@@ -11,12 +10,19 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
   readonly dashboard?: Config['dashboard'] & {
     /** Path to the browser module that exports the Dashboard extension configuration. */
     readonly entry?: string
+    readonly developerTools?: {
+      readonly search?: boolean
+      readonly queryPlayground?: boolean
+      readonly editorialFeed?: boolean
+    }
   }
+  readonly administration?: { readonly readOnly?: boolean }
+  readonly delivery?: { readonly localAssetIds?: readonly string[] }
   readonly authentication?: {
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
     readonly secret?: string
-    readonly sendRecoveryEmail?: NonNullable<AuthenticationOptions['sendRecoveryEmail']>
+    readonly sendRecoveryEmail?: (message: { readonly to: string; readonly name: string; readonly resetUrl: string }) => Promise<void>
     readonly trustedProxyHeader?: string
   }
   readonly remoteMcp?: {

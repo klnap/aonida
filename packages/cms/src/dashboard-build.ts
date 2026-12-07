@@ -2,9 +2,35 @@ import { createServer as createHttpServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { build, createServer } from 'vite'
-import type { InlineConfig } from 'vite'
+import type { InlineConfig, PluginOption } from 'vite'
+import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import type { ApplicationConfig } from './config.js'
+
+function developmentOverlay(): PluginOption {
+  return [
+    createDashboardOverlay(),
+    {
+      name: 'dashboard:overlay-base',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html, { server }) {
+          if (!server || !html.includes('window.__visulima_overlay__')) return html
+          const { base, root } = server.config
+          // Visulima 2.0.42 assumes a root base in its client import and stack resolver.
+          return html
+            .replace("import { createHotContext } from '/@vite/client';", `import { createHotContext } from '${base}@vite/client';`)
+            .replace('async function sendError(error, loc) {', `const dashboardSource = value => value
+              ?.replaceAll(location.origin + ${JSON.stringify(base + '@fs/')}, '/')
+              .replaceAll(location.origin + ${JSON.stringify(base)}, ${JSON.stringify(root + '/')});
+            async function sendError(error, loc) {`)
+            .replace('stack: error.stack,', 'stack: dashboardSource(error.stack),')
+            .replace('file: loc?.filename || null,', 'file: dashboardSource(loc?.filename) || null,')
+        },
+      },
+    },
+  ]
+}
 
 async function dashboardConfig(project: ApplicationConfig, root: string): Promise<InlineConfig> {
   const host = resolve(root, '.tbd/dashboard')
@@ -49,6 +75,7 @@ export async function developDashboard(project: ApplicationConfig, root: string,
   const http = createHttpServer()
   const server = await createServer({
     ...config,
+    plugins: [...(Array.isArray(config.plugins) ? config.plugins : [config.plugins]), developmentOverlay()],
     mode: 'development',
     server: {
       middlewareMode: { server: http },
