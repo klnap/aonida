@@ -4,11 +4,20 @@ This project is an early headless TypeScript CMS framework. Its MVP includes mod
 
 ## Repository
 
-- `cms/` — the single public CMS package, server-side implementation, and optional Dashboard/UI entrypoints.
-- `adapters/database/postgres/` — optional PostgreSQL + Drizzle workspace package.
-- `modules/example/` — a consumer-style example module.
-- `apps/playground/` — a Bun consumer app with models, local PostgreSQL seed, Hono transport, React/Vite Dashboard, and static build.
+- `cms/` — `@klnap/cms`: schema compiler, runtime, operations, Local/Content/Management APIs, SDK, public renderers, MCP tools and the browser-safe `dashboard-contract` and `browser` entries.
+- `dashboard/` — `@klnap/dashboard`: the React Dashboard (Medusa UI today), its stylesheet and i18n catalog. It depends on `@klnap/cms` only through browser-safe entries. Source layout: `app/` (composition root), `core/` (API, navigation, extensions, workspace, layout), `layouts/`, `components/`, `modules/<domain>/`, `i18n/`, `styles/`, `assets/`.
+- `adapters/database/postgres/` — optional PostgreSQL + Drizzle package, including Better Auth integration and layout preference storage.
+- `modules/example/` — a consumer-style example module (`@klnap/cms-example-module`).
+- `apps/playground/` — a Bun consumer app with models, local PostgreSQL seed, Hono transport and Vite host for the Dashboard.
+- `apps/web/` — a Next.js consumer of the public Content API.
+- `apps/medusa-reference/` — an unrelated Medusa Commerce reference project. It is outside the Bun workspace, the architecture gate and Graphify.
 - `docs/architecture/` — implemented behavior, planned work, and open decisions.
+
+### Architecture checks and navigation
+
+- `bun run check:architecture` runs Dependency Cruiser twice: a full import graph (package boundaries, Dashboard layers, undeclared packages, unresolved imports; type-only imports included) and a runtime-only graph (import cycles, Node built-ins reachable from the browser entries). Workspace packages resolve to source through `tsconfig.architecture.json`, so no build is needed. The one accepted cycle is nested media editing through the lazy `MediaEditor` boundary, documented in `.dependency-cruiser-runtime.cjs`.
+- `bun run graphify:setup|build|update|query|path|explain` drives the local Graphify code graph (see AGENTS.md). Output stays in the Git-ignored `graphify-out/`.
+- The Medusa-based Dashboard stays reproducible through the tags `medusa-dashboard-baseline` (before the transformation) and `medusa-dashboard-organized` (extracted and organized, before any visual migration). A local worktree lives outside the repository: `git worktree add ../TBD-CMS-medusa-reference medusa-dashboard-organized`.
 
 ## Release roadmap
 
