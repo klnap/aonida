@@ -102,6 +102,14 @@ admin: {
 
 Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Trusted application scripts can open the same PostgreSQL runtime with `createApplicationRuntime(config)` and close it in a `finally` block.
 
+To populate a migrated and initialized local Playground database, pass its URL explicitly and run from the repository root.
+
+```sh
+AONIDA_DEMO_DATABASE_URL="$DEMO_DB_URL" bun run db:seed
+```
+
+The editorial seed uses the local media fixtures and preserves existing records and administrator credentials.
+
 ## Commands and production
 
 Generated scripts are `bun dev`, `bun build` and `bun start`. The framework CLI is available as the project-local `aonida` executable; use `bun run aonida ...` so package managers do not resolve an unrelated global command. Run `bun run aonida --help` for supported commands.

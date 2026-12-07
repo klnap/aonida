@@ -1,38 +1,60 @@
-import type { createRuntime, JsonValue } from '@aonida/cms'
+import type { Runtime } from '@aonida/cms'
 
-type Runtime = Awaited<ReturnType<typeof createRuntime>>
+const illustrations = [
+  ['architecture-lines', 'Architecture in lines'],
+  ['blue-hour', 'Blue hour'],
+  ['ceramic-study', 'Ceramic study'],
+  ['city-morning', 'City morning'],
+  ['coastal-weather', 'Coastal weather'],
+  ['community-table', 'Community table'],
+  ['desert-shapes', 'Desert shapes'],
+  ['evening-train', 'Evening train'],
+  ['field-journal', 'Field journal'],
+  ['garden-light', 'Garden light'],
+  ['glass-and-shadow', 'Glass and shadow'],
+  ['market-colors', 'Market colors'],
+  ['mountain-path', 'Mountain path'],
+  ['open-studio', 'Open studio'],
+  ['paper-archive', 'Paper archive'],
+  ['poster-process', 'Poster process'],
+  ['print-workshop', 'Print workshop'],
+  ['quiet-library', 'Quiet library'],
+  ['reading-room', 'Reading room'],
+  ['river-crossing', 'River crossing'],
+  ['seed-library', 'Seed library'],
+  ['studio-notes', 'Studio notes'],
+  ['urban-gardens', 'Urban gardens'],
+  ['winter-coast', 'Winter coast'],
+  ['woodland-map', 'Woodland map'],
+] as const
 
-export async function seedMedia(runtime: Runtime): Promise<void> {
-  const namePrefix = '010 Media sample'
-  const upload = async (model: string, fixture: string, type: string, fields: Record<string, JsonValue> = {}) => {
-    const name = `${namePrefix} · ${fixture}`
+export async function seedMedia(runtime: Runtime): Promise<readonly { model: string; id: string }[]> {
+  const fixtures = illustrations.map(([key, title]) => {
+    const filename = key + '.png'
+    return { filename, title, file: Bun.file(new URL('../fixtures/media/editorial/' + filename, import.meta.url)) }
+  })
+  for (const { file, filename } of fixtures) {
+    if (!await file.exists()) throw new Error('Missing local editorial fixture: ' + filename)
+  }
+
+  const model = 'assets'
+  const result: { model: string; id: string }[] = []
+  for (const { filename, title, file } of fixtures) {
+    const name = 'Playground editorial · ' + title
     const existing = await runtime.api.findOne({ model, where: { name: { eq: name } } })
-    if (existing) return existing
-    const file = Bun.file(new URL(`../fixtures/media/${fixture}`, import.meta.url))
-    return (await runtime.media.upload({ model, filename: fixture, contentType: type, body: file.stream(), data: { name, ...fields } })).document
-  }
-  const image = await upload('assets', 'campaign.png', 'image/png', { alt: 'Abstract geometric landscape' })
-  const video = await upload('assets', 'campaign.mp4', 'video/mp4', { poster: image.id })
-  await upload('downloads', 'audio.wav', 'audio/wav')
-  await upload('downloads', 'guide.pdf', 'application/pdf')
-
-  for (const [slug, title, aspectRatio] of [
-    ['studio-010-media-campaign', 'Media campaign', 16 / 9],
-    ['studio-010-media-cover', 'Media cover', 1],
-  ] as const) {
-    const asset = { model: 'assets', assetId: image.id, framing: { aspectRatio } }
-    let document = await runtime.api.findOne({ model: 'articles', locale: 'pl', where: { slug: { eq: slug } } })
-    if (!document) {
-      document = await runtime.api.create({ model: 'articles', locale: 'pl', data: {
-        title, slug, illustration: asset,
-        richContent: { type: 'doc', content: [
-          { type: 'mediaImage', attrs: { usage: asset } },
-          { type: 'mediaVideo', attrs: { usage: { model: 'assets', assetId: video.id, poster: asset } } },
-        ] },
-      } })
+    if (existing) {
+      const metadata = await runtime.media.stat({ model, id: existing.id })
+      if (!metadata || metadata.filename !== filename || metadata.kind !== 'image') {
+        throw new Error('An existing record occupies the editorial media name: ' + name)
+      }
+      result.push({ model, id: existing.id })
+      continue
     }
-    if (slug === 'studio-010-media-campaign' && document.status === 'draft') {
-      await runtime.api.publish({ model: 'articles', id: document.id, locale: 'pl', expectedVersion: document.version! })
-    }
+    const { document } = await runtime.media.upload({
+      model, filename, contentType: 'image/png', kind: 'image', body: file.stream(),
+      data: { name, alt: 'Abstract illustration: ' + title },
+    })
+    result.push({ model, id: document.id })
   }
+  return result
 }
