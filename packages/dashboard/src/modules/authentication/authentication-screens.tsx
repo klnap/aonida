@@ -2,7 +2,7 @@ import { message, messageText } from '../../i18n/errors.js'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
-import { Label } from '../../components/ui/label.js'
+import { Field, FieldGroup, FieldLabel } from '../../components/ui/field.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -57,14 +57,14 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
     } finally { setBusy(false) }
   }
   return <AuthLayout title={t('auth.signInTitle')} description={t('auth.signInDescription')}>
-    <form className="grid gap-4" onSubmit={event => void submit(event)}>
-      <div className="grid gap-1.5"><Label htmlFor="auth-email">{t('auth.email')}</Label>
+    <form onSubmit={event => void submit(event)}><FieldGroup>
+      <Field><FieldLabel htmlFor="auth-email">{t('auth.email')}</FieldLabel>
         <Input id="auth-email" type="email" required autoComplete="username" autoFocus value={email} disabled={busy} maxLength={254} pattern={emailPattern} onChange={event => setEmail(event.target.value)} />
-      </div>
+      </Field>
       <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="current-password" disabled={busy} />
       {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
       <AuthSubmit busy={busy} disabled={busy || !email || !password}>{t('auth.signIn')}</AuthSubmit>
-    </form>
+    </FieldGroup></form>
     {recovery && <Button type="button" variant="ghost" onClick={onForgot}>{t('auth.forgotPassword')}</Button>}
   </AuthLayout>
 }
@@ -85,12 +85,12 @@ function ForgotPassword({ onBack }: { onBack(): void }) {
     setBusy(false)
   }
   return <AuthLayout title={t('auth.forgotTitle')} description={sent ? undefined : t('auth.forgotDescription')}>
-    {sent ? <Alert role="status">{t('auth.forgotSent')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
-      <div className="grid gap-1.5"><Label htmlFor="auth-forgot-email">{t('auth.email')}</Label>
+    {sent ? <Alert role="status">{t('auth.forgotSent')}</Alert> : <form onSubmit={event => void submit(event)}><FieldGroup>
+      <Field><FieldLabel htmlFor="auth-forgot-email">{t('auth.email')}</FieldLabel>
         <Input id="auth-forgot-email" type="email" required autoComplete="username" autoFocus value={email} disabled={busy} maxLength={254} pattern={emailPattern} onChange={event => setEmail(event.target.value)} />
-      </div>
+      </Field>
       <AuthSubmit busy={busy} disabled={busy || !email}>{t('auth.sendLink')}</AuthSubmit>
-    </form>}
+    </FieldGroup></form>}
     <Button type="button" variant="ghost" onClick={onBack}>{t('auth.backToSignIn')}</Button>
   </AuthLayout>
 }
@@ -120,12 +120,12 @@ function ResetPassword({ token, minPasswordLength }: { token: string; minPasswor
     } finally { setBusy(false) }
   }
   return <AuthLayout title={t('auth.resetTitle')} description={done ? undefined : t('auth.resetDescription', { count: minPasswordLength })}>
-    {done ? <><Alert role="status">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}>{t('auth.signIn')}</Button></> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+    {done ? <><Alert role="status">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}>{t('auth.signIn')}</Button></> : <form onSubmit={event => void submit(event)}><FieldGroup>
       <PasswordField label={t('auth.newPassword')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
       <AuthSubmit busy={busy} disabled={busy || !password || !confirmation}>{t('auth.resetPassword')}</AuthSubmit>
-    </form>}
+    </FieldGroup></form>}
   </AuthLayout>
 }
 

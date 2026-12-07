@@ -112,7 +112,7 @@ function ReorderableItem({ handle, value, label, showHandle, renderItem, index, 
   const position = t('editor.fields.array.reorderItemPosition', { item: label, position: index + 1, total })
   const controlLabel = t('editor.fields.array.reorderItem', { item: label })
   const instructions = t('editor.fields.array.reorderInstructions', { item: label })
-  const grip = usePart(handle, 'handle', { value, label: controlLabel, available: showHandle, instructions }, { className: 'inline-grid size-7 touch-none cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:focus-outline', children: <DotsSix aria-hidden="true" /> }, 'button')
+  const grip = usePart(handle, 'handle', { value, label: controlLabel, available: showHandle, instructions }, { className: 'inline-grid size-7 touch-none cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:ring-3 focus-visible:ring-ring/30', children: <DotsSix aria-hidden="true" /> }, 'button')
   return usePart(handle, 'item', { value, label: position }, { className: 'min-w-0 data-[reorder-moving=true]:relative data-[reorder-moving=true]:z-1 data-[reorder-moving=true]:[transform:translate(var(--drag-x,0),var(--drag-y,0))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', children: renderItem(value, index, grip) }, 'li')
 }
 
@@ -120,5 +120,5 @@ export function ReorderHandle({ handle, value, label }: { handle: PrimitiveHandl
   const t = useReorderTranslation()
   const controlLabel = t('editor.fields.array.reorderItem', { item: label })
   const instructions = t('editor.fields.array.reorderInstructions', { item: label })
-  return usePart(handle, 'handle', { value, label: controlLabel, available: true, instructions }, { className: 'inline-grid size-7 cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:focus-outline', children: <DotsSix aria-hidden="true" /> }, 'button')
+  return usePart(handle, 'handle', { value, label: controlLabel, available: true, instructions }, { className: 'inline-grid size-7 cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:ring-3 focus-visible:ring-ring/30', children: <DotsSix aria-hidden="true" /> }, 'button')
 }

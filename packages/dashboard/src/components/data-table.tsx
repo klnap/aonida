@@ -238,7 +238,7 @@ function FilterBar() {
   return <div className="flex flex-wrap items-center gap-2">{instance.getFilters().filter(filter=>Object.hasOwn(active,filter.id)).map(filter=>{
     const current = active[filter.id]
     const update = (value: unknown) => instance.addFilter({id:filter.id,value})
-    return <div key={filter.id} className="flex items-center gap-1 rounded-control border border-border px-2 py-1 text-sm">
+    return <div key={filter.id} className="flex items-center gap-1 rounded-2xl border border-border px-2 py-1 text-sm">
       <span>{filter.label}</span>
       {'options' in filter ? <select aria-label={filter.label} className="max-w-40 bg-background" multiple={filter.type==='multiselect'}
         value={filter.type==='multiselect' ? Array.isArray(current) ? current.map(String) : [] : String(current ?? '')}

@@ -52,7 +52,7 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
 
   if (!open || typeof document === 'undefined') return null
   return createPortal(<div role="group"
-    className="fixed inset-x-0 bottom-5 z-30 mx-auto flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-popup corner-smooth border border-border bg-background p-1 text-foreground shadow-md">
+    className="fixed inset-x-0 bottom-5 z-30 mx-auto flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-background p-1 text-foreground shadow-md">
     <span role="status" className="whitespace-nowrap px-2 text-sm tabular-nums text-muted-foreground">{selectedLabel}</span>
     {commands.map(command => <Button key={command.label} type="button" variant="ghost" size="sm" className="gap-x-2"
       disabled={command.disabled} onClick={() => void command.action()}>

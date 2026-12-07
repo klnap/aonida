@@ -334,7 +334,7 @@ function ContinueWorking({ bootstrap, preferences, stage, locale, onOpen }: {
       const tab = available.find(candidate => candidate === value)
       if (tab) preferences.setEditorialTab(tab)
     }}>
-      <Tabs.List aria-label={t('navigation.home.continueWorking')} className="max-w-full overflow-x-auto px-3 [&>*]:shrink-0">
+      <Tabs.List aria-label={t('navigation.home.continueWorking')} className="mx-4 max-w-[calc(100%-2rem)] justify-center-safe overflow-x-auto [&>*]:shrink-0">
         {available.map(tab => <Tabs.Trigger key={tab} value={tab}>{t(editorialLabels[tab])}</Tabs.Trigger>)}
       </Tabs.List>
       {available.map(tab => <Tabs.Content key={tab} value={tab}>
@@ -373,7 +373,7 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
         const Icon = dashboardModelIcon(model, icons)
         return <li key={JSON.stringify([entry.model, entry.id])} className="px-2 py-1">
           <button type="button" onClick={() => onOpen(entry, model.singleton, mode)}
-            className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:focus-outline">
+            className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
             <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />
             <span className="grid min-w-0 flex-1 gap-0.5">
               <Text as="span" size="small" weight="plus" className="truncate">{model.singleton ? model.label : entry.title ?? t('collections.table.document')}</Text>
@@ -425,7 +425,7 @@ function CreatePicker({ models, destinations, onSelect }: {
           <MagnifyingGlass aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <Command.Input ref={input} value={search} onValueChange={setSearch} maxLength={120}
             placeholder={t('navigation.home.searchCollections')} aria-label={t('navigation.home.searchCollections')}
-            className="h-7 min-w-0 flex-1 rounded-sm bg-transparent text-sm outline-hidden placeholder:text-muted-foreground focus-visible:focus-outline" />
+            className="h-7 min-w-0 flex-1 rounded-sm bg-transparent text-sm outline-hidden placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/30" />
         </div>
         <Command.List label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
           {items.length ? items.map(({ id, label, icon: Icon }) => <Command.Item key={id} value={id}
@@ -469,7 +469,7 @@ function PreferenceRows({ entries, status = 'ready', empty, emptyDescription, sc
     <ul className={`divide-y divide-border overflow-y-auto overscroll-y-contain border-t border-border ${scrollClass}`}>
       {entries.map(({ id, icon: Icon, label, detail, remove, run }) => <li key={id} className="flex min-w-0 items-center gap-1 px-2 py-1">
         <button type="button" onClick={run}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:focus-outline">
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
             {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
           <span className="grid min-w-0 flex-1 gap-0.5">
             <Text as="span" size="small" weight="plus" className="truncate">{label}</Text>

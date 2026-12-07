@@ -1,9 +1,18 @@
-import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRightMini } from '@tabler/icons-react'
-import { cn as clx } from 'cn'
-import { Button as IconButton } from '../components/ui/button.js'
-import { Tooltip } from "../components/ui/tooltip.js"
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
+import { cn } from 'cn'
 import { useId } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import {
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarMenu,
+  SidebarMenuAction,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+} from '../components/ui/sidebar.js'
 import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
 
 /** A registered destination or a presentational navigation group. */
@@ -30,7 +39,7 @@ export interface NavigationRailItem {
   readonly onNavigate: () => void
 }
 
-/** Renders registered destinations with one recursive tree for every shell layout. */
+/** Renders registered destinations through the generated shadcn sidebar primitives. */
 export function NavigationTree({
   rows,
   expanded,
@@ -40,14 +49,14 @@ export function NavigationTree({
   expanded: Readonly<Record<string, boolean>>
   onToggle(id: string, expanded: boolean): void
 }) {
-  return <ul className="flex min-w-0 flex-col gap-y-1">
-    {rows.map(row => <NavigationTreeItem key={row.id} row={row} depth={0} expanded={expanded} onToggle={onToggle} />)}
-  </ul>
+  return <SidebarGroup className="p-0">
+    <SidebarGroupContent>
+      <SidebarMenu>
+        {rows.map(row => <NavigationTreeItem key={row.id} row={row} depth={0} expanded={expanded} onToggle={onToggle} />)}
+      </SidebarMenu>
+    </SidebarGroupContent>
+  </SidebarGroup>
 }
-
-// Medusa aligns the first child with the root's text column. Deeper custom levels
-// advance by 12px and keep the same full-width row surface.
-const nestedIndent = ['ps-[34px]', 'ps-[46px]', 'ps-[58px]', 'ps-[70px]', 'ps-[82px]', 'ps-[94px]'] as const
 
 function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   row: NavigationRow
@@ -58,84 +67,94 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   const Icon = depth === 0 ? row.icon : undefined
   const hasChildren = row.children.length > 0
   const canCollapse = hasChildren && row.collapsible !== false
-  // Active descendants reveal their parent on first render; callers can still collapse it explicitly.
   const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
   const childrenId = `${useId()}-children`
-  const rowClass = clx(
-    'text-sm flex min-h-7 min-w-0 flex-1 items-center gap-x-2 rounded-md pe-2 text-start outline-hidden focus-visible:focus-outline',
-    depth === 0 ? 'py-0.5 ps-0.5' : ['py-1', nestedIndent[depth - 1] ?? nestedIndent[5]],
-  )
   const label = <>
-    {Icon && <Icon aria-hidden={true} className="mx-1 size-4 shrink-0" />}
-    <span className="min-w-0 flex-1 truncate">{row.label}</span>
+    {Icon && <Icon aria-hidden={true} />}
+    <span>{row.label}</span>
   </>
-
-  return <li className="flex min-w-0 flex-col gap-y-1">
-    <div className={clx(
-      'flex min-w-0 items-center gap-x-0.5 rounded-md transition-colors',
-      row.current ? 'bg-background text-foreground shadow-xs' : depth === 0 ? 'text-muted-foreground' : 'text-muted-foreground',
-      !row.current && (row.href || row.onNavigate || canCollapse) && 'hover:bg-accent',
-    )} data-current={row.current || undefined} data-active-descendant={row.activeDescendant || undefined}>
-      {row.href ? <a
-        href={row.href}
-        className={rowClass}
-        aria-current={row.current ? 'page' : undefined}
-        onClick={event => navigateOnPlainClick(event, row.onNavigate)}
-      >{label}</a> : row.onNavigate ? <button
-        type="button"
-        className={rowClass}
-        aria-current={row.current ? 'page' : undefined}
-        onClick={row.onNavigate}
-      >{label}</button> : canCollapse ? <button
-        type="button"
-        className={rowClass}
-        aria-expanded={isExpanded}
-        aria-controls={childrenId}
-        onClick={() => onToggle(row.id, !isExpanded)}
-      >{label}<span className="ms-auto shrink-0 text-muted-foreground" aria-hidden="true">{isExpanded ? <ChevronDownMini /> : <ChevronRightMini />}</span></button> : <div className={rowClass}>
-        {label}
-      </div>}
-      {canCollapse && (row.href || row.onNavigate) && <Tooltip content={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}>
-        <IconButton
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          className="size-7 shrink-0"
-          aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
-          aria-expanded={isExpanded}
-          aria-controls={childrenId}
-          onClick={() => onToggle(row.id, !isExpanded)}
-        >{isExpanded ? <ChevronDownMini aria-hidden="true" /> : <ChevronRightMini aria-hidden="true" />}</IconButton>
-      </Tooltip>}
-    </div>
-    {hasChildren && <ul id={childrenId} hidden={!isExpanded} className={clx('min-w-0 flex-col gap-y-1', isExpanded ? 'flex' : 'hidden')}>
-      {row.children.map(child => <NavigationTreeItem key={child.id} row={child} depth={depth + 1} expanded={expanded} onToggle={onToggle} />)}
-    </ul>}
-  </li>
+  const buttonClass = depth === 0 ? undefined : 'ps-3'
+  const click = (event: MouseEvent<HTMLAnchorElement>) => navigateOnPlainClick(event, row.onNavigate)
+  const toggle = () => onToggle(row.id, !isExpanded)
+  const expandableButton = <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
+    {label}<IconChevronRight aria-hidden={true} className={cn('ms-auto transition-transform', isExpanded && 'rotate-90')} />
+  </button>
+  const linkedButton = row.href
+    ? <a href={row.href} aria-current={row.current ? 'page' : undefined} onClick={click}>{label}</a>
+    : row.onNavigate
+      ? <button type="button" aria-current={row.current ? 'page' : undefined} onClick={row.onNavigate}>{label}</button>
+      : canCollapse ? expandableButton : <div>{label}</div>
+  const content = depth === 0
+    ? <SidebarMenuButton render={linkedButton} isActive={Boolean(row.current)} className={buttonClass} tooltip={row.label} />
+    : <SidebarMenuSubButton render={linkedButton} isActive={Boolean(row.current)} className={buttonClass} />
+  const children = hasChildren && <SidebarMenuSub id={childrenId} hidden={!isExpanded} className={isExpanded ? undefined : "hidden"}>
+    {row.children.map(child => <SidebarMenuSubItem key={child.id}>
+      <NavigationTreeChild row={child} depth={depth + 1} expanded={expanded} onToggle={onToggle} />
+    </SidebarMenuSubItem>)}
+  </SidebarMenuSub>
+  if (depth === 0) return <SidebarMenuItem data-active-descendant={row.activeDescendant || undefined}>
+    {content}
+    {canCollapse && (row.href || row.onNavigate) && <SidebarMenuAction type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
+      aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
+      {isExpanded ? <IconChevronDown aria-hidden={true} /> : <IconChevronRight aria-hidden={true} />}
+    </SidebarMenuAction>}
+    {children}
+  </SidebarMenuItem>
+  return <>
+    <div className="group/menu-sub-item relative">{content}</div>
+    {children}
+  </>
 }
 
-/** Compact primary navigation intended for the optional desktop rail. */
+function NavigationTreeChild({ row, depth, expanded, onToggle }: {
+  row: NavigationRow
+  depth: number
+  expanded: Readonly<Record<string, boolean>>
+  onToggle(id: string, expanded: boolean): void
+}) {
+  const hasChildren = row.children.length > 0
+  const canCollapse = hasChildren && row.collapsible !== false
+  const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
+  const childrenId = `${useId()}-children`
+  const linked = row.href
+    ? <a href={row.href} aria-current={row.current ? 'page' : undefined} onClick={event => navigateOnPlainClick(event, row.onNavigate)}>{row.label}</a>
+    : row.onNavigate
+      ? <button type="button" aria-current={row.current ? 'page' : undefined} onClick={row.onNavigate}>{row.label}</button>
+      : canCollapse ? <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)}>
+        {row.label}<IconChevronRight aria-hidden={true} className={cn('ms-auto transition-transform', isExpanded && 'rotate-90')} />
+      </button> : <div>{row.label}</div>
+  return <>
+    <SidebarMenuSubButton render={linked} isActive={Boolean(row.current)} />
+    {canCollapse && (row.href || row.onNavigate) && <button type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
+      aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)} className="absolute end-1 top-1 flex size-5 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-accent">
+      {isExpanded ? <IconChevronDown aria-hidden={true} /> : <IconChevronRight aria-hidden={true} />}
+    </button>}
+    {hasChildren && <SidebarMenuSub id={childrenId} hidden={!isExpanded} className={isExpanded ? undefined : "hidden"}>
+      {row.children.map(child => <SidebarMenuSubItem key={child.id}><NavigationTreeChild row={child} depth={depth + 1} expanded={expanded} onToggle={onToggle} /></SidebarMenuSubItem>)}
+    </SidebarMenuSub>}
+  </>
+}
+
+/** Compact primary navigation intended for an optional module rail. */
 export function NavigationRail({ label, items, horizontal }: {
   label: string
   items: readonly NavigationRailItem[]
   horizontal?: boolean
 }) {
-  return <nav aria-label={label} className={clx(
-    'flex min-h-0 min-w-0 shrink-0 items-center gap-1 border-border bg-muted',
+  return <nav aria-label={label} className={cn(
+    'flex min-h-0 min-w-0 shrink-0 items-center gap-1 border-sidebar-border bg-sidebar',
     horizontal ? 'w-full overflow-x-auto border-b px-1 pb-2' : 'h-full w-[52px] flex-col overflow-y-auto border-e px-1.5 py-2',
   )}>
     {items.map(item => {
       const Icon = item.icon
-      const className = clx(
-        'flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline',
-        item.current && 'bg-background text-foreground shadow-xs',
+      const className = cn(
+        'flex size-9 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70 outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+        item.current && 'bg-sidebar-accent text-sidebar-accent-foreground',
       )
       const contents: ReactNode = <Icon aria-hidden={true} className="size-4" />
-      return <Tooltip key={item.id} content={item.label}>
-        {item.href ? <a href={item.href} aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
-          onClick={event => navigateOnPlainClick(event, item.onNavigate)}>{contents}</a> : <button type="button" aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
-          onClick={item.onNavigate}>{contents}</button>}
-      </Tooltip>
+      return item.href ? <a key={item.id} href={item.href} aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
+        onClick={event => navigateOnPlainClick(event, item.onNavigate)}>{contents}</a> : <button key={item.id} type="button" aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
+        onClick={item.onNavigate}>{contents}</button>
     })}
   </nav>
 }

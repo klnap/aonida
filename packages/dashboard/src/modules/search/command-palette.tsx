@@ -8,6 +8,7 @@ import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { InputGroup, InputGroupAddon, InputGroupButton } from '../../components/ui/input-group.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
@@ -49,7 +50,7 @@ interface PaletteProps {
 
 type ResultGroup = { id: string; label: string; rows: readonly CommandEntry[]; empty?: string | undefined }
 
-const centeredDialog = 'flex w-full min-w-0 flex-col overflow-hidden border border-border bg-background text-foreground shadow-xl outline-none corner-smooth transition-[opacity,transform] duration-150 data-starting-style:scale-[0.99] data-starting-style:opacity-0 data-ending-style:scale-[0.99] data-ending-style:opacity-0 motion-reduce:transition-none'
+const centeredDialog = 'flex w-full min-w-0 flex-col overflow-hidden bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-foreground/5 duration-100 outline-none dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none'
 const shortcutDisplay = { separatorToken: '' } as const
 
 
@@ -161,7 +162,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-[60] bg-black/45 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
       <Dialog.Viewport className="rhea fixed inset-0 z-[61] flex items-center justify-center overflow-y-auto overscroll-contain p-2 sm:p-4">
-      <Dialog.Popup dir={i18n.dir()} className={clx(centeredDialog, 'max-h-[calc(100dvh-1rem)] max-w-2xl rounded-overlay')}
+      <Dialog.Popup dir={i18n.dir()} data-slot="dialog-content" className={clx(centeredDialog, 'max-h-[calc(100dvh-1rem)] max-w-2xl rounded-3xl')}
         initialFocus={inputRef}
         finalFocus={() => {
           setArea('all')
@@ -178,14 +179,14 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
         }}>
         <Dialog.Title className="sr-only">{t('productivity.palette')}</Dialog.Title>
         <Dialog.Description className="sr-only">{t('productivity.searchDescription')}</Dialog.Description>
-        <Command value={selection} onValueChange={setActiveResult} shouldFilter={false} vimBindings={false} label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')} className="flex min-h-0 flex-col overflow-hidden">
+        <Command value={selection} onValueChange={setActiveResult} shouldFilter={false} vimBindings={false} label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')} data-slot="command" className="flex size-full min-h-0 flex-col overflow-hidden rounded-3xl bg-popover p-1 text-popover-foreground">
           <div className="shrink-0 border-b border-border" onKeyDown={event => {
             if (event.target !== inputRef.current) event.stopPropagation()
           }}>
-            <div className="px-4 pt-4">
+            <div className="p-1">
               <DropdownMenu dir={i18n.dir()}>
                 <DropdownMenu.Trigger asChild>
-                  <button type="button" className="max-w-full rounded-md outline-hidden focus-visible:focus-outline"
+                  <button type="button" className="max-w-full rounded-md outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30"
                     aria-label={t('productivity.searchArea', { area: selectedArea.label })}>
                     <Badge size="2xsmall" className="max-w-full cursor-pointer transition-colors hover:bg-accent">
                       <span className="min-w-0 truncate">{selectedArea.label}</span>
@@ -193,7 +194,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
                     </Badge>
                   </button>
                 </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="start" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[min(360px,var(--available-height))] max-w-(--available-width) overflow-auto`}
+                <DropdownMenu.Content align="start"
                   onKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => { event.preventDefault(); inputRef.current?.focus() }}>
                   <DropdownMenu.RadioGroup value={selectedArea.id} onValueChange={setScope}>
                     {areas.map(option => <Fragment key={option.id}>
@@ -204,26 +205,33 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
                 </DropdownMenu.Content>
               </DropdownMenu>
             </div>
-            <div className="flex min-w-0 items-center gap-x-2 px-4 py-3">
-              {selectedArea.id !== 'all' && <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('productivity.allAreas')} onClick={() => {
-                setScope('all')
-                inputRef.current?.focus()
-              }}><ArrowUturnLeft aria-hidden="true" className="text-muted-foreground" /></IconButton>}
-              <Command.Input ref={inputRef} value={query} onValueChange={changeQuery} maxLength={120}
+            <div data-slot="command-input-wrapper" className="p-1 pb-0">
+              <InputGroup className="h-8! bg-input/50">
+                <Command.Input ref={inputRef} data-slot="input-group-control" value={query} onValueChange={changeQuery} maxLength={120}
                 placeholder={t('productivity.searchPlaceholder')} aria-label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')}
-                className="h-6 min-w-0 flex-1 rounded-md bg-transparent text-sm outline-hidden placeholder:text-muted-foreground" />
-              {pending && <Spinner aria-hidden="true" className="shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
-              {query && <Button variant="ghost" size="sm" type="button" className="shrink-0 text-muted-foreground" onClick={() => {
-                changeQuery('')
-                inputRef.current?.focus()
-              }}>{t('productivity.clearSearch')}</Button>}
+                className="w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50" />
+                <InputGroupAddon>
+                  {selectedArea.id === 'all' ? <MagnifyingGlass className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+                    : <InputGroupButton size="icon-xs" aria-label={t('productivity.allAreas')} onClick={() => {
+                      setScope('all')
+                      inputRef.current?.focus()
+                    }}><ArrowUturnLeft aria-hidden="true" /></InputGroupButton>}
+                </InputGroupAddon>
+                {(pending || query) && <InputGroupAddon align="inline-end">
+                  {pending && <Spinner aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+                  {query && <InputGroupButton onClick={() => {
+                    changeQuery('')
+                    inputRef.current?.focus()
+                  }}>{t('productivity.clearSearch')}</InputGroupButton>}
+                </InputGroupAddon>}
+              </InputGroup>
             </div>
           </div>
-          <Command.List ref={listRef} label={t('productivity.searchResults')} className="h-[300px] min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-4">
+          <Command.List ref={listRef} label={t('productivity.searchResults')} data-slot="command-list" className="no-scrollbar h-72 min-h-0 scroll-py-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none">
             {groups.map(group => group.rows.length ? <Command.Group key={group.id} heading={group.label}
-              className="overflow-hidden text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-3 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:text-muted-foreground">
+              data-slot="command-group" className="overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground">
               {group.rows.map(entry => <Command.Item key={entry.id} value={entry.id} onSelect={entry.run}
-                className="text-sm flex min-w-0 cursor-pointer select-none items-center gap-x-3 rounded-md p-2 outline-hidden hover:bg-muted focus-visible:bg-muted aria-selected:bg-muted">
+                data-slot="command-item" className="group/command-item relative flex min-h-7 cursor-default items-center gap-2 rounded-xl px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-2xl data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground">
                 {entry.icon && <entry.icon className="shrink-0 text-muted-foreground" aria-hidden={true} />}
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>
                 {entry.detail && <span className="max-w-1/3 truncate text-muted-foreground">{entry.detail}</span>}
@@ -281,7 +289,7 @@ export function ShortcutsDialog({ open, entries, onClose, restoreFocus }: {
       <Dialog.Backdrop className="fixed inset-0 z-[60] bg-black/45 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
       <Dialog.Viewport className="rhea fixed inset-0 z-[61] flex items-center justify-center overflow-y-auto overscroll-contain p-2 sm:p-4">
       <Dialog.Popup dir={i18n.dir()} aria-describedby={undefined}
-        className={clx(centeredDialog, 'max-h-[min(612px,calc(100dvh-1rem))] max-w-[560px] rounded-overlay')}
+        className={clx(centeredDialog, 'max-h-[min(612px,calc(100dvh-1rem))] max-w-[560px] rounded-3xl')}
         initialFocus={inputRef}
         finalFocus={() => { setQuery(''); return restoreFocus() }}
         onKeyDown={event => {

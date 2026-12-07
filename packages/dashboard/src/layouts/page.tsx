@@ -35,7 +35,7 @@ export const PageHeading = Header
 export const Page = Object.assign(Root, { Header, Body: Main, Main, Aside: Sidebar, Sidebar })
 
 function SectionRoot({ className, ...props }: ComponentProps<'section'>) {
-  return <section className={clx('min-w-0 rounded-panel corner-smooth border border-border bg-card', className)} {...props} />
+  return <section className={clx('min-w-0 rounded-xl border border-border bg-card', className)} {...props} />
 }
 function SectionHeader({ className, ...props }: ComponentProps<'header'>) {
   return <header className={clx('flex flex-wrap items-start justify-between gap-2 border-b border-border px-4 py-3',className)} {...props} />

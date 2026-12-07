@@ -143,7 +143,7 @@ The default starter keeps server environment validation in `src/env.server.ts` w
 
 Register `src/dashboard/global.css` as `dashboard.styles`. Import `@aonida/cms/dashboard.css` first for the built-in Dashboard, then add application styles and Tailwind utility sources. The framework supplies the Vite and Tailwind pipeline. Keep custom styles in the application and use explicit `@source` entries when extension code lives outside its Dashboard directory.
 
-Dashboard extensions can compose `Page` and `Section` from `@aonida/cms/dashboard`. Use the shared semantic tokens such as `--background`, `--primary`, `--ring`, and `--radius` in application styles. The default control radius is 5px. The Dashboard applies smooth squircle corners where the browser supports them, with standard rounding in other browsers.
+Dashboard extensions can compose `Page` and `Section` from `@aonida/cms/dashboard`. Use the shared semantic tokens such as `--background`, `--primary`, `--ring`, and `--radius` in application styles. The Dashboard uses the Base UI Rhea preset `b1au696eW` with its `0.45rem` base radius and the official `sidebar-08` inset layout. [shadcn preset](https://ui.shadcn.com/create?preset=b1au696eW) · [sidebar-08](https://ui.shadcn.com/blocks/sidebar#sidebar-08)
 
 Set `branding: { name, logo }` in the browser-side Dashboard config to supply the application identity. Both properties are optional. A name by itself replaces the default logo with the application name. Set `dashboard.favicon` in `aonida.config.ts` to an application SVG, PNG or ICO file. The default wordmark uses outlined Chillax Medium glyphs by Indian Type Foundry, and the interface uses Inter. [Chillax on Fontshare](https://www.fontshare.com/fonts/chillax)
 

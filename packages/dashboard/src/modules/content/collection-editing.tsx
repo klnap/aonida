@@ -145,7 +145,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
         <ul className="mt-3 divide-y divide-border">
           {results.map(record => <li key={record.id} className="py-2">
             <details>
-              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:focus-outline">
+              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:ring-3 focus-visible:ring-ring/30">
                 <span className="inline-flex max-w-full items-center gap-2 align-middle">
                   <span className="truncate">{record.title}</span><OutcomeBadge status={record.status} />
                 </span>
@@ -196,7 +196,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
           {sharedImpact && <label className="flex items-center gap-2"><Checkbox checked={confirmShared} onCheckedChange={checked => setConfirmShared(checked === true)} /> {t('collections.bulk.confirmShared')}</label>}
           <ul className="divide-y divide-border">
             {review.preview.records.map(record => <li key={record.id} className="py-2"><details>
-              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:focus-outline">
+              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:ring-3 focus-visible:ring-ring/30">
                 <span className="inline-flex max-w-full items-center gap-2 align-middle"><span className="truncate">{record.title}</span><OutcomeBadge status={record.status} /></span>
               </summary>
               <div className="grid gap-2 py-2">

@@ -239,7 +239,7 @@ export function MediaWorkspace(props: Props) {
   }
   function tile(asset: MediaCatalogEntry, justified = false) {
     return <article key={mediaKey(asset)} className="group relative h-full min-w-0 overflow-hidden rounded-md bg-muted data-[selected=true]:ring-2 data-[selected=true]:ring-ring" data-selected={selection.has(mediaKey(asset))}>
-      <button type="button" className={justified ? 'block h-full w-full focus-visible:focus-outline' : 'block aspect-square w-full focus-visible:focus-outline'} disabled={!rowsCurrent}
+      <button type="button" className={justified ? 'block h-full w-full focus-visible:ring-3 focus-visible:ring-ring/30' : 'block aspect-square w-full focus-visible:ring-3 focus-visible:ring-ring/30'} disabled={!rowsCurrent}
         aria-label={t('media.preview', { filename: asset.filename })} title={asset.filename} onClick={() => activate(asset)}>
         <MediaThumbnail asset={asset} client={client} fill />
       </button>
@@ -287,7 +287,7 @@ export function MediaWorkspace(props: Props) {
         showRecord={library} onDelete={library && writable ? () => setPendingDeletion([activeResolved]) : undefined} />
   const toolbar = <CollectionToolbar instance={instance} searchPlaceholder={t('media.searchPlaceholder')}
     filterRow={<div role="region" tabIndex={0} aria-label={t('media.activeFilters')}
-      className="mt-2 flex max-w-full flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:thin] focus-visible:focus-outline">
+      className="mt-2 flex max-w-full flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 [scrollbar-width:thin] focus-visible:ring-3 focus-visible:ring-ring/30">
       {definitions.map(definition => Object.hasOwn(filterValues, definition.id) && <MediaFilter key={definition.id}
         definition={definition} value={filterValues[definition.id]}
         onChange={value => instance.addFilter({ id: definition.id, value })}
@@ -356,7 +356,7 @@ export function MediaWorkspace(props: Props) {
                 event.preventBaseUIHandler()
               }
             }}
-            className="w-full max-w-md overflow-hidden rounded-overlay border border-border bg-background text-foreground shadow-xl outline-none corner-smooth transition-[opacity,transform] duration-150 data-starting-style:scale-[0.99] data-starting-style:opacity-0 data-ending-style:scale-[0.99] data-ending-style:opacity-0 motion-reduce:transition-none"
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-xl outline-none transition-[opacity,transform] duration-150 data-starting-style:scale-[0.99] data-starting-style:opacity-0 data-ending-style:scale-[0.99] data-ending-style:opacity-0 motion-reduce:transition-none"
           >
             <header className="space-y-1.5 border-b border-border px-5 py-4">
               <Dialog.Title className="text-base font-semibold leading-6">{t('media.deleteConfirm', { count: pendingDeletion.length })}</Dialog.Title>
@@ -414,7 +414,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     helper.display({ id: 'selection', header: '', cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
       disabled={!selectable(row.original)} checked={selection.has(mediaKey(row.original))} onCheckedChange={value => toggle(row.original, value === true)} /> }),
     helper.display({ id: 'thumb', header: '', cell: ({ row }) => <MediaThumbnail asset={row.original} client={client} compact /> }),
-    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) => <button type="button" className="block max-w-56 truncate text-start text-foreground hover:underline focus-visible:focus-outline" disabled={!rowsCurrent} onClick={() => activate(row.original)}>{row.original.filename}</button> }),
+    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) => <button type="button" className="block max-w-56 truncate text-start text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/30" disabled={!rowsCurrent} onClick={() => activate(row.original)}>{row.original.filename}</button> }),
     helper.accessor('kind', { header: t('media.type'), cell: ({ getValue }) => { const kind = getValue(); return kind ? t(`media.kindNames.${kind}`) : t('media.unavailableValue') } }),
     helper.accessor('model', { header: t('media.collection'), cell: ({ getValue }) => models.find(model => model.id === getValue())?.label ?? getValue() }),
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),

@@ -121,7 +121,7 @@ export function DocumentToolbar({ status, saveState, tools, primaryAction, overf
   return <section ref={toolbarRef} aria-label={t('editor.document.toolbar')} className={clx(
     'sticky top-0 z-10 min-w-0 border-b py-2',
     fullWidthDivider
-      ? 'border-b-transparent bg-[color:var(--dashboard-content-bg,var(--color-muted))] after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border'
+      ? 'border-b-transparent bg-background after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border'
       : 'border-border bg-muted',
     className,
   )}>

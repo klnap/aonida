@@ -73,7 +73,7 @@ export function GalleryItem(props: GalleryItemProps) {
 
   return <>
     <div className="group relative min-w-0 overflow-hidden rounded-lg bg-muted ring-1 ring-inset ring-border data-[selected=true]:ring-2 data-[selected=true]:ring-ring" data-selected={props.selected}>
-      <button type="button" className="block aspect-square w-full overflow-hidden focus-visible:focus-outline"
+      <button type="button" className="block aspect-square w-full overflow-hidden focus-visible:ring-3 focus-visible:ring-ring/30"
         disabled={!asset || !bootstrap} aria-label={t('media.gallery.previewItem', { item: label })}
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true })

@@ -79,7 +79,7 @@ export function CollectionToolbar({ instance, views, searchPlaceholder, refreshi
     </div>
     {/* Hide the native bar's duplicate Clear all control. */}
     {hasFilters && (filterRow ?? <div role="region" aria-label={t('collections.table.activeFilters')} tabIndex={0}
-      className="mt-2 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:focus-outline [scrollbar-width:thin] [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ring">
+      className="mt-2 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30 [scrollbar-width:thin] [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ring">
       <DataTable.FilterBar />
     </div>)}
   </div>
@@ -141,7 +141,7 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
 
   return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-3">
     {heading}
-    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-[color:var(--dashboard-content-bg,var(--color-muted))] py-2 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border">{toolbar}</div>}
+    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-background py-2 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border">{toolbar}</div>}
     {beforeTable}
     {tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
   </div>

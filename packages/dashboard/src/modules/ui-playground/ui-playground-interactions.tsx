@@ -105,7 +105,7 @@ export function PlaygroundNavigation() {
       <div className="grid gap-1"><Heading level="h2">{t('developer.uiPlayground.interactions.progressAccordion')}</Heading><Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.interactions.progressAccordionDescription')}</Text></div>
       <Accordion.Root value={expandedStep ? [expandedStep] : []} onValueChange={value => setExpandedStep(String(value[0] ?? ''))}>
         {steps.map((value, index) => <Accordion.Item key={value} value={value}>
-          <Accordion.Header><Accordion.Trigger className="w-full border-b border-border py-2 text-start font-medium focus-visible:focus-outline">{t(`developer.uiPlayground.interactions.steps.${value}`)}</Accordion.Trigger></Accordion.Header>
+          <Accordion.Header><Accordion.Trigger className="w-full border-b border-border py-2 text-start font-medium focus-visible:ring-3 focus-visible:ring-ring/30">{t(`developer.uiPlayground.interactions.steps.${value}`)}</Accordion.Trigger></Accordion.Header>
           <Accordion.Panel className="grid gap-3 pb-4">
             <Text size="small" className="text-muted-foreground">{t(`developer.uiPlayground.interactions.accordion.${value}`)}</Text>
             {value === 'details' && <Input aria-label={t('developer.uiPlayground.interactions.queryName')} value={accordionName} onChange={event => setAccordionName(event.target.value)} placeholder={t('developer.uiPlayground.interactions.homepageQuery')} />}
@@ -210,7 +210,7 @@ export function PlaygroundOverlays() {
     </Container>
     <Container className="grid gap-4 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{t('developer.uiPlayground.interactions.command')}</Heading><Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.interactions.commandDescription')}</Text></div>
-      <div className="flex max-w-xl items-center justify-between gap-3 rounded-control border border-border bg-muted p-2">
+      <div className="flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-border bg-muted p-2">
         <code className="wrap-anywhere">{sampleCommand}</code>
         <Button variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(sampleCommand)}>{t('developer.uiPlayground.interactions.copyCommand')}</Button>
       </div>

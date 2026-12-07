@@ -75,7 +75,7 @@ export function PlaygroundControls() {
           () => toast.success(label('copy')), () => toast.error(label('error')),
         )}>{label('copy')}</Button>
       </div>
-      <pre className="overflow-auto rounded-control border border-border bg-muted p-3 text-xs"><code>{JSON.stringify({ operation: 'find', collection: 'articles', select: { title: true } }, null, 2)}</code></pre>
+      <pre className="overflow-auto rounded-2xl border border-border bg-muted p-3 text-xs"><code>{JSON.stringify({ operation: 'find', collection: 'articles', select: { title: true } }, null, 2)}</code></pre>
     </Container>
   </>
 }

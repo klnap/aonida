@@ -234,7 +234,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><XMark aria-hidden="true" /></IconButton></Tooltip>
     </div>
   </div>
-  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-2 grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-panel corner-smooth border border-border bg-background p-3">
+  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-2 grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-xl border border-border bg-background p-3">
     {heading}{content}
   </aside>
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>

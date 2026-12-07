@@ -1,5 +1,4 @@
 import { DirectionProvider } from '@base-ui/react/direction-provider'
-import { Separator } from '../components/ui/separator.js'
 import { MediaEditorContext } from '../modules/media/media-editor-slot.js'
 import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
@@ -15,16 +14,14 @@ import { ErrorPanel, NotFound } from '../components/dashboard-states.js'
 import { DashboardClientContext, bootstrapKey, bootstrapOptions, createDashboardQueryClient, collectionTranslation, documentKey, prefetchCollection, prefetchDocument, prefetchMedia, useBootstrap, useDashboardClient } from '../core/api/dashboard-queries.js'
 import type { CollectionNavigation, DashboardRouteContext, SearchState } from '../core/api/dashboard-queries.js'
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import type { ComponentType, MouseEvent, ReactNode } from 'react'
+import type { ComponentType, MouseEvent, ReactNode, RefObject } from 'react'
 import { QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFormatForAria } from '@tanstack/react-hotkeys'
 import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, retainSearchParams, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
-import { IconCircleHalf2 as CircleHalfSolid, IconCode as Code, IconDots as EllipsisHorizontal, IconWorld as GlobeEurope, IconChevronRight as ChevronRight, IconClock as Clock, IconStar as Star } from '@tabler/icons-react'
+import { IconCircleHalf2 as CircleHalfSolid, IconCode as Code, IconDots as EllipsisHorizontal, IconHome as HomeIcon, IconWorld as GlobeEurope, IconClock as Clock, IconStar as Star } from '@tabler/icons-react'
 import { Toaster } from 'sonner'
-import { cn as clx } from 'cn'
 import { Avatar } from '../components/ui/avatar.js'
 import { Button } from '../components/ui/button.js'
-import { Button as IconButton } from '../components/ui/button.js'
 import { DropdownMenu } from "../components/ui/dropdown-menu.js"
 import { Select } from "../components/ui/select.js"
 import { Tooltip, TooltipProvider } from "../components/ui/tooltip.js"
@@ -76,6 +73,8 @@ import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMed
 import { compileDashboardNavigation, dashboardDestinationKey } from '../core/navigation/dashboard-navigation.js'
 import type { DashboardDestinationRef, DashboardNavigation, DashboardPage } from '../core/navigation/dashboard-navigation.js'
 import { NavigationRail, NavigationTree } from '../layouts/navigation-tree.js'
+import { Sidebar as DashboardSidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '../components/ui/sidebar.js'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../components/ui/breadcrumb.js'
 import type { NavigationRow } from '../layouts/navigation-tree.js'
 import { useDashboardLayout } from '../core/layout/use-dashboard-layout.js'
 import type { LayoutDefinition } from '../core/layout/types.js'
@@ -637,7 +636,8 @@ function RootRoute(): UI {
     <div className="contents" ref={productivity.targetRef}>
     <WorkspaceMenuActions.Provider value={productivity.workspace}>
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
-    <Shell rail={rail} sidebarOpen={nav.sidebarOpen} onSidebarOpenChange={nav.setSidebarOpen} sidebar={launch => <Sidebar
+    <Shell rail={Boolean(rail)} sidebarOpen={nav.sidebarOpen} onSidebarOpenChange={nav.setSidebarOpen} sidebar={(launch, onMobileOpenChangeComplete, mobileTriggerRef) => <Sidebar
+      rail={rail} onMobileOpenChangeComplete={onMobileOpenChangeComplete} mobileTriggerRef={mobileTriggerRef}
       developerUI={developerUI} openQueries={playgroundScope ? () => changePlayground(true) : undefined}
       workspaceIdentity={data.workspaceIdentity}
       actorIdentity={data.authentication?.account?.email}
@@ -645,25 +645,26 @@ function RootRoute(): UI {
       theme={theme} onThemeChange={setTheme} favorites={productivity.favorites} recents={productivity.recents}
       rows={navigationRows(currentItems, launch)} expanded={nav.expanded} onToggle={nav.setExpanded}
       mobileRail={mobileRail} search={productivity.palette} shortcuts={productivity.shortcuts} launch={launch} />}
-      collapsedSidebar={<SidebarSearch search={productivity.palette} collapsed />}
       published={scope.stage === 'published'}
-      breadcrumbs={<nav aria-label={t('navigation.breadcrumb')} className="text-sm flex min-w-0 items-center gap-1.5 text-muted-foreground [&>svg]:shrink-0">
-        <Link to={dashboardRoutes.home} aria-current={routeId === homeRoute.id ? 'page' : undefined}
-          className="min-w-0 max-w-32 truncate hover:text-foreground">{t('navigation.dashboard')}</Link>
-        {locationName && <><ChevronRight aria-hidden="true" />{routeId === mediaDetailRoute.id
-          ? <Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} className="min-w-0 truncate hover:text-foreground">{locationName}</Link>
-          : breadcrumbCollection ? <Link to={dashboardRoutes.model} params={{ model: breadcrumbCollection.id }}
-          search={listContext ? { ...listContext.search, page: listContext.originPage } : { locale: scope.selection, stage: scope.stage }}
-          className="min-w-0 truncate hover:text-foreground" onClick={event => {
-            if (listContext?.originIndex === undefined || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-            const distance = historyState.__TSR_index - listContext.originIndex
-            if (distance > 0 && router.history.canGoBack()) {
-              event.preventDefault()
-              router.history.go(-distance)
-            }
-          }}>{trashCollection?.labels?.plural ?? breadcrumbCollection.label}</Link> : <span className="truncate" aria-current={detail ? undefined : 'page'}>{locationName}</span>}</>}
-        {detail && <><ChevronRight aria-hidden="true" /><span className="min-w-0 truncate" aria-current="page">{detail}</span></>}
-      </nav>}>
+      breadcrumbs={<Breadcrumb aria-label={t('navigation.breadcrumb')}><BreadcrumbList className="flex-nowrap gap-1.5 overflow-hidden">
+        <BreadcrumbItem><BreadcrumbLink render={<Link to={dashboardRoutes.home} aria-current={routeId === homeRoute.id ? 'page' : undefined} />}>{t('navigation.dashboard')}</BreadcrumbLink></BreadcrumbItem>
+        {locationName && <>
+          <BreadcrumbSeparator />
+          <BreadcrumbItem>{routeId === mediaDetailRoute.id
+            ? <BreadcrumbLink render={<Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} />}>{locationName}</BreadcrumbLink>
+            : breadcrumbCollection ? <BreadcrumbLink render={<Link to={dashboardRoutes.model} params={{ model: breadcrumbCollection.id }}
+              search={listContext ? { ...listContext.search, page: listContext.originPage } : { locale: scope.selection, stage: scope.stage }}
+              onClick={event => {
+                if (listContext?.originIndex === undefined || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+                const distance = historyState.__TSR_index - listContext.originIndex
+                if (distance > 0 && router.history.canGoBack()) {
+                  event.preventDefault()
+                  router.history.go(-distance)
+                }
+              }} />}>{trashCollection?.labels?.plural ?? breadcrumbCollection.label}</BreadcrumbLink> : <BreadcrumbPage>{locationName}</BreadcrumbPage>}</BreadcrumbItem>
+        </>}
+        {detail && <><BreadcrumbSeparator /><BreadcrumbItem><BreadcrumbPage>{detail}</BreadcrumbPage></BreadcrumbItem></>}
+      </BreadcrumbList></Breadcrumb>}>
       {topbar.resolved.zones.main?.map(entry => <div key={entry.id} className="min-w-0">{entry.id === 'perspective' ? <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
         if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
         else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })
@@ -707,18 +708,19 @@ function destinationTarget(destination: WorkspaceDestination, search: Pick<Searc
   }
 }
 
-const navigationClass = 'text-sm flex min-h-7 w-full min-w-0 items-center gap-x-2 rounded-md py-0.5 ps-0.5 pe-2 text-start text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline [&>svg]:mx-1 [&>svg]:size-4 [&>svg]:shrink-0'
-
-function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, recents, rows, expanded, onToggle, mobileRail, search, shortcuts, launch, workspaceIdentity, actorIdentity, layoutSettings }: {
+function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, recents, rows, expanded, onToggle, rail, mobileRail, search, shortcuts, launch, onMobileOpenChangeComplete, mobileTriggerRef, workspaceIdentity, actorIdentity, layoutSettings }: {
   favorites: readonly CommandEntry[]
   recents: readonly CommandEntry[]
   rows: readonly NavigationRow[]
   expanded: Readonly<Record<string, boolean>>
   onToggle(id: string, value: boolean): void
+  rail?: ReactNode
   mobileRail?: ReactNode
   search: CommandEntry
   shortcuts: CommandEntry
   launch?: ((open: () => void) => void) | undefined
+  onMobileOpenChangeComplete(open: boolean): void
+  mobileTriggerRef: RefObject<HTMLButtonElement | null>
   developerUI: boolean
   openQueries?: (() => void) | undefined
   theme: ThemePreference
@@ -727,7 +729,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   actorIdentity?: string | undefined
   layoutSettings?: ReactNode | undefined
 }) {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const branding = useDashboardBranding()
   const navLayoutId = (id: string) => `nav.x${Array.from(id, char => char.codePointAt(0)!.toString(16)).join('-')}`
   const customizableRows = rows.slice(0,198)
@@ -749,78 +751,73 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
       const row = rows.find(candidate => navLayoutId(candidate.id) === entry.id)
       return row ? <NavigationTree key={entry.id} rows={[row]} expanded={expanded} onToggle={onToggle} /> : null
     }
-    if (entry.id === 'favorites') return favorites.length > 0 ? <div key={entry.id} className="flex flex-col gap-y-1">
-      <Text size="xsmall" weight="plus" className="px-1.5 text-muted-foreground">{t('productivity.favorites')}</Text>
-      {favorites.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}><Star aria-hidden="true" /><span className="truncate">{item.label}</span></button>)}
-    </div> : null
-    if (entry.id === 'recents') return recents.length > 0 ? <details key={entry.id}>
-      <summary className="text-xs min-h-7 cursor-pointer rounded-md px-1.5 py-1.5 text-muted-foreground outline-hidden hover:bg-accent focus-visible:focus-outline">{t('productivity.recents')}</summary>
-      <div className="mt-1 flex flex-col gap-y-1">{recents.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}><Clock aria-hidden="true" /><span className="truncate">{item.label}</span></button>)}</div>
-    </details> : null
+    if (entry.id === 'favorites') return favorites.length > 0 ? <SidebarMenu key={entry.id}>
+      <SidebarMenuItem><div className="px-2 py-1 text-xs font-medium text-sidebar-foreground/70">{t('productivity.favorites')}</div></SidebarMenuItem>
+      {favorites.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><Star aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
+    </SidebarMenu> : null
+    if (entry.id === 'recents') return recents.length > 0 ? <SidebarMenu key={entry.id}>
+      <SidebarMenuItem><div className="px-2 py-1 text-xs font-medium text-sidebar-foreground/70">{t('productivity.recents')}</div></SidebarMenuItem>
+      {recents.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><Clock aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
+    </SidebarMenu> : null
     return null
   })
-  return <aside className="flex min-h-0 w-full flex-1 flex-col">
-    <div className="shrink-0 px-3 pt-3 lg:pt-0">
-      <div className="lg:grid lg:h-[var(--dashboard-topbar-height,calc(3.25rem_+_1px))] lg:grid-rows-[minmax(0,1fr)_1px]">
-        <div className="lg:flex lg:items-center">
-          <Link to={dashboardRoutes.home} className="flex w-full min-w-0 items-center gap-x-2.5 rounded-md px-2 py-1 text-foreground outline-hidden focus-visible:focus-outline">
-            <span className="flex min-w-0 items-center" role="img" aria-label={branding.name}>{branding.logo}</span>
-          </Link>
-        </div>
-        <div className="my-2.5 lg:m-0"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
+  return <DashboardSidebar variant="inset" collapsible="icon" rail={Boolean(rail)} mobileTriggerRef={mobileTriggerRef} side={i18n.dir() === 'rtl' ? 'right' : 'left'} dir={i18n.dir()}
+    mobileLabel={t('navigation.primary')} mobileDescription={t('navigation.navigationDescription')}
+    onMobileOpenChangeComplete={onMobileOpenChangeComplete}>
+    <SidebarHeader>
+      <SidebarMenu><SidebarMenuItem><SidebarMenuButton size="lg" tooltip={branding.name}
+        render={<Link to={dashboardRoutes.home} aria-label={branding.name} />}>
+        <span className="flex min-w-0 items-center group-data-[collapsible=icon]:hidden [&_svg]:h-6! [&_svg]:w-auto! [&_img]:h-6 [&_img]:w-auto" role="img" aria-label={branding.name}>{branding.logo}</span>
+        <span className="hidden group-data-[collapsible=icon]:inline-flex" aria-hidden={true}><HomeIcon /></span>
+      </SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+      <SidebarSearch search={search} launch={launch} />
+      {mobileRail && <div className="md:hidden">{mobileRail}</div>}
+    </SidebarHeader>
+    <SidebarContent>
+      <div className="flex min-h-full min-w-0 flex-1">
+        {rail && <div className="hidden h-full shrink-0 md:flex group-data-[collapsible=icon]:hidden">{rail}</div>}
+        <nav aria-label={t('navigation.primary')} className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 overflow-y-auto px-2 py-2 [scrollbar-width:thin]">
+          {orderedNavigation}
+          {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
+          <details className="mt-2 border-t border-sidebar-border pt-1.5">
+            <summary className="cursor-pointer rounded-md px-2 py-1 text-xs text-sidebar-foreground/70 focus-visible:ring-2 focus-visible:ring-sidebar-ring">{t('navigation.layout.customize')}</summary>
+            <div className="grid gap-1">{layout.editor}{layoutSettings}</div>
+          </details>
+        </nav>
       </div>
-      <div className="lg:grid lg:h-[var(--dashboard-document-toolbar-height,calc(3rem_+_1px))] lg:grid-rows-[minmax(0,1fr)_1px]">
-        <div className="lg:flex lg:items-center"><SidebarSearch search={search} launch={launch} /></div>
-        <div className="mt-2.5 lg:m-0"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
-      </div>
-    </div>
-    {mobileRail && <div className="shrink-0 px-3 pt-2 lg:hidden">{mobileRail}</div>}
-    <nav aria-label={t('navigation.primary')} className="flex min-h-0 flex-1 flex-col gap-y-1 overflow-y-auto px-3 py-2 [scrollbar-width:thin]">
-      {orderedNavigation}
-      {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
-      <details className="mt-2 border-t border-border pt-1.5">
-        <summary className="cursor-pointer rounded-control px-2 py-1 text-xs text-muted-foreground focus-visible:focus-outline">{t('navigation.layout.customize')}</summary>
-        <div className="grid gap-1">{layout.editor}{layoutSettings}</div>
-      </details>
-    </nav>
-    <div className="shrink-0 bg-muted">
-      <div className="px-3"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
+    </SidebarContent>
+    <SidebarSeparator />
+    <SidebarFooter className="gap-0 p-2">
       <UserMenu developerUI={developerUI} openQueries={openQueries} theme={theme} onThemeChange={onThemeChange} shortcuts={shortcuts} launch={launch} />
-    </div>
-  </aside>
+    </SidebarFooter>
+  </DashboardSidebar>
 }
 
 // Adapted from Medusa v2.23.1 main-layout.tsx Searchbar.
 // Copyright (c) 2021 Medusajs. MIT License, see MEDUSA-LICENSE.txt.
-function SidebarSearch({ search, collapsed, launch }: {
+function SidebarSearch({ search, launch }: {
   search: CommandEntry
-  collapsed?: boolean
   launch?: ((open: () => void) => void) | undefined
 }) {
   const formatAriaShortcut = useFormatForAria()
   const binding = search.shortcut
   const ariaShortcut = binding ? formatAriaShortcut(binding) : undefined
   const Icon = search.icon
-  const trigger = {
-    'aria-haspopup': 'dialog' as const,
-    'aria-keyshortcuts': ariaShortcut,
-    'data-dashboard-search': '',
-    onClick: (event: MouseEvent<HTMLButtonElement>) => {
-      event.currentTarget.focus({ preventScroll: true })
-      if (launch) launch(search.run)
-      else search.run()
-    },
-  }
-  if (collapsed) return <Tooltip content={search.label}>
-    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={search.label} {...trigger}>
-      {Icon && <Icon aria-hidden={true} />}
-    </IconButton>
-  </Tooltip>
-  return <button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-x-2.5 rounded-md bg-muted px-2 py-1 text-start text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline" {...trigger}>
-    {Icon && <Icon aria-hidden={true} className="shrink-0" />}
-    <Text as="span" size="small" leading="compact" weight="plus" className="min-w-0 flex-1 truncate">{search.label}</Text>
-    {binding && <Shortcut shortcut={binding} />}
-  </button>
+  return <SidebarMenu>
+    <SidebarMenuItem>
+      <SidebarMenuButton size="default" tooltip={search.label}
+        aria-haspopup="dialog" aria-keyshortcuts={ariaShortcut} data-dashboard-search=""
+        onClick={event => {
+          event.currentTarget.focus({ preventScroll: true })
+          if (launch) launch(search.run)
+          else search.run()
+        }}>
+        {Icon && <Icon aria-hidden={true} />}
+        <span className="min-w-0 flex-1 truncate">{search.label}</span>
+        {binding && <Shortcut shortcut={binding} />}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  </SidebarMenu>
 }
 
 // Adapted from Medusa v2.23.1 UserBadge, UserItem and ThemeToggle.
@@ -842,21 +839,18 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
   const openShortcuts = useRef(false)
   const queryPending = useRef(false)
   return <DropdownMenu>
-    <div className="p-3">
-      <DropdownMenu.Trigger ref={trigger} className={clx(
-        'grid w-full cursor-pointer grid-cols-[24px_minmax(0,1fr)_15px] items-center gap-2 rounded-md bg-muted py-1 ps-0.5 pe-2 text-start outline-hidden',
-        'hover:bg-accent data-[state=open]:bg-accent focus-visible:focus-outline',
-      )}>
-        <span className="flex size-6 items-center justify-center" aria-hidden="true">
-          <Avatar size="xsmall" fallback={accountName.slice(0, 2)} />
-        </span>
-        <span className="grid min-w-0">
-          <Text size="xsmall" weight="plus" leading="compact" className="truncate">{accountName}</Text>
-        </span>
-        <EllipsisHorizontal className="text-muted-foreground" aria-hidden="true" />
-      </DropdownMenu.Trigger>
+    <div>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton size="lg" tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
+            <Avatar size="sm" fallback={accountName.slice(0, 2)} />
+            <span className="grid min-w-0 flex-1 text-start"><Text size="xsmall" weight="plus" leading="compact" className="truncate">{accountName}</Text></span>
+            <EllipsisHorizontal className="ms-auto text-sidebar-foreground/70" aria-hidden={true} />
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
     </div>
-    <DropdownMenu.Content side="top" align="start" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 min-w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-trigger-width)`}
+    <DropdownMenu.Content side="top" align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 w-(--anchor-width)"
       onCloseAutoFocus={event => {
         if (queryPending.current) {
           queryPending.current = false
@@ -873,7 +867,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         else shortcuts.run()
       }}>
       <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
-        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden="true" />
+        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden={true} />
         <div className="min-w-0">
           <Text size="small" weight="plus" leading="compact" className="truncate">{accountName}</Text>
         </div>
@@ -886,7 +880,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         {shortcuts.icon && <shortcuts.icon className="me-2 shrink-0 text-muted-foreground" aria-hidden={true} />}{shortcuts.label}
       </DropdownMenu.Item>
       {(developerUI || openQueries) && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><Code className="me-2 shrink-0" aria-hidden="true" />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><Code className="me-2 shrink-0" aria-hidden={true} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
           {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}>{t('navigation.playground')}</Link></DropdownMenu.Item>}
           {openQueries && <DropdownMenu.Item onSelect={() => { queryPending.current = true }}>{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
@@ -894,7 +888,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       </DropdownMenu.SubMenu>}
       <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger>
-          <CircleHalfSolid className="me-2 shrink-0 text-muted-foreground" aria-hidden="true" />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
+          <CircleHalfSolid className="me-2 shrink-0 text-muted-foreground" aria-hidden={true} />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
           <DropdownMenu.RadioGroup value={theme}>
             {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => (
@@ -1034,7 +1028,7 @@ function LocaleSwitcher({ bootstrap, scope, document, onPick }: { bootstrap: Das
       : { to: dashboardRoutes.model, params: { model: model.id }, search }
     void navigate(options)
   }
-  const allLabel = <span className="flex min-w-0 items-center gap-2"><GlobeEurope className="shrink-0" aria-hidden="true" />
+  const allLabel = <span className="flex min-w-0 items-center gap-2"><GlobeEurope className="shrink-0" aria-hidden={true} />
     <span className="truncate">{t('localization.allLocales')}</span></span>
   const selectedLabel = selected === allLocaleOption ? t('localization.allLocales') : current ? localeName(current, metadata) : t('localization.chooseModelLocale')
   const options = [{ value: allLocaleOption, code: undefined }, ...locales.map(code => ({ value: localeOption(code), code }))]

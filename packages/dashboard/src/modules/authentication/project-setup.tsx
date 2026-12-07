@@ -1,7 +1,7 @@
 import { message, messageText } from '../../i18n/errors.js'
 import { Alert } from '../../components/ui/alert.js'
 import { Input } from '../../components/ui/input.js'
-import { Label } from '../../components/ui/label.js'
+import { Field, FieldGroup, FieldLabel } from '../../components/ui/field.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -54,30 +54,30 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
 
   return <AuthLayout title={t(administratorOnly ? 'setup.administratorTitle' : 'setup.title')} description={t(administratorOnly ? 'setup.administratorDescription' : 'setup.description')}
     footer={<p className="text-xs text-muted-foreground">{t('setup.authNote')}</p>}>
-    {!setupAvailable ? <Alert variant="destructive">{t('setup.unavailable')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+    {!setupAvailable ? <Alert variant="destructive">{t('setup.unavailable')}</Alert> : <form onSubmit={event => void submit(event)}><FieldGroup>
       {!administratorOnly && <>
-        <div className="grid gap-1.5"><Label htmlFor="project-name">{t('setup.projectName')}</Label>
+        <Field><FieldLabel htmlFor="project-name">{t('setup.projectName')}</FieldLabel>
           <Input id="project-name" required minLength={1} maxLength={120} value={projectName} disabled={busy} onChange={event => setProjectName(event.target.value)} autoComplete="organization" />
-        </div>
+        </Field>
         <fieldset className="grid gap-2">
           <legend className="text-foreground text-sm font-medium">{t('setup.language')}</legend>
           <LocalePicker code={locale} onChange={setLocale} disabled={busy} />
         </fieldset>
       </>}
-      <div className="grid gap-1.5"><Label htmlFor="setup-name">{t('setup.adminName')}</Label>
+      <Field><FieldLabel htmlFor="setup-name">{t('setup.adminName')}</FieldLabel>
         <Input id="setup-name" required maxLength={120} value={name} disabled={busy} autoComplete="name" onChange={event => setName(event.target.value)} />
-      </div>
-      <div className="grid gap-1.5"><Label htmlFor="setup-email">{t('auth.email')}</Label>
+      </Field>
+      <Field><FieldLabel htmlFor="setup-email">{t('auth.email')}</FieldLabel>
         <Input id="setup-email" type="email" required maxLength={254} value={email} disabled={busy} autoComplete="username" onChange={event => setEmail(event.target.value)} />
-      </div>
+      </Field>
       <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} help={t('auth.passwordHelp', { count: minPasswordLength })} />
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
-      <div className="grid gap-1.5"><Label htmlFor="setup-token">{t('setup.credential')}</Label>
+      <Field><FieldLabel htmlFor="setup-token">{t('setup.credential')}</FieldLabel>
         <Input id="setup-token" type="password" required autoComplete="off" value={token} disabled={busy} onChange={event => setToken(event.target.value)} />
         <p className="text-xs text-muted-foreground">{t('setup.credentialHelp')}</p>
-      </div>
+      </Field>
       {error !== undefined && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
       <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
-    </form>}
+    </FieldGroup></form>}
   </AuthLayout>
 }

@@ -1,48 +1,14 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
 @import "./rhea.css";
+@import "./editorial.css";
 @source "../";
 @source "../../../cms/src/dashboard.html";
 
-/* The consumer can import Tailwind's theme layer again for its own utilities. */
+/* Keep the generated Inter stack when a consumer compiles a separate Tailwind theme. */
 :root {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Roboto Mono", ui-monospace, monospace;
-}
-
-@utility focus-outline {
-  outline: 2px solid color-mix(in oklch, var(--ring) 75%, transparent);
-  outline-offset: 1px;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/Inter-Regular.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../assets/fonts/Inter-Medium.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Roboto Mono";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../assets/fonts/RobotoMono-Regular.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Roboto Mono";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("../assets/fonts/RobotoMono-Medium.woff2") format("woff2");
+  --font-sans: "Inter Variable", sans-serif;
 }

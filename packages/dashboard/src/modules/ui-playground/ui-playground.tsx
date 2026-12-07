@@ -47,7 +47,7 @@ type Icon = ElementType<{ className?: string; 'aria-hidden'?: boolean | 'true' |
 const panels = ['foundations', 'components', 'forms', 'dataDisplay', 'navigation', 'overlays', 'patterns'] as const
 const foundations = ['typography', 'colors', 'effects', 'icons'] as const
 const spacingExamples = [
-  ['gap-2', 'rounded-check'], ['gap-2', 'rounded-control'], ['gap-2', 'rounded-popup'], ['gap-2', 'rounded-panel'], ['gap-2', 'rounded-overlay'],
+  ['gap-2', 'rounded-sm'], ['gap-2', 'rounded-md'], ['gap-2', 'rounded-lg'], ['gap-2', 'rounded-xl'], ['gap-2', 'rounded-2xl'],
 ] as const
 const typographyScale = ['text-xs', 'text-sm', 'text-base', 'text-xl', 'font-mono'] as const
 type Panel = typeof panels[number]
@@ -85,7 +85,7 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
   return <Page>
     <PageHeading title={t('navigation.playground')} subtitle={t('developer.uiPlayground.intro')} actions={<Badge>{t('developer.uiPlayground.developerOnly')}</Badge>} />
     <Tabs value={panel} onValueChange={selectPanel} activationMode="manual">
-      <Tabs.List aria-label={t('developer.uiPlayground.sections')} className="max-w-full overflow-x-auto p-1 [&>*]:shrink-0">
+      <Tabs.List aria-label={t('developer.uiPlayground.sections')} className="max-w-full justify-center-safe overflow-x-auto [&>*]:shrink-0">
         {panels.map(item => <Tabs.Trigger ref={node => { triggers.current[item] = node }} key={item} value={item}>{t(`developer.uiPlayground.${item}`)}</Tabs.Trigger>)}
       </Tabs.List>
       <Tabs.Content value="foundations" className="grid min-w-0 gap-6 pt-6">
@@ -184,7 +184,7 @@ function FoundationPanel() {
       const next = foundations.find(item => item === value)
       if (next) { setView(next); setQuery(''); setShown(96) }
     }}>
-      <Tabs.List aria-label={t('developer.uiPlayground.foundations')} className="max-w-full overflow-x-auto p-1 [&>*]:shrink-0">
+      <Tabs.List aria-label={t('developer.uiPlayground.foundations')} className="max-w-full justify-center-safe overflow-x-auto [&>*]:shrink-0">
         {foundations.map(item => <Tabs.Trigger key={item} value={item}>{t(`developer.uiPlayground.${item}`)}</Tabs.Trigger>)}
       </Tabs.List>
       <Tabs.Content value="typography" className="grid gap-5 pt-4">
@@ -214,7 +214,7 @@ function FoundationPanel() {
         <div className="grid gap-3">
           <Heading level="h3">{t('developer.uiPlayground.spacingRadius')}</Heading>
           <div className="flex flex-wrap gap-5">
-            {spacingExamples.map(([gap, radius]) => <div key={radius} className="grid gap-2"><div className={`flex ${gap}`}><span className={`size-8 ${radius} corner-smooth border border-border bg-muted`} /><span className={`size-8 ${radius} corner-smooth border border-border bg-muted`} /></div><code>{`${gap} · ${radius}`}</code></div>)}
+            {spacingExamples.map(([gap, radius]) => <div key={radius} className="grid gap-2"><div className={`flex ${gap}`}><span className={`size-8 ${radius} border border-border bg-muted`} /><span className={`size-8 ${radius} border border-border bg-muted`} /></div><code>{`${gap} · ${radius}`}</code></div>)}
           </div>
         </div>
         <div className="grid gap-4">

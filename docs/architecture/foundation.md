@@ -14,7 +14,7 @@ The local executable is project-scoped; invoke it as `bun run aonida ...`. Local
 
 ## Dashboard implementation
 
-Dashboard primitives live in `components/ui/`. Compact Rhea controls use semantic neutral colors and a blue primary accent. `corner-smooth` uses CSS feature detection, and the radius utilities retain ordinary rounded corners as a fallback. Styles and web fonts ship via the public stylesheet. The frozen Medusa reference documents interaction patterns and attribution.
+Dashboard primitives live in `components/ui/`. The official Base UI Rhea preset `b1au696eW` defines Neutral tokens, component geometry, focus styles, and Inter Variable. The `sidebar-08` block supplies the inset shell and navigation primitives. Consumer navigation and permissions still come from the Dashboard registry and authenticated bootstrap. Styles and web fonts ship via the public stylesheet. The frozen Medusa reference documents editorial interaction patterns and attribution.
 
 `Page` and `Section` are browser-safe extension exports. Domain workflows own forms, optimistic version handling and saved views. Interactive listings use the shared TanStack DataTable with explicit server sorting, pagination and filters. FocusModal and Drawer share fixed headers and footers, independent body scrolling and bottom-end form actions. The native hotkey registry drives the Dashboard shortcut list and hints. Selection commands remain guarded against typing, composition and open overlays.
 
