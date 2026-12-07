@@ -48,9 +48,6 @@
       "@klnap/cms/management-contracts": [
         "./packages/backend/src/management-contracts.ts"
       ],
-      "@klnap/cms/mcp": [
-        "./packages/backend/src/mcp.ts"
-      ],
       "@klnap/cms/browser": [
         "./packages/backend/src/browser.ts"
       ],
@@ -83,6 +80,21 @@
       ],
       "@klnap/cms-sdk/contracts": [
         "./packages/sdk/src/contracts.ts"
+      ],
+      "@klnap/cms-mcp": [
+        "./packages/mcp/src/index.ts"
+      ],
+      "@klnap/cms-mcp/management-client": [
+        "./packages/mcp/src/management-client.ts"
+      ],
+      "@klnap/cms-mcp/stdio": [
+        "./packages/mcp/src/stdio.ts"
+      ],
+      "@klnap/cms-cli": [
+        "./packages/cli/src/index.ts"
+      ],
+      "@klnap/cms-http": [
+        "./packages/http/src/index.ts"
       ]
     }
   }

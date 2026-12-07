@@ -1,0 +1,22 @@
+{
+  "name": "@klnap/cms-cli",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@klnap/cms": "workspace:*",
+    "@klnap/cms-mcp": "workspace:*"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

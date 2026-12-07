@@ -5,7 +5,7 @@ import { serveStatic } from '@hono/bun'
 import { createCMS, localStorage } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { config } from '../cms.config.js'
-import { createAdminAPI } from '../server/admin-api.js'
+import { createAdminAPI } from '@klnap/cms-http'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 const playwrightModule = process.env.TBD_DASHBOARD_PLAYWRIGHT_MODULE

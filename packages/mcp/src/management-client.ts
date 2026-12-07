@@ -1,8 +1,8 @@
 import process from 'node:process'
-import { ManagementClientError } from '@klnap/cms/mcp'
+import { ManagementClientError } from './index.js'
 
 /** Management API client shared by the developer CLI and the local MCP server. It has no process-level side effects. */
-export { managementApiBase as managementApi } from '@klnap/cms/mcp'
+export { managementApiBase as managementApi } from './index.js'
 const maxResponseBytes = 16 * 1_048_576
 const requestTimeoutMs = 15_000
 const translationTimeoutMs = 5 * 60_000
@@ -20,7 +20,7 @@ function credentialHeader(): Record<string, string> {
   return { 'x-api-key': key }
 }
 
-export { ManagementClientError, segment } from '@klnap/cms/mcp'
+export { ManagementClientError, segment } from './index.js'
 
 
 export function invalidArguments(message: string): never {

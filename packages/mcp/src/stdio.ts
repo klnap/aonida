@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { McpServer } from '@modelcontextprotocol/server'
-import { createManagementMcpServer } from '@klnap/cms/mcp'
+import { createManagementMcpServer } from './index.js'
 import { request } from './management-client.js'
 
 /**

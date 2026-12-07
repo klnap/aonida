@@ -1,0 +1,26 @@
+{
+  "name": "@klnap/cms-http",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@klnap/cms": "workspace:*",
+    "@klnap/cms-mcp": "workspace:*",
+    "@klnap/database-postgres": "workspace:*",
+    "hono": "4.13.23"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

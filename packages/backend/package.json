@@ -67,10 +67,6 @@
       "types": "./dist/management-contracts.d.ts",
       "import": "./dist/management-contracts.js"
     },
-    "./mcp": {
-      "types": "./dist/mcp.d.ts",
-      "import": "./dist/mcp.js"
-    },
     "./browser": {
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
@@ -82,13 +78,9 @@
   },
   "peerDependencies": {
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "@modelcontextprotocol/server": "^2.4.0"
+    "react-dom": "^19.3.1"
   },
   "peerDependenciesMeta": {
-    "@modelcontextprotocol/server": {
-      "optional": true
-    },
     "react": {
       "optional": true
     },
@@ -125,7 +117,6 @@
     "test": "bun test src"
   },
   "devDependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0"
   }

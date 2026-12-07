@@ -29,9 +29,6 @@
       "@klnap/cms/management-contracts": [
         "../../packages/backend/src/management-contracts.ts"
       ],
-      "@klnap/cms/mcp": [
-        "../../packages/backend/src/mcp.ts"
-      ],
       "@klnap/cms/media": [
         "../../packages/backend/src/media/index.ts"
       ],

@@ -1,0 +1,30 @@
+{
+  "name": "@klnap/cms-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./management-client": {
+      "types": "./dist/management-client.d.ts",
+      "import": "./dist/management-client.js"
+    },
+    "./stdio": {
+      "types": "./dist/stdio.d.ts",
+      "import": "./dist/stdio.js"
+    }
+  },
+  "dependencies": {
+    "@klnap/cms": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

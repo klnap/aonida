@@ -4,11 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms'
 import { postgres } from '@klnap/database-postgres'
 import { config } from '../config.js'
-import { createAdminAPI } from './admin-api.js'
+import { createAdminAPI, createContentHTTPAPI, mountRemoteMcp, createLocalPublicMediaAPI, localPublicMediaPolicy } from '@klnap/cms-http'
 import { createAuthentication } from '@klnap/database-postgres/authentication'
-import { createContentHTTPAPI } from './content-api.js'
-import { mountRemoteMcp } from './remote-mcp.js'
-import { createLocalPublicMediaAPI, localPublicMediaPolicy } from './public-media.js'
 
 const configuredMutationSetting = process.env.DASHBOARD_LOCAL_MUTATIONS
 const legacyMutationSetting = process.env.TBD_CMS_LOCAL_MUTATIONS

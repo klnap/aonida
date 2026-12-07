@@ -16,7 +16,9 @@
       "dependencies": {
         "@hono/bun": "1.0.1",
         "@klnap/cms": "workspace:*",
+        "@klnap/cms-cli": "workspace:*",
         "@klnap/cms-example-module": "workspace:*",
+        "@klnap/cms-http": "workspace:*",
         "@klnap/dashboard": "workspace:*",
         "@klnap/database-postgres": "workspace:*",
         "@medusajs/icons": "2.23.1",
@@ -95,20 +97,25 @@
         "typeid-js": "^1.2.0",
       },
       "devDependencies": {
-        "@modelcontextprotocol/server": "2.4.0",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
       },
       "peerDependencies": {
-        "@modelcontextprotocol/server": "^2.4.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
       },
       "optionalPeers": [
-        "@modelcontextprotocol/server",
         "react",
         "react-dom",
       ],
+    },
+    "packages/cli": {
+      "name": "@klnap/cms-cli",
+      "version": "0.1.0",
+      "dependencies": {
+        "@klnap/cms": "workspace:*",
+        "@klnap/cms-mcp": "workspace:*",
+      },
     },
     "packages/dashboard": {
       "name": "@klnap/dashboard",
@@ -197,6 +204,27 @@
         "@better-auth/oauth-provider",
         "better-auth",
       ],
+    },
+    "packages/http": {
+      "name": "@klnap/cms-http",
+      "version": "0.1.0",
+      "dependencies": {
+        "@klnap/cms": "workspace:*",
+        "@klnap/cms-mcp": "workspace:*",
+        "@klnap/database-postgres": "workspace:*",
+        "hono": "4.13.23",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+      },
+    },
+    "packages/mcp": {
+      "name": "@klnap/cms-mcp",
+      "version": "0.1.0",
+      "dependencies": {
+        "@klnap/cms": "workspace:*",
+        "@modelcontextprotocol/server": "2.4.0",
+      },
     },
     "packages/sdk": {
       "name": "@klnap/cms-sdk",
@@ -390,7 +418,13 @@
 
     "@klnap/cms": ["@klnap/cms@workspace:packages/backend"],
 
+    "@klnap/cms-cli": ["@klnap/cms-cli@workspace:packages/cli"],
+
     "@klnap/cms-example-module": ["@klnap/cms-example-module@workspace:modules/example"],
+
+    "@klnap/cms-http": ["@klnap/cms-http@workspace:packages/http"],
+
+    "@klnap/cms-mcp": ["@klnap/cms-mcp@workspace:packages/mcp"],
 
     "@klnap/cms-playground": ["@klnap/cms-playground@workspace:apps/playground"],
 

@@ -1,8 +1,8 @@
 import type { Hono } from 'hono'
-import { createRemoteMcpEndpoint } from '@klnap/cms/mcp'
+import { createRemoteMcpEndpoint } from '@klnap/cms-mcp'
 import type { Runtime } from '@klnap/cms'
 import type { RemoteMcp } from '@klnap/database-postgres/authentication'
-import { request as managementRequest } from '../management-client.js'
+import { request as managementRequest } from '@klnap/cms-mcp/management-client'
 import { trustInternalRequest } from './admin-api.js'
 
 /**
