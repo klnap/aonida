@@ -7,8 +7,17 @@ import type { TFunction } from 'i18next'
 import type { FormEvent, KeyboardEvent, RefObject } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { useInfiniteQuery, useQueryClient, useQuery } from '@tanstack/react-query'
-import { ArrowPathMini, ArrowUpMini, AtSymbol, ChatBubble, CheckCircleMiniSolid, CheckMini, ChevronDownMini, ChevronRightMini, EllipsisHorizontal, PencilSquare, Tag, XMark } from '@medusajs/icons'
-import { Avatar, Button, Drawer, DropdownMenu, IconButton, Select, Skeleton, Text, Textarea, Tooltip } from '@medusajs/ui'
+import { IconRefresh as ArrowPathMini, IconArrowUp as ArrowUpMini, IconAt as AtSymbol, IconMessageCircle as ChatBubble, IconCircleCheck as CheckCircleMiniSolid, IconCheck as CheckMini, IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRightMini, IconDots as EllipsisHorizontal, IconEdit as PencilSquare, IconTag as Tag, IconX as XMark } from '@tabler/icons-react'
+import { Avatar } from '../../components/ui/avatar.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Select } from "../../components/ui/select.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
+import { Drawer } from '../../components/ui/drawer.js'
+import { Textarea } from '../../components/ui/textarea.js'
 import { commentAnchorKey } from '@aonida/backend/browser'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@aonida/backend/browser'
 import type { CommentMutation, DashboardClient } from '../../core/api/client.js'
@@ -244,30 +253,30 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
     <Drawer.Content onCloseAutoFocus={event => {
       if (opener.current?.isConnected) { event.preventDefault(); opener.current.focus({ preventScroll: true }) }
     }} onEscapeKeyDown={event => {
-      if (event.isComposing || event.keyCode === 229) { event.preventDefault(); return }
+      if (event.nativeEvent.isComposing || event.keyCode === 229) { event.preventDefault(); return }
       if (dismissMentions.current) { event.preventDefault(); dismissMentions.current(); return }
       if (target) { event.preventDefault(); void cancelInline() }
     }}>
-      <header className="flex items-start justify-between gap-4 border-b border-ui-border-base px-6 py-4">
+      <header className="flex items-start justify-between gap-4 border-b border-border px-6 py-4">
         <div className="grid min-w-0 gap-1">
-          <Drawer.Title className="txt-compact-medium-plus">{t('comments.title')}</Drawer.Title>
-          <Drawer.Description className={fieldContext ? 'wrap-anywhere text-ui-fg-subtle' : 'sr-only'}>
+          <Drawer.Title className="text-sm">{t('comments.title')}</Drawer.Title>
+          <Drawer.Description className={fieldContext ? 'wrap-anywhere text-muted-foreground' : 'sr-only'}>
             {fieldContext && context ? targetLabel(context, metadata, t, fields) : t('comments.documentAndFields')}
           </Drawer.Description>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Shortcut commandBarShortcut="Escape" />
           <Drawer.Close asChild>
-            <IconButton size="small" type="button" variant="transparent" aria-label={t('comments.close')}>
+            <IconButton size="icon-sm" type="button" variant="ghost" aria-label={t('comments.close')}>
               <XMark aria-hidden="true" />
             </IconButton>
           </Drawer.Close>
         </div>
       </header>
       <Drawer.Body className="min-h-0 overflow-y-auto overscroll-contain py-5">
-        <div className="flex flex-wrap items-center gap-2 border-b border-ui-border-base pb-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
           {fieldContext
-            ? <Button type="button" size="small" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}>{t('comments.showAll')}</Button>
+            ? <Button type="button" size="sm" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}>{t('comments.showAll')}</Button>
             : <Select size="small" value={scope} disabled={pending !== undefined} onValueChange={value => {
               if (value === 'all' || value === 'document' || value === 'fields') void changeFilter(() => setScope(value))
             }}>
@@ -280,14 +289,14 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
             <Select.Trigger ref={statusTrigger} aria-label={t('comments.threads.threadStatusLabel')} className="w-auto"><Select.Value /></Select.Trigger>
             <Select.Content><Select.Item value="open">{t('comments.threads.open')}</Select.Item><Select.Item value="resolved">{t('comments.threads.resolvedStatus')}</Select.Item><Select.Item value="all">{t('comments.threads.allStatuses')}</Select.Item></Select.Content>
           </Select>
-          {query.data && <Text size="xsmall" role="status" className="ms-auto text-ui-fg-subtle">
+          {query.data && <Text size="xsmall" role="status" className="ms-auto text-muted-foreground">
             {query.hasNextPage || query.hasPreviousPage ? t('comments.threads.loadedThreadCount', { count: threads.length }) : t('comments.threads.threadCount', { count: threads.length })}
           </Text>}
         </div>
         {query.isError && <InlineError error={query.error} retrying={query.isFetching} retry={() => void query.refetch()} />}
-        {requestedMessage && !activeThread && detail.isPending && !query.isError && <Text role="status" size="small" className="mt-4 text-ui-fg-subtle">{t('comments.loading')}</Text>}
+        {requestedMessage && !activeThread && detail.isPending && !query.isError && <Text role="status" size="small" className="mt-4 text-muted-foreground">{t('comments.loading')}</Text>}
         {detail.isError && !activeThread && (inaccessible(detail.error)
-          ? <Text size="small" role="status" className="mt-4 text-ui-fg-subtle">{t('comments.threads.messageUnavailable')}</Text>
+          ? <Text size="small" role="status" className="mt-4 text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>
           : <InlineError error={detail.error} retrying={detail.isFetching} retry={() => void detail.refetch()} />)}
         {actionError !== undefined && <InlineError error={actionError} />}
         {query.isPending && <div role="status" className="flex gap-3 py-5">
@@ -296,15 +305,15 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
           <div className="grid flex-1 gap-2"><Skeleton className="h-4 w-32" /><Skeleton className="h-12 w-full" /></div>
         </div>}
         {query.isSuccess && !visibleThreads.length && !requestedMessage && <div className="flex items-start gap-3 py-8">
-          <ChatBubble className="mt-0.5 shrink-0 text-ui-fg-muted" aria-hidden="true" />
+          <ChatBubble className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div>
             <Text size="small" weight="plus">{hasNoComments ? (fieldContext ? t('comments.noFieldComments') : t('comments.noComments'))
               : status === 'open' && defaultScope ? t('comments.threads.noOpenThreads') : t('comments.threads.noMatchingComments')}</Text>
-            {hasNoComments && writable && !fieldContext && <Text size="small" className="text-ui-fg-subtle">{t('comments.startDiscussion')}</Text>}
+            {hasNoComments && writable && !fieldContext && <Text size="small" className="text-muted-foreground">{t('comments.startDiscussion')}</Text>}
           </div>
         </div>}
-        {query.hasPreviousPage && <Button type="button" size="small" variant="secondary" className="mt-4"
-          isLoading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}>{t('comments.threads.loadNewerThreads')}</Button>}
+        {query.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="mt-4"
+          loading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}>{t('comments.threads.loadNewerThreads')}</Button>}
         <div className="grid gap-4 pt-4">
           {visibleThreads.map(thread => <CommentDiscussion key={thread.id}
             identity={identity} thread={thread} actorId={actorId} writable={writable && thread.writable !== false} busy={pending !== undefined}
@@ -323,14 +332,14 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
                 }
               })} />)}
         </div>
-        {query.hasNextPage && <Button type="button" size="small" variant="secondary" className="mt-5" isLoading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{t('comments.threads.loadMoreThreads')}</Button>}
-        {!writable && !query.isPending && <Text size="xsmall" className="pt-4 text-ui-fg-subtle">
+        {query.hasNextPage && <Button type="button" size="sm" variant="secondary" className="mt-5" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{t('comments.threads.loadMoreThreads')}</Button>}
+        {!writable && !query.isPending && <Text size="xsmall" className="pt-4 text-muted-foreground">
           {t(stage === 'draft' && allowWrite && !access ? 'comments.writeAccessUnavailable' : 'comments.readOnly')}
         </Text>}
       </Drawer.Body>
       {(writable || target || feedback) && anchor && <Drawer.Footer className="block shrink-0 overflow-visible px-4 py-3 sm:px-6">
         {feedback === 'linkFailed' ? <InlineError error={message('comments.feedback.linkFailed')} />
-          : <div role="status" className="txt-xsmall text-ui-fg-subtle empty:hidden">
+          : <div role="status" className="text-xs text-muted-foreground empty:hidden">
             {feedback && t(`comments.feedback.${feedback}`)}
           </div>}
         {(writable || target) && <CommentComposer
@@ -434,20 +443,20 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
     onEdit={writable && actorId === entry.author.id ? trigger => void onCompose({ kind: 'edit', thread, entry }, trigger) : undefined}
     onCopy={onCopyLink ? () => onCopyLink(entry.id) : undefined} onReference={openMessage} />
 
-  if (unauthorized(replies.error)) return <Text size="small" role="status" className="text-ui-fg-subtle">{t('comments.threads.discussionUnavailable')}</Text>
+  if (unauthorized(replies.error)) return <Text size="small" role="status" className="text-muted-foreground">{t('comments.threads.discussionUnavailable')}</Text>
 
-  return <article ref={article} aria-label={t('comments.threads.discussionBy', { name: thread.root.author.name, field: label })} className="min-w-0 overflow-hidden rounded-lg border border-ui-border-base bg-ui-bg-base">
-    <div className="flex items-start justify-between gap-2 border-b border-ui-border-base bg-ui-bg-subtle px-3 py-2 sm:px-4">
+  return <article ref={article} aria-label={t('comments.threads.discussionBy', { name: thread.root.author.name, field: label })} className="min-w-0 overflow-hidden rounded-lg border border-border bg-background">
+    <div className="flex items-start justify-between gap-2 border-b border-border bg-muted px-3 py-2 sm:px-4">
       <div className="min-w-0">
         {fieldAnchor && !thread.unavailable && onRevealField
           ? <button type="button" disabled={busy} onClick={() => onRevealField(fieldAnchor)}
-            className="flex min-w-0 items-start gap-1.5 rounded text-start txt-xsmall text-ui-fg-subtle hover:text-ui-fg-base focus-visible:outline-2 focus-visible:outline-ui-border-interactive">
+            className="flex min-w-0 items-start gap-1.5 rounded text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
             <Tag className="shrink-0" aria-hidden="true" />
             <span className="wrap-anywhere">{label}</span>
           </button>
-          : <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{label}</Text>}
+          : <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{label}</Text>}
       </div>
-      {writable && <Button type="button" size="small" variant="transparent" disabled={busy || Boolean(target)}
+      {writable && <Button type="button" size="sm" variant="ghost" disabled={busy || Boolean(target)}
         className="-my-1 shrink-0" onClick={onResolve}>
         {thread.resolvedAt ? <ArrowPathMini aria-hidden="true" /> : <CheckMini aria-hidden="true" />}
         {resolutionAction}
@@ -457,7 +466,7 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
       {message(thread.root, true)}
     </div>
     {thread.replies > 0 || thread.resolvedAt ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 sm:px-4">
-      {thread.replies > 0 && <Button type="button" size="small" variant="transparent"
+      {thread.replies > 0 && <Button type="button" size="sm" variant="ghost"
         aria-label={t(expanded ? 'comments.threads.collapseReplies' : 'comments.threads.expandReplies', { count: thread.replies })}
         aria-expanded={expanded} aria-controls={replyId} onClick={() => {
           setJump(undefined)
@@ -466,28 +475,28 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
         {expanded ? <ChevronDownMini aria-hidden="true" /> : <ChevronRightMini aria-hidden="true" />}
         {t('comments.threads.reply', { count: thread.replies })}
       </Button>}
-      {thread.resolvedAt && <div className="flex flex-wrap items-center gap-1 text-ui-fg-subtle">
+      {thread.resolvedAt && <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
         <CheckCircleMiniSolid aria-hidden="true" />
         <Text size="xsmall">{thread.resolvedBy ? t('comments.threads.resolvedBy', { name: thread.resolvedBy.name }) : t('comments.threads.resolved')}</Text>
         <CommentTimestamp at={thread.resolvedAt} />
       </div>}
     </div> : <div className="pb-3" />}
     <div id={replyId} hidden={!expanded}>
-      {expanded && <div className="grid min-w-0 gap-4 border-t border-ui-border-base px-3 py-4 sm:px-4">
-        {(thread.replies > 0 || around) && replies.isPending && <Text size="xsmall" role="status" className="text-ui-fg-subtle">{t('comments.threads.loadingReplies')}</Text>}
+      {expanded && <div className="grid min-w-0 gap-4 border-t border-border px-3 py-4 sm:px-4">
+        {(thread.replies > 0 || around) && replies.isPending && <Text size="xsmall" role="status" className="text-muted-foreground">{t('comments.threads.loadingReplies')}</Text>}
         {replies.isError && (inaccessible(replies.error)
           ? <div className="grid justify-items-start gap-2">
-            <Text size="small" role="status" className="text-ui-fg-subtle">{t('comments.threads.messageUnavailable')}</Text>
-            {around && <Button type="button" variant="secondary" size="small" onClick={() => { setAround(undefined); setJump(undefined) }}>{t('comments.threads.showReplies')}</Button>}
+            <Text size="small" role="status" className="text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>
+            {around && <Button type="button" variant="secondary" size="sm" onClick={() => { setAround(undefined); setJump(undefined) }}>{t('comments.threads.showReplies')}</Button>}
           </div>
           : <InlineError error={replies.error} retrying={replies.isFetching} retry={() => void replies.refetch()} />)}
-        {replies.hasPreviousPage && <Button type="button" size="small" variant="secondary" className="justify-self-start"
-          isLoading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}>{t('comments.threads.loadEarlierReplies')}</Button>}
+        {replies.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
+          loading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}>{t('comments.threads.loadEarlierReplies')}</Button>}
         <ol className="grid min-w-0 gap-4" aria-label={t('comments.threads.repliesLabel')}>
           {loadedReplies.map(entry => <li key={entry.id} className="min-w-0">{message(entry)}</li>)}
         </ol>
-        {replies.hasNextPage && <Button type="button" size="small" variant="secondary" className="justify-self-start"
-          isLoading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}>{t('comments.threads.loadMoreReplies')}</Button>}
+        {replies.hasNextPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
+          loading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}>{t('comments.threads.loadMoreReplies')}</Button>}
       </div>}
     </div>
   </article>
@@ -507,22 +516,22 @@ function CommentMessage({ entry, root, active, disabled, onReply, onEdit, onCopy
   const actions = useRef<HTMLButtonElement>(null)
   const reference = entry.replyReference
   return <div data-comment-id={entry.id} tabIndex={-1}
-    className="grid min-w-0 scroll-my-4 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-md focus:outline-2 focus:outline-ui-border-interactive sm:gap-3">
-    <Avatar variant="rounded" size="xsmall" fallback={initials(entry.author.name)} aria-hidden="true" />
+    className="grid min-w-0 scroll-my-4 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-md focus:outline-2 focus:outline-ring sm:gap-3">
+    <Avatar size="xsmall" fallback={initials(entry.author.name)} aria-hidden="true" />
     <div className="grid min-w-0 gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <Text size="small" weight="plus" className="min-w-0 wrap-anywhere">{entry.author.name}</Text>
           <CommentTimestamp at={entry.createdAt} />
-          {entry.editedAt && <Tooltip content={t('comments.editedAt', { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(entry.editedAt)) })}><Text as="span" size="xsmall" tabIndex={0} className="rounded-sm text-ui-fg-subtle focus-visible:outline-2 focus-visible:outline-ui-border-interactive">{t('comments.edited')}</Text></Tooltip>}
+          {entry.editedAt && <Tooltip content={t('comments.editedAt', { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(entry.editedAt)) })}><Text as="span" size="xsmall" tabIndex={0} className="rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('comments.edited')}</Text></Tooltip>}
         </div>
         {(onReply || onEdit || onCopy) && <div className="flex shrink-0 items-center gap-1">
-          {onReply && <Button type="button" size="small" variant="transparent" aria-label={t('comments.threads.replyToAuthor', { name: entry.author.name })}
+          {onReply && <Button type="button" size="sm" variant="ghost" aria-label={t('comments.threads.replyToAuthor', { name: entry.author.name })}
             className="-my-1" disabled={disabled} onClick={event => onReply(event.currentTarget)}>{t('comments.threads.replyAction')}</Button>}
           {(onEdit || onCopy) && <DropdownMenu>
             <Tooltip content={t('comments.actions')}>
               <DropdownMenu.Trigger asChild>
-                <IconButton ref={actions} type="button" size="xsmall" variant="transparent" aria-label={t('comments.actionsFor', { author: entry.author.name })} disabled={disabled}>
+                <IconButton ref={actions} type="button" size="icon-xs" variant="ghost" aria-label={t('comments.actionsFor', { author: entry.author.name })} disabled={disabled}>
                   <EllipsisHorizontal aria-hidden="true" />
                 </IconButton>
               </DropdownMenu.Trigger>
@@ -534,15 +543,15 @@ function CommentMessage({ entry, root, active, disabled, onReply, onEdit, onCopy
           </DropdownMenu>}
         </div>}
       </div>
-      <div className={`min-w-0 rounded-lg px-3 py-2.5 ${root ? 'bg-ui-bg-subtle' : 'bg-ui-bg-base-hover'} ${active ? 'ring-1 ring-ui-border-interactive' : ''}`}>
+      <div className={`min-w-0 rounded-lg px-3 py-2.5 ${root ? 'bg-muted' : 'bg-muted'} ${active ? 'ring-1 ring-ring' : ''}`}>
         {entry.replyToCommentId && (reference ? <button type="button" onClick={() => onReference(entry.replyToCommentId!)}
-          className="mb-2 grid w-full min-w-0 gap-0.5 rounded-sm border-s-2 border-ui-border-strong ps-2 text-start txt-xsmall text-ui-fg-subtle hover:text-ui-fg-base focus-visible:outline-2 focus-visible:outline-ui-border-interactive">
+          className="mb-2 grid w-full min-w-0 gap-0.5 rounded-sm border-s-2 border-input ps-2 text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
           <span className="font-medium wrap-anywhere">{t('comments.threads.inReplyTo', { name: reference.authorName })}</span>
           <span className="line-clamp-2 wrap-anywhere">{reference.excerpt}</span>
-        </button> : <Text size="xsmall" className="mb-2 text-ui-fg-subtle">{t('comments.threads.messageUnavailable')}</Text>)}
+        </button> : <Text size="xsmall" className="mb-2 text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>)}
         <Text size="small" className="whitespace-pre-wrap wrap-anywhere">
           {entry.content.map((part, index) => part.type === 'text' ? part.text
-            : <span key={index} className="font-medium text-ui-fg-interactive">@{part.label}</span>)}
+            : <span key={index} className="font-medium text-link">@{part.label}</span>)}
         </Text>
       </div>
     </div>
@@ -565,7 +574,7 @@ function CommentTimestamp({ at }: { at: string }) {
   const unit = timeUnits.find(([, distance]) => Math.abs(seconds) >= distance)
   const label = unit ? relativeTime.format(Math.trunc(seconds / unit[1]), unit[0]) : t('comments.justNow')
   return <Tooltip content={exactTime.format(date)}>
-    <time dateTime={at} tabIndex={0} className="rounded-sm txt-xsmall text-ui-fg-subtle focus-visible:outline-2 focus-visible:outline-ui-border-interactive">{label}</time>
+    <time dateTime={at} tabIndex={0} className="rounded-sm text-xs text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">{label}</time>
   </Tooltip>
 }
 
@@ -724,14 +733,14 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
   }
 
   return <form className="relative grid w-full min-w-0 gap-2" onSubmit={handleSubmit}>
-    <div id={contextId} className={context ? 'grid min-w-0 gap-0.5 rounded-md border-s-2 border-ui-border-interactive bg-ui-bg-subtle px-3 py-2' : 'min-w-0'}>
+    <div id={contextId} className={context ? 'grid min-w-0 gap-0.5 rounded-md border-s-2 border-ring bg-muted px-3 py-2' : 'min-w-0'}>
       <Text size="xsmall" weight="plus" className="wrap-anywhere">
         {context
           ? t(context.kind === 'reply' ? 'comments.composer.replyingTo' : 'comments.composer.editComment', { name: context.entry.author.name })
           : t(mode === 'new' ? 'comments.composer.newDiscussion' : 'comments.threads.messageUnavailable')}
       </Text>
-      {context?.kind === 'reply' && <Text size="xsmall" className="line-clamp-2 wrap-anywhere text-ui-fg-subtle">{commentExcerpt(context.entry)}</Text>}
-      {!writable && <Text size="xsmall" className="text-ui-fg-subtle">{t('comments.composer.composerUnavailable')}</Text>}
+      {context?.kind === 'reply' && <Text size="xsmall" className="line-clamp-2 wrap-anywhere text-muted-foreground">{commentExcerpt(context.entry)}</Text>}
+      {!writable && <Text size="xsmall" className="text-muted-foreground">{t('comments.composer.composerUnavailable')}</Text>}
     </div>
     <div className="grid min-w-0 gap-2">
       <Textarea ref={inputRef} name="comment" rows={3} wrap="soft" maxLength={4000} value={text} readOnly={busy || !writable}
@@ -762,36 +771,36 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
         }} />
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <Tooltip content={t('comments.mentions.mentionSomeone')}>
-          <IconButton type="button" size="small" variant="transparent" aria-label={t('comments.mentions.mentionSomeone')} disabled={busy || !writable || text.length >= 4000}
+          <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('comments.mentions.mentionSomeone')} disabled={busy || !writable || text.length >= 4000}
             onMouseDown={event => event.preventDefault()} onClick={insertMentionTrigger}><AtSymbol aria-hidden="true" /></IconButton>
         </Tooltip>
         <div className="ms-auto flex items-center gap-2">
-          {onCancel && <Button type="button" size="small" variant="transparent" disabled={busy} onClick={() => void onCancel()}>{t(mode === 'reply' ? 'comments.composer.cancelReply' : 'common.actions.cancel')}</Button>}
+          {onCancel && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onCancel()}>{t(mode === 'reply' ? 'comments.composer.cancelReply' : 'common.actions.cancel')}</Button>}
           <Shortcut shortcut="Mod+Enter" className="hidden items-center gap-1 sm:flex" />
           <Tooltip content={submitLabel}>
-            <IconButton type="submit" size="small" aria-label={submitLabel} aria-keyshortcuts="Control+Enter Meta+Enter"
-              disabled={busy || !writable || !canSubmit || invalid} isLoading={saving}>
+            <IconButton type="submit" size="icon-sm" aria-label={submitLabel} aria-keyshortcuts="Control+Enter Meta+Enter"
+              disabled={busy || !writable || !canSubmit || invalid} loading={saving}>
               {mode === 'edit' ? <CheckMini aria-hidden="true" /> : <ArrowUpMini aria-hidden="true" />}
             </IconButton>
           </Tooltip>
         </div>
       </div>
     </div>
-    {visible && <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-ui-border-base bg-ui-bg-base p-1 shadow-elevation-card-rest">
-      <Text size="xsmall" weight="plus" className="px-2 py-1 text-ui-fg-subtle">{t('comments.mentions.people')}</Text>
+    {visible && <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-border bg-background p-1 shadow-xs">
+      <Text size="xsmall" weight="plus" className="px-2 py-1 text-muted-foreground">{t('comments.mentions.people')}</Text>
       {suggestions.isPending && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.lookingUpPeople')}</Text>}
       {suggestions.isError && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.mentionUnavailable')}</Text>}
       {suggestions.isSuccess && !people.length && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.noMatchingPeople')}</Text>}
       <div ref={listRef} id={suggestionsId} role="listbox" aria-label={t('comments.mentions.mentionSuggestions')} className="relative grid max-h-36 gap-0.5 overflow-y-auto overscroll-contain">
         {people.map((person, index) => <Button key={person.id} type="button" id={`${suggestionsId}-${index}`} role="option"
-          variant={active === index ? 'secondary' : 'transparent'} aria-selected={active === index} tabIndex={-1}
+          variant={active === index ? 'secondary' : 'ghost'} aria-selected={active === index} tabIndex={-1}
           className="w-full min-w-0 justify-start" onPointerDown={event => event.preventDefault()} onClick={() => insert(person)}>
           <Avatar size="2xsmall" fallback={initials(person.name)} aria-hidden="true" />
           <span className="truncate">{person.name}</span>
         </Button>)}
       </div>
     </div>}
-    {(error || invalid) && <Text id={errorId} role="alert" size="small" className="wrap-anywhere text-ui-fg-error">
+    {(error || invalid) && <Text id={errorId} role="alert" size="small" className="wrap-anywhere text-destructive">
       {error ? messageText(t, error) : t('comments.composer.invalidText', { maxLength: 4000 })}
     </Text>}
   </form>

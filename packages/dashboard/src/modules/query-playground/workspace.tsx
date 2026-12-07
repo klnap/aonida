@@ -1,6 +1,15 @@
-import { Brackets, ChevronDown, ChevronRightMini, EllipsisHorizontal, Folder, Keyboard, PlusMini, SidebarLeft, SquareTwoStack } from '@medusajs/icons'
-import { Button, clx, DropdownMenu, FocusModal, Heading, IconButton, Input, StatusBadge, Text, Tooltip } from '@medusajs/ui'
+import { IconBrackets as Brackets, IconChevronDown as ChevronDown, IconChevronRight as ChevronRightMini, IconDots as EllipsisHorizontal, IconFolder as Folder, IconKeyboard as Keyboard, IconPlus as PlusMini, IconLayoutSidebar as SidebarLeft, IconCopy as SquareTwoStack } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { formatFileSize } from '../../components/dashboard-format.js'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import { useBlocker } from '@tanstack/react-router'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -26,7 +35,7 @@ type Copy = NonNullable<QueryWorkspaceSnapshot['working']>[string]
 type NameAction = { action: 'createPreset' | 'renamePreset' | 'duplicatePreset' | 'createGroup' | 'renameGroup'; id?: string; version?: number; initial: string }
 const empty = '{}'
 const isEmpty = (source: string) => !source.trim() || /^\{\s*\}$/.test(source.trim())
-const panelHeader = 'flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ui-border-base bg-ui-bg-subtle px-3 py-1.5'
+const panelHeader = 'flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5'
 const freshId = () => 'new:' + crypto.randomUUID()
 const fromPreset = (preset: Preset): Copy => ({ queryId: preset.id, name: preset.name, querySource: preset.source,
   variablesSource: preset.variables, baseVersion: preset.version, updatedAt: Date.now() })
@@ -106,10 +115,10 @@ export default function QueryPlayground({ scope, holder, client, onClose, restor
   }
   return <FocusModal open onOpenChange={open => { if (!open) void close() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus} onEscapeKeyDown={event => {
-      if (event.isComposing || event.keyCode === 229) { event.preventDefault(); return }
+      if (event.nativeEvent.isComposing || event.keyCode === 229) { event.preventDefault(); return }
       if (!(event.target instanceof Element)) return
       const dialog = event.target.closest('[role="dialog"]')
-      if (dialog?.querySelector('[data-query-resizing]') || dismissEditorPopup(event.target, event)) event.preventDefault()
+      if (dialog?.querySelector('[data-query-resizing]') || dismissEditorPopup(event.target, event.nativeEvent)) event.preventDefault()
     }}>
       {session && data && snapshot ? <Workspace initial={data} recovered={snapshot} session={session} client={client} canWrite={() => !closing.current} /> : <>
         <FocusModal.Header>
@@ -427,11 +436,11 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
     }
     return <li key={item.id} className="flex min-w-0 items-center gap-1">
       <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.delete'), danger: true, run: () => void remove('deletePreset', item) }]}>
-        <Button variant={active === item.id ? 'secondary' : 'transparent'} size="small" aria-pressed={active === item.id} title={item.name}
+        <Button variant={active === item.id ? 'secondary' : 'ghost'} size="sm" aria-pressed={active === item.id} title={item.name}
           className="min-w-0 flex-1 justify-start" onClick={() => { if (active !== item.id) select(item.id) }}><span className="truncate">{item.name}</span></Button>
       </ContextActions>
       <DropdownMenu>
-        <DropdownMenu.Trigger asChild><IconButton disabled={busy} size="small" variant="transparent" aria-label={t('developer.queryPlayground.presets.actionsFor', { name: item.name })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
+        <DropdownMenu.Trigger asChild><IconButton disabled={busy} size="icon-sm" variant="ghost" aria-label={t('developer.queryPlayground.presets.actionsFor', { name: item.name })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
         <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
           <DropdownMenu.Item onSelect={() => enterName({ action: 'renamePreset', id: item.id, version: item.version, initial: item.name })}>{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
           <DropdownMenu.Item onSelect={() => enterName({ action: 'duplicatePreset', id: item.id, version: item.version, initial: item.name })}>{t('developer.queryPlayground.presets.duplicate')}</DropdownMenu.Item>
@@ -444,7 +453,7 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
             </DropdownMenu.SubMenuContent>
           </DropdownMenu.SubMenu>}
           <DropdownMenu.Separator />
-          <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => void remove('deletePreset', item)}>{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
+          <DropdownMenu.Item className="text-destructive" onSelect={() => void remove('deletePreset', item)}>{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu>
     </li>
@@ -479,7 +488,7 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
     size: formatFileSize(completed.sizeBytes, i18n.language),
   }) : undefined
   const formatAction = (kind: 'query' | 'variables') => <Tooltip content={formatLabel}>
-    <IconButton type="button" size="small" variant="transparent" aria-label={formatLabel} onClick={() => format(kind)}><Brackets aria-hidden /></IconButton>
+    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={formatLabel} onClick={() => format(kind)}><Brackets aria-hidden /></IconButton>
   </Tooltip>
 
   return <>
@@ -489,17 +498,17 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
     </FocusModal.Header>
     <FocusModal.Body className="relative min-h-0 overflow-hidden">
       <div ref={workspaceTarget} data-query-workspace className="flex h-full min-h-0 min-w-0 flex-col [&[data-query-resizing]]:select-none">
-        <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-ui-border-base bg-ui-bg-subtle px-3 py-1.5">
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-muted px-3 py-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Tooltip content={sidebarLabel}>
-              <IconButton type="button" size="small" className={layout.sidebarOpen ? 'shrink-0 bg-ui-bg-base-hover text-ui-fg-base' : 'shrink-0'} variant="transparent"
+              <IconButton type="button" size="icon-sm" className={layout.sidebarOpen ? 'shrink-0 bg-muted text-foreground' : 'shrink-0'} variant="ghost"
                 aria-label={sidebarLabel} aria-expanded={layout.sidebarOpen} aria-controls={sidebarId}
                 onClick={() => setLayout(value => ({ ...value, sidebarOpen: !value.sidebarOpen }))}><SidebarLeft aria-hidden /></IconButton>
             </Tooltip>
             <Text weight="plus" size="small" className="min-w-0 truncate" title={preset?.name ?? copy.name}>{preset?.name ?? copy.name}</Text>
-            <Text size="xsmall" className="shrink-0 text-ui-fg-subtle">{t(dirty ? 'developer.queryPlayground.presets.unsaved' : 'developer.queryPlayground.presets.saved')}</Text>
+            <Text size="xsmall" className="shrink-0 text-muted-foreground">{t(dirty ? 'developer.queryPlayground.presets.unsaved' : 'developer.queryPlayground.presets.saved')}</Text>
             <DropdownMenu>
-              <DropdownMenu.Trigger asChild><IconButton type="button" size="small" className="shrink-0" variant="transparent"
+              <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" className="shrink-0" variant="ghost"
                 aria-label={t('developer.queryPlayground.presets.presetActions')}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
               <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
                 {!layout.sidebarOpen && <DropdownMenu.Item onSelect={() => start()}>{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>}
@@ -512,7 +521,7 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
           </div>
           <div className="ms-auto flex shrink-0 items-center gap-1">
             <DropdownMenu>
-              <DropdownMenu.Trigger asChild><Button type="button" size="small" variant="transparent" disabled={!starters.length}>
+              <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={!starters.length}>
                 {t('developer.queryPlayground.examples')}<ChevronDown aria-hidden />
               </Button></DropdownMenu.Trigger>
               <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">{(['basic', 'refine', 'pagination', 'composition'] as const).map(group => {
@@ -525,28 +534,28 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
               })}</DropdownMenu.Content>
             </DropdownMenu>
             <Tooltip content={t('productivity.shortcuts')}>
-              <IconButton ref={shortcutButton} type="button" size="small" variant="transparent" aria-label={t('productivity.shortcuts')}
+              <IconButton ref={shortcutButton} type="button" size="icon-sm" variant="ghost" aria-label={t('productivity.shortcuts')}
                 aria-haspopup="dialog" onClick={() => setShowShortcuts(true)}><Keyboard aria-hidden /></IconButton>
             </Tooltip>
-            {showShortcuts && <ShortcutsDialog open entries={shortcutEntries} onClose={() => setShowShortcuts(false)} restoreFocus={() => shortcutButton.current?.focus()} />}
+            {showShortcuts && <ShortcutsDialog open entries={shortcutEntries} onClose={() => setShowShortcuts(false)} restoreFocus={() => shortcutButton.current ?? undefined} />}
           </div>
         </div>
-        {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-border-base px-3 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
-          <Text asChild size="small"><label htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label></Text>
+        {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
+          <label className="text-sm" htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label>
           <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} />
-          <Button size="small" type="submit" disabled={busy || !name.trim()}>{t('common.actions.apply')}</Button>
-          <Button size="small" variant="transparent" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
+          <Button size="sm" type="submit" disabled={busy || !name.trim()}>{t('common.actions.apply')}</Button>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
         </form>}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:flex-row lg:overflow-visible"
           style={{ '--query-sidebar-width': layout.sidebarWidth + 'px' } as CSSProperties}>
           {layout.sidebarOpen ? <>
-            <aside id={sidebarId} className="flex h-56 w-full shrink-0 flex-col border-b border-ui-border-base bg-ui-bg-subtle lg:h-full lg:w-[clamp(176px,var(--query-sidebar-width),min(384px,34%))] lg:border-b-0"
+            <aside id={sidebarId} className="flex h-56 w-full shrink-0 flex-col border-b border-border bg-muted lg:h-full lg:w-[clamp(176px,var(--query-sidebar-width),min(384px,34%))] lg:border-b-0"
               aria-label={t('developer.queryPlayground.presets.savedQueries')}>
-              <div className="shrink-0 space-y-2 border-b border-ui-border-base px-3 py-2">
+              <div className="shrink-0 space-y-2 border-b border-border px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <Heading level="h3" className="min-w-0 truncate text-sm">{t('developer.queryPlayground.presets.savedQueries')}</Heading>
                   <DropdownMenu>
-                    <DropdownMenu.Trigger asChild><IconButton type="button" size="small" variant="transparent" aria-label={t('developer.queryPlayground.presets.createActions')}><PlusMini aria-hidden /></IconButton></DropdownMenu.Trigger>
+                    <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('developer.queryPlayground.presets.createActions')}><PlusMini aria-hidden /></IconButton></DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
                       <DropdownMenu.Item onSelect={() => start()}>{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>
                       <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createGroup', initial: '' })}>{t('developer.queryPlayground.presets.createGroup')}</DropdownMenu.Item>
@@ -559,51 +568,51 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
               <div ref={sidebar} className="min-h-0 flex-1 space-y-3 overflow-auto overscroll-contain p-2 [scrollbar-width:thin]"
                 onScroll={event => { restoredSidebar.current = event.currentTarget.scrollTop; persist() }}>
                 {drafts.length > 0 && <section>
-                  <Text asChild weight="plus" size="xsmall" className="px-2 py-1 text-ui-fg-subtle"><h4>{t('developer.queryPlayground.presets.drafts')}</h4></Text>
+                  <Text as="h4" weight="plus" size="xsmall" className="px-2 py-1 text-muted-foreground">{t('developer.queryPlayground.presets.drafts')}</Text>
                   <ul>{drafts.map(([id, value]) => <li key={id}>
                     <ContextActions actions={[{ label: t('developer.queryPlayground.discard'), danger: true, run: () => void discard(id) }]}>
-                      <Button type="button" size="small" variant={id === active ? 'secondary' : 'transparent'} aria-pressed={id === active}
+                      <Button type="button" size="sm" variant={id === active ? 'secondary' : 'ghost'} aria-pressed={id === active}
                         title={value.name} className="w-full min-w-0 justify-start" onClick={() => { if (id !== active) select(id) }}><span className="truncate">{value.name}</span></Button>
                     </ContextActions>
                   </li>)}</ul>
                 </section>}
                 {favorites.length > 0 && <section>
-                  <Text asChild weight="plus" size="xsmall" className="px-2 py-1 text-ui-fg-subtle"><h4>{t('developer.queryPlayground.presets.favorites')}</h4></Text>
+                  <Text as="h4" weight="plus" size="xsmall" className="px-2 py-1 text-muted-foreground">{t('developer.queryPlayground.presets.favorites')}</Text>
                   <ul>{favorites.map(presetRow)}</ul>
                 </section>}
                 {groups.length > 0 && <section>
-                  <Text asChild weight="plus" size="xsmall" className="px-2 py-1 text-ui-fg-subtle"><h4>{t('developer.queryPlayground.presets.groups')}</h4></Text>
+                  <Text as="h4" weight="plus" size="xsmall" className="px-2 py-1 text-muted-foreground">{t('developer.queryPlayground.presets.groups')}</Text>
                   {groups.map(group => {
                     const expanded = filter ? !collapsedMatches.includes(group.id) : Boolean(layout.expandedGroups?.includes(group.id))
                     const groupPresets = matchingPresets.filter(item => item.groupId === group.id)
                     return <section key={group.id}>
                       <div className="flex items-center gap-1">
                         <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.deleteGroup'), danger: true, run: () => void remove('deleteGroup', group) }]}>
-                          <Button type="button" size="small" variant="transparent" title={group.name} aria-expanded={expanded}
+                          <Button type="button" size="sm" variant="ghost" title={group.name} aria-expanded={expanded}
                             className="min-w-0 flex-1 justify-start" onClick={() => {
                               if (filter) setCollapsedMatches(value => expanded ? [...value, group.id] : value.filter(id => id !== group.id))
                               else setLayout(value => ({ ...value, expandedGroups: expanded ? (value.expandedGroups ?? []).filter(id => id !== group.id) : [...(value.expandedGroups ?? []), group.id] }))
-                            }}><ChevronRightMini aria-hidden className={clx('shrink-0 text-ui-fg-muted', expanded && 'rotate-90')} /><Folder aria-hidden className="shrink-0 text-ui-fg-muted" /><span className="truncate">{group.name}</span></Button>
+                            }}><ChevronRightMini aria-hidden className={clx('shrink-0 text-muted-foreground', expanded && 'rotate-90')} /><Folder aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
                         </ContextActions>
                         <DropdownMenu>
-                          <DropdownMenu.Trigger asChild><IconButton type="button" size="small" disabled={busy} variant="transparent"
+                          <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" disabled={busy} variant="ghost"
                             aria-label={t('developer.queryPlayground.presets.groupActions')}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
                           <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
                             <DropdownMenu.Item onSelect={() => enterName({ action: 'renameGroup', id: group.id, version: group.version, initial: group.name })}>{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
-                            <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => void remove('deleteGroup', group)}>{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
+                            <DropdownMenu.Item className="text-destructive" onSelect={() => void remove('deleteGroup', group)}>{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
                           </DropdownMenu.Content>
                         </DropdownMenu>
                       </div>
-                      {expanded && (groupPresets.length ? <ul className="ms-3 border-s border-ui-border-base ps-1">{groupPresets.map(presetRow)}</ul> :
-                        <Text size="xsmall" className="px-5 py-1 text-ui-fg-subtle">{t('developer.queryPlayground.presets.emptyGroup')}</Text>)}
+                      {expanded && (groupPresets.length ? <ul className="ms-3 border-s border-border ps-1">{groupPresets.map(presetRow)}</ul> :
+                        <Text size="xsmall" className="px-5 py-1 text-muted-foreground">{t('developer.queryPlayground.presets.emptyGroup')}</Text>)}
                     </section>
                   })}
                 </section>}
                 {ungrouped.length > 0 && <section>
-                  <Text asChild weight="plus" size="xsmall" className="px-2 py-1 text-ui-fg-subtle"><h4>{t('developer.queryPlayground.presets.ungrouped')}</h4></Text>
+                  <Text as="h4" weight="plus" size="xsmall" className="px-2 py-1 text-muted-foreground">{t('developer.queryPlayground.presets.ungrouped')}</Text>
                   <ul>{ungrouped.map(presetRow)}</ul>
                 </section>}
-                {!drafts.length && !matchingPresets.length && !groups.length && <Text size="small" className="px-2 py-3 text-ui-fg-subtle">
+                {!drafts.length && !matchingPresets.length && !groups.length && <Text size="small" className="px-2 py-3 text-muted-foreground">
                   {t(filter ? 'developer.queryPlayground.presets.noMatches' : 'developer.queryPlayground.presets.empty')}
                 </Text>}
               </div>
@@ -621,7 +630,7 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
                   <div className="flex items-center gap-1">
                     <WordWrap wrapped={layout.queryWrap} onChange={queryWrap => setLayout(value => ({ ...value, queryWrap }))} />
                     {formatAction('query')}
-                    <Tooltip content={t('developer.queryPlayground.copyQuery')}><IconButton type="button" size="small" variant="transparent"
+                    <Tooltip content={t('developer.queryPlayground.copyQuery')}><IconButton type="button" size="icon-sm" variant="ghost"
                       aria-label={t('developer.queryPlayground.copyQuery')} onClick={() => void copySource(copy.querySource)}><SquareTwoStack aria-hidden /></IconButton></Tooltip>
                   </div>
                 </header>
@@ -636,11 +645,11 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
                 label={t('developer.queryPlayground.variablesHeight')} controls={variablesPaneId}
                 onChange={variablesHeight => setLayout(value => ({ ...value, variablesHeight }))} />}
               <section id={variablesPaneId} className={clx('flex min-h-0 min-w-0 shrink-0 flex-col', layout.variablesOpen ?
-                'h-[clamp(80px,var(--query-variables-height),min(420px,55%))]' : 'border-t border-ui-border-base')}>
+                'h-[clamp(80px,var(--query-variables-height),min(420px,55%))]' : 'border-t border-border')}>
                 <header className={panelHeader}>
-                  <Button type="button" size="small" variant="transparent" className="-ms-1" aria-expanded={layout.variablesOpen} aria-controls={variablesPaneId + '-editor'}
+                  <Button type="button" size="sm" variant="ghost" className="-ms-1" aria-expanded={layout.variablesOpen} aria-controls={variablesPaneId + '-editor'}
                     onClick={() => setLayout(value => ({ ...value, variablesOpen: !value.variablesOpen }))}>
-                    <ChevronRightMini aria-hidden className={clx('text-ui-fg-muted', layout.variablesOpen && 'rotate-90')} />{t('developer.queryPlayground.variables')}
+                    <ChevronRightMini aria-hidden className={clx('text-muted-foreground', layout.variablesOpen && 'rotate-90')} />{t('developer.queryPlayground.variables')}
                   </Button>
                   {layout.variablesOpen && <div className="flex items-center gap-1">
                     <WordWrap wrapped={layout.variablesWrap} onChange={variablesWrap => setLayout(value => ({ ...value, variablesWrap }))} />
@@ -657,7 +666,7 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
             </div>
             <WorkspaceSeparator dimension="editorWidth" value={layout.editorWidth} label={t('developer.queryPlayground.editorWidth')}
               controls={queryPaneId} onChange={editorWidth => setLayout(value => ({ ...value, editorWidth }))} />
-            <div className="h-[min(34rem,65dvh)] min-h-72 min-w-0 shrink-0 border-t border-ui-border-base lg:h-full lg:min-h-0 lg:flex-1 lg:border-t-0">
+            <div className="h-[min(34rem,65dvh)] min-h-72 min-w-0 shrink-0 border-t border-border lg:h-full lg:min-h-0 lg:flex-1 lg:border-t-0">
               <QueryResult key={completed?.id ?? active} {...(completed ? { execution: completed } : {})} emptyLabel={emptyLabel}
                 wrapped={layout.responseWrap} onWrap={responseWrap => setLayout(value => ({ ...value, responseWrap }))} />
             </div>
@@ -665,10 +674,10 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
         </div>
       </div>
       <div ref={tooltipParent} className="pointer-events-none absolute inset-0 z-30
-        [&_.cm-tooltip]:pointer-events-auto [&_.cm-tooltip]:rounded-md [&_.cm-tooltip]:border [&_.cm-tooltip]:border-ui-border-base [&_.cm-tooltip]:bg-ui-bg-base [&_.cm-tooltip]:font-['Roboto_Mono',monospace] [&_.cm-tooltip]:text-ui-fg-base [&_.cm-tooltip]:shadow-elevation-flyout
-        [&_.cm-tooltip-arrow:before]:border-t-ui-border-base [&_.cm-tooltip-arrow:before]:border-b-ui-border-base [&_.cm-tooltip-arrow:after]:border-t-ui-bg-base [&_.cm-tooltip-arrow:after]:border-b-ui-bg-base
+        [&_.cm-tooltip]:pointer-events-auto [&_.cm-tooltip]:rounded-md [&_.cm-tooltip]:border [&_.cm-tooltip]:border-border [&_.cm-tooltip]:bg-background [&_.cm-tooltip]:font-['Roboto_Mono',monospace] [&_.cm-tooltip]:text-foreground [&_.cm-tooltip]:shadow-md
+        [&_.cm-tooltip-arrow:before]:border-t-border [&_.cm-tooltip-arrow:before]:border-b-border [&_.cm-tooltip-arrow:after]:border-t-background [&_.cm-tooltip-arrow:after]:border-b-background
         [&_.cm-tooltip-autocomplete>ul]:p-1 [&_.cm-tooltip-autocomplete>ul>li]:rounded-sm [&_.cm-tooltip-autocomplete>ul>li]:px-1.5 [&_.cm-tooltip-autocomplete>ul>li]:py-0.5
-        [&_.cm-tooltip-autocomplete>ul>li[aria-selected]]:bg-ui-bg-highlight-hover [&_.cm-tooltip-autocomplete>ul>li[aria-selected]]:text-ui-fg-base [&_.cm-completionMatchedText]:text-ui-fg-interactive" />
+        [&_.cm-tooltip-autocomplete>ul>li[aria-selected]]:bg-accent [&_.cm-tooltip-autocomplete>ul>li[aria-selected]]:text-foreground [&_.cm-completionMatchedText]:text-link" />
     </FocusModal.Body>
     <FocusModal.Footer className="shrink-0 flex-wrap gap-y-2 px-4 py-2.5">
       <div className="me-auto min-w-0 flex-1 space-y-0.5" role="status">
@@ -676,17 +685,17 @@ function Workspace({ initial, recovered, session, client, canWrite }: { initial:
           <StatusBadge color={executionLabel === 'done' ? 'green' : executionLabel === 'failed' ? 'red' : executionLabel === 'running' ? 'blue' : 'grey'}>
             {executionState === 'done' && completed ? `${completed.status} ${completed.statusText}` : t(executionStatusMessages[executionLabel])}
           </StatusBadge>
-          {previous && <Text size="xsmall" weight="plus" className="text-ui-fg-subtle">{t('developer.queryPlayground.execution.previousResult')}</Text>}
-          {completed && <Text size="xsmall" className="text-ui-fg-subtle">{executionState === 'done' ? `${new Intl.NumberFormat(i18n.language, { style: 'unit', unit: 'millisecond', maximumFractionDigits: 0 }).format(completed.durationMs)} · ${formatFileSize(completed.sizeBytes, i18n.language)}` : metadata}</Text>}
+          {previous && <Text size="xsmall" weight="plus" className="text-muted-foreground">{t('developer.queryPlayground.execution.previousResult')}</Text>}
+          {completed && <Text size="xsmall" className="text-muted-foreground">{executionState === 'done' ? `${new Intl.NumberFormat(i18n.language, { style: 'unit', unit: 'millisecond', maximumFractionDigits: 0 }).format(completed.durationMs)} · ${formatFileSize(completed.sizeBytes, i18n.language)}` : metadata}</Text>}
         </div>
-        {statusMessage && <Text size="xsmall" className={feedback ? 'text-ui-fg-base' : 'text-ui-fg-subtle'}>{statusMessage}</Text>}
-        {conflict && <Text size="xsmall" className="text-ui-fg-error">{t(preset ? 'developer.queryPlayground.presets.conflict' : 'developer.queryPlayground.presets.deleted')}</Text>}
-        {storageFailed && <Text size="xsmall" className="text-ui-fg-error">{t('developer.queryPlayground.recoveryFailed')}</Text>}
+        {statusMessage && <Text size="xsmall" className={feedback ? 'text-foreground' : 'text-muted-foreground'}>{statusMessage}</Text>}
+        {conflict && <Text size="xsmall" className="text-destructive">{t(preset ? 'developer.queryPlayground.presets.conflict' : 'developer.queryPlayground.presets.deleted')}</Text>}
+        {storageFailed && <Text size="xsmall" className="text-destructive">{t('developer.queryPlayground.recoveryFailed')}</Text>}
       </div>
       <div className="ms-auto flex shrink-0 items-center gap-2">
-        <Button type="button" size="small" variant="secondary" disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}>{t('developer.queryPlayground.presets.save')}</Button>
-        {status === 'running' ? <Button type="button" size="small" variant="secondary" onClick={cancel}>{t('developer.queryPlayground.execution.cancelQuery')}</Button> :
-          <Button type="button" size="small" onClick={() => void run()}>{t('developer.queryPlayground.execution.run')}</Button>}
+        <Button type="button" size="sm" variant="secondary" disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}>{t('developer.queryPlayground.presets.save')}</Button>
+        {status === 'running' ? <Button type="button" size="sm" variant="secondary" onClick={cancel}>{t('developer.queryPlayground.execution.cancelQuery')}</Button> :
+          <Button type="button" size="sm" onClick={() => void run()}>{t('developer.queryPlayground.execution.run')}</Button>}
       </div>
     </FocusModal.Footer>
   </>

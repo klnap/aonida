@@ -1,4 +1,10 @@
-import { Button, Container, Heading, Input, Label, Text, Textarea } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { Textarea } from '../../components/ui/textarea.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -46,37 +52,37 @@ export function ConnectedApplications() {
   return <Container className="grid gap-4 p-5">
     <div className="flex items-center justify-between gap-3">
       <div><Heading level="h2">{t('account.apps.title')}</Heading>
-        <Text size="small" className="text-ui-fg-subtle">{t('account.apps.description')}</Text></div>
-      {remote?.enabled && !open && <Button type="button" size="small" onClick={() => setOpen(true)}>{t('account.apps.register')}</Button>}
+        <Text size="small" className="text-muted-foreground">{t('account.apps.description')}</Text></div>
+      {remote?.enabled && !open && <Button type="button" size="sm" onClick={() => setOpen(true)}>{t('account.apps.register')}</Button>}
     </div>
-    {applications.isError ? <Text size="small" className="text-ui-fg-error">{t('account.apps.loadFailed')}</Text> : remote && !remote.enabled ? <Text size="small" className="text-ui-fg-subtle">{t('account.apps.disabled')}</Text> : <>
-      {remote?.resource && <Text size="xsmall" className="text-ui-fg-subtle">{t('account.apps.endpoint')}: <code>{remote.resource}</code></Text>}
+    {applications.isError ? <Text size="small" className="text-destructive">{t('account.apps.loadFailed')}</Text> : remote && !remote.enabled ? <Text size="small" className="text-muted-foreground">{t('account.apps.disabled')}</Text> : <>
+      {remote?.resource && <Text size="xsmall" className="text-muted-foreground">{t('account.apps.endpoint')}: <code>{remote.resource}</code></Text>}
       {open && <form className="grid gap-4" onSubmit={event => void register(event)}>
         <div className="grid gap-1.5"><Label htmlFor="app-name">{t('account.apps.name')}</Label>
           <Input id="app-name" required maxLength={64} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></div>
         <div className="grid gap-1.5"><Label htmlFor="app-uris">{t('account.apps.redirectUris')}</Label>
           <Textarea id="app-uris" required rows={3} spellCheck={false} value={uris} onChange={event => setUris(event.target.value)} aria-describedby="app-uris-help" />
-          <Text id="app-uris-help" size="xsmall" className="text-ui-fg-subtle">{t('account.apps.redirectUrisHelp')}</Text></div>
-        {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+          <Text id="app-uris-help" size="xsmall" className="text-muted-foreground">{t('account.apps.redirectUrisHelp')}</Text></div>
+        {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
         <div className="flex gap-2">
-          <Button type="submit" isLoading={busy} disabled={busy || !name.trim() || redirectUris.length === 0 || redirectUris.length > 5}>{t('account.apps.registerAction')}</Button>
+          <Button type="submit" loading={busy} disabled={busy || !name.trim() || redirectUris.length === 0 || redirectUris.length > 5}>{t('account.apps.registerAction')}</Button>
           <Button type="button" variant="secondary" onClick={() => { setOpen(false); setError(undefined) }}>{t('common.actions.cancel')}</Button>
         </div>
       </form>}
-      {applications.data && applications.data.applications.length === 0 && !open && <Text size="small" className="text-ui-fg-subtle">{t('account.apps.none')}</Text>}
+      {applications.data && applications.data.applications.length === 0 && !open && <Text size="small" className="text-muted-foreground">{t('account.apps.none')}</Text>}
       <ul className="grid gap-4">
         {(applications.data?.applications ?? []).map(application => <li key={application.id} className="flex items-start justify-between gap-3">
           <div className="min-w-0 grid gap-1">
             <Text size="small" weight="plus" className="truncate">{application.name}</Text>
-            <Text size="xsmall" className="text-ui-fg-subtle break-all">{t('account.apps.clientId')}: {application.id}</Text>
-            <Text size="xsmall" className="text-ui-fg-subtle break-all">{application.redirectUris.join(', ')}</Text>
-            {application.grants.length === 0 ? <Text size="xsmall" className="text-ui-fg-subtle">{t('account.apps.notAuthorized')}</Text> : application.grants.map(grant => <div key={grant.administrator.id} className="grid gap-0.5">
+            <Text size="xsmall" className="text-muted-foreground break-all">{t('account.apps.clientId')}: {application.id}</Text>
+            <Text size="xsmall" className="text-muted-foreground break-all">{application.redirectUris.join(', ')}</Text>
+            {application.grants.length === 0 ? <Text size="xsmall" className="text-muted-foreground">{t('account.apps.notAuthorized')}</Text> : application.grants.map(grant => <div key={grant.administrator.id} className="grid gap-0.5">
               <Text size="xsmall">{t('account.apps.authorizedBy', { name: grant.administrator.name, date: new Date(grant.grantedAt).toLocaleDateString() })}{grant.offlineAccess ? ` · ${t('account.apps.offline')}` : ''}</Text>
-              <Text size="xsmall" className="text-ui-fg-subtle">{grant.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
-              <Text size="xsmall" className="text-ui-fg-subtle">{grant.models === '*' ? t('account.tokens.allModels') : grant.models.join(', ')} · {grant.locales === '*' ? t('account.tokens.allLocales') : grant.locales.join(', ')}</Text>
+              <Text size="xsmall" className="text-muted-foreground">{grant.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
+              <Text size="xsmall" className="text-muted-foreground">{grant.models === '*' ? t('account.tokens.allModels') : grant.models.join(', ')} · {grant.locales === '*' ? t('account.tokens.allLocales') : grant.locales.join(', ')}</Text>
             </div>)}
           </div>
-          <Button type="button" size="small" variant="secondary" onClick={() => void remove(application.id, application.name)}>{t('account.apps.remove')}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void remove(application.id, application.name)}>{t('account.apps.remove')}</Button>
         </li>)}
       </ul>
     </>}

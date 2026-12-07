@@ -1,5 +1,9 @@
-import { Brackets, Check, Collapse, ListTree, SquareTwoStack, TriangleDownMini, Unfold } from '@medusajs/icons'
-import { Button, clx, IconButton, Text, Tooltip } from '@medusajs/ui'
+import { IconBrackets as Brackets, IconCheck as Check, IconArrowsDiagonalMinimize as Collapse, IconListTree as ListTree, IconCopy as SquareTwoStack, IconChevronDown as TriangleDownMini, IconSelector as Unfold } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
@@ -77,19 +81,19 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
   const expandLabel = t('developer.queryPlayground.results.expandAll')
   const collapseLabel = t('developer.queryPlayground.results.collapseAll')
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={t('developer.queryPlayground.results.result')}>
-    <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ui-border-base bg-ui-bg-subtle px-3 py-1.5">
+    <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5">
       <Text weight="plus" size="small">{t('developer.queryPlayground.results.result')}</Text>
       <div className="flex flex-wrap items-center gap-1">
         <WordWrap wrapped={wrapped} onChange={onWrap} />
         {execution && expanded && <>
           {!raw && <>
-            <Tooltip content={expandLabel}><IconButton type="button" size="small" variant="transparent" aria-label={expandLabel}
+            <Tooltip content={expandLabel}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={expandLabel}
               onClick={expandAll}><Unfold aria-hidden /></IconButton></Tooltip>
-            <Tooltip content={collapseLabel}><IconButton type="button" size="small" variant="transparent" aria-label={collapseLabel}
+            <Tooltip content={collapseLabel}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={collapseLabel}
               onClick={() => { expanded.clear(); changePage(0); render(value => value + 1) }}><Collapse aria-hidden /></IconButton></Tooltip>
           </>}
-          <Tooltip content={rawLabel}><IconButton type="button" size="small" variant="transparent"
-            className={raw ? 'bg-ui-bg-base-hover text-ui-fg-base' : undefined}
+          <Tooltip content={rawLabel}><IconButton type="button" size="icon-sm" variant="ghost"
+            className={raw ? 'bg-muted text-foreground' : undefined}
             aria-label={t('developer.queryPlayground.results.raw')} aria-pressed={raw}
             onClick={() => { execution.view = { page, raw: !raw }; setRaw(!raw) }}>{raw ? <ListTree aria-hidden /> : <Brackets aria-hidden />}</IconButton></Tooltip>
           <CopyValue value={execution.response} all />
@@ -97,7 +101,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
       </div>
     </header>
     {!execution || !expanded ? <div className="grid min-h-0 flex-1 place-items-center p-6 text-center">
-      <Text size="small" className="text-ui-fg-subtle">{emptyLabel}</Text>
+      <Text size="small" className="text-muted-foreground">{emptyLabel}</Text>
     </div> : <div ref={scroller} onScroll={event => { execution.scroll.top = event.currentTarget.scrollTop; execution.scroll.left = event.currentTarget.scrollLeft }}
       className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain p-3 font-['Roboto_Mono',monospace] text-[13px] leading-5 [scrollbar-width:thin]" dir="ltr">
       {raw ? <pre className={wrapped ? 'whitespace-pre-wrap wrap-anywhere' : 'w-max'}>{rawSource}</pre>
@@ -109,9 +113,9 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
           const open = isOpen(item.path)
           const key = item.key === undefined ? '' : JSON.stringify(item.key) + ': '
           const summary = array ? t('developer.queryPlayground.results.items', { count }) : t('developer.queryPlayground.results.keys', { count })
-          return <div key={item.path} className={clx(row, 'hover:bg-ui-bg-base-hover', wrapped && 'min-w-0 items-start')} style={{ paddingInlineStart: wrapped ? Math.min(item.depth * 16, 80) : item.depth * 16 }}>
+          return <div key={item.path} className={clx(row, 'hover:bg-muted', wrapped && 'min-w-0 items-start')} style={{ paddingInlineStart: wrapped ? Math.min(item.depth * 16, 80) : item.depth * 16 }}>
             {item.path && <CopyValue value={item.value} {...(item.key !== undefined ? { name: item.key } : {})} />}
-            {object && count > 0 && item.depth < 64 ? <button type="button" aria-expanded={open} className="flex min-w-0 items-start rounded-sm text-start outline-ui-border-interactive"
+            {object && count > 0 && item.depth < 64 ? <button type="button" aria-expanded={open} className="flex min-w-0 items-start rounded-sm text-start outline-ring"
               onClick={() => {
                 const name = expanded.has('*') ? '!' + item.path : item.path
                 if (expanded.has(name)) expanded.delete(name)
@@ -119,13 +123,13 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
                 if (rows.length <= 1 && page > 0) changePage(page - 1)
                 render(value => value + 1)
               }}><TriangleDownMini aria-hidden className={clx('shrink-0', !open && '-rotate-90')} /><span className="min-w-0">{key}{array ? '[' : '{'}{open ? ' ' : '…'}{array ? ']' : '}'} · {summary}</span></button> :
-              <span className="min-w-0">{key}<span className={object ? 'text-ui-fg-subtle' : item.value === null ? 'text-ui-tag-red-icon' : typeof item.value === 'string' ? 'text-ui-tag-green-icon' : 'text-ui-tag-orange-icon'}>
+              <span className="min-w-0">{key}<span className={object ? 'text-muted-foreground' : item.value === null ? 'text-destructive' : typeof item.value === 'string' ? 'text-success' : 'text-warning'}>
                 {object ? (array ? '[]' : '{}') + ' · ' + summary : JSON.stringify(item.value)}</span></span>}
           </div>
         })}
         <div className="flex gap-2">
-          {page > 0 && <Button size="small" variant="secondary" onClick={() => changePage(page - 1)}>{t('developer.queryPlayground.results.previousRows')}</Button>}
-          {rows.length > 250 && <Button size="small" variant="secondary" onClick={() => changePage(page + 1)}>{t('developer.queryPlayground.results.moreRows')}</Button>}
+          {page > 0 && <Button size="sm" variant="secondary" onClick={() => changePage(page - 1)}>{t('developer.queryPlayground.results.previousRows')}</Button>}
+          {rows.length > 250 && <Button size="sm" variant="secondary" onClick={() => changePage(page + 1)}>{t('developer.queryPlayground.results.moreRows')}</Button>}
         </div>
       </div>}
     </div>}
@@ -158,9 +162,9 @@ function CopyValue({ value, name, all = false }: { value: unknown; name?: string
   const copiedLabel = t('developer.queryPlayground.copied')
   return <>
     {all ? <Tooltip content={copied ? copiedLabel : label}>
-      <IconButton type="button" size="small" variant="transparent" aria-label={label} onClick={() => void copy()}>{icon}</IconButton>
-    </Tooltip> : <IconButton type="button" size="small" variant="transparent" aria-label={label} title={label}
-      className="size-[18px] shrink-0 p-0 text-ui-fg-subtle hover:text-ui-fg-base [@media(hover:hover)]:opacity-0 group-hover/query-json:opacity-100 focus-visible:opacity-100"
+      <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label} onClick={() => void copy()}>{icon}</IconButton>
+    </Tooltip> : <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label} title={label}
+      className="size-[18px] shrink-0 p-0 text-muted-foreground hover:text-foreground [@media(hover:hover)]:opacity-0 group-hover/query-json:opacity-100 focus-visible:opacity-100"
       onClick={() => void copy()}>{icon}</IconButton>}
     <span role="status" className="sr-only">{copied ? copiedLabel : ''}</span>
   </>

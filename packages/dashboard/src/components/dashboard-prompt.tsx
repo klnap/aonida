@@ -1,8 +1,10 @@
-import { Prompt } from '@medusajs/ui'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { PropsWithChildren } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
+import { Dialog } from '@base-ui/react/dialog'
+import { Button } from './ui/button.js'
+import { cn } from 'cn'
 
 interface PromptCopy {
   readonly title: string
@@ -61,23 +63,48 @@ export function DashboardPrompts({ children }: PropsWithChildren) {
 function ActivePrompt({ request, finish }: { request: Request; finish: (accepted: boolean) => void }) {
   const { t, i18n } = useTranslation('dashboard')
   const copy = request.content(t, i18n.language)
-  return <Prompt open onOpenChange={open => { if (!open) finish(false) }} {...(copy.variant ? { variant: copy.variant } : {})}>
-    <Prompt.Content onCloseAutoFocus={event => {
-      if (request.opener?.isConnected && !request.opener.matches(':disabled, [aria-disabled=true]')) {
-        event.preventDefault()
-        request.opener.focus({ preventScroll: true })
-      }
-    }} onEscapeKeyDown={event => {
-      if (event.isComposing || event.keyCode === 229) event.preventDefault()
-    }}>
-      <Prompt.Header>
-        <Prompt.Title>{copy.title}</Prompt.Title>
-        <Prompt.Description>{copy.description}</Prompt.Description>
-      </Prompt.Header>
-      <Prompt.Footer>
-        <Prompt.Cancel>{copy.cancelText}</Prompt.Cancel>
-        <Prompt.Action onClick={() => finish(true)}>{copy.confirmText}</Prompt.Action>
-      </Prompt.Footer>
-    </Prompt.Content>
-  </Prompt>
+  const [open, setOpen] = useState(true)
+  const accepted = useRef(false)
+  const close = (decision: boolean) => {
+    accepted.current = decision
+    setOpen(false)
+  }
+  return <Dialog.Root open={open} onOpenChange={next => {
+    setOpen(next)
+    if (next) accepted.current = false
+  }} onOpenChangeComplete={next => {
+    if (!next) finish(accepted.current)
+  }}>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="fixed inset-0 z-[70] bg-black/45 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
+      <Dialog.Viewport className="rhea fixed inset-0 z-[71] flex items-center justify-center overflow-y-auto overscroll-contain p-4">
+        <Dialog.Popup
+          initialFocus
+          finalFocus={() => {
+            if (request.opener?.isConnected && !request.opener.matches(':disabled, [aria-disabled=true]')) {
+              request.opener.focus({ preventScroll: true })
+              return false
+            }
+            return true
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+              event.preventDefault()
+              event.preventBaseUIHandler()
+            }
+          }}
+          className={cn('w-full max-w-md overflow-hidden rounded-overlay border border-border bg-background text-foreground shadow-xl outline-none corner-smooth', 'transition-[opacity,transform] duration-150 data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0 motion-reduce:transition-none')}
+        >
+          <header className="space-y-1.5 border-b border-border px-5 py-4">
+            <Dialog.Title className="text-base font-semibold leading-6">{copy.title}</Dialog.Title>
+            <Dialog.Description className="text-sm text-muted-foreground">{copy.description}</Dialog.Description>
+          </header>
+          <footer className="flex justify-end gap-2 px-5 py-3">
+            <Dialog.Close render={<Button type="button" variant="outline" />}>{copy.cancelText}</Dialog.Close>
+            <Button type="button" variant={copy.variant === 'danger' ? 'destructive' : 'default'} onClick={() => close(true)}>{copy.confirmText}</Button>
+          </footer>
+        </Dialog.Popup>
+      </Dialog.Viewport>
+    </Dialog.Portal>
+  </Dialog.Root>
 }

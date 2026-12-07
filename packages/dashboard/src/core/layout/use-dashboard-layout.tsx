@@ -1,0 +1,118 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button } from '../../components/ui/button.js'
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { useTranslation } from 'react-i18next'
+import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
+import { InlineError } from '../../components/dashboard-states.js'
+import { useDashboardClient } from '../api/dashboard-queries.js'
+import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from './resolve-layout.js'
+import type { LayoutDefinition, LayoutEntry, LayoutPreference } from './types.js'
+
+/** Persistent personal/project layout state shared by framework-owned Dashboard surfaces. */
+export function useDashboardLayout(definition: LayoutDefinition, workspaceIdentity: string | undefined, actorIdentity: string | undefined, label: (entry: LayoutEntry) => string, customizationLabel?: string) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const confirm = useDashboardPrompt()
+  validateLayoutDefinition(definition)
+  const layoutQueryKey = ['dashboard', 'layouts', client.recoveryEndpoint, workspaceIdentity, actorIdentity, definition.id]
+  const available = Boolean(workspaceIdentity && actorIdentity) && definition.id.length <= 120
+  const layouts = useQuery({
+    queryKey: layoutQueryKey,
+    queryFn: ({ signal }) => client.getLayouts(definition.id, signal),
+    enabled: available,
+  })
+  const [draft, setDraft] = useState<{ preference: LayoutPreference; projectRevision: number | null }>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<unknown>()
+  useEffect(() => {
+    setDraft(undefined)
+    setError(undefined)
+  }, [workspaceIdentity, actorIdentity, definition.id])
+  const state = layouts.data?.layouts
+  const resolved = useMemo(() => resolveLayout(definition, {
+    personal: draft?.preference ?? state?.personal?.preference,
+    project: state?.project?.preference,
+  }), [definition, draft, state?.personal?.preference, state?.project?.preference])
+  const canEdit = available && layouts.isSuccess
+
+  async function persist(operation: () => Promise<unknown>) {
+    setSaving(true); setError(undefined)
+    try { await operation(); setDraft(undefined) }
+    catch (reason) { setError(reason) }
+    finally {
+      try { await queryClient.invalidateQueries({ queryKey: layoutQueryKey }) }
+      finally { setSaving(false) }
+    }
+  }
+  function change(entry: LayoutEntry, direction: 'up' | 'down' | 'toggle') {
+    if (draft === undefined) return
+    const entries = [...(resolved.zones[entry.zone] ?? [])]
+    const hidden = [...resolved.hidden]
+    const index = entries.findIndex(item => item.id === entry.id)
+    if (direction === 'toggle') {
+      if (!entry.hideable || entry.required) return
+      if (index >= 0) { entries.splice(index, 1); hidden.push(entry) }
+      else { hidden.splice(hidden.findIndex(item => item.id === entry.id), 1); entries.push(entry) }
+    } else {
+      const next = index + (direction === 'up' ? -1 : 1)
+      if (index < 0 || next < 0 || next >= entries.length) return
+      entries.splice(index, 1); entries.splice(next, 0, entry)
+    }
+    setDraft({ ...draft, preference: toLayoutPreference({ zones: { ...resolved.zones, [entry.zone]: entries }, hidden }) })
+  }
+  async function saveProject(reset = false) {
+    if (!draft) return
+    const revision = draft.projectRevision
+    if (!await confirm(t => ({
+      title: t(reset ? 'navigation.home.resetProject' : 'navigation.home.saveProject'),
+      description: t(reset ? 'navigation.layout.resetProjectDescription' : 'navigation.layout.saveProjectDescription'),
+      confirmText: t(reset ? 'navigation.home.resetProject' : 'navigation.home.saveProject'),
+      cancelText: t('common.actions.cancel'),
+    }))) return
+    if (reset) {
+      if (revision !== null) await persist(() => client.resetProjectLayout(definition.id, revision))
+    } else await persist(() => client.saveProjectLayout(definition.id, draft.preference, revision))
+  }
+  async function savePersonal(reset = false) {
+    if (reset) await persist(() => client.resetPersonalLayout(definition.id))
+    else if (draft) await persist(() => client.savePersonalLayout(definition.id, draft.preference))
+  }
+
+  const entries = [...Object.values(resolved.zones).flat(), ...resolved.hidden]
+  const editor = available && <>
+    {!draft ? <div className="flex justify-end"><Button type="button" size="sm" variant="secondary" disabled={!canEdit}
+      onClick={() => { setError(undefined); setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null }) }}>{customizationLabel ?? t('navigation.layout.customize')}</Button></div>
+      : <Container className="grid gap-3 p-4">
+        <Heading level="h2">{customizationLabel ?? t('navigation.layout.customize')}</Heading>
+        {layouts.isError && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
+        {error !== undefined && <InlineError error={error} />}
+        <ul className="grid gap-2">{entries.map(entry => {
+          const index = (resolved.zones[entry.zone] ?? []).findIndex(item => item.id === entry.id)
+          const hidden = index < 0
+          const name = label(entry)
+          return <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2"><Text>{name}</Text><div className="flex gap-1">
+            <Button size="sm" variant="secondary" disabled={saving || hidden || index <= 0} onClick={() => change(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}>↑</Button>
+            <Button size="sm" variant="secondary" disabled={saving || hidden || index === (resolved.zones[entry.zone]?.length ?? 0) - 1} onClick={() => change(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}>↓</Button>
+            <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
+              onClick={() => change(entry, 'toggle')} aria-label={t(hidden ? 'navigation.layout.showItem' : 'navigation.layout.hideItem', { name })}>
+              {t(hidden ? 'navigation.home.showWidget' : 'navigation.home.hideWidget')}
+            </Button>
+          </div></li>
+        })}</ul>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void savePersonal()}>{t('navigation.home.savePersonal')}</Button>
+          <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void saveProject()}>{t('navigation.home.saveProject')}</Button>
+          {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void savePersonal(true)}>{t('navigation.home.resetPersonal')}</Button>}
+          {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void saveProject(true)}>{t('navigation.home.resetProject')}</Button>}
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
+        </div>
+      </Container>}
+    {layouts.isError && !draft && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
+  </>
+
+  return { resolved, editor, layouts }
+}

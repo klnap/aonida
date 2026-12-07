@@ -1,6 +1,10 @@
 import { MediaEditorSlot } from './media-editor-slot.js'
-import { EllipsisHorizontal, Eye, Link, PencilSquare, SquareTwoStack, Trash } from '@medusajs/icons'
-import { Checkbox, DropdownMenu, IconButton, Skeleton, Text } from '@medusajs/ui'
+import { IconDots as EllipsisHorizontal, IconEye as Eye, IconLink as Link, IconEdit as PencilSquare, IconCopy as SquareTwoStack, IconTrash as Trash } from '@tabler/icons-react'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
 import { Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -68,8 +72,8 @@ export function GalleryItem(props: GalleryItemProps) {
   const schedule = (kind: 'preview' | 'replace' | 'edit') => { pending.current = { kind, original: usage } }
 
   return <>
-    <div className="group relative min-w-0 overflow-hidden rounded-lg bg-ui-bg-subtle ring-1 ring-inset ring-ui-border-base data-[selected=true]:ring-2 data-[selected=true]:ring-ui-border-interactive" data-selected={props.selected}>
-      <button type="button" className="block aspect-square w-full overflow-hidden focus-visible:shadow-borders-focus"
+    <div className="group relative min-w-0 overflow-hidden rounded-lg bg-muted ring-1 ring-inset ring-border data-[selected=true]:ring-2 data-[selected=true]:ring-ring" data-selected={props.selected}>
+      <button type="button" className="block aspect-square w-full overflow-hidden focus-visible:focus-outline"
         disabled={!asset || !bootstrap} aria-label={t('media.gallery.previewItem', { item: label })}
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true })
@@ -77,16 +81,16 @@ export function GalleryItem(props: GalleryItemProps) {
         }}>
         {asset && metadata.isPending ? <Skeleton className="size-full rounded-none" /> : asset
           ? <div className="size-full [&>div]:h-full [&>div]:rounded-none"><MediaThumbnail asset={asset} client={client} /></div>
-          : <Text size="xsmall" className="p-2 text-ui-fg-subtle">{t('media.gallery.emptyAttachment')}</Text>}
+          : <Text size="xsmall" className="p-2 text-muted-foreground">{t('media.gallery.emptyAttachment')}</Text>}
       </button>
       <div className="absolute inset-x-1 top-1 flex items-start justify-between gap-1">
-        {!disabled && <div className="flex items-center gap-1 rounded-md bg-ui-bg-base p-0.5">
+        {!disabled && <div className="flex items-center gap-1 rounded-md bg-background p-0.5">
           {props.grip}
           <Checkbox checked={props.selected} disabled={busy} aria-label={t('editor.fields.array.selectItem', { item: label })}
             onCheckedChange={checked => props.onSelect(checked === true)} />
         </div>}
         {(asset || !disabled) && <DropdownMenu onOpenChange={setOpen}>
-          <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="small" variant="transparent" className="ms-auto" data-list-item-action
+          <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" className="ms-auto" data-list-item-action
             aria-label={t('editor.fields.array.itemActions', { item: label })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
           <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => {
             const next = pending.current
@@ -122,7 +126,7 @@ export function GalleryItem(props: GalleryItemProps) {
               <DropdownMenu.Separator />
               <DropdownMenu.Group>
                 <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
-                <DropdownMenu.Item className="text-ui-fg-error" disabled={busy || !props.canRemove} onSelect={props.onRemove}>
+                <DropdownMenu.Item className="text-destructive" disabled={busy || !props.canRemove} onSelect={props.onRemove}>
                   <Trash className="me-2 shrink-0" aria-hidden />{t('media.gallery.remove')}
                 </DropdownMenu.Item>
               </DropdownMenu.Group>
@@ -130,7 +134,7 @@ export function GalleryItem(props: GalleryItemProps) {
           </DropdownMenu.Content>
         </DropdownMenu>}
       </div>
-      <Text size="xsmall" className="truncate px-2 py-1 text-ui-fg-subtle" title={label}>{label}</Text>
+      <Text size="xsmall" className="truncate px-2 py-1 text-muted-foreground" title={label}>{label}</Text>
     </div>
     {overlay?.kind === 'preview' && asset && bootstrap && <MediaInspector asset={asset} client={client}
       bootstrap={{ ...bootstrap, mutationsAllowed: bootstrap.mutationsAllowed === true && !disabled }} placement="drawer" showRecord={false}

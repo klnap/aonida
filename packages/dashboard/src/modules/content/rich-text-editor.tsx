@@ -11,9 +11,19 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEditor, EditorContent, useEditorState, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
 import Suggestion from '@tiptap/suggestion'
-import { ArrowRight, ArrowUturnLeft, ArrowsPointingOut, CodeEditor, Image, InformationCircle, Link, ListBullet, ListCheckbox, MediaPlay, Minus, QueueList, TablePen } from '@medusajs/icons'
-import { Button, Checkbox, clx, DropdownMenu, FocusModal, Heading, IconButton, Popover, Select, Text, Tooltip } from '@medusajs/ui'
+import { IconArrowRight as ArrowRight, IconArrowBackUp as ArrowUturnLeft, IconArrowsDiagonal as ArrowsPointingOut, IconCode as CodeEditor, IconPhoto as Image, IconInfoCircle as InformationCircle, IconLink as Link, IconList as ListBullet, IconListCheck as ListCheckbox, IconPlayerPlay as MediaPlay, IconMinus as Minus, IconListDetails as QueueList, IconTableOptions as TablePen } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Popover } from "../../components/ui/popover.js"
+import { Select } from "../../components/ui/select.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { RichTextFeatureRegistry } from '@aonida/backend/browser'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { LinkPicker } from './link-picker.js'
 import { RichTextContentsMenu } from './rich-text-contents-menu.js'
 import { extractTableOfContents, normalizeHeadingAnchors } from '@aonida/backend/browser'
@@ -95,7 +105,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
           return ReactNodeViewRenderer(function MediaNodeView(props: NodeViewProps) {
             const { t } = useTranslation('dashboard')
             const usage = asUsage(props.node.attrs.usage)
-            return <NodeViewWrapper className="my-3 rounded-lg border border-ui-border-base p-3" contentEditable={false}>
+            return <NodeViewWrapper className="my-3 rounded-lg border border-border p-3" contentEditable={false}>
               {usage ? <AssetUsageControl crossCollection client={client} model={usage.model} kind={kind} usage={usage} disabled={disabledRef.current || !props.editor.isEditable}
                 onChange={next => { if (next) props.updateAttributes({ usage: next }); else props.deleteNode() }} /> : <p>{t('editor.richText.mediaUnavailable')}</p>}
             </NodeViewWrapper>
@@ -129,22 +139,22 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
         return true
       },
       attributes: {
-        class: `wrap-anywhere txt-medium text-ui-fg-base outline-hidden
+        class: `wrap-anywhere text-sm text-foreground outline-hidden
           [&>p]:mb-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0
-          [&_h1]:h1-core [&_h2]:h2-core [&_h3]:h3-core [&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-2
+          [&_h1]:text-xl [&_h2]:text-base [&_h3]:text-sm [&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-2
           [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:ps-6 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:ps-6
-          [&_blockquote]:my-4 [&_blockquote]:border-s-2 [&_blockquote]:border-ui-border-strong [&_blockquote]:ps-3 [&_blockquote]:text-ui-fg-subtle
-          [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-ui-bg-subtle [&_pre]:p-3
-          [&_code]:rounded-sm [&_code]:bg-ui-bg-subtle [&_code]:px-1 [&_code]:font-mono [&_pre_code]:bg-transparent [&_pre_code]:p-0
-          [&_hr]:my-5 [&_hr]:border-ui-border-base [&_a]:text-ui-fg-interactive [&_a]:underline
+          [&_blockquote]:my-4 [&_blockquote]:border-s-2 [&_blockquote]:border-input [&_blockquote]:ps-3 [&_blockquote]:text-muted-foreground
+          [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3
+          [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_pre_code]:bg-transparent [&_pre_code]:p-0
+          [&_hr]:my-5 [&_hr]:border-border [&_a]:text-link [&_a]:underline
           [&_table]:my-3 [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse
-          [&_:is(td,th)]:min-w-20 [&_:is(td,th)]:border [&_:is(td,th)]:border-ui-border-base [&_:is(td,th)]:p-2 [&_:is(td,th)]:align-top
-          [&_th]:bg-ui-bg-subtle [&_.selectedCell]:bg-ui-bg-highlight
+          [&_:is(td,th)]:min-w-20 [&_:is(td,th)]:border [&_:is(td,th)]:border-border [&_:is(td,th)]:p-2 [&_:is(td,th)]:align-top
+          [&_th]:bg-muted [&_.selectedCell]:bg-muted
           [&_ul[data-type=taskList]]:list-none [&_ul[data-type=taskList]]:ps-0
           [&_ul[data-type=taskList]_li]:flex [&_ul[data-type=taskList]_li]:items-baseline [&_ul[data-type=taskList]_li]:gap-2
-          [&_[data-callout]]:my-3 [&_[data-callout]]:rounded-md [&_[data-callout]]:border [&_[data-callout]]:border-ui-border-base
-          [&_[data-callout]]:border-s-2 [&_[data-callout]]:border-s-ui-border-interactive [&_[data-callout]]:bg-ui-bg-subtle [&_[data-callout]]:p-3
-          [&_[data-callout][data-variant=warning]]:border-s-ui-border-strong`.replace(/\s+/g, ' ').trim(),
+          [&_[data-callout]]:my-3 [&_[data-callout]]:rounded-md [&_[data-callout]]:border [&_[data-callout]]:border-border
+          [&_[data-callout]]:border-s-2 [&_[data-callout]]:border-s-ring [&_[data-callout]]:bg-muted [&_[data-callout]]:p-3
+          [&_[data-callout][data-variant=warning]]:border-s-input`.replace(/\s+/g, ' ').trim(),
         'aria-label': field.label ?? field.name,
         id: `field-${field.path}`,
         role: 'textbox',
@@ -179,7 +189,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     return () => { window.clearTimeout(timer); hydrated.current = false }
   }, [editor, editorReady])
   useEffect(() => {
-    if (editorReady && editor && !editor.isDestroyed) editor.setEditable(!disabled && !activeSchemaError && !missingFeature && !featureLoadError)
+    if (!editorReady || !editor || editor.isDestroyed) return
+    // Disabling edits during publication must not emit a form value change.
+    editor.setEditable(!disabled && !activeSchemaError && !missingFeature && !featureLoadError, false)
   }, [editor, editorReady, disabled, activeSchemaError, missingFeature, featureLoadError])
   useEffect(() => {
     if (!editorReady || !editor || editor.isDestroyed || value === undefined || activeSchemaError) return
@@ -229,7 +241,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
       event.preventDefault()
       requestAnimationFrame(focused ? restoreFieldFocus : focusEditor)
     }}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{focusLabel}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{focusLabel}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="flex min-h-0 flex-1 overflow-auto">
         <FocusModal.Description className="sr-only">{field.description ?? t('editor.richText.editorDescription')}</FocusModal.Description>
         {surface}
@@ -238,10 +250,10 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     </FocusModal.Content>
   </FocusModal> : surface
 
-  if (missingFeature && !featureLoadError) return presentEditor(<div className="grid gap-1 p-3 txt-small text-ui-fg-subtle" role="status">{t('editor.richText.loadingFeatures')}</div>)
-  if (featureLoadError || missingFeature) return presentEditor(<div className="grid gap-1 rounded-md border border-ui-border-error p-3 txt-small text-ui-fg-subtle [&>strong]:text-ui-fg-error" role="alert"><strong>{t('editor.richText.unavailableFeature')}</strong><span>{featureLoadError ? t('editor.richText.errors.loadFeatures') : t('editor.richText.moduleFeatureMissing', { feature: missingFeature })}</span><small>{t('editor.richText.storedValueUnchanged')}</small></div>)
-  if (activeSchemaError) return presentEditor(<div className="grid gap-1 rounded-md border border-ui-border-error p-3 txt-small text-ui-fg-subtle [&>strong]:text-ui-fg-error" role="alert"><strong>{t('editor.richText.unsafeEdit')}</strong><span>{t(activeSchemaError === 'unsupported' ? 'editor.richText.unsupportedContent' : 'editor.richText.schemaIncompatible')}</span><small>{t('editor.richText.storedValueUnchanged')}</small></div>)
-  if (!editorReady || !editor) return presentEditor(<div className="grid gap-1 p-3 txt-small text-ui-fg-subtle" role="status">{t('editor.richText.preparing')}</div>)
+  if (missingFeature && !featureLoadError) return presentEditor(<div className="grid gap-1 p-3 text-sm text-muted-foreground" role="status">{t('editor.richText.loadingFeatures')}</div>)
+  if (featureLoadError || missingFeature) return presentEditor(<div className="grid gap-1 rounded-md border border-destructive p-3 text-sm text-muted-foreground [&>strong]:text-destructive" role="alert"><strong>{t('editor.richText.unavailableFeature')}</strong><span>{featureLoadError ? t('editor.richText.errors.loadFeatures') : t('editor.richText.moduleFeatureMissing', { feature: missingFeature })}</span><small>{t('editor.richText.storedValueUnchanged')}</small></div>)
+  if (activeSchemaError) return presentEditor(<div className="grid gap-1 rounded-md border border-destructive p-3 text-sm text-muted-foreground [&>strong]:text-destructive" role="alert"><strong>{t('editor.richText.unsafeEdit')}</strong><span>{t(activeSchemaError === 'unsupported' ? 'editor.richText.unsupportedContent' : 'editor.richText.schemaIncompatible')}</span><small>{t('editor.richText.storedValueUnchanged')}</small></div>)
+  if (!editorReady || !editor) return presentEditor(<div className="grid gap-1 p-3 text-sm text-muted-foreground" role="status">{t('editor.richText.preparing')}</div>)
   const pasteText = async (mode: 'markdown' | 'table') => {
     try {
       const text = await navigator.clipboard.readText()
@@ -286,9 +298,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     else chain.unsetLink().run()
     setLinkOpen(false)
   }
-  const editorSurface = <section className="rounded-md border border-ui-border-base bg-ui-bg-base focus-within:border-ui-border-interactive data-[readonly=true]:bg-ui-bg-subtle data-[expanded=true]:flex data-[expanded=true]:w-full data-[expanded=true]:flex-col data-[expanded=true]:rounded-none data-[expanded=true]:border-0" data-readonly={disabled} data-expanded={expanded} aria-label={field.label ?? field.name}>
+  const editorSurface = <section className="rounded-md border border-border bg-background focus-within:border-ring data-[readonly=true]:bg-muted data-[expanded=true]:flex data-[expanded=true]:w-full data-[expanded=true]:flex-col data-[expanded=true]:rounded-none data-[expanded=true]:border-0" data-readonly={disabled} data-expanded={expanded} aria-label={field.label ?? field.name}>
     <div className={clx(
-      'z-1 flex flex-wrap items-center gap-1 border-b border-ui-border-base bg-ui-bg-subtle p-1.5 [&_[aria-pressed=true]]:text-ui-fg-interactive',
+      'z-1 flex flex-wrap items-center gap-1 border-b border-border bg-muted p-1.5 [&_[aria-pressed=true]]:text-link',
       expanded ? 'sticky top-0 shrink-0' : 'relative',
     )} role="toolbar" aria-label={t('editor.richText.fieldFormatting', { field: field.label ?? field.name })}>
       {!disabled && <>
@@ -322,7 +334,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
         <ToolbarButton label={t('editor.richText.divider')} onClick={() => editor.chain().focus().setHorizontalRule().run()}><Minus /></ToolbarButton>
         <ToolbarSeparator />
         <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-          <Tooltip content={t('editor.richText.editLink')}><Popover.Trigger asChild><IconButton type="button" size="small" variant="transparent"
+          <Tooltip content={t('editor.richText.editLink')}><Popover.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost"
             aria-label={t('editor.richText.editLink')} onMouseDown={event => event.preventDefault()}><Link aria-hidden="true" /></IconButton></Popover.Trigger></Tooltip>
           <Popover.Content className="w-[min(360px,calc(100vw-32px))]" align="start" onCloseAutoFocus={event => {
             event.preventDefault()
@@ -350,7 +362,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
           }} />}
         </>}
         <DropdownMenu>
-          <DropdownMenu.Trigger asChild><Button type="button" size="small" variant="transparent">{t('editor.richText.pasteAs')}</Button></DropdownMenu.Trigger>
+          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost">{t('editor.richText.pasteAs')}</Button></DropdownMenu.Trigger>
           <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
             <DropdownMenu.Item onSelect={() => void pasteText('markdown')}>{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
             {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => void pasteText('table')}>{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
@@ -359,25 +371,25 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
       </>}
       <span className="flex-1 max-md:hidden" />
       <EditorContentsMenu editor={editor} />
-      {!disabled && !expanded && !insideFieldFocus && <Tooltip content={t('editor.richText.expand')}><IconButton variant="transparent" size="small" aria-label={t('editor.richText.expandAccessible')} onClick={() => setExpanded(true)}><ArrowsPointingOut /></IconButton></Tooltip>}
+      {!disabled && !expanded && !insideFieldFocus && <Tooltip content={t('editor.richText.expand')}><IconButton variant="ghost" size="icon-sm" aria-label={t('editor.richText.expandAccessible')} onClick={() => setExpanded(true)}><ArrowsPointingOut /></IconButton></Tooltip>}
       {!disabled && <>
         <ToolbarButton label={t('editor.richText.undo')} disabled={!state?.canUndo} onClick={() => editor.chain().focus().undo().run()}><ArrowUturnLeft /></ToolbarButton>
         <ToolbarButton label={t('editor.richText.redo')} disabled={!state?.canRedo} onClick={() => editor.chain().focus().redo().run()}><ArrowRight /></ToolbarButton>
       </>}
     </div>
-    {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-ui-border-base p-3">
+    {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
       <Text size="small" className="me-auto">{uploadingImage ? t('editor.richText.uploadImage') : t('editor.richText.clipboardImage')}</Text>
-      {imageTargets.map(model => <Button key={model.id} type="button" size="small" variant="secondary" onClick={() => void insertClipboardImage(model.id)}>{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
-      {!uploadingImage && <><Button type="button" size="small" variant="transparent" onClick={() => setClipboardImage(undefined)}>{t('editor.richText.discard')}</Button>
-        {!imageTargets.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
+      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}>{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
+      {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}>{t('editor.richText.discard')}</Button>
+        {!imageTargets.length && <Text size="small" className="text-muted-foreground">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
     </div>}
-    {state?.selectedBlock && !disabled && <div className="flex flex-wrap items-center gap-1 border-b border-ui-border-base bg-ui-bg-base px-2 py-1 [&>span]:me-auto [&>span]:txt-xsmall [&>span]:text-ui-fg-muted" role="toolbar" aria-label={t('editor.richText.selectedBlockControls')}><span>{state.selectedBlock.type}</span><ToolbarButton label={t('editor.richText.insertBefore')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.from, { type: 'paragraph' })}>{t('editor.richText.before')}</ToolbarButton><ToolbarButton label={t('editor.richText.insertAfter')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.to, { type: 'paragraph' })}>{t('editor.richText.after')}</ToolbarButton><ToolbarButton label={t('editor.richText.duplicateBlock')} onClick={() => duplicateBlock(editor, state.selectedBlock!)}>{t('editor.richText.duplicateBlock')}</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockUp')} disabled={!state.selectedBlock.canMoveUp} onClick={() => moveBlock(editor, state.selectedBlock!, -1)}>↑</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockDown')} disabled={!state.selectedBlock.canMoveDown} onClick={() => moveBlock(editor, state.selectedBlock!, 1)}>↓</ToolbarButton><ToolbarButton label={t('editor.richText.deleteBlock')} onClick={() => editor.chain().focus().deleteNode(state.selectedBlock!.type).run()}>{t('editor.richText.deleteBlock')}</ToolbarButton></div>}
+    {state?.selectedBlock && !disabled && <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1 [&>span]:me-auto [&>span]:text-xs [&>span]:text-muted-foreground" role="toolbar" aria-label={t('editor.richText.selectedBlockControls')}><span>{state.selectedBlock.type}</span><ToolbarButton label={t('editor.richText.insertBefore')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.from, { type: 'paragraph' })}>{t('editor.richText.before')}</ToolbarButton><ToolbarButton label={t('editor.richText.insertAfter')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.to, { type: 'paragraph' })}>{t('editor.richText.after')}</ToolbarButton><ToolbarButton label={t('editor.richText.duplicateBlock')} onClick={() => duplicateBlock(editor, state.selectedBlock!)}>{t('editor.richText.duplicateBlock')}</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockUp')} disabled={!state.selectedBlock.canMoveUp} onClick={() => moveBlock(editor, state.selectedBlock!, -1)}>↑</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockDown')} disabled={!state.selectedBlock.canMoveDown} onClick={() => moveBlock(editor, state.selectedBlock!, 1)}>↓</ToolbarButton><ToolbarButton label={t('editor.richText.deleteBlock')} onClick={() => editor.chain().focus().deleteNode(state.selectedBlock!.type).run()}>{t('editor.richText.deleteBlock')}</ToolbarButton></div>}
     <div className={expanded ? "relative min-h-[60vh] flex-1 p-4 md:px-[clamp(20px,7vw,88px)] md:py-9" : disabled ? "relative p-4 md:px-6 md:py-5" : "relative p-4 md:px-6 md:py-5 min-h-70"}>
-      {!disabled && <BubbleMenu editor={editor} options={{ placement: 'top' }}><div className="z-1 flex items-center gap-1 rounded-md border border-ui-border-base bg-ui-bg-base p-1 shadow-elevation-flyout [&_[aria-pressed=true]]:text-ui-fg-interactive" role="toolbar" aria-label={t('editor.richText.selectedTextFormatting')}><ToolbarButton label={t('editor.richText.bold')} active={state?.bold} onClick={() => editor.chain().focus().toggleBold().run()}>{t('editor.richText.symbols.bold')}</ToolbarButton><ToolbarButton label={t('editor.richText.italic')} active={state?.italic} onClick={() => editor.chain().focus().toggleItalic().run()}><i>{t('editor.richText.symbols.italic')}</i></ToolbarButton><ToolbarButton label={t('editor.richText.underline')} active={state?.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}><u>{t('editor.richText.symbols.underline')}</u></ToolbarButton><ToolbarButton label={t('editor.richText.strikethrough')} active={state?.strike} onClick={() => editor.chain().focus().toggleStrike().run()}><s>{t('editor.richText.symbols.strikethrough')}</s></ToolbarButton><ToolbarButton label={t('editor.richText.inlineCode')} active={state?.code} onClick={() => editor.chain().focus().toggleCode().run()}><CodeEditor /></ToolbarButton><ToolbarButton label={t('editor.richText.link')} onClick={() => setLinkOpen(true)}>{t('editor.richText.link')}</ToolbarButton></div></BubbleMenu>}
-      <EditorContent editor={editor} className="has-[:focus-visible]:outline has-[:focus-visible]:outline-ui-border-interactive has-[:focus-visible]:outline-offset-4" />
+      {!disabled && <BubbleMenu editor={editor} options={{ placement: 'top' }}><div className="z-1 flex items-center gap-1 rounded-md border border-border bg-background p-1 shadow-md [&_[aria-pressed=true]]:text-link" role="toolbar" aria-label={t('editor.richText.selectedTextFormatting')}><ToolbarButton label={t('editor.richText.bold')} active={state?.bold} onClick={() => editor.chain().focus().toggleBold().run()}>{t('editor.richText.symbols.bold')}</ToolbarButton><ToolbarButton label={t('editor.richText.italic')} active={state?.italic} onClick={() => editor.chain().focus().toggleItalic().run()}><i>{t('editor.richText.symbols.italic')}</i></ToolbarButton><ToolbarButton label={t('editor.richText.underline')} active={state?.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}><u>{t('editor.richText.symbols.underline')}</u></ToolbarButton><ToolbarButton label={t('editor.richText.strikethrough')} active={state?.strike} onClick={() => editor.chain().focus().toggleStrike().run()}><s>{t('editor.richText.symbols.strikethrough')}</s></ToolbarButton><ToolbarButton label={t('editor.richText.inlineCode')} active={state?.code} onClick={() => editor.chain().focus().toggleCode().run()}><CodeEditor /></ToolbarButton><ToolbarButton label={t('editor.richText.link')} onClick={() => setLinkOpen(true)}>{t('editor.richText.link')}</ToolbarButton></div></BubbleMenu>}
+      <EditorContent editor={editor} className="has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4" />
     </div>
-    {state?.table && !disabled && <div className="flex flex-wrap items-center justify-end gap-1 border-t border-ui-border-base bg-ui-bg-base p-1" role="toolbar" aria-label={t('editor.richText.tableControls')}><ToolbarButton label={t('editor.richText.addRow')} onClick={() => editor.chain().focus().addRowAfter().run()}>{t('editor.richText.addRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteRow')} onClick={() => editor.chain().focus().deleteRow().run()}>{t('editor.richText.deleteRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.addColumn')} onClick={() => editor.chain().focus().addColumnAfter().run()}>{t('editor.richText.addColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteColumn')} onClick={() => editor.chain().focus().deleteColumn().run()}>{t('editor.richText.deleteColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteTable')} onClick={() => editor.chain().focus().deleteTable().run()}>{t('editor.richText.deleteTable')}</ToolbarButton></div>}
-    <footer className={expanded ? "flex justify-between border-t border-ui-border-base px-3 py-2 txt-xsmall text-ui-fg-muted sticky bottom-0 shrink-0 bg-ui-bg-base" : "flex justify-between border-t border-ui-border-base px-3 py-2 txt-xsmall text-ui-fg-muted"}><span>{t('editor.richText.title')}</span><span>{t('editor.richText.wordsAndCharacters', { words: t('editor.richText.words', { count: state?.words ?? 0 }), characters: t('editor.fields.characters', { count: editor.getText().length }) })}</span></footer>
+    {state?.table && !disabled && <div className="flex flex-wrap items-center justify-end gap-1 border-t border-border bg-background p-1" role="toolbar" aria-label={t('editor.richText.tableControls')}><ToolbarButton label={t('editor.richText.addRow')} onClick={() => editor.chain().focus().addRowAfter().run()}>{t('editor.richText.addRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteRow')} onClick={() => editor.chain().focus().deleteRow().run()}>{t('editor.richText.deleteRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.addColumn')} onClick={() => editor.chain().focus().addColumnAfter().run()}>{t('editor.richText.addColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteColumn')} onClick={() => editor.chain().focus().deleteColumn().run()}>{t('editor.richText.deleteColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteTable')} onClick={() => editor.chain().focus().deleteTable().run()}>{t('editor.richText.deleteTable')}</ToolbarButton></div>}
+    <footer className={expanded ? "flex justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground sticky bottom-0 shrink-0 bg-background" : "flex justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground"}><span>{t('editor.richText.title')}</span><span>{t('editor.richText.wordsAndCharacters', { words: t('editor.richText.words', { count: state?.words ?? 0 }), characters: t('editor.fields.characters', { count: editor.getText().length }) })}</span></footer>
   </section>
   return presentEditor(editorSurface, !disabled)
 }
@@ -416,11 +428,11 @@ function clipboardTextNodes(editor: Editor, text: string, mode: 'markdown' | 'ta
 }
 
 function ToolbarButton({ label, active, disabled = false, onClick, children }: { label: string; active?: boolean | undefined; disabled?: boolean | undefined; onClick(): void; children: ReactNode }) {
-  return <Tooltip content={label}><Button variant={active ? 'secondary' : 'transparent'} size="small" aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{children}</Button></Tooltip>
+  return <Tooltip content={label}><Button variant={active ? 'secondary' : 'ghost'} size="sm" aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{children}</Button></Tooltip>
 }
 
 function ToolbarSeparator() {
-  return <span className="mx-1 min-h-5 w-px self-stretch bg-ui-border-base" role="separator" aria-orientation="vertical" />
+  return <span className="mx-1 min-h-5 w-px self-stretch bg-border" role="separator" aria-orientation="vertical" />
 }
 
 function createCommands(extensions: Extensions, moduleCommands: readonly NonNullable<RichTextFeatureDefinition['slashCommands']>[number][], openImage: () => void, t: (key: string, options?: { level?: number; defaultValue?: string }) => string): Command[] {
@@ -476,8 +488,8 @@ function createSlashExtension(commands: readonly Command[], language: import('i1
         if (!items.length) { const empty = document.createElement('span'); empty.textContent = language.t('editor.richText.noMatchingBlocks', { ns: 'dashboard' }); popup.append(empty); return }
         let previousGroup = ''
         items.forEach((item, index) => {
-          if (item.group() !== previousGroup) { const group = document.createElement('small'); group.className = 'px-2 py-1 txt-xsmall-plus uppercase text-ui-fg-muted'; group.textContent = item.group(); popup!.append(group); previousGroup = item.group() }
-          const button = document.createElement('button'); button.type = 'button'; button.className = 'w-full rounded-sm px-2 py-1.5 text-start txt-small text-ui-fg-base hover:bg-ui-bg-subtle focus-visible:outline-2 focus-visible:outline-ui-border-interactive aria-selected:bg-ui-bg-subtle'; button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(index === active)); button.textContent = item.title()
+          if (item.group() !== previousGroup) { const group = document.createElement('small'); group.className = 'px-2 py-1 text-xs uppercase text-muted-foreground'; group.textContent = item.group(); popup!.append(group); previousGroup = item.group() }
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'w-full rounded-sm px-2 py-1.5 text-start text-sm text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-selected:bg-muted'; button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(index === active)); button.textContent = item.title()
           button.addEventListener('pointerdown', event => { event.preventDefault(); current?.(item) })
           popup!.append(button)
         })
@@ -487,7 +499,7 @@ function createSlashExtension(commands: readonly Command[], language: import('i1
         items: ({ query }) => matches(query),
         command: ({ editor: currentEditor, range, props }) => { currentEditor.chain().focus().deleteRange(range).run(); props.run(currentEditor) },
         render: () => ({
-          onStart: props => { popup = document.createElement('div'); popup.className = 'z-[60] grid min-w-52 max-h-72 overflow-auto rounded-md border border-ui-border-base bg-ui-bg-base p-1.5 shadow-elevation-flyout'; popup.setAttribute('role', 'listbox'); popup.dataset.query = props.query; current = props.command; render(); unmount = props.mount(popup); language.on('languageChanged', render) },
+          onStart: props => { popup = document.createElement('div'); popup.className = 'z-[60] grid min-w-52 max-h-72 overflow-auto rounded-md border border-border bg-background p-1.5 shadow-md'; popup.setAttribute('role', 'listbox'); popup.dataset.query = props.query; current = props.command; render(); unmount = props.mount(popup); language.on('languageChanged', render) },
           onUpdate: props => { if (!popup) return; popup.dataset.query = props.query; current = props.command; render() },
           onExit: close,
           onKeyDown: ({ event }) => {

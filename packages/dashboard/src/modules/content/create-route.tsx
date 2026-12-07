@@ -2,8 +2,11 @@ import { dashboardBasePath, dashboardRoutes } from '../../core/navigation/dashbo
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate, useRouter } from '@tanstack/react-router'
-import { Button, FocusModal, Heading, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { CreateDocumentForm } from './editor.js'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { creationTitle } from '../../components/dashboard-format.js'
 import { refreshEditorialFeed, refreshMediaQueries, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
@@ -44,7 +47,7 @@ export function CreateRoute(): UI {
 
   if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 overflow-auto">
         <FocusModal.Description className="mx-auto max-w-xl p-6">{t(search.stage === 'published' ? 'editor.creation.readOnly' : 'errors.methodUnavailable')}</FocusModal.Description>
       </FocusModal.Body>
@@ -53,7 +56,7 @@ export function CreateRoute(): UI {
 
   if (model.localization !== 'none' && !locale) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 overflow-auto">
         <FocusModal.Description className="mx-auto grid max-w-xl gap-4 p-6">{t('localization.chooseModelLocale')}
           <Button type="button" variant="secondary" onClick={dismiss}>{t('common.actions.cancel')}</Button>

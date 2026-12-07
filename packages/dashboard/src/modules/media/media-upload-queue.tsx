@@ -1,7 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, FocusModal, Heading, Input, Label, Select, StatusBadge, Text } from '@medusajs/ui'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { useQueryClient } from '@tanstack/react-query'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useBlocker } from '@tanstack/react-router'
 import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -35,7 +42,7 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
   }
 
   return <>
-    {available && <Button ref={trigger} type="button" size="small" variant={variant ?? 'primary'} aria-haspopup="dialog"
+    {available && <Button ref={trigger} type="button" size="sm" variant={variant ?? 'default'} aria-haspopup="dialog"
       onClick={() => changeOpen(true)}>{label ?? t('media.uploadFiles')}</Button>}
     <FocusModal open={open && (available || busy)} onOpenChange={changeOpen}>
       <FocusModal.Content onCloseAutoFocus={event => {
@@ -152,7 +159,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const retryable = uploads.filter(item => item.status === 'failed' || item.status === 'stopped')
   const accept = kinds?.length && !kinds.includes('file')
     ? kinds.map(kind => `${kind}/*`).join(',') : model?.upload?.mimeTypes.join(',')
-  return <section className="rounded-lg border border-dashed border-ui-border-strong px-3 py-2.5" aria-label={t('media.uploadFiles')}
+  return <section className="rounded-lg border border-dashed border-input px-3 py-2.5" aria-label={t('media.uploadFiles')}
     onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}
     onDrop={event => {
       if (!event.dataTransfer.types.includes('Files')) return
@@ -162,7 +169,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     }}>
     <div className="flex flex-wrap items-center gap-2">
       {!collection && models.length > 1 && <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Label htmlFor={id} size="small">{t('media.destination')}</Label>
+        <Label htmlFor={id}>{t('media.destination')}</Label>
         <Select size="small" value={model?.id ?? ''} onValueChange={setTarget} disabled={busy}>
           <Select.Trigger id={id} className="w-40 max-w-full min-w-0 [&>span]:truncate"><Select.Value placeholder={t('media.chooseCollection')} /></Select.Trigger>
           <Select.Content>{models.map(option => <Select.Item key={option.id} value={option.id}>{option.label}</Select.Item>)}</Select.Content>
@@ -170,25 +177,25 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
       </div>}
       <Input ref={fileInput} type="file" multiple hidden aria-label={t('media.chooseFiles')} accept={accept}
         onChange={event => { if (event.currentTarget.files) add(event.currentTarget.files); event.currentTarget.value = '' }} />
-      <Button type="button" size="small" disabled={!model || busy} onClick={() => fileInput.current?.click()}>{t('media.uploadFiles')}</Button>
-      <span className="txt-small text-ui-fg-subtle">{t('media.dropFiles')}</span>
-      {statusMessage !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-ui-fg-error">{messageText(t, statusMessage)}</Text>}
+      <Button type="button" size="sm" disabled={!model || busy} onClick={() => fileInput.current?.click()}>{t('media.uploadFiles')}</Button>
+      <span className="text-sm text-muted-foreground">{t('media.dropFiles')}</span>
+      {statusMessage !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, statusMessage)}</Text>}
     </div>
-    {!!uploads.length && <div className="mt-3 border-t border-ui-border-base pt-2 [&>ul]:max-h-48 [&>ul]:overflow-auto [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto] [&_li]:gap-x-3 [&_li]:gap-y-1 [&_li]:py-1.5 [&_li]:wrap-anywhere [&_small]:col-span-full [&_small]:text-ui-fg-subtle">
+    {!!uploads.length && <div className="mt-3 border-t border-border pt-2 [&>ul]:max-h-48 [&>ul]:overflow-auto [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto] [&_li]:gap-x-3 [&_li]:gap-y-1 [&_li]:py-1.5 [&_li]:wrap-anywhere [&_small]:col-span-full [&_small]:text-muted-foreground">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Text size="small" weight="plus" role="status">{t('media.uploadedCount', { count: complete, total: uploads.length })}</Text>
         <div className="ms-auto flex flex-wrap items-center gap-2">
-          {busy ? <Button type="button" variant="secondary" size="small" isLoading={stopping} aria-busy={stopping}
+          {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping} aria-busy={stopping}
             onClick={() => { stop.current = true; setStopping(true) }}>
             {t(stopping ? 'media.stoppingUploads' : 'media.stopUploads')}
           </Button> :
             <>
-              {!!retryable.length && <Button type="button" size="small" variant="secondary" onClick={() => {
+              {!!retryable.length && <Button type="button" size="sm" variant="secondary" onClick={() => {
                 const keys = new Set(retryable.map(item => item.id))
                 setUploads(current => current.map(item => keys.has(item.id) ? { ...item, status: 'waiting' } : item))
                 void run(retryable)
               }}>{t('media.retryFailed')}</Button>}
-              <Button type="button" size="small" variant="transparent" onClick={() => setUploads([])}>{t('media.closeQueue')}</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setUploads([])}>{t('media.closeQueue')}</Button>
             </>}
         </div>
       </div>

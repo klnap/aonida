@@ -1,3 +1,4 @@
+import { IconLoader2 } from "@tabler/icons-react"
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
@@ -41,14 +42,22 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  children,
+  loading = false,
+  disabled,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { loading?: boolean | undefined }) {
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      aria-busy={loading || undefined}
+      disabled={loading || disabled}
       {...props}
-    />
+    >
+      {loading && <IconLoader2 aria-hidden="true" className="motion-safe:animate-spin" />}
+      {children}
+    </ButtonPrimitive>
   )
 }
 

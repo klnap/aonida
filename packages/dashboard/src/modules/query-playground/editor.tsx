@@ -208,25 +208,25 @@ export function QueryEditor({ source, label, schema, variables, position, change
     editor.dispatch(setDiagnostics(editor.state, diagnostic ? [{ from: position, to: Math.min(position + 1, editor.state.doc.length), severity: 'error', message: diagnostic.message }] : []))
   }, [diagnostic?.position, diagnostic?.message])
   return <div dir="ltr" ref={mount} className="h-full min-h-0 min-w-0
-    [&_.cm-editor]:h-full [&_.cm-editor]:min-w-0 [&_.cm-editor]:bg-ui-bg-base [&_.cm-editor]:text-ui-fg-base [&_.cm-editor]:text-[13px]
-    [&_.cm-editor.cm-focused]:outline-none [&_.cm-editor:focus-within_.cm-gutters]:border-s-2 [&_.cm-editor:focus-within_.cm-gutters]:border-s-ui-border-interactive
+    [&_.cm-editor]:h-full [&_.cm-editor]:min-w-0 [&_.cm-editor]:bg-background [&_.cm-editor]:text-foreground [&_.cm-editor]:text-[13px]
+    [&_.cm-editor.cm-focused]:outline-none [&_.cm-editor:focus-within_.cm-gutters]:border-s-2 [&_.cm-editor:focus-within_.cm-gutters]:border-s-ring
     [&_.cm-scroller]:font-['Roboto_Mono',monospace] [&_.cm-scroller]:leading-[1.65] [&_.cm-scroller]:overscroll-contain [&_.cm-scroller]:[scrollbar-width:thin]
-    [&_.cm-content]:py-[9px] [&_.cm-content]:caret-ui-fg-base [&_.cm-line]:px-2.5
-    [&_.cm-editor_.cm-gutters]:border-ui-border-base [&_.cm-editor_.cm-gutters]:bg-ui-bg-subtle [&_.cm-editor_.cm-gutters]:text-ui-fg-muted
+    [&_.cm-content]:py-[9px] [&_.cm-content]:caret-foreground [&_.cm-line]:px-2.5
+    [&_.cm-editor_.cm-gutters]:border-border [&_.cm-editor_.cm-gutters]:bg-muted [&_.cm-editor_.cm-gutters]:text-muted-foreground
     [&_.cm-editor_.cm-activeLine]:bg-transparent [&_.cm-editor_.cm-activeLineGutter]:bg-transparent
-    [&_.cm-focused_.cm-activeLine]:bg-ui-bg-base-hover [&_.cm-focused_.cm-activeLineGutter]:bg-ui-bg-subtle-hover [&_.cm-focused_.cm-activeLineGutter]:text-ui-fg-base
-    [&_.cm-editor_.cm-cursor]:border-s-ui-fg-base [&_.cm-editor_.cm-dropCursor]:border-s-ui-fg-base
-    [&_.cm-editor_.cm-selectionBackground]:bg-ui-bg-highlight-hover [&_.cm-focused>.cm-scroller>.cm-selectionLayer_.cm-selectionBackground]:bg-ui-bg-highlight-hover [&_.cm-content_::selection]:bg-ui-bg-highlight-hover
-    [&_.cm-focused_.cm-matchingBracket]:bg-ui-bg-highlight-hover [&_.cm-focused_.cm-matchingBracket]:outline [&_.cm-focused_.cm-matchingBracket]:outline-1 [&_.cm-focused_.cm-matchingBracket]:outline-ui-border-interactive
-    [&_.cm-focused_.cm-nonmatchingBracket]:bg-ui-bg-highlight-hover [&_.cm-focused_.cm-nonmatchingBracket]:outline [&_.cm-focused_.cm-nonmatchingBracket]:outline-1 [&_.cm-focused_.cm-nonmatchingBracket]:outline-ui-fg-error
+    [&_.cm-focused_.cm-activeLine]:bg-muted [&_.cm-focused_.cm-activeLineGutter]:bg-accent [&_.cm-focused_.cm-activeLineGutter]:text-foreground
+    [&_.cm-editor_.cm-cursor]:border-s-foreground [&_.cm-editor_.cm-dropCursor]:border-s-foreground
+    [&_.cm-editor_.cm-selectionBackground]:bg-accent [&_.cm-focused>.cm-scroller>.cm-selectionLayer_.cm-selectionBackground]:bg-accent [&_.cm-content_::selection]:bg-accent
+    [&_.cm-focused_.cm-matchingBracket]:bg-accent [&_.cm-focused_.cm-matchingBracket]:outline [&_.cm-focused_.cm-matchingBracket]:outline-1 [&_.cm-focused_.cm-matchingBracket]:outline-ring
+    [&_.cm-focused_.cm-nonmatchingBracket]:bg-accent [&_.cm-focused_.cm-nonmatchingBracket]:outline [&_.cm-focused_.cm-nonmatchingBracket]:outline-1 [&_.cm-focused_.cm-nonmatchingBracket]:outline-destructive
     [&_.cm-editor:not(.cm-focused)_.cm-matchingBracket]:bg-transparent [&_.cm-editor:not(.cm-focused)_.cm-matchingBracket]:outline-none
     [&_.cm-editor:not(.cm-focused)_.cm-nonmatchingBracket]:bg-transparent [&_.cm-editor:not(.cm-focused)_.cm-nonmatchingBracket]:outline-none
-    [&_.cm-foldPlaceholder]:border-ui-border-base [&_.cm-foldPlaceholder]:bg-ui-bg-subtle [&_.cm-foldPlaceholder]:text-ui-fg-muted
-    [&_.cm-editor_.cm-specialChar]:text-ui-fg-error [&_.cm-diagnostic-error]:border-s-ui-fg-error [&_.cm-lintRange-error]:bg-none [&_.cm-lintRange-error]:underline [&_.cm-lintRange-error]:decoration-wavy [&_.cm-lintRange-error]:decoration-ui-fg-error [&_.cm-lintPoint-error:after]:border-b-ui-fg-error
-    [&_.cm-editor_.cm-panels]:border-ui-border-base [&_.cm-editor_.cm-panels]:bg-ui-bg-subtle [&_.cm-editor_.cm-panels]:text-ui-fg-base
-    [&_.cm-editor_.cm-textfield]:rounded-sm [&_.cm-editor_.cm-textfield]:border [&_.cm-editor_.cm-textfield]:border-ui-border-base [&_.cm-editor_.cm-textfield]:bg-ui-bg-base [&_.cm-editor_.cm-textfield]:text-ui-fg-base
-    [&_.cm-editor_.cm-button]:rounded-sm [&_.cm-editor_.cm-button]:border [&_.cm-editor_.cm-button]:border-ui-border-base [&_.cm-editor_.cm-button]:bg-ui-bg-base [&_.cm-editor_.cm-button]:bg-none [&_.cm-editor_.cm-button]:text-ui-fg-base
-    [&_.cm-editor_.cm-searchMatch]:bg-ui-bg-highlight [&_.cm-editor_.cm-selectionMatch]:bg-ui-bg-highlight [&_.cm-editor_.cm-searchMatch-selected]:bg-ui-bg-highlight-hover
-    [&_.tok-string]:text-ui-tag-green-icon [&_.tok-regexp]:text-ui-tag-green-icon [&_.tok-number]:text-ui-tag-orange-icon [&_.tok-bool]:text-ui-tag-orange-icon
-    [&_.tok-null]:text-ui-tag-red-icon [&_.tok-invalid]:text-ui-tag-red-icon [&_.tok-comment]:text-ui-fg-muted [&_.tok-variableName]:text-ui-fg-interactive [&_.tok-keyword]:text-ui-fg-interactive" />
+    [&_.cm-foldPlaceholder]:border-border [&_.cm-foldPlaceholder]:bg-muted [&_.cm-foldPlaceholder]:text-muted-foreground
+    [&_.cm-editor_.cm-specialChar]:text-destructive [&_.cm-diagnostic-error]:border-s-destructive [&_.cm-lintRange-error]:bg-none [&_.cm-lintRange-error]:underline [&_.cm-lintRange-error]:decoration-wavy [&_.cm-lintRange-error]:decoration-destructive [&_.cm-lintPoint-error:after]:border-b-destructive
+    [&_.cm-editor_.cm-panels]:border-border [&_.cm-editor_.cm-panels]:bg-muted [&_.cm-editor_.cm-panels]:text-foreground
+    [&_.cm-editor_.cm-textfield]:rounded-sm [&_.cm-editor_.cm-textfield]:border [&_.cm-editor_.cm-textfield]:border-border [&_.cm-editor_.cm-textfield]:bg-background [&_.cm-editor_.cm-textfield]:text-foreground
+    [&_.cm-editor_.cm-button]:rounded-sm [&_.cm-editor_.cm-button]:border [&_.cm-editor_.cm-button]:border-border [&_.cm-editor_.cm-button]:bg-background [&_.cm-editor_.cm-button]:bg-none [&_.cm-editor_.cm-button]:text-foreground
+    [&_.cm-editor_.cm-searchMatch]:bg-muted [&_.cm-editor_.cm-selectionMatch]:bg-muted [&_.cm-editor_.cm-searchMatch-selected]:bg-accent
+    [&_.tok-string]:text-success [&_.tok-regexp]:text-success [&_.tok-number]:text-warning [&_.tok-bool]:text-warning
+    [&_.tok-null]:text-destructive [&_.tok-invalid]:text-destructive [&_.tok-comment]:text-muted-foreground [&_.tok-variableName]:text-link [&_.tok-keyword]:text-link" />
 }

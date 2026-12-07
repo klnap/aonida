@@ -1,4 +1,4 @@
-import { DropdownMenu } from '@medusajs/ui'
+import { DropdownMenu } from "./ui/dropdown-menu.js"
 import { Shortcut } from './shortcut.js'
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'

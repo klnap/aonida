@@ -3,7 +3,9 @@ import { Component, useEffect } from 'react'
 import type { PropsWithChildren } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import type { ErrorComponentProps } from '@tanstack/react-router'
-import { Button, Container, Heading } from '@medusajs/ui'
+import { Button } from './ui/button.js'
+import { Container } from './ui/surface.js'
+import { Heading } from './ui/typography.js'
 
 type DashboardHotContext = {
   on(event: 'vite:afterUpdate', handler: (payload: { updates: { type: string }[] }) => void): void

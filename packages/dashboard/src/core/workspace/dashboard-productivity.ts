@@ -1,5 +1,5 @@
 import { workspaceAccess } from './workspace-access.js'
-import { Keyboard, MagnifyingGlass, Star, StarSolid } from '@medusajs/icons'
+import { IconKeyboard as Keyboard, IconSearch as MagnifyingGlass, IconStar as Star, IconStarFilled as StarSolid } from '@tabler/icons-react'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import type { UseHotkeyDefinition } from '@tanstack/react-hotkeys'
 import { useQuery } from '@tanstack/react-query'
@@ -292,17 +292,20 @@ export function useDashboardProductivity(options: {
         const requested = pendingAction.current
         pendingAction.current = undefined
         const previous = focus.current
-        const searchTrigger = [...(target?.querySelectorAll<HTMLElement>('[data-dashboard-search]') ?? [])]
+        const searchTrigger = [...(target?.querySelectorAll<HTMLElement>('[data-dashboard-search], [data-dashboard-mobile-navigation]') ?? [])]
           .find(element => element.getClientRects().length)
         const returnTarget = previous?.isConnected && target?.contains(previous) && previous.getClientRects().length
           ? previous : searchTrigger
-        returnTarget?.focus({ preventScroll: true })
-        if (requested?.scope !== currentScope) return
-        if (typeof requested.action === 'function') requested.action()
-        else {
-          const action = allActions.find(item => item.id === requested.action)
-          if (action) run(action)
+        if (requested?.scope === currentScope) {
+          queueMicrotask(() => {
+            if (typeof requested.action === 'function') requested.action()
+            else {
+              const action = allActions.find(item => item.id === requested.action)
+              if (action) run(action)
+            }
+          })
         }
+        return returnTarget
       },
       context,
       searchEnabled,

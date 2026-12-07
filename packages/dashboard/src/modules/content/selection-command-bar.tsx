@@ -1,15 +1,12 @@
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, CommandBar } from '@medusajs/ui'
-import type { DataTableCommand, DataTableRowSelectionState } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import type { DataTableCommand } from '../../components/data-table.js'
+import type { DataTableRowSelectionState } from '../../components/data-table.js'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import type { UseHotkeyDefinition } from '@tanstack/react-hotkeys'
 import type { CommandBarShortcut } from '../../core/extensions/dashboard-actions.js'
 import { Shortcut } from '../../components/shortcut.js'
-
-const selectionCommandBarClassName = 'dark:bg-[color:color-mix(in_srgb,var(--color-ui-contrast-bg-base),var(--color-ui-contrast-bg-base-hover))] dark:outline dark:outline-1 dark:outline-ui-border-strong dark:shadow-elevation-commandbar dark:after:shadow-none'
-const selectionCommandBarValueClassName = 'dark:text-ui-contrast-fg-primary'
-const selectionCommandBarCommandClassName = 'dark:bg-transparent'
 
 export interface SelectionCommand {
   readonly label: string
@@ -24,7 +21,7 @@ function commandBarShortcut(value: string): SelectionCommand['shortcut'] {
   if (key === 'B' || key === 'D' || key === 'R' || key === 'P') return key
 }
 
-/** Medusa CommandBar surface with Dashboard-owned, guarded shortcut handling. */
+/** Selection and its available actions share the same guarded keyboard bindings. */
 export function SelectionCommandBar({ open, selectedLabel, commands }: {
   open: boolean
   selectedLabel: ReactNode
@@ -54,21 +51,15 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
   useHotkeys(bindings, { enabled: open, ignoreInputs: true, preventDefault: false, stopPropagation: false })
 
   if (!open || typeof document === 'undefined') return null
-  // The upstream root is a dismissable popover. Its Escape handler would take ownership
-  // from the selection binding even when no Dashboard overlay is active.
-  return createPortal(<CommandBar.Bar role="group"
-    className={`fixed bottom-8 left-1/2 z-30 max-w-[calc(100%_-_2rem)] -translate-x-1/2 ${selectionCommandBarClassName}`}>
-    <CommandBar.Value className={selectionCommandBarValueClassName}>{selectedLabel}</CommandBar.Value>
-    <CommandBar.Seperator />
-    {commands.map((command, index) => <span className="contents" key={`${command.label}:${index}`}>
-      <Button type="button" variant="transparent" size="small" className={`gap-x-2 text-ui-contrast-fg-primary ${selectionCommandBarCommandClassName}`}
-        disabled={command.disabled} onClick={() => void command.action()}>
-        <span>{command.label}</span>
-        {command.shortcut && <Shortcut commandBarShortcut={command.shortcut} className="flex shrink-0 items-center gap-1" />}
-      </Button>
-      {index < commands.length - 1 && <CommandBar.Seperator />}
-    </span>)}
-  </CommandBar.Bar>, document.body)
+  return createPortal(<div role="group"
+    className="fixed inset-x-0 bottom-5 z-30 mx-auto flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-popup corner-smooth border border-border bg-background p-1 text-foreground shadow-md">
+    <span role="status" className="whitespace-nowrap px-2 text-sm tabular-nums text-muted-foreground">{selectedLabel}</span>
+    {commands.map(command => <Button key={command.label} type="button" variant="ghost" size="sm" className="gap-x-2"
+      disabled={command.disabled} onClick={() => void command.action()}>
+      <span>{command.label}</span>
+      {command.shortcut && <Shortcut commandBarShortcut={command.shortcut} className="flex shrink-0 items-center gap-1" />}
+    </Button>)}
+  </div>, document.body)
 }
 
 export function TableSelectionCommandBar({ instance, selectedLabel }: {

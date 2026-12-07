@@ -1,5 +1,11 @@
-import { Button, Checkbox, FocusModal, Heading, Label, Select, Text } from '@medusajs/ui'
-import { Language } from '@medusajs/icons'
+import { Button } from '../../components/ui/button.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { IconLanguage as Language } from '@tabler/icons-react'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useRef, useState } from 'react'
 import { useFormContext } from 'react-hook-form'
 import type { FieldValues } from 'react-hook-form'
@@ -100,10 +106,10 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   </Select.Item>)
 
   return <>
-    <Button type="button" size="small" variant="secondary" onClick={() => setOpen(true)}><Language aria-hidden="true" />{t('localization.translateDocument')}</Button>
+    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><Language aria-hidden="true" />{t('localization.translateDocument')}</Button>
     <FocusModal open={open} onOpenChange={next => { if (!next) close() }}>
       <FocusModal.Content>
-        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('localization.translateDialogTitle')}</Heading></FocusModal.Title></FocusModal.Header>
+        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.translateDialogTitle')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="overflow-y-auto p-6">
           <div className="mx-auto grid max-w-2xl gap-4">
             <FocusModal.Description>{t('localization.translateDialogDescription')}</FocusModal.Description>
@@ -125,26 +131,26 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
               <Checkbox id="translate-replace" checked={replace} onCheckedChange={value => { setReplace(value === true); reset() }} />
               <Label htmlFor="translate-replace">{t('localization.translateReplace')}</Label>
             </div>
-            {!targetStarted && effectiveTarget && <Text size="small" className="text-ui-fg-subtle">{t('localization.translateTargetMissing')}</Text>}
-            <div><Button type="button" onClick={() => { void run() }} isLoading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}>{t('localization.translateRequest')}</Button></div>
+            {!targetStarted && effectiveTarget && <Text size="small" className="text-muted-foreground">{t('localization.translateTargetMissing')}</Text>}
+            <div><Button type="button" onClick={() => { void run() }} loading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}>{t('localization.translateRequest')}</Button></div>
             <div aria-live="polite" className="grid gap-4">
               {suggestion && proposed.length === 0 && <Text size="small">{t('localization.translateNoProposals')}</Text>}
               {proposed.map(item => {
                 const field = model.fields.find(candidate => candidate.name === item.field)
-                return <div key={item.field} className="grid gap-2 rounded-lg border border-ui-border-base p-3">
+                return <div key={item.field} className="grid gap-2 rounded-lg border border-border p-3">
                   <div className="flex items-center gap-2">
                     <Checkbox id={`translate-${item.field}`} checked={selected.has(item.field)} onCheckedChange={value => setSelected(current => { const next = new Set(current); if (value === true) next.add(item.field); else next.delete(item.field); return next })} />
                     <Label htmlFor={`translate-${item.field}`}>{field?.label ?? item.field}</Label>
                   </div>
-                  <Text size="xsmall" className="text-ui-fg-subtle">{t('localization.translateSourceValue')}</Text>
+                  <Text size="xsmall" className="text-muted-foreground">{t('localization.translateSourceValue')}</Text>
                   <Text size="small" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.sourceLocale}>{previewText(item.source)}</Text>
-                  {item.current !== undefined && previewText(item.current) && <><Text size="xsmall" className="text-ui-fg-subtle">{t('localization.translateCurrent')}</Text>
+                  {item.current !== undefined && previewText(item.current) && <><Text size="xsmall" className="text-muted-foreground">{t('localization.translateCurrent')}</Text>
                     <Text size="small" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.targetLocale}>{previewText(item.current)}</Text></>}
-                  <Text size="xsmall" className="text-ui-fg-subtle">{t('localization.translateProposed')}</Text>
+                  <Text size="xsmall" className="text-muted-foreground">{t('localization.translateProposed')}</Text>
                   <Text size="small" weight="plus" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.targetLocale}>{previewText(item.proposed)}</Text>
                 </div>
               })}
-              {suggestion?.fields.filter(item => item.status === 'skipped').map(item => <Text key={item.field} size="xsmall" className="text-ui-fg-subtle">{t('localization.translateSkipped', { field: model.fields.find(candidate => candidate.name === item.field)?.label ?? item.field, reason: item.reason })}</Text>)}
+              {suggestion?.fields.filter(item => item.status === 'skipped').map(item => <Text key={item.field} size="xsmall" className="text-muted-foreground">{t('localization.translateSkipped', { field: model.fields.find(candidate => candidate.name === item.field)?.label ?? item.field, reason: item.reason })}</Text>)}
             </div>
           </div>
         </FocusModal.Body>

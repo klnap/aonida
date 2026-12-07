@@ -1,4 +1,7 @@
-import { Button, Input, Label, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Text } from '../../components/ui/typography.js'
 import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,17 +34,17 @@ export function LocalePicker({ code, onChange, disabled = false, registered = []
     <div className="grid gap-1"><Label htmlFor={searchId}>{t('settings.locales.searchLanguages')}</Label>
       <Input id={searchId} value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} placeholder={t('settings.locales.searchPlaceholder')} autoComplete="off" />
     </div>
-    <div className="max-h-44 overflow-auto rounded-md border border-ui-border-base" role="group" aria-label={t('settings.locales.suggestions')}>
+    <div className="max-h-44 overflow-auto rounded-md border border-border" role="group" aria-label={t('settings.locales.suggestions')}>
       {visible.length ? visible.map(option => {
         const alreadyRegistered = registeredCodes.has(localeIdentityKey(option.value))
-        return <Button key={option.value} type="button" variant={code === option.value ? 'primary' : 'transparent'} className="flex w-full justify-start rounded-none" disabled={disabled || alreadyRegistered} aria-pressed={code === option.value} onClick={() => onChange(option.value)}>
-          {option.label} <span className="ms-2 text-ui-fg-subtle">{option.value}{alreadyRegistered ? ` · ${t('settings.locales.alreadyRegisteredShort')}` : ''}</span>
+        return <Button key={option.value} type="button" variant={code === option.value ? 'default' : 'ghost'} className="flex w-full justify-start rounded-none" disabled={disabled || alreadyRegistered} aria-pressed={code === option.value} onClick={() => onChange(option.value)}>
+          {option.label} <span className="ms-2 text-muted-foreground">{option.value}{alreadyRegistered ? ` · ${t('settings.locales.alreadyRegisteredShort')}` : ''}</span>
         </Button>
-      }) : <Text size="small" className="block p-3 text-ui-fg-subtle">{t('settings.locales.noSuggestions')}</Text>}
+      }) : <Text size="small" className="block p-3 text-muted-foreground">{t('settings.locales.noSuggestions')}</Text>}
     </div>
     <div className="grid gap-1"><Label htmlFor={codeId}>{t('settings.locales.code')}</Label>
       <Input id={codeId} value={code} disabled={disabled} maxLength={128} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => onChange(event.target.value)} placeholder={t('settings.locales.codePlaceholder')} />
     </div>
-    <Text size="xsmall" className="text-ui-fg-subtle">{t('settings.locales.bcp47Help')}</Text>
+    <Text size="xsmall" className="text-muted-foreground">{t('settings.locales.bcp47Help')}</Text>
   </div>
 }

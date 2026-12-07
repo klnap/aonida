@@ -1,5 +1,17 @@
 import { message, messageText } from '../../i18n/errors.js'
-import { Alert, Badge, Button, Checkbox, Container, Drawer, Heading, Input, Label, RadioGroup, Select, Skeleton, Text } from '@medusajs/ui'
+import { Alert } from '../../components/ui/alert.js'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { RadioGroup } from "../../components/ui/radio-group.js"
+import { Select } from "../../components/ui/select.js"
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -83,59 +95,59 @@ export function LocalesSettings() {
 
   const state = query.data
   return <Container className="grid min-w-0 gap-4 p-0">
-    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-ui-border-base px-4 py-4">
+    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4">
       <div className="grid gap-1">
         <Heading level="h1">{t('settings.locales.title')}</Heading>
-        <Text size="small" className="text-ui-fg-subtle">{t('settings.locales.description', { project: state?.projectName ?? t('settings.locales.thisProject') })}</Text>
+        <Text size="small" className="text-muted-foreground">{t('settings.locales.description', { project: state?.projectName ?? t('settings.locales.thisProject') })}</Text>
       </div>
       <Button type="button" onClick={() => { setError(undefined); setNotice(undefined); setDialog('add') }} disabled={!state?.initialized}>
         {t('settings.locales.add')}
       </Button>
     </header>
     <div className="grid gap-3 px-4 pb-4">
-      {notice && <Text role="status" size="small" className="text-ui-fg-interactive">{messageText(t, notice)}</Text>}
-      {error !== undefined && <Alert variant="error"><Text role="alert" size="small">{messageText(t, error)}</Text></Alert>}
+      {notice && <Text role="status" size="small" className="text-link">{messageText(t, notice)}</Text>}
+      {error !== undefined && <Alert variant="destructive"><Text role="alert" size="small">{messageText(t, error)}</Text></Alert>}
       {query.isPending
         ? <div className="grid gap-2">{[0, 1].map(item => <Skeleton className="h-16 w-full" key={item} />)}</div>
         : query.isError
-          ? <Alert variant="error"><div className="flex flex-wrap items-center justify-between gap-2">
+          ? <Alert variant="destructive"><div className="flex flex-wrap items-center justify-between gap-2">
             <Text role="alert" size="small">{messageText(t, query.error instanceof DashboardRequestError ? query.error : message('settings.locales.loadFailed'))}</Text>
-            <Button size="small" variant="secondary" onClick={() => void query.refetch()}>{t('common.actions.retry')}</Button>
+            <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>{t('common.actions.retry')}</Button>
           </div></Alert>
           : !state?.initialized
-            ? <Alert variant="error"><Text size="small">{t('settings.locales.initializeRequired')}</Text></Alert>
-            : <ul className="divide-y divide-ui-border-base rounded-md border border-ui-border-base">
+            ? <Alert variant="destructive"><Text size="small">{t('settings.locales.initializeRequired')}</Text></Alert>
+            : <ul className="divide-y divide-border rounded-md border border-border">
               {state.locales.map(locale => <li key={locale.code} className="flex flex-wrap items-center justify-between gap-3 p-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-md bg-ui-bg-subtle text-ui-fg-subtle" aria-hidden="true">{locale.direction === 'rtl' ? '↤' : '↦'}</span>
+                  <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground" aria-hidden="true">{locale.direction === 'rtl' ? '↤' : '↦'}</span>
                   <div className="grid min-w-0 gap-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <strong className="wrap-anywhere"><LocaleLabel locale={locale.code} metadata={{ [locale.code]: locale }} /></strong>
                       {locale.code === state.defaultLocale && <Badge color="blue">{t('settings.locales.default')}</Badge>}
                     </div>
-                    <Text size="small" className="text-ui-fg-subtle">{locale.code} · {locale.direction.toUpperCase()}{locale.flag ? ` · ${locale.flag}` : ''}</Text>
+                    <Text size="small" className="text-muted-foreground">{locale.code} · {locale.direction.toUpperCase()}{locale.flag ? ` · ${locale.flag}` : ''}</Text>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1">
-                  <Button size="small" variant="secondary" disabled={busy} onClick={() => { setError(undefined); setNotice(undefined); setDialog(locale) }}>{t('settings.locales.edit')}</Button>
-                  {locale.code !== state.defaultLocale && <Button size="small" variant="secondary" disabled={busy} onClick={() => void changeDefault(locale)}>{t('settings.locales.setDefault')}</Button>}
-                  {locale.code !== state.defaultLocale && state.locales.length > 1 && <Button size="small" variant="transparent" className="text-ui-fg-error" disabled={busy} onClick={() => void deleteLocale(locale)}>{t('settings.locales.delete')}</Button>}
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setError(undefined); setNotice(undefined); setDialog(locale) }}>{t('settings.locales.edit')}</Button>
+                  {locale.code !== state.defaultLocale && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void changeDefault(locale)}>{t('settings.locales.setDefault')}</Button>}
+                  {locale.code !== state.defaultLocale && state.locales.length > 1 && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => void deleteLocale(locale)}>{t('settings.locales.delete')}</Button>}
                 </div>
               </li>)}
             </ul>}
-      <Text size="xsmall" className="text-ui-fg-subtle">{t('settings.locales.contentHelp')}</Text>
-      <section className="grid gap-3 border-t border-ui-border-base pt-4" aria-labelledby="model-locales-heading">
+      <Text size="xsmall" className="text-muted-foreground">{t('settings.locales.contentHelp')}</Text>
+      <section className="grid gap-3 border-t border-border pt-4" aria-labelledby="model-locales-heading">
         <div className="grid gap-1"><Heading level="h2" id="model-locales-heading">{t('settings.modelLocales.title')}</Heading>
-          <Text size="small" className="text-ui-fg-subtle">{t('settings.modelLocales.description')}</Text></div>
+          <Text size="small" className="text-muted-foreground">{t('settings.modelLocales.description')}</Text></div>
         {bootstrap.isPending ? <div className="grid gap-2">{[0, 1].map(item => <Skeleton className="h-16 w-full" key={item} />)}</div>
-          : bootstrap.isError ? <Alert variant="error"><Text role="alert" size="small">{t('settings.modelLocales.loadFailed')}</Text></Alert>
-            : <ul className="divide-y divide-ui-border-base rounded-md border border-ui-border-base">
+          : bootstrap.isError ? <Alert variant="destructive"><Text role="alert" size="small">{t('settings.modelLocales.loadFailed')}</Text></Alert>
+            : <ul className="divide-y divide-border rounded-md border border-border">
               {(bootstrap.data?.models ?? []).filter(model => model.localization !== 'none').map(model => {
                 const policy = model.localePolicy ?? { mode: 'all' as const }
                 const locales = model.effectiveLocales ?? state?.locales.map(locale => locale.code) ?? []
                 return <li key={model.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                  <div className="grid min-w-0 gap-1"><strong>{model.label}</strong><Text size="xsmall" className="text-ui-fg-subtle">{model.id} · {policy.mode === 'all' ? t('settings.modelLocales.all') : t('settings.modelLocales.selected')} · {locales.map(code => state?.locales.find(locale => locale.code === code)?.label ?? code).join(', ')}</Text></div>
-                  <Button size="small" variant="secondary" disabled={busy || !state?.initialized} onClick={() => { setError(undefined); setModelDialog(model) }}>{t('settings.modelLocales.edit')}</Button>
+                  <div className="grid min-w-0 gap-1"><strong>{model.label}</strong><Text size="xsmall" className="text-muted-foreground">{model.id} · {policy.mode === 'all' ? t('settings.modelLocales.all') : t('settings.modelLocales.selected')} · {locales.map(code => state?.locales.find(locale => locale.code === code)?.label ?? code).join(', ')}</Text></div>
+                  <Button size="sm" variant="secondary" disabled={busy || !state?.initialized} onClick={() => { setError(undefined); setModelDialog(model) }}>{t('settings.modelLocales.edit')}</Button>
                 </li>
               })}
             </ul>}
@@ -198,25 +210,25 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, onC
   const defaultExcluded = mode === 'selected' && defaultLocale !== undefined && !selected.includes(defaultLocale)
   return <form className="grid gap-4 px-6 py-4" onSubmit={event => { event.preventDefault(); onSave(mode === 'all' ? { mode: 'all' } : { mode: 'selected', locales: [...selected].sort() }) }}>
     <RadioGroup aria-label={t('settings.modelLocales.policy')} value={mode} onValueChange={value => { if (value === 'all' || value === 'selected') setMode(value) }}>
-      <div className="grid gap-2 rounded-md border border-ui-border-base p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-all" value="all" /><Label htmlFor="model-locales-all">{t('settings.modelLocales.all')}</Label></div>
-        <Text size="xsmall" className="ps-6 text-ui-fg-subtle">{t('settings.modelLocales.allHelp')}</Text></div>
-      <div className="grid gap-2 rounded-md border border-ui-border-base p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-selected" value="selected" /><Label htmlFor="model-locales-selected">{t('settings.modelLocales.selected')}</Label></div>
-        <Text size="xsmall" className="ps-6 text-ui-fg-subtle">{t('settings.modelLocales.selectedHelp')}</Text></div>
+      <div className="grid gap-2 rounded-md border border-border p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-all" value="all" /><Label htmlFor="model-locales-all">{t('settings.modelLocales.all')}</Label></div>
+        <Text size="xsmall" className="ps-6 text-muted-foreground">{t('settings.modelLocales.allHelp')}</Text></div>
+      <div className="grid gap-2 rounded-md border border-border p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-selected" value="selected" /><Label htmlFor="model-locales-selected">{t('settings.modelLocales.selected')}</Label></div>
+        <Text size="xsmall" className="ps-6 text-muted-foreground">{t('settings.modelLocales.selectedHelp')}</Text></div>
     </RadioGroup>
     {mode === 'selected' && <fieldset className="grid gap-2" disabled={busy}>
-      <legend className="txt-small font-medium">{t('settings.modelLocales.choose')}</legend>
-      {locales.map(locale => <label key={locale.code} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-ui-bg-base-hover">
+      <legend className="text-sm font-medium">{t('settings.modelLocales.choose')}</legend>
+      {locales.map(locale => <label key={locale.code} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
         <Checkbox checked={selected.includes(locale.code)} onCheckedChange={checked => toggle(locale.code, checked === true)} />
         <LocaleLabel locale={locale.code} metadata={{ [locale.code]: locale }} />
       </label>)}
-      {!selected.length && <Text role="alert" size="small" className="text-ui-fg-error">{t('settings.modelLocales.selectAtLeastOne')}</Text>}
+      {!selected.length && <Text role="alert" size="small" className="text-destructive">{t('settings.modelLocales.selectAtLeastOne')}</Text>}
     </fieldset>}
     {defaultExcluded && <Alert variant="warning"><Text size="small">{t('settings.modelLocales.defaultExcluded')}</Text></Alert>}
     {mode === 'selected' && <Alert variant="warning"><Text size="small">{t('settings.modelLocales.restrictionWarning')}</Text></Alert>}
     {stale && <Alert variant="warning"><div className="grid gap-2"><Text role="alert" size="small">{t('settings.modelLocales.stale')}</Text>
-      <Button type="button" size="small" variant="secondary" disabled={busy} onClick={onReload}>{t('settings.modelLocales.reload')}</Button></div></Alert>}
+      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onReload}>{t('settings.modelLocales.reload')}</Button></div></Alert>}
     <Drawer.Footer><Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
-      <Button type="submit" isLoading={busy} disabled={busy || stale || mode === 'selected' && selected.length === 0}>{t('settings.locales.save')}</Button></Drawer.Footer>
+      <Button type="submit" loading={busy} disabled={busy || stale || mode === 'selected' && selected.length === 0}>{t('settings.locales.save')}</Button></Drawer.Footer>
   </form>
 }
 
@@ -249,7 +261,7 @@ function LocaleForm({ existing, initial, isAdd, busy, onCancel, onSave }: {
     {isAdd
       ? <LocalePicker code={code} registered={existing.map(item => item.code)} disabled={busy} onChange={onCodeChange} />
       : <div className="grid gap-1"><Label htmlFor="locale-code">{t('settings.locales.immutableCode')}</Label><Input id="locale-code" value={code} readOnly disabled /></div>}
-    {duplicate && <Text role="alert" size="small" className="text-ui-fg-error">{t('settings.locales.alreadyExists')}</Text>}
+    {duplicate && <Text role="alert" size="small" className="text-destructive">{t('settings.locales.alreadyExists')}</Text>}
     <div className="grid gap-1"><Label htmlFor="locale-label">{t('settings.locales.label')}</Label><Input id="locale-label" value={label} maxLength={120} disabled={busy} onChange={event => setLabel(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} /></div>
     <div className="grid gap-1"><Label htmlFor="locale-direction">{t('settings.locales.direction')}</Label><Select value={direction} onValueChange={value => { setDirection(value as 'ltr' | 'rtl'); setDirectionCustomized(true) }} disabled={busy}>
       <Select.Trigger id="locale-direction"><Select.Value /></Select.Trigger><Select.Content><Select.Item value="ltr">{t('settings.locales.leftToRight')}</Select.Item><Select.Item value="rtl">{t('settings.locales.rightToLeft')}</Select.Item></Select.Content>
@@ -257,7 +269,7 @@ function LocaleForm({ existing, initial, isAdd, busy, onCancel, onSave }: {
     <div className="grid gap-1"><Label htmlFor="locale-flag">{t('settings.locales.flag')}</Label><Input id="locale-flag" value={flag} maxLength={2} disabled={busy} onChange={event => setFlag(event.target.value.toUpperCase())} placeholder={t('settings.locales.flagExample')} /></div>
     <Drawer.Footer>
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
-      <Button type="submit" isLoading={busy} disabled={busy || duplicate || !code.trim() || Boolean(label && !label.trim())}>{t('settings.locales.save')}</Button>
+      <Button type="submit" loading={busy} disabled={busy || duplicate || !code.trim() || Boolean(label && !label.trim())}>{t('settings.locales.save')}</Button>
     </Drawer.Footer>
   </form>
 }

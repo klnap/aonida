@@ -1,18 +1,27 @@
 import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import * as icons from '@medusajs/icons'
 
-const names = Object.keys(icons).filter(name => name !== 'default' && isIcon(icons[name as keyof typeof icons])).sort()
-const target = fileURLToPath(new URL('../src/assets/icon-catalog.generated.ts', import.meta.url))
-const lines = [
-  '// Generated from the installed @medusajs/icons package. Do not edit by hand.',
-  `import { ${names.join(', ')} } from '@medusajs/icons'`,
-  `export const iconCatalog = { ${names.map(name => `${name}`).join(', ')} } as const`,
-  '',
-]
-await writeFile(target, lines.join('\n'))
-console.log(`Generated lazy Dashboard icon catalog from ${names.length} named exports.`)
+const sourceDirectory = fileURLToPath(new URL('../src/', import.meta.url))
+const target = new URL('../src/assets/icon-catalog.generated.ts', import.meta.url)
+const names = new Set<string>()
 
-function isIcon(value: unknown): boolean {
-  return typeof value === 'function' || typeof value === 'object' && value !== null && '$$typeof' in value
+for await (const path of new Bun.Glob('**/*.{tsx,ts}').scan({ cwd: sourceDirectory, absolute: true })) {
+  if (path.endsWith('.generated.ts')) continue
+  const source = await Bun.file(path).text()
+  for (const match of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]@tabler\/icons-react['"]/g)) {
+    for (const specifier of match[1]!.split(',')) {
+      const name = specifier.trim().split(/\s/)[0]!
+      if (/^Icon[A-Z]\w+$/.test(name)) names.add(name)
+    }
+  }
 }
+
+const exports = [...names].sort().join(', ')
+await writeFile(target, [
+  '// Generated from Tabler icon imports in the Dashboard. Do not edit by hand.',
+  `import { ${exports} } from '@tabler/icons-react'`,
+  `export const iconCatalog = { ${exports} } as const`,
+  '',
+].join('\n'))
+
+console.log(`Generated lazy Dashboard icon catalog from ${names.size} Tabler icons.`)

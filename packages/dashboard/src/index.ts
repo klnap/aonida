@@ -16,3 +16,4 @@ export type { CustomFieldEditor, CustomFieldEditorProps } from './core/extension
 export { mountDashboard } from './app/mount.js'
 export type { DashboardConfig } from './app/mount.js'
 export type { DashboardBranding } from './layouts/branding.js'
+export { Page, Section } from './layouts/page.js'

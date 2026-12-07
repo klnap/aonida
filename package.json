@@ -11,7 +11,7 @@
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "bun run --filter @aonida/sdk build && bun run --filter @aonida/backend build && bun run --filter @aonida/dashboard build && bun run --filter @aonida/database-postgres build && bun run --filter @aonida/mcp build && bun run --filter @aonida/http build && bun run --filter @aonida/cli build && bun run --filter @aonida/cms build && bun run --filter @aonida/playground build:dashboard && bun run --filter create-aonida build",
+    "build": "bun run --filter @aonida/sdk build && bun run --filter @aonida/backend build && bun run --filter @aonida/dashboard build && bun run --filter @aonida/database-postgres build && bun run --filter @aonida/mcp build && bun run --filter @aonida/http build && bun run --filter @aonida/cli build && bun run --filter @aonida/cms build && bun install --frozen-lockfile && bun run --filter @aonida/playground build:dashboard && bun run --filter create-aonida build",
     "typecheck": "bun run build && bun run --filter @aonida/backend typecheck && bun run --filter @aonida/dashboard typecheck && bun run --filter @aonida/database-postgres typecheck && bun run --filter @aonida/playground typecheck",
     "playground": "bun run --filter @aonida/playground example:registry",
     "dashboard": "bun run --filter @aonida/playground dashboard",

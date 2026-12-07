@@ -1,4 +1,4 @@
-import { toast } from '@medusajs/ui'
+import { toast } from 'sonner'
 import { createElement, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { i18n } from 'i18next'

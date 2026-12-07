@@ -1,24 +1,22 @@
 import { useTranslation } from 'react-i18next'
 import { useLayoutEffect, useRef } from 'react'
 import type { ReactNode, RefObject } from 'react'
-import { ChatBubble, ChevronDownMini, EllipsisHorizontal, GlobeEurope, History, ArrowsPointingOut, Link, SquareTwoStack, ArrowUturnLeft, ArrowUpTray, Language } from '@medusajs/icons'
+import { IconMessageCircle as ChatBubble, IconChevronDown as ChevronDownMini, IconDots as EllipsisHorizontal, IconWorld as GlobeEurope, IconHistory as History, IconArrowsDiagonal as ArrowsPointingOut, IconLink as Link, IconCopy as SquareTwoStack, IconArrowBackUp as ArrowUturnLeft, IconUpload as ArrowUpTray, IconLanguage as Language } from '@tabler/icons-react'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
-import { Button, clx, DropdownMenu, Heading, IconButton, Label, StatusBadge, Text, Tooltip } from '@medusajs/ui'
+import { cn as clx } from 'cn'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Label } from '../../components/ui/label.js'
+import { Field, FieldDescription, FieldError } from '../../components/ui/field.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 
-export function PageHeading({ title, subtitle, titleActions, actions }: { title: string; subtitle?: string | undefined; titleActions?: ReactNode; actions?: ReactNode }) {
-  return <div className="flex flex-wrap items-start justify-between gap-3 py-2">
-    <div className="min-w-0 flex-1 wrap-anywhere">
-      {titleActions ? <div className="flex min-w-0 items-center gap-1.5">
-        <Heading level="h1" className="min-w-0 wrap-anywhere">{title}</Heading>
-        <div className="shrink-0">{titleActions}</div>
-      </div> : <Heading level="h1">{title}</Heading>}
-      {subtitle && <Text size="small" className="mt-1 text-ui-fg-subtle">{subtitle}</Text>}
-    </div>
-    {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
-  </div>
-}
+export { PageHeading } from '../../layouts/page.js'
 
 export const editorialMenuDensity = "p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
 
@@ -48,7 +46,7 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
   return <DropdownMenu>
     <Tooltip content={t('editor.fields.actions')}>
       <DropdownMenu.Trigger asChild>
-        <IconButton ref={trigger} type="button" size="small" variant="transparent" aria-label={t('editor.fields.accessibleActions', { field: label })}>
+        <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.fields.accessibleActions', { field: label })}>
           <EllipsisHorizontal aria-hidden="true" />
         </IconButton>
       </DropdownMenu.Trigger>
@@ -59,7 +57,7 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
         {onComments && <DropdownMenu.Item onSelect={() => {
           const opener = trigger.current
           window.requestAnimationFrame(() => onComments(opener))
-        }}><ChatBubble className="me-2 shrink-0" aria-hidden="true" />{t('editor.document.comments')}{Boolean(unresolvedComments) && <Text as="span" size="xsmall" className="ms-auto text-ui-fg-subtle" aria-label={t('comments.threads.openThreadCount', { count: unresolvedComments })}>{unresolvedComments}</Text>}</DropdownMenu.Item>}
+        }}><ChatBubble className="me-2 shrink-0" aria-hidden="true" />{t('editor.document.comments')}{Boolean(unresolvedComments) && <Text as="span" size="xsmall" className="ms-auto text-muted-foreground" aria-label={t('comments.threads.openThreadCount', { count: unresolvedComments })}>{unresolvedComments}</Text>}</DropdownMenu.Item>}
         {onHistory && <DropdownMenu.Item onSelect={onHistory}><History className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.viewHistory')}</DropdownMenu.Item>}
         {onReview && <DropdownMenu.Item onSelect={onReview}><Language className="me-2 shrink-0" aria-hidden="true" />{t('editor.document.reviewTranslation')}</DropdownMenu.Item>}
       </DropdownMenu.Group>}
@@ -123,8 +121,8 @@ export function DocumentToolbar({ status, saveState, tools, primaryAction, overf
   return <section ref={toolbarRef} aria-label={t('editor.document.toolbar')} className={clx(
     'sticky top-0 z-10 min-w-0 border-b py-2',
     fullWidthDivider
-      ? 'border-b-transparent bg-[color:var(--dashboard-content-bg,var(--color-ui-bg-subtle))] after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-ui-border-base'
-      : 'border-ui-border-base bg-ui-bg-subtle',
+      ? 'border-b-transparent bg-[color:var(--dashboard-content-bg,var(--color-muted))] after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border'
+      : 'border-border bg-muted',
     className,
   )}>
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -132,7 +130,7 @@ export function DocumentToolbar({ status, saveState, tools, primaryAction, overf
       {(tools || primaryAction || overflowAction) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         {tools && <div className="flex flex-wrap items-center justify-end gap-1 empty:hidden">{tools}</div>}
         {(primaryAction || overflowAction) && <div className="flex min-w-0 max-w-full items-center gap-2 sm:gap-3">
-          {tools && primaryAction && separatePrimaryAction && <span aria-hidden="true" className="h-5 shrink-0 border-s border-ui-border-base" />}
+          {tools && primaryAction && separatePrimaryAction && <span aria-hidden="true" className="h-5 shrink-0 border-s border-border" />}
           {primaryAction}
           {overflowAction}
         </div>}
@@ -154,21 +152,21 @@ export function PublicationAction({ scope, locales, localeMetadata, publishing, 
   const label = scope === allLocaleOption ? t('publishing.publishAll') : t('publishing.publish')
   const accessibleName = scope && scope !== allLocaleOption ? t('publishing.publishLocale', { locale: localeName(scope, localeMetadata) }) : label
   const reason = blockReason(scope)
-  const primary = <Button type="button" size="small" isLoading={publishing} disabled={publishing || Boolean(reason)} aria-busy={publishing}
+  const primary = <Button type="button" size="sm" loading={publishing} disabled={publishing || Boolean(reason)} aria-busy={publishing}
     className={clx('min-w-0', locales && 'rounded-e-none shadow-none focus-visible:z-10 disabled:shadow-none')}
     aria-label={accessibleName} aria-description={reason} onClick={() => onPublish(scope)}><span className="truncate">{label}</span></Button>
   if (!locales) return primary
 
-  return <div role="group" aria-label={t('editor.document.publication')} className="isolate inline-flex min-w-0 max-w-full rounded-md shadow-buttons-inverted">
+  return <div role="group" aria-label={t('editor.document.publication')} className="isolate inline-flex min-w-0 max-w-full rounded-md shadow-xs">
     {primary}
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" size="small" aria-label={t('publishing.moreActions')} disabled={publishing || !mayPublish}
-          className="shrink-0 rounded-s-none border-s border-ui-contrast-border-base px-1.5 shadow-none focus-visible:z-10 disabled:shadow-none">
+        <Button type="button" size="sm" aria-label={t('publishing.moreActions')} disabled={publishing || !mayPublish}
+          className="shrink-0 rounded-s-none border-s border-border px-1.5 shadow-none focus-visible:z-10 disabled:shadow-none">
           <ChevronDownMini aria-hidden="true" />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width)`}>
+      <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-(--available-height) max-w-(--available-width)`}>
         {scope !== allLocaleOption && <DropdownMenu.Item disabled={publishing || Boolean(blockReason(allLocaleOption))} onSelect={() => onPublish(allLocaleOption)}>
           <GlobeEurope className="me-2 shrink-0" aria-hidden="true" />{t('publishing.publishAll')}
         </DropdownMenu.Item>}
@@ -188,7 +186,7 @@ export function SharedFieldIndicator() {
   const sharedFieldLabel = t('editor.fields.sharedLabel')
   return <Tooltip content={sharedFieldLabel} className="whitespace-nowrap">
     <span role="img" aria-label={sharedFieldLabel} tabIndex={0}
-      className="inline-flex shrink-0 rounded-sm text-ui-fg-muted focus-visible:outline-2 focus-visible:outline-ui-border-interactive">
+      className="inline-flex shrink-0 rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
       <GlobeEurope aria-hidden="true" />
     </span>
   </Tooltip>
@@ -204,9 +202,9 @@ export function FieldLabel({ id, htmlFor, label, optional, required, shared }: {
 }) {
   const { t } = useTranslation('dashboard')
   return <div className="flex min-w-0 items-center gap-2">
-    <Label id={id} htmlFor={htmlFor} className="flex min-w-0 items-center gap-2" size="small" weight="plus">
+    <Label id={id} htmlFor={htmlFor} className="flex min-w-0 items-center gap-2">
       <span className="min-w-0 wrap-anywhere">{label}</span>
-      {optional && <Text as="span" size="small" className="shrink-0 text-ui-fg-muted">{t('editor.fields.optional')}</Text>}
+      {optional && <Text as="span" size="small" className="shrink-0 text-muted-foreground">{t('editor.fields.optional')}</Text>}
       {required && <RequiredFieldIndicator />}
     </Label>
     {shared && <SharedFieldIndicator />}
@@ -216,7 +214,7 @@ export function FieldLabel({ id, htmlFor, label, optional, required, shared }: {
 export function RequiredFieldIndicator({ announce = false }: { announce?: boolean }) {
   const { t } = useTranslation('dashboard')
   return <>
-    <span aria-hidden="true" className="shrink-0 text-ui-fg-muted">*</span>
+    <span aria-hidden="true" className="shrink-0 text-muted-foreground">*</span>
     {announce && <Text as="span" className="sr-only">{t('editor.fields.required')}</Text>}
   </>
 }
@@ -234,17 +232,17 @@ export function FieldLayout({ id, label, required, showOptional = true, descript
   inlineControl?: boolean
   children: ReactNode
 }) {
-  return <div className="grid min-w-0 gap-2 py-3" data-invalid={Boolean(error)}>
+  return <Field aria-labelledby={`${id}-label`} className="py-2.5" data-invalid={Boolean(error)}>
     <div className="grid min-w-0 gap-1">
       <div className="flex items-center justify-between gap-3">
       <FieldLabel id={`${id}-label`} htmlFor={id} label={label} optional={showOptional && required === false} required={required} shared={shared} />
         {(actions || inlineControl) && <div className="flex shrink-0 items-center gap-2">{actions}{inlineControl && children}</div>}
       </div>
-      {description && <Text as="p" id={`${id}-description`} size="xsmall" className="text-ui-fg-muted">{description}</Text>}
+      {description && <FieldDescription id={`${id}-description`}>{description}</FieldDescription>}
     </div>
     {!inlineControl && children}
-    {error && <p id={`${id}-error`} className="txt-xsmall text-ui-fg-error" role="alert">{error}</p>}
-  </div>
+    {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+  </Field>
 }
 
 export function DocumentStatus({ status }: { status: 'draft' | 'published' | 'modified' | 'missing' }) {

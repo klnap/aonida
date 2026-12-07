@@ -1,3 +1,5 @@
+import { DirectionProvider } from '@base-ui/react/direction-provider'
+import { Separator } from '../components/ui/separator.js'
 import { MediaEditorContext } from '../modules/media/media-editor-slot.js'
 import { Shortcut } from '../components/shortcut.js'
 import { DashboardPrompts } from '../components/dashboard-prompt.js'
@@ -17,8 +19,18 @@ import type { ComponentType, MouseEvent, ReactNode } from 'react'
 import { QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFormatForAria } from '@tanstack/react-hotkeys'
 import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, retainSearchParams, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
-import { CircleHalfSolid, Code, EllipsisHorizontal, GlobeEurope, ChevronRight, Clock, Star } from '@medusajs/icons'
-import { Avatar, Button, Divider, DropdownMenu, clx, Heading, I18nProvider, IconButton, Select, Skeleton, Text, Toaster, Tooltip, TooltipProvider } from '@medusajs/ui'
+import { IconCircleHalf2 as CircleHalfSolid, IconCode as Code, IconDots as EllipsisHorizontal, IconWorld as GlobeEurope, IconChevronRight as ChevronRight, IconClock as Clock, IconStar as Star } from '@tabler/icons-react'
+import { Toaster } from 'sonner'
+import { cn as clx } from 'cn'
+import { Avatar } from '../components/ui/avatar.js'
+import { Button } from '../components/ui/button.js'
+import { Button as IconButton } from '../components/ui/button.js'
+import { DropdownMenu } from "../components/ui/dropdown-menu.js"
+import { Select } from "../components/ui/select.js"
+import { Tooltip, TooltipProvider } from "../components/ui/tooltip.js"
+import { Heading } from '../components/ui/typography.js'
+import { Text } from '../components/ui/typography.js'
+import { Skeleton } from '../components/ui/skeleton.js'
 import { DashboardClient } from '../core/api/client.js'
 import { DashboardErrorBoundary, DashboardRouteError } from '../components/dashboard-error.js'
 import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '@aonida/backend/dashboard-contract'
@@ -65,6 +77,8 @@ import { compileDashboardNavigation, dashboardDestinationKey } from '../core/nav
 import type { DashboardDestinationRef, DashboardNavigation, DashboardPage } from '../core/navigation/dashboard-navigation.js'
 import { NavigationRail, NavigationTree } from '../layouts/navigation-tree.js'
 import type { NavigationRow } from '../layouts/navigation-tree.js'
+import { useDashboardLayout } from '../core/layout/use-dashboard-layout.js'
+import type { LayoutDefinition } from '../core/layout/types.js'
 import { resolveWorkspaceNavigation } from '../core/navigation/dashboard-workspace-navigation.js'
 import type { WorkspaceNavigationItem } from '../core/navigation/dashboard-workspace-navigation.js'
 import { isDocumentId } from '@aonida/backend/browser'
@@ -197,6 +211,12 @@ const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const noPages: readonly DashboardPage[] = []
 const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', component: AccountSettings }
 const localeSettingsPage: DashboardPage = { id: 'settings-locales', path: '/settings', label: 'Settings', labelKey: 'settings.title', component: LocalesSettings }
+const topbarLayout: LayoutDefinition = {
+  id: 'dashboard.topbar', zones: [{ id: 'main' }], entries: [
+    { id: 'perspective', zone: 'main', required: true },
+    { id: 'locale', zone: 'main', required: true },
+  ],
+}
 const DashboardConfigurationContext = createContext<{
   home?: ComponentType | undefined
   navigation?: DashboardNavigation | undefined
@@ -327,7 +347,7 @@ function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boole
     return () => { root.lang = previousLanguage; root.dir = previousDirection; document.title = previousTitle }
   }, [documentLanguage, language, direction, title])
   return <div className="contents rhea" lang={language} dir={direction}>
-    <I18nProvider locale={language}><DashboardPrompts><DashboardRouter /></DashboardPrompts></I18nProvider>
+    <DirectionProvider direction={direction}><DashboardPrompts><DashboardRouter /></DashboardPrompts></DirectionProvider>
   </div>
 }
 
@@ -408,6 +428,8 @@ function RootRoute(): UI {
   const uiPlaygroundEnabled = useContext(UIPlaygroundContext)
   const bootstrap = useBootstrap()
   const client = useDashboardClient()
+  const topbar = useDashboardLayout(topbarLayout, bootstrap.data?.workspaceIdentity, bootstrap.data?.authentication?.account?.email, entry =>
+    t(entry.id === 'perspective' ? 'publishing.perspective' : 'localization.locale'), t('navigation.layout.customizeTopbar'))
   const sessionHolder = useRef<WorkspaceSession | undefined>(undefined)
   const playgroundOpener = useRef<HTMLElement | null>(null)
   const playgroundScope = !isUnavailableResource(bootstrap.error) && bootstrap.data?.queryPlayground && bootstrap.data.workspaceIdentity && bootstrap.data.queryPlaygroundScope && new URL(client.recoveryEndpoint).origin === window.location.origin
@@ -617,19 +639,22 @@ function RootRoute(): UI {
     <DashboardHomeContext.Provider value={{ bootstrap: data, preferences: productivity, destinations: workspace.entries }}>
     <Shell rail={rail} sidebarOpen={nav.sidebarOpen} onSidebarOpenChange={nav.setSidebarOpen} sidebar={launch => <Sidebar
       developerUI={developerUI} openQueries={playgroundScope ? () => changePlayground(true) : undefined}
+      workspaceIdentity={data.workspaceIdentity}
+      actorIdentity={data.authentication?.account?.email}
+      layoutSettings={topbar.editor}
       theme={theme} onThemeChange={setTheme} favorites={productivity.favorites} recents={productivity.recents}
       rows={navigationRows(currentItems, launch)} expanded={nav.expanded} onToggle={nav.setExpanded}
       mobileRail={mobileRail} search={productivity.palette} shortcuts={productivity.shortcuts} launch={launch} />}
       collapsedSidebar={<SidebarSearch search={productivity.palette} collapsed />}
       published={scope.stage === 'published'}
-      breadcrumbs={<nav aria-label={t('navigation.breadcrumb')} className="txt-compact-small-plus flex min-w-0 items-center gap-1.5 text-ui-fg-subtle [&>svg]:shrink-0">
+      breadcrumbs={<nav aria-label={t('navigation.breadcrumb')} className="text-sm flex min-w-0 items-center gap-1.5 text-muted-foreground [&>svg]:shrink-0">
         <Link to={dashboardRoutes.home} aria-current={routeId === homeRoute.id ? 'page' : undefined}
-          className="min-w-0 max-w-32 truncate hover:text-ui-fg-base">{t('navigation.dashboard')}</Link>
+          className="min-w-0 max-w-32 truncate hover:text-foreground">{t('navigation.dashboard')}</Link>
         {locationName && <><ChevronRight aria-hidden="true" />{routeId === mediaDetailRoute.id
-          ? <Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} className="min-w-0 truncate hover:text-ui-fg-base">{locationName}</Link>
+          ? <Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} className="min-w-0 truncate hover:text-foreground">{locationName}</Link>
           : breadcrumbCollection ? <Link to={dashboardRoutes.model} params={{ model: breadcrumbCollection.id }}
           search={listContext ? { ...listContext.search, page: listContext.originPage } : { locale: scope.selection, stage: scope.stage }}
-          className="min-w-0 truncate hover:text-ui-fg-base" onClick={event => {
+          className="min-w-0 truncate hover:text-foreground" onClick={event => {
             if (listContext?.originIndex === undefined || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
             const distance = historyState.__TSR_index - listContext.originIndex
             if (distance > 0 && router.history.canGoBack()) {
@@ -639,11 +664,10 @@ function RootRoute(): UI {
           }}>{trashCollection?.labels?.plural ?? breadcrumbCollection.label}</Link> : <span className="truncate" aria-current={detail ? undefined : 'page'}>{locationName}</span>}</>}
         {detail && <><ChevronRight aria-hidden="true" /><span className="min-w-0 truncate" aria-current="page">{detail}</span></>}
       </nav>}>
-      <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
+      {topbar.resolved.zones.main?.map(entry => <div key={entry.id} className="min-w-0">{entry.id === 'perspective' ? <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
         if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
         else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })
-      } : undefined} />
-      <LocaleSwitcher bootstrap={data} scope={scope} document={currentDocument} />
+      } : undefined} /> : <LocaleSwitcher bootstrap={data} scope={scope} document={currentDocument} />}</div>)}
     </Shell>
     </DashboardHomeContext.Provider>
     </WorkspaceMenuActions.Provider>
@@ -659,7 +683,7 @@ function RootRoute(): UI {
     </Suspense>}
     {playgroundOpen && !playgroundScope && <div role="status" className="sr-only">{t('developer.queryPlayground.unavailable')}</div>}
     <CommandPalette {...productivity.overlay} />
-    <Toaster position="bottom-right" containerAriaLabel={t('common.status.notifications')} />
+    <Toaster position="bottom-right" theme={theme === 'dark' ? 'dark' : theme === 'light' ? 'light' : 'system'} containerAriaLabel={t('common.status.notifications')} />
   </TooltipProvider>
 }
 
@@ -683,9 +707,9 @@ function destinationTarget(destination: WorkspaceDestination, search: Pick<Searc
   }
 }
 
-const navigationClass = 'txt-compact-small-plus flex min-h-7 w-full min-w-0 items-center gap-x-2 rounded-md py-0.5 ps-0.5 pe-2 text-start text-ui-fg-subtle outline-hidden transition-fg hover:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus [&>svg]:mx-1 [&>svg]:size-4 [&>svg]:shrink-0'
+const navigationClass = 'text-sm flex min-h-7 w-full min-w-0 items-center gap-x-2 rounded-md py-0.5 ps-0.5 pe-2 text-start text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline [&>svg]:mx-1 [&>svg]:size-4 [&>svg]:shrink-0'
 
-function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, recents, rows, expanded, onToggle, mobileRail, search, shortcuts, launch }: {
+function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, recents, rows, expanded, onToggle, mobileRail, search, shortcuts, launch, workspaceIdentity, actorIdentity, layoutSettings }: {
   favorites: readonly CommandEntry[]
   recents: readonly CommandEntry[]
   rows: readonly NavigationRow[]
@@ -699,44 +723,68 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   openQueries?: (() => void) | undefined
   theme: ThemePreference
   onThemeChange(theme: ThemePreference): void
+  workspaceIdentity?: string | undefined
+  actorIdentity?: string | undefined
+  layoutSettings?: ReactNode | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const branding = useDashboardBranding()
+  const navLayoutId = (id: string) => `nav.x${Array.from(id, char => char.codePointAt(0)!.toString(16)).join('-')}`
+  const customizableRows = rows.slice(0,198)
+  const layoutDefinition: LayoutDefinition = {
+    id: 'dashboard.sidebar', zones: [{ id: 'main' }],
+    entries: [
+      ...customizableRows.map(row => ({ id: navLayoutId(row.id), zone: 'main', required: true })),
+      { id: 'favorites', zone: 'main', hideable: true },
+      { id: 'recents', zone: 'main', hideable: true },
+    ],
+  }
+  const layout = useDashboardLayout(layoutDefinition, workspaceIdentity, actorIdentity, entry => {
+    if (entry.id === 'favorites') return t('productivity.favorites')
+    if (entry.id === 'recents') return t('productivity.recents')
+    return customizableRows.find(row => navLayoutId(row.id) === entry.id)?.label ?? entry.id
+  }, t('navigation.layout.customizeSidebar'))
+  const orderedNavigation = (layout.resolved.zones.main ?? []).map(entry => {
+    if (entry.id.startsWith('nav.x')) {
+      const row = rows.find(candidate => navLayoutId(candidate.id) === entry.id)
+      return row ? <NavigationTree key={entry.id} rows={[row]} expanded={expanded} onToggle={onToggle} /> : null
+    }
+    if (entry.id === 'favorites') return favorites.length > 0 ? <div key={entry.id} className="flex flex-col gap-y-1">
+      <Text size="xsmall" weight="plus" className="px-1.5 text-muted-foreground">{t('productivity.favorites')}</Text>
+      {favorites.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}><Star aria-hidden="true" /><span className="truncate">{item.label}</span></button>)}
+    </div> : null
+    if (entry.id === 'recents') return recents.length > 0 ? <details key={entry.id}>
+      <summary className="text-xs min-h-7 cursor-pointer rounded-md px-1.5 py-1.5 text-muted-foreground outline-hidden hover:bg-accent focus-visible:focus-outline">{t('productivity.recents')}</summary>
+      <div className="mt-1 flex flex-col gap-y-1">{recents.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}><Clock aria-hidden="true" /><span className="truncate">{item.label}</span></button>)}</div>
+    </details> : null
+    return null
+  })
   return <aside className="flex min-h-0 w-full flex-1 flex-col">
     <div className="shrink-0 px-3 pt-3 lg:pt-0">
       <div className="lg:grid lg:h-[var(--dashboard-topbar-height,calc(3.25rem_+_1px))] lg:grid-rows-[minmax(0,1fr)_1px]">
         <div className="lg:flex lg:items-center">
-          <Link to={dashboardRoutes.home} className="flex w-full min-w-0 items-center gap-x-2.5 rounded-md px-2 py-1 text-ui-fg-base outline-hidden focus-visible:shadow-borders-focus">
+          <Link to={dashboardRoutes.home} className="flex w-full min-w-0 items-center gap-x-2.5 rounded-md px-2 py-1 text-foreground outline-hidden focus-visible:focus-outline">
             <span className="flex min-w-0 items-center" role="img" aria-label={branding.name}>{branding.logo}</span>
           </Link>
         </div>
-        <div className="my-2.5 lg:m-0"><Divider variant="dashed" /></div>
+        <div className="my-2.5 lg:m-0"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
       </div>
       <div className="lg:grid lg:h-[var(--dashboard-document-toolbar-height,calc(3rem_+_1px))] lg:grid-rows-[minmax(0,1fr)_1px]">
         <div className="lg:flex lg:items-center"><SidebarSearch search={search} launch={launch} /></div>
-        <div className="mt-2.5 lg:m-0"><Divider variant="dashed" /></div>
+        <div className="mt-2.5 lg:m-0"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
       </div>
     </div>
     {mobileRail && <div className="shrink-0 px-3 pt-2 lg:hidden">{mobileRail}</div>}
-    <nav aria-label={t('navigation.primary')} className="flex min-h-0 flex-1 flex-col gap-y-5 overflow-y-auto px-3 py-3 [scrollbar-width:thin]">
-      <NavigationTree rows={rows} expanded={expanded} onToggle={onToggle} />
-      {favorites.length > 0 && <div className="flex flex-col gap-y-1">
-        <Text size="xsmall" weight="plus" className="px-1.5 text-ui-fg-muted">{t('productivity.favorites')}</Text>
-        {favorites.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}>
-          <Star aria-hidden="true" /><span className="truncate">{item.label}</span>
-        </button>)}
-      </div>}
-      {recents.length > 0 && <details>
-        <summary className="txt-compact-xsmall-plus min-h-7 cursor-pointer rounded-md px-1.5 py-1.5 text-ui-fg-muted outline-hidden hover:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus">{t('productivity.recents')}</summary>
-        <div className="mt-1 flex flex-col gap-y-1">
-          {recents.map(item => <button key={item.id} type="button" className={navigationClass} onClick={item.run}>
-            <Clock aria-hidden="true" /><span className="truncate">{item.label}</span>
-          </button>)}
-        </div>
-      </details>}
+    <nav aria-label={t('navigation.primary')} className="flex min-h-0 flex-1 flex-col gap-y-1 overflow-y-auto px-3 py-2 [scrollbar-width:thin]">
+      {orderedNavigation}
+      {rows.length > customizableRows.length && <NavigationTree rows={rows.slice(customizableRows.length)} expanded={expanded} onToggle={onToggle} />}
+      <details className="mt-2 border-t border-border pt-1.5">
+        <summary className="cursor-pointer rounded-control px-2 py-1 text-xs text-muted-foreground focus-visible:focus-outline">{t('navigation.layout.customize')}</summary>
+        <div className="grid gap-1">{layout.editor}{layoutSettings}</div>
+      </details>
     </nav>
-    <div className="shrink-0 bg-ui-bg-subtle">
-      <div className="px-3"><Divider variant="dashed" /></div>
+    <div className="shrink-0 bg-muted">
+      <div className="px-3"><Separator className="border-t border-dashed border-border bg-transparent" /></div>
       <UserMenu developerUI={developerUI} openQueries={openQueries} theme={theme} onThemeChange={onThemeChange} shortcuts={shortcuts} launch={launch} />
     </div>
   </aside>
@@ -764,11 +812,11 @@ function SidebarSearch({ search, collapsed, launch }: {
     },
   }
   if (collapsed) return <Tooltip content={search.label}>
-    <IconButton type="button" size="small" variant="transparent" aria-label={search.label} {...trigger}>
+    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={search.label} {...trigger}>
       {Icon && <Icon aria-hidden={true} />}
     </IconButton>
   </Tooltip>
-  return <button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-x-2.5 rounded-md bg-ui-bg-subtle px-2 py-1 text-start text-ui-fg-subtle outline-hidden transition-fg hover:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus" {...trigger}>
+  return <button type="button" className="flex w-full min-w-0 cursor-pointer items-center gap-x-2.5 rounded-md bg-muted px-2 py-1 text-start text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline" {...trigger}>
     {Icon && <Icon aria-hidden={true} className="shrink-0" />}
     <Text as="span" size="small" leading="compact" weight="plus" className="min-w-0 flex-1 truncate">{search.label}</Text>
     {binding && <Shortcut shortcut={binding} />}
@@ -796,8 +844,8 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
   return <DropdownMenu>
     <div className="p-3">
       <DropdownMenu.Trigger ref={trigger} className={clx(
-        'grid w-full cursor-pointer grid-cols-[24px_minmax(0,1fr)_15px] items-center gap-2 rounded-md bg-ui-bg-subtle py-1 ps-0.5 pe-2 text-start outline-hidden',
-        'hover:bg-ui-bg-subtle-hover data-[state=open]:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus',
+        'grid w-full cursor-pointer grid-cols-[24px_minmax(0,1fr)_15px] items-center gap-2 rounded-md bg-muted py-1 ps-0.5 pe-2 text-start outline-hidden',
+        'hover:bg-accent data-[state=open]:bg-accent focus-visible:focus-outline',
       )}>
         <span className="flex size-6 items-center justify-center" aria-hidden="true">
           <Avatar size="xsmall" fallback={accountName.slice(0, 2)} />
@@ -805,7 +853,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         <span className="grid min-w-0">
           <Text size="xsmall" weight="plus" leading="compact" className="truncate">{accountName}</Text>
         </span>
-        <EllipsisHorizontal className="text-ui-fg-muted" aria-hidden="true" />
+        <EllipsisHorizontal className="text-muted-foreground" aria-hidden="true" />
       </DropdownMenu.Trigger>
     </div>
     <DropdownMenu.Content side="top" align="start" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 min-w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-trigger-width)`}
@@ -825,7 +873,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         else shortcuts.run()
       }}>
       <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
-        <Avatar size="small" variant="rounded" fallback={accountName.slice(0, 2)} aria-hidden="true" />
+        <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden="true" />
         <div className="min-w-0">
           <Text size="small" weight="plus" leading="compact" className="truncate">{accountName}</Text>
         </div>
@@ -835,7 +883,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}>{t('auth.signOut')}</DropdownMenu.Item>
       <DropdownMenu.Separator />
       <DropdownMenu.Item onSelect={() => { openShortcuts.current = true }}>
-        {shortcuts.icon && <shortcuts.icon className="me-2 shrink-0 text-ui-fg-subtle" aria-hidden={true} />}{shortcuts.label}
+        {shortcuts.icon && <shortcuts.icon className="me-2 shrink-0 text-muted-foreground" aria-hidden={true} />}{shortcuts.label}
       </DropdownMenu.Item>
       {(developerUI || openQueries) && <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger><Code className="me-2 shrink-0" aria-hidden="true" />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
@@ -846,7 +894,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       </DropdownMenu.SubMenu>}
       <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger>
-          <CircleHalfSolid className="me-2 shrink-0 text-ui-fg-subtle" aria-hidden="true" />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
+          <CircleHalfSolid className="me-2 shrink-0 text-muted-foreground" aria-hidden="true" />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
           <DropdownMenu.RadioGroup value={theme}>
             {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => (
@@ -1005,7 +1053,7 @@ function LocaleSwitcher({ bootstrap, scope, document, onPick }: { bootstrap: Das
           className="[&>span:last-child]:min-w-0">
           <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {code ? <LocaleLabel locale={code} metadata={metadata} wrap /> : allLabel}
-            {status && <span className="shrink-0 txt-xsmall text-ui-fg-muted">{t(`common.status.${status}`)}</span>}
+            {status && <span className="shrink-0 text-xs text-muted-foreground">{t(`common.status.${status}`)}</span>}
           </span>
         </Select.Item>
       })}
@@ -1029,11 +1077,15 @@ function PerspectiveSwitcher({ scope, onPick }: { onPick?: ((stage: 'draft' | 'p
     else void navigate({ to: dashboardRoutes.model, params: { model: model.id },
       search: (old: SearchState) => scope.singleton ? context : { ...old, ...context, page: 1 } })
   }
-  return <div className="flex min-w-0 max-w-full items-center gap-1 [&>button]:min-w-0" role="group" aria-label={t('publishing.perspective')}>
-    <Button type="button" size="small" variant={scope.stage === 'draft' ? 'secondary' : 'transparent'} aria-pressed={scope.stage === 'draft'} onClick={() => change('draft')}><span className="truncate">{t('publishing.allContent')}</span></Button>
-    <Button type="button" size="small" variant={scope.stage === 'published' ? 'secondary' : 'transparent'}
-      className={scope.stage === 'published' ? 'text-ui-tag-green-text' : undefined}
-      aria-pressed={scope.stage === 'published'} onClick={() => change('published')}><span className="truncate">{t('common.status.published')}</span></Button>
+  return <div className="flex min-w-0 max-w-full items-center gap-0.5 [&>button]:min-w-0" role="group" aria-label={t('publishing.perspective')}>
+    <Button type="button" size="sm" variant="ghost" aria-pressed={scope.stage === 'draft'} onClick={() => change('draft')}
+      className="text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-foreground">
+      <span className="truncate">{t('publishing.draftPerspective')}</span>
+    </Button>
+    <Button type="button" size="sm" variant="ghost" aria-pressed={scope.stage === 'published'} onClick={() => change('published')}
+      className="text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-success">
+      <span className="truncate">{t('common.status.published')}</span>
+    </Button>
   </div>
 }
 

@@ -9,8 +9,13 @@ import { mediaQueryKey, posterTarget } from '../../core/api/media-state.js'
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PointerEvent } from 'react'
-import { Button, FocusModal, Heading, Input, Select, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { mediaGeometry } from '@aonida/backend/browser'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import type { AssetUsage } from '@aonida/backend/browser'
 import { ChooseAssetModal } from './media-usage.js'
 import { AssetUsagePreview } from './media-preview.js'
@@ -251,12 +256,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       onCloseAutoFocus={event => {
         if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
       }}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('media.edit', { kind: kindLabel })}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('media.edit', { kind: kindLabel })}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="grid min-h-0 flex-1 grid-rows-[minmax(240px,45dvh)_auto] overflow-auto overscroll-contain md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:grid-rows-[minmax(0,1fr)]">
         <FocusModal.Description id={descriptionId} className="sr-only">{t('media.framingDescription')}</FocusModal.Description>
         <section className="flex min-h-0 min-w-0 flex-col p-3 md:px-6 md:pt-4 md:pb-6" aria-label={t('media.framingWorkspace', { kind: kindLabel })}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="small" variant={mode === item ? "secondary" : "transparent"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="small" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}>−</Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="small" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}>+</Button><Button variant="transparent" size="small" onClick={() => setZoom(1)}>{t('media.fit')}</Button></div></div>
-          <div className="grid min-h-0 flex-1 place-items-center-safe overflow-auto rounded-md bg-ui-bg-subtle [container-type:size]"><div className="relative" style={{ aspectRatio: mode === 'preview' ? ratio : width / height,
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}>−</Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}>+</Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}>{t('media.fit')}</Button></div></div>
+          <div className="grid min-h-0 flex-1 place-items-center-safe overflow-auto rounded-md bg-muted [container-type:size]"><div className="relative" style={{ aspectRatio: mode === 'preview' ? ratio : width / height,
             width: `calc(min(94cqw, ${(mode === 'preview' ? ratio : width / height) * 94}cqh, 1100px) * ${zoom})`,
           }}>
             <div className="absolute inset-0 touch-none overflow-hidden select-none" ref={surface} onPointerDown={focalPointer} onPointerMove={onPointerMove} onLostPointerCapture={() => { drag.current = undefined }}>
@@ -269,8 +274,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                 if (naturalWidth && naturalHeight) setSource({ width: naturalWidth, height: naturalHeight })
               }} style={mode === 'preview' ? mediaStyle : undefined} />}
               {mode === 'crop' && <>
-                <div className="pointer-events-none absolute inset-0 bg-ui-fg-on-inverted/50" style={{ clipPath: cropShade(crop) }} />
-                <div className="absolute cursor-move touch-none border-2 border-ui-fg-on-inverted shadow-borders-base" style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.width * 100}%`, height: `${crop.height * 100}%` }}>
+                <div className="pointer-events-none absolute inset-0 bg-primary-foreground/50" style={{ clipPath: cropShade(crop) }} />
+                <div className="absolute cursor-move touch-none border-2 border-primary-foreground shadow-xs" style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.width * 100}%`, height: `${crop.height * 100}%` }}>
                   <button type="button" className="absolute inset-0 cursor-move" aria-label={t('media.moveCrop')}
                     onPointerDown={beginCropMove} onKeyDown={event => {
                       const shift = arrowOffset(event.key, event.shiftKey)
@@ -279,7 +284,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                       updateCrop({ ...crop, x: crop.x + shift.x, y: crop.y + shift.y })
                     }} />
                   {cropHandles.map(({ corner }) => <button key={corner} type="button"
-                    className="absolute size-3 rounded-xs bg-ui-fg-on-inverted shadow-elevation-card-rest data-[corner=nw]:-start-1 data-[corner=nw]:-top-1 data-[corner=ne]:-end-1 data-[corner=ne]:-top-1 data-[corner=sw]:-start-1 data-[corner=sw]:-bottom-1 data-[corner=se]:-end-1 data-[corner=se]:-bottom-1 data-[diagonal=true]:cursor-nwse-resize data-[diagonal=false]:cursor-nesw-resize" data-corner={corner} data-diagonal={corner === 'nw' || corner === 'se'} aria-label={t(`media.cropHandles.${corner}`)}
+                    className="absolute size-3 rounded-xs bg-primary-foreground shadow-xs data-[corner=nw]:-start-1 data-[corner=nw]:-top-1 data-[corner=ne]:-end-1 data-[corner=ne]:-top-1 data-[corner=sw]:-start-1 data-[corner=sw]:-bottom-1 data-[corner=se]:-end-1 data-[corner=se]:-bottom-1 data-[diagonal=true]:cursor-nwse-resize data-[diagonal=false]:cursor-nesw-resize" data-corner={corner} data-diagonal={corner === 'nw' || corner === 'se'} aria-label={t(`media.cropHandles.${corner}`)}
                     onPointerDown={event => beginCropResize(event, corner)}
                     onKeyDown={event => {
                       const shift = arrowOffset(event.key, event.shiftKey)
@@ -289,50 +294,50 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                     }} />)}
                 </div>
               </>}
-              {mode === 'focal' && <button type="button" className="absolute z-1 grid size-6 -translate-1/2 cursor-grab place-items-center rounded-full border-2 border-ui-fg-on-inverted bg-ui-fg-interactive text-ui-fg-on-color shadow-elevation-card-rest" aria-label={t('media.moveFocal')} style={{ left: `${focal.x * 100}%`, top: `${focal.y * 100}%` }} onKeyDown={event => { const step = event.shiftKey ? .05 : .01; const shifts: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }; const shift = shifts[event.key]; if (!shift) return; event.preventDefault(); const point = focal; setFraming(current => ({ ...current, focalPoint: { x: clamp(point.x + shift[0], focalBounds.x, focalBounds.x + focalBounds.width), y: clamp(point.y + shift[1], focalBounds.y, focalBounds.y + focalBounds.height) } })) }}><span aria-hidden="true">+</span></button>}
+              {mode === 'focal' && <button type="button" className="absolute z-1 grid size-6 -translate-1/2 cursor-grab place-items-center rounded-full border-2 border-primary-foreground bg-link text-primary-foreground shadow-xs" aria-label={t('media.moveFocal')} style={{ left: `${focal.x * 100}%`, top: `${focal.y * 100}%` }} onKeyDown={event => { const step = event.shiftKey ? .05 : .01; const shifts: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }; const shift = shifts[event.key]; if (!shift) return; event.preventDefault(); const point = focal; setFraming(current => ({ ...current, focalPoint: { x: clamp(point.x + shift[0], focalBounds.x, focalBounds.x + focalBounds.width), y: clamp(point.y + shift[1], focalBounds.y, focalBounds.y + focalBounds.height) } })) }}><span aria-hidden="true">+</span></button>}
             </div>
           </div></div>
         </section>
-        <aside className="flex min-h-0 min-w-0 flex-col gap-6 border-t border-ui-border-base p-4 md:overflow-y-auto md:overscroll-contain md:border-s md:border-t-0 [&>section]:flex [&>section]:flex-col [&>section]:gap-3 [&_figure]:max-w-36">
-          <section><h3>{t('media.framing')}</h3><span className="grid gap-1.5 txt-small text-ui-fg-subtle">{t('media.aspectRatio')}</span><div className="flex flex-wrap gap-1.5">{ratios.map(item => {
+        <aside className="flex min-h-0 min-w-0 flex-col gap-6 border-t border-border p-4 md:overflow-y-auto md:overscroll-contain md:border-s md:border-t-0 [&>section]:flex [&>section]:flex-col [&>section]:gap-3 [&_figure]:max-w-36">
+          <section><h3>{t('media.framing')}</h3><span className="grid gap-1.5 text-sm text-muted-foreground">{t('media.aspectRatio')}</span><div className="flex flex-wrap gap-1.5">{ratios.map(item => {
               const selected = item.value === 0 ? framing.aspectRatio === undefined && !framing.crop
                 : item.value === -1 ? framing.aspectRatio === null : Math.abs((framing.aspectRatio ?? 0) - item.value) < .001
-              return <Button type="button" size="small" variant={selected ? 'secondary' : 'transparent'} key={item.value} aria-pressed={selected} onClick={() => applyRatio(item.value)}>{'key' in item ? t(`media.ratios.${item.key}`) : item.label}</Button>
+              return <Button type="button" size="sm" variant={selected ? 'secondary' : 'ghost'} key={item.value} aria-pressed={selected} onClick={() => applyRatio(item.value)}>{'key' in item ? t(`media.ratios.${item.key}`) : item.label}</Button>
             })}</div>
-            <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:txt-small [&>label]:text-ui-fg-subtle [&_input]:max-w-20">{(['x', 'y', 'width', 'height'] as const).map(key => <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : t(key === 'width' ? 'media.cropSize.width' : 'media.cropSize.height')}<Input type="number" min="0" max="100" step="1" value={Math.round(crop[key] * 100)} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const unit = clamp(value / 100); const next = { ...crop, [key]: unit }; if (key === 'x') next.width = Math.min(next.width, 1 - unit); if (key === 'y') next.height = Math.min(next.height, 1 - unit); if (key === 'width') next.x = Math.min(next.x, 1 - unit); if (key === 'height') next.y = Math.min(next.y, 1 - unit); updateCrop(next) }} /></label>)}</div>
-            <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:txt-small [&>label]:text-ui-fg-subtle [&_input]:max-w-20">{(['x', 'y'] as const).map(axis => <label key={axis}>{t('media.focalAxis', { axis: axis.toUpperCase() })}<Input aria-label={t('media.focalPercent', { axis: axis.toUpperCase() })} type="number" min="0" max="100" value={Math.round(focal[axis] * 100)} onChange={event => { const unit = clamp(Number(event.target.value) / 100); const point = focal; setFraming(current => ({ ...current, focalPoint: { ...point, [axis]: clamp(unit, focalBounds[axis], focalBounds[axis] + focalBounds[axis === 'x' ? 'width' : 'height']) } })) }} /></label>)}</div>
-            <Button variant="transparent" size="small" onClick={() => { setFraming({}); setZoom(1) }}>{t('media.resetFraming')}</Button>
-            {!isVideo && <Button variant="secondary" size="small" disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}>{busy ? t('media.processing') : t('media.downloadCrop')}</Button>}
+            <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y', 'width', 'height'] as const).map(key => <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : t(key === 'width' ? 'media.cropSize.width' : 'media.cropSize.height')}<Input type="number" min="0" max="100" step="1" value={Math.round(crop[key] * 100)} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const unit = clamp(value / 100); const next = { ...crop, [key]: unit }; if (key === 'x') next.width = Math.min(next.width, 1 - unit); if (key === 'y') next.height = Math.min(next.height, 1 - unit); if (key === 'width') next.x = Math.min(next.x, 1 - unit); if (key === 'height') next.y = Math.min(next.y, 1 - unit); updateCrop(next) }} /></label>)}</div>
+            <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y'] as const).map(axis => <label key={axis}>{t('media.focalAxis', { axis: axis.toUpperCase() })}<Input aria-label={t('media.focalPercent', { axis: axis.toUpperCase() })} type="number" min="0" max="100" value={Math.round(focal[axis] * 100)} onChange={event => { const unit = clamp(Number(event.target.value) / 100); const point = focal; setFraming(current => ({ ...current, focalPoint: { ...point, [axis]: clamp(unit, focalBounds[axis], focalBounds[axis] + focalBounds[axis === 'x' ? 'width' : 'height']) } })) }} /></label>)}</div>
+            <Button variant="ghost" size="sm" onClick={() => { setFraming({}); setZoom(1) }}>{t('media.resetFraming')}</Button>
+            {!isVideo && <Button variant="secondary" size="sm" disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}>{busy ? t('media.processing') : t('media.downloadCrop')}</Button>}
           </section>
           {isVideo && (initialUsage || target) && <section>
             <h3>{t('media.poster')}</h3>
             {poster ? <AssetUsagePreview usage={{ model: posterModel, assetId: poster, framing: posterFrame }} client={client} /> : <p>{t('media.noPoster')}</p>}
             <input ref={fileRef} hidden type="file" accept="image/*" onChange={event => void uploadPoster(event.currentTarget.files?.[0])} />
             {destinations > 1 && <div className="grid gap-1.5">
-              <Text size="small" className="text-ui-fg-subtle">{t('media.posterDestination')}</Text>
+              <Text size="small" className="text-muted-foreground">{t('media.posterDestination')}</Text>
               <Select value={uploadModel} onValueChange={setUploadModel} size="small" disabled={busy}>
                 <Select.Trigger aria-label={t('media.posterDestination')}><Select.Value placeholder={t('media.chooseCollection')} /></Select.Trigger>
                 <Select.Content>{imageCollections.map(collection => <Select.Item key={collection.id} value={collection.id}>{collection.label}</Select.Item>)}</Select.Content>
               </Select>
             </div>}
             <div className="flex flex-wrap gap-1">
-              <Button type="button" variant="secondary" size="small" disabled={busy} onClick={() => setPickingPoster(true)}>{t('media.chooseImage')}</Button>
-              <Button type="button" variant="secondary" size="small" disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
-              <Button type="button" variant="transparent" size="small" disabled={busy || !destination} onClick={() => void captureFrame()}>{t('media.captureFrame')}</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setPickingPoster(true)}>{t('media.chooseImage')}</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={busy || !destination} onClick={() => void captureFrame()}>{t('media.captureFrame')}</Button>
               {poster && <>
-                <Button type="button" variant="transparent" size="small" disabled={busy} onClick={() => void editPoster()}>{t('media.editPosterFraming')}</Button>
-                <Button type="button" variant="transparent" size="small" disabled={busy} onClick={() => { setPoster(''); setPosterFrame({}) }}>{t('media.removePoster')}</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void editPoster()}>{t('media.editPosterFraming')}</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setPoster(''); setPosterFrame({}) }}>{t('media.removePoster')}</Button>
               </>}
             </div>
             <small>{t('media.cancelledAssetsRemain')}</small>
           </section>}
-          <section><h3>{t('media.metadata')}</h3><div className="txt-small text-ui-fg-subtle">{metadata.contentType} · {formatFileSize(metadata.size, i18n.language)}</div>{metadata.width && metadata.height && <div className="txt-small text-ui-fg-subtle">{t('media.pixelDimensions', { width: metadata.width, height: metadata.height })}</div>}{isVideo && <div className="txt-small text-ui-fg-subtle">{metadata.duration !== undefined ? t('media.durationWithValue', { duration: formatDuration(metadata.duration, i18n.language) }) : t('media.durationBrowser', { duration: formatDuration(duration, i18n.language) })}{metadata.videoCodec ? ` · ${metadata.videoCodec}` : ''}{metadata.rotation ? ` · ${t('media.rotationDegrees', { degrees: metadata.rotation })}` : ''}</div>}<label className="grid gap-1.5 txt-small text-ui-fg-subtle">{t('media.alternativeText')}<Input maxLength={2000} value={alt} onChange={event => setAlt(event.target.value)} /></label>{initialUsage && <label>{t('media.caption')}<Input maxLength={2000} value={caption} onChange={event => setCaption(event.target.value)} /></label>}</section>
-          {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+          <section><h3>{t('media.metadata')}</h3><div className="text-sm text-muted-foreground">{metadata.contentType} · {formatFileSize(metadata.size, i18n.language)}</div>{metadata.width && metadata.height && <div className="text-sm text-muted-foreground">{t('media.pixelDimensions', { width: metadata.width, height: metadata.height })}</div>}{isVideo && <div className="text-sm text-muted-foreground">{metadata.duration !== undefined ? t('media.durationWithValue', { duration: formatDuration(metadata.duration, i18n.language) }) : t('media.durationBrowser', { duration: formatDuration(duration, i18n.language) })}{metadata.videoCodec ? ` · ${metadata.videoCodec}` : ''}{metadata.rotation ? ` · ${t('media.rotationDegrees', { degrees: metadata.rotation })}` : ''}</div>}<label className="grid gap-1.5 text-sm text-muted-foreground">{t('media.alternativeText')}<Input maxLength={2000} value={alt} onChange={event => setAlt(event.target.value)} /></label>{initialUsage && <label>{t('media.caption')}<Input maxLength={2000} value={caption} onChange={event => setCaption(event.target.value)} /></label>}</section>
+          {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
         </aside>
       </FocusModal.Body>
       <FocusModal.Footer>
-        <FocusModal.Close asChild><Button type="button" variant="secondary" size="small" disabled={busy}>{t('media.cancel')}</Button></FocusModal.Close>
-        <Button type="button" size="small" isLoading={busy} disabled={busy} onClick={() => void save()}>{busy ? t('common.status.saving') : t('media.save')}</Button>
+        <FocusModal.Close asChild><Button type="button" variant="secondary" size="sm" disabled={busy}>{t('media.cancel')}</Button></FocusModal.Close>
+        <Button type="button" size="sm" loading={busy} disabled={busy} onClick={() => void save()}>{busy ? t('common.status.saving') : t('media.save')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
     {pickingPoster && <ChooseAssetModal client={client} model={initialUsage ? undefined : target} kind="image" initialSelection={poster ? [{ model: posterModel, id: poster }] : undefined} onClose={() => setPickingPoster(false)} onSelect={choice => {

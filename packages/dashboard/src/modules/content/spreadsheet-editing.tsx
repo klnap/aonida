@@ -1,8 +1,13 @@
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
-import { ExclamationCircle } from '@medusajs/icons'
-import { Button, IconButton, Input, Select, Text, Tooltip } from '@medusajs/ui'
+import { IconAlertCircle as ExclamationCircle } from '@tabler/icons-react'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Select } from "../../components/ui/select.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardDocument, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -306,15 +311,15 @@ export function SpreadsheetCell({ model, document, field, locale, referenceLocal
       onCommit={direction => { if (sheet.commit()) { if (direction) moveFocus(direction); else focusTrigger() } }}
       onCancel={() => { sheet.cancel(); focusTrigger() }} />
       : active ? <Text size="xsmall" role="status">{t('collections.editCells.loadingCell')}</Text>
-      : editable ? <Button data-cell-trigger type="button" className="min-w-0 flex-1 justify-start" size="small" variant="transparent"
+      : editable ? <Button data-cell-trigger type="button" className="min-w-0 flex-1 justify-start" size="sm" variant="ghost"
         aria-label={label} aria-describedby={change?.error ? issueId : undefined}
-        onClick={() => void sheet.start(cell, referenceLocale)} isLoading={change?.pending ?? false} disabled={change?.pending ?? false}>
+        onClick={() => void sheet.start(cell, referenceLocale)} loading={change?.pending ?? false} disabled={change?.pending ?? false}>
         <span className="truncate">{shown || '—'}</span>
       </Button> : <span className="truncate">{shown || '—'}{translationMissing && <span className="sr-only"> {t('collections.editCells.translationRequired')}</span>}</span>}
     {change?.error !== undefined && <>
       <span className="sr-only" id={issueId} role="alert">{errorText}</span>
       <Tooltip content={change.review ? t('collections.editCells.reviewError', { error: errorText }) : errorText}>
-        <IconButton type="button" size="small" variant="transparent" className="shrink-0 text-ui-fg-error" disabled={!allowEdit || translationMissing}
+        <IconButton type="button" size="icon-sm" variant="ghost" className="shrink-0 text-destructive" disabled={!allowEdit || translationMissing}
           aria-label={change.review ? t('collections.editCells.latestValue') : t('collections.editCells.editCellError')} aria-describedby={issueId}
           onClick={() => { if (change.review) void sheet.review(cell); else if (active) element.current?.querySelector<HTMLElement>('input, [role=combobox]')?.focus(); else void sheet.start(cell, referenceLocale) }}>
           <ExclamationCircle aria-hidden="true" />
@@ -358,7 +363,6 @@ function CellInput({ draft, sheet, describedBy, onCommit, onCancel }: {
     </Select>
   }
   const type = field.type === 'datetime' ? 'datetime-local' : field.type === 'date' ? 'date' : 'text'
-  return <Input ref={node => { control.current = node }} aria-label={label} aria-describedby={describedBy} aria-invalid={Boolean(describedBy)}
-    size="small" type={type} inputMode={field.type === 'number' ? 'decimal' : undefined} step={type === 'datetime-local' ? '0.001' : undefined}
+  return <Input ref={node => { control.current = node }} aria-label={label} aria-describedby={describedBy} aria-invalid={Boolean(describedBy)} type={type} inputMode={field.type === 'number' ? 'decimal' : undefined} step={type === 'datetime-local' ? '0.001' : undefined}
     className="min-w-0 flex-1" value={value} onChange={event => update(event.target.value, event.target.validity.badInput)} onKeyDown={keys} />
 }

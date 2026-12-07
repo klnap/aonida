@@ -71,6 +71,13 @@ module.exports = {
       to: { path: '^(packages/database-postgres/|apps/)|^packages/backend/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
     },
     {
+      name: 'dashboard-one-primitive-foundation',
+      comment: 'Dashboard and example extensions use Base UI and Tabler for first-party controls.',
+      severity: 'error',
+      from: { path: '^(packages/dashboard/src/|apps/playground/dashboard/)' },
+      to: { path: '(?:^|node_modules/)(?:@medusajs/(?:ui|icons|ui-preset)(?:/|$)|@radix-ui/|radix-ui(?:/|$))' },
+    },
+    {
       name: 'dashboard-layers',
       comment: 'Dashboard layering: app composes modules; modules use core, layouts and components; core and components never import modules or app.',
       severity: 'error',

@@ -37,4 +37,4 @@ await build({
   },
 })
 await rm(resolve(outputDirectory, 'styles-build.js'), { force: true })
-console.log('Compiled @aonida/dashboard/styles.css with the Medusa UI preset and Dashboard sources.')
+console.log('Compiled @aonida/dashboard/styles.css with Dashboard design tokens.')

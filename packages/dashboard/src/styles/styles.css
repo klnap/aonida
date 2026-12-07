@@ -1,10 +1,19 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
-@import "@medusajs/ui-preset/theme.css";
 @import "./rhea.css";
 @source "../";
 @source "../../../cms/src/dashboard.html";
-@source "../../node_modules/@medusajs/ui/dist";
+
+/* The consumer can import Tailwind's theme layer again for its own utilities. */
+:root {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, monospace;
+}
+
+@utility focus-outline {
+  outline: 2px solid color-mix(in oklch, var(--ring) 75%, transparent);
+  outline-offset: 1px;
+}
 
 @font-face {
   font-family: "Inter";

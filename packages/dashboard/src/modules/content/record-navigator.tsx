@@ -2,8 +2,10 @@ import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { ChevronLeft, ChevronRight } from '@medusajs/icons'
-import { IconButton, Text, Tooltip } from '@medusajs/ui'
+import { IconChevronLeft as ChevronLeft, IconChevronRight as ChevronRight } from '@tabler/icons-react'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
 import { collectionOptions, collectionTranslation, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
@@ -69,12 +71,12 @@ export function RecordNavigator({ model, id, locale, allLocales, stage }: {
     finally { pending.current = false; setBusy(false) }
   }
   return <div className="flex shrink-0 items-center gap-1">
-    <Tooltip content={t('collections.navigator.previous')}><IconButton size="small" variant="transparent" aria-label={t('collections.navigator.previous')} disabled={!before || busy} onClick={() => before && void navigateRecord(before)}>
+    <Tooltip content={t('collections.navigator.previous')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.previous')} disabled={!before || busy} onClick={() => before && void navigateRecord(before)}>
       <ChevronLeft aria-hidden="true" /></IconButton></Tooltip>
-    <Text size="xsmall" className="whitespace-nowrap tabular-nums text-ui-fg-muted" aria-live="polite">
+    <Text size="xsmall" className="whitespace-nowrap tabular-nums text-muted-foreground" aria-live="polite">
       {recordPosition ?? <><span className="sr-only">{current.isFetching || previous.isFetching || next.isFetching ? t('collections.navigator.findingPosition') : t('collections.navigator.positionUnavailable')}</span><span aria-hidden="true">—</span></>}
     </Text>
-    <Tooltip content={t('collections.navigator.next')}><IconButton size="small" variant="transparent" aria-label={t('collections.navigator.next')} disabled={!after || busy} onClick={() => after && void navigateRecord(after)}>
+    <Tooltip content={t('collections.navigator.next')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.next')} disabled={!after || busy} onClick={() => after && void navigateRecord(after)}>
       <ChevronRight aria-hidden="true" /></IconButton></Tooltip>
   </div>
 }

@@ -1,22 +1,22 @@
-import { clx } from '@medusajs/ui'
-import { ContextMenu } from 'radix-ui'
+import { ContextMenu } from '@base-ui/react/context-menu'
+import { cn } from 'cn'
 import type { ReactElement } from 'react'
-import { useTranslation } from 'react-i18next'
 
 export function ContextActions({ children, actions }: {
   children: ReactElement
   actions: readonly { label: string; run: () => void; danger?: boolean }[]
 }) {
-  const { i18n } = useTranslation('dashboard')
-  return <ContextMenu.Root dir={i18n.dir()}>
-    <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+  return <ContextMenu.Root>
+    <ContextMenu.Trigger render={children} />
     {actions.length > 0 && <ContextMenu.Portal>
-      <ContextMenu.Content collisionPadding={8} className="max-h-[var(--radix-context-menu-content-available-height)] min-w-40 overflow-auto rounded-lg bg-ui-bg-component p-1 text-ui-fg-base outline-hidden shadow-elevation-flyout">
-        {actions.map(action => <ContextMenu.Item key={action.label} onSelect={action.run}
-          className={clx('txt-compact-small cursor-pointer select-none rounded-md px-2 py-1.5 outline-hidden data-[highlighted]:bg-ui-bg-component-hover', action.danger && 'text-ui-fg-error')}>
-          {action.label}
-        </ContextMenu.Item>)}
-      </ContextMenu.Content>
+      <ContextMenu.Positioner collisionPadding={8} className="z-[65]">
+        <ContextMenu.Popup className="max-h-(--available-height) min-w-40 overflow-auto rounded-popup corner-smooth border border-border bg-background p-1 text-foreground outline-none shadow-md">
+          {actions.map(action => <ContextMenu.Item key={action.label} onClick={action.run}
+            className={cn('cursor-default select-none rounded-control px-2 py-1.5 text-sm outline-none data-highlighted:bg-muted', action.danger && 'text-destructive')}>
+            {action.label}
+          </ContextMenu.Item>)}
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
     </ContextMenu.Portal>}
   </ContextMenu.Root>
 }

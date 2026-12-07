@@ -1,5 +1,7 @@
-import { QueueList } from '@medusajs/icons'
-import { DropdownMenu, IconButton, Tooltip } from '@medusajs/ui'
+import { IconListDetails as QueueList } from '@tabler/icons-react'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TableOfContentsItem } from '@aonida/backend/browser'
@@ -19,10 +21,10 @@ export function RichTextContentsMenu({ items, onNavigate, onOpenChange }: {
   return <DropdownMenu {...(onOpenChange ? { onOpenChange } : {})}>
     <Tooltip content={label}>
       <DropdownMenu.Trigger asChild>
-        <IconButton type="button" size="small" variant="transparent" aria-label={label}><QueueList aria-hidden="true" /></IconButton>
+        <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label}><QueueList aria-hidden="true" /></IconButton>
       </DropdownMenu.Trigger>
     </Tooltip>
-    <DropdownMenu.Content align="start" className="max-h-[min(50dvh,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" aria-label={label}
+    <DropdownMenu.Content align="start" className="max-h-[min(50dvh,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" aria-label={label}
       onCloseAutoFocus={event => {
         if (picked.current && onNavigate(picked.current)) event.preventDefault()
         picked.current = undefined

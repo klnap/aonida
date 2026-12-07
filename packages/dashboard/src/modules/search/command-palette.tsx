@@ -2,12 +2,19 @@ import { Shortcut } from '../../components/shortcut.js'
 // Adapted from Medusa v2.23.1 dashboard/src/components/search/search.tsx
 // and packages/dashboard/src/components/layout/user-menu/user-menu.tsx.
 // Copyright (c) 2021 Medusajs. MIT License, see MEDUSA-LICENSE.txt.
-import { ArrowUturnLeft, MagnifyingGlass, Spinner, TriangleDownMini, XMark } from '@medusajs/icons'
-import { Badge, Button, DropdownMenu, Heading, IconButton, Input, Text, clx } from '@medusajs/ui'
+import { IconArrowBackUp as ArrowUturnLeft, IconSearch as MagnifyingGlass, IconLoader2 as Spinner, IconChevronDown as TriangleDownMini, IconX as XMark } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { useFormatForDisplay } from '@tanstack/react-hotkeys'
 import { useQuery } from '@tanstack/react-query'
 import { Command } from 'cmdk'
-import { Dialog } from 'radix-ui'
+import { Dialog } from '@base-ui/react/dialog'
 import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDashboardClient } from '../../core/api/dashboard-queries.js'
@@ -22,7 +29,7 @@ import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboa
 interface PaletteProps {
   readonly mode: PaletteMode | undefined
   readonly onClose: () => void
-  readonly restoreFocus: () => void
+  readonly restoreFocus: () => HTMLElement | undefined
   readonly context: DashboardActionContext
   readonly searchEnabled: boolean
   readonly searchLocale?: string | undefined
@@ -42,7 +49,7 @@ interface PaletteProps {
 
 type ResultGroup = { id: string; label: string; rows: readonly CommandEntry[]; empty?: string | undefined }
 
-const centeredDialog = 'fixed start-1/2 top-1/2 flex w-[calc(100%-1rem)] min-w-0 -translate-y-1/2 flex-col overflow-hidden border border-ui-border-base outline-hidden shadow-elevation-modal ltr:-translate-x-1/2 rtl:translate-x-1/2'
+const centeredDialog = 'flex w-full min-w-0 flex-col overflow-hidden border border-border bg-background text-foreground shadow-xl outline-none corner-smooth transition-[opacity,transform] duration-150 data-starting-style:scale-[0.99] data-starting-style:opacity-0 data-ending-style:scale-[0.99] data-ending-style:opacity-0 motion-reduce:transition-none'
 const shortcutDisplay = { separatorToken: '' } as const
 
 
@@ -150,38 +157,43 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     listRef.current?.scrollTo({ top: 0 })
   }
 
-  return <Dialog.Root open={props.open} onOpenChange={open => { if (!open) props.onClose() }}>
+  return <Dialog.Root modal open={props.open} onOpenChange={open => { if (!open) props.onClose() }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 bg-ui-bg-overlay" />
-      <Dialog.Content dir={i18n.dir()} className={clx(centeredDialog, 'max-h-[calc(100dvh-1rem)] max-w-2xl rounded-xl bg-ui-bg-base')}
-        onOpenAutoFocus={event => { event.preventDefault(); inputRef.current?.focus() }}
-        onCloseAutoFocus={event => {
-          event.preventDefault()
+      <Dialog.Backdrop className="fixed inset-0 z-[60] bg-black/45 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
+      <Dialog.Viewport className="rhea fixed inset-0 z-[61] flex items-center justify-center overflow-y-auto overscroll-contain p-2 sm:p-4">
+      <Dialog.Popup dir={i18n.dir()} className={clx(centeredDialog, 'max-h-[calc(100dvh-1rem)] max-w-2xl rounded-overlay')}
+        initialFocus={inputRef}
+        finalFocus={() => {
           setArea('all')
           setQuery('')
           setDebounced('')
           setActiveResult('')
-          props.restoreFocus()
+          return props.restoreFocus()
         }}
-        onEscapeKeyDown={event => { if (event.isComposing || event.keyCode === 229) event.preventDefault() }}>
+        onKeyDown={event => {
+          if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+            event.preventDefault()
+            event.preventBaseUIHandler()
+          }
+        }}>
         <Dialog.Title className="sr-only">{t('productivity.palette')}</Dialog.Title>
         <Dialog.Description className="sr-only">{t('productivity.searchDescription')}</Dialog.Description>
         <Command value={selection} onValueChange={setActiveResult} shouldFilter={false} vimBindings={false} label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')} className="flex min-h-0 flex-col overflow-hidden">
-          <div className="shrink-0 border-b border-ui-border-base" onKeyDown={event => {
+          <div className="shrink-0 border-b border-border" onKeyDown={event => {
             if (event.target !== inputRef.current) event.stopPropagation()
           }}>
             <div className="px-4 pt-4">
               <DropdownMenu dir={i18n.dir()}>
                 <DropdownMenu.Trigger asChild>
-                  <button type="button" className="max-w-full rounded-md outline-hidden focus-visible:shadow-borders-focus"
+                  <button type="button" className="max-w-full rounded-md outline-hidden focus-visible:focus-outline"
                     aria-label={t('productivity.searchArea', { area: selectedArea.label })}>
-                    <Badge size="2xsmall" className="max-w-full cursor-pointer transition-fg hover:bg-ui-bg-base-pressed">
+                    <Badge size="2xsmall" className="max-w-full cursor-pointer transition-colors hover:bg-accent">
                       <span className="min-w-0 truncate">{selectedArea.label}</span>
-                      <TriangleDownMini className="shrink-0 text-ui-fg-muted" aria-hidden="true" />
+                      <TriangleDownMini className="shrink-0 text-muted-foreground" aria-hidden="true" />
                     </Badge>
                   </button>
                 </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="start" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] max-w-(--radix-dropdown-menu-content-available-width) overflow-auto`}
+                <DropdownMenu.Content align="start" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[min(360px,var(--available-height))] max-w-(--available-width) overflow-auto`}
                   onKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => { event.preventDefault(); inputRef.current?.focus() }}>
                   <DropdownMenu.RadioGroup value={selectedArea.id} onValueChange={setScope}>
                     {areas.map(option => <Fragment key={option.id}>
@@ -193,15 +205,15 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               </DropdownMenu>
             </div>
             <div className="flex min-w-0 items-center gap-x-2 px-4 py-3">
-              {selectedArea.id !== 'all' && <IconButton type="button" size="small" variant="transparent" aria-label={t('productivity.allAreas')} onClick={() => {
+              {selectedArea.id !== 'all' && <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('productivity.allAreas')} onClick={() => {
                 setScope('all')
                 inputRef.current?.focus()
-              }}><ArrowUturnLeft aria-hidden="true" className="text-ui-fg-muted" /></IconButton>}
+              }}><ArrowUturnLeft aria-hidden="true" className="text-muted-foreground" /></IconButton>}
               <Command.Input ref={inputRef} value={query} onValueChange={changeQuery} maxLength={120}
                 placeholder={t('productivity.searchPlaceholder')} aria-label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')}
-                className="h-6 min-w-0 flex-1 rounded-md bg-transparent text-sm outline-hidden placeholder:text-ui-fg-muted" />
-              {pending && <Spinner aria-hidden="true" className="shrink-0 animate-spin text-ui-fg-muted motion-reduce:animate-none" />}
-              {query && <Button variant="transparent" size="small" type="button" className="shrink-0 text-ui-fg-muted" onClick={() => {
+                className="h-6 min-w-0 flex-1 rounded-md bg-transparent text-sm outline-hidden placeholder:text-muted-foreground" />
+              {pending && <Spinner aria-hidden="true" className="shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
+              {query && <Button variant="ghost" size="sm" type="button" className="shrink-0 text-muted-foreground" onClick={() => {
                 changeQuery('')
                 inputRef.current?.focus()
               }}>{t('productivity.clearSearch')}</Button>}
@@ -209,30 +221,30 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
           </div>
           <Command.List ref={listRef} label={t('productivity.searchResults')} className="h-[300px] min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-4">
             {groups.map(group => group.rows.length ? <Command.Group key={group.id} heading={group.label}
-              className="overflow-hidden text-ui-fg-base **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-3 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:txt-compact-xsmall-plus **:[[cmdk-group-heading]]:text-ui-fg-muted">
+              className="overflow-hidden text-foreground **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:pt-3 **:[[cmdk-group-heading]]:pb-1 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:text-muted-foreground">
               {group.rows.map(entry => <Command.Item key={entry.id} value={entry.id} onSelect={entry.run}
-                className="txt-compact-small flex min-w-0 cursor-pointer select-none items-center gap-x-3 rounded-md p-2 outline-hidden hover:bg-ui-bg-base-hover focus-visible:bg-ui-bg-base-hover aria-selected:bg-ui-bg-base-hover">
-                {entry.icon && <entry.icon className="shrink-0 text-ui-fg-subtle" aria-hidden={true} />}
+                className="text-sm flex min-w-0 cursor-pointer select-none items-center gap-x-3 rounded-md p-2 outline-hidden hover:bg-muted focus-visible:bg-muted aria-selected:bg-muted">
+                {entry.icon && <entry.icon className="shrink-0 text-muted-foreground" aria-hidden={true} />}
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>
-                {entry.detail && <span className="max-w-1/3 truncate text-ui-fg-muted">{entry.detail}</span>}
+                {entry.detail && <span className="max-w-1/3 truncate text-muted-foreground">{entry.detail}</span>}
                 <Shortcut shortcut={entry.shortcut} commandBarShortcut={entry.commandBarShortcut} />
               </Command.Item>)}
             </Command.Group> : group.empty ? <div key={group.id} className="px-2 pt-3">
-              <Text size="xsmall" weight="plus" className="text-ui-fg-muted">{group.label}</Text>
-              <Text size="small" className="py-2 text-ui-fg-muted">{group.empty}</Text>
+              <Text size="xsmall" weight="plus" className="text-muted-foreground">{group.label}</Text>
+              <Text size="small" className="py-2 text-muted-foreground">{group.empty}</Text>
             </div> : null)}
             {failed && <div className="px-2"><InlineError error={failed.error} retrying={failed.isFetching} retry={() => void failed.refetch()} /></div>}
             <div role="status">
-              {pending && !failed && <Text size="small" className={hasRows ? 'sr-only' : 'px-2 pt-3 text-ui-fg-subtle'}>{t('productivity.searching')}</Text>}
-              {!pending && !failed && !hasRows && <div className="flex min-h-32 flex-col items-center justify-center gap-y-3 px-2 py-6 text-center text-ui-fg-subtle sm:min-h-[236px]">
+              {pending && !failed && <Text size="small" className={hasRows ? 'sr-only' : 'px-2 pt-3 text-muted-foreground'}>{t('productivity.searching')}</Text>}
+              {!pending && !failed && !hasRows && <div className="flex min-h-32 flex-col items-center justify-center gap-y-3 px-2 py-6 text-center text-muted-foreground sm:min-h-[236px]">
                 <MagnifyingGlass aria-hidden="true" />
                 <Text size="small" weight="plus" leading="compact">{t(term ? 'productivity.noMatches' : 'productivity.searchPrompt')}</Text>
               </div>}
-              {!pending && !failed && truncated && <Text size="small" className="px-2 pt-3 text-ui-fg-subtle">{t('productivity.searchLimited')}</Text>}
+              {!pending && !failed && truncated && <Text size="small" className="px-2 pt-3 text-muted-foreground">{t('productivity.searchLimited')}</Text>}
             </div>
           </Command.List>
         </Command>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-ui-border-base bg-ui-bg-field px-4 py-3 text-ui-fg-subtle">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-border bg-background px-4 py-3 text-muted-foreground">
           <div className="flex items-center gap-x-2">
             <Text size="xsmall" leading="compact">{t('productivity.destinations')}</Text>
             <div className="flex items-center gap-x-1">
@@ -240,13 +252,14 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               <Shortcut commandBarShortcut="ArrowUp" />
             </div>
           </div>
-          <div aria-hidden="true" className="h-3 w-px bg-ui-border-strong" />
+          <div aria-hidden="true" className="h-3 w-px bg-input" />
           <div className="flex items-center gap-x-2">
             <Text size="xsmall" leading="compact">{t('productivity.openResult')}</Text>
             <Shortcut commandBarShortcut="Enter" />
           </div>
         </div>
-      </Dialog.Content>
+      </Dialog.Popup>
+      </Dialog.Viewport>
     </Dialog.Portal>
   </Dialog.Root>
 }
@@ -255,7 +268,7 @@ export function ShortcutsDialog({ open, entries, onClose, restoreFocus }: {
   open: boolean
   entries: readonly CommandEntry[]
   onClose(): void
-  restoreFocus(): void
+  restoreFocus(): HTMLElement | undefined
 }) {
   const { t, i18n } = useTranslation('dashboard')
   const [query, setQuery] = useState('')
@@ -263,22 +276,26 @@ export function ShortcutsDialog({ open, entries, onClose, restoreFocus }: {
   const listRef = useRef<HTMLUListElement>(null)
   const matches = useEntryMatcher(query.trim())
   const rows = entries.filter(matches)
-  return <Dialog.Root open={open} onOpenChange={next => { if (!next) onClose() }}>
+  return <Dialog.Root modal open={open} onOpenChange={next => { if (!next) onClose() }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 bg-ui-bg-overlay" />
-      <Dialog.Content dir={i18n.dir()} aria-describedby={undefined}
-        className={clx(centeredDialog, 'max-h-[min(612px,calc(100dvh-1rem))] max-w-[560px] rounded-lg bg-ui-bg-subtle')}
-        onOpenAutoFocus={event => { event.preventDefault(); inputRef.current?.focus({ preventScroll: true }) }}
-        onCloseAutoFocus={event => { event.preventDefault(); setQuery(''); restoreFocus() }}
-        onEscapeKeyDown={event => { if (event.isComposing || event.keyCode === 229) event.preventDefault() }}>
-        <div className="flex shrink-0 flex-col gap-y-3 border-b border-ui-border-base px-6 py-4">
+      <Dialog.Backdrop className="fixed inset-0 z-[60] bg-black/45 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
+      <Dialog.Viewport className="rhea fixed inset-0 z-[61] flex items-center justify-center overflow-y-auto overscroll-contain p-2 sm:p-4">
+      <Dialog.Popup dir={i18n.dir()} aria-describedby={undefined}
+        className={clx(centeredDialog, 'max-h-[min(612px,calc(100dvh-1rem))] max-w-[560px] rounded-overlay')}
+        initialFocus={inputRef}
+        finalFocus={() => { setQuery(''); return restoreFocus() }}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+            event.preventDefault()
+            event.preventBaseUIHandler()
+          }
+        }}>
+        <div className="flex shrink-0 flex-col gap-y-3 border-b border-border px-6 py-4">
           <div className="flex items-center justify-between gap-x-2">
-            <Dialog.Title asChild><Heading>{t('productivity.shortcuts')}</Heading></Dialog.Title>
+            <Dialog.Title render={<Heading />}>{t('productivity.shortcuts')}</Dialog.Title>
             <div className="flex shrink-0 items-center gap-x-2">
               <Shortcut commandBarShortcut="Escape" />
-              <Dialog.Close asChild>
-                <IconButton type="button" size="small" variant="transparent" aria-label={t('common.actions.close')}><XMark aria-hidden="true" /></IconButton>
-              </Dialog.Close>
+              <Dialog.Close render={<IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')}><XMark aria-hidden="true" /></IconButton>} />
             </div>
           </div>
           <Input ref={inputRef} type="search" value={query} onChange={event => {
@@ -286,14 +303,15 @@ export function ShortcutsDialog({ open, entries, onClose, restoreFocus }: {
             listRef.current?.scrollTo({ top: 0 })
           }} aria-label={t('productivity.searchShortcuts')} />
         </div>
-        <ul ref={listRef} className="min-h-0 flex-1 divide-y divide-ui-border-base overflow-y-auto overscroll-contain">
-          {rows.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 py-3 text-ui-fg-subtle">
+        <ul ref={listRef} className="min-h-0 flex-1 divide-y divide-border overflow-y-auto overscroll-contain">
+          {rows.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 py-3 text-muted-foreground">
             <Text size="small" className="min-w-0 wrap-anywhere">{entry.label}</Text>
             <Shortcut shortcut={entry.shortcut} commandBarShortcut={entry.commandBarShortcut} />
           </li>)}
-          {!rows.length && <li className="px-6 py-3"><Text size="small" role="status" className="text-ui-fg-muted">{t('productivity.noMatches')}</Text></li>}
+          {!rows.length && <li className="px-6 py-3"><Text size="small" role="status" className="text-muted-foreground">{t('productivity.noMatches')}</Text></li>}
         </ul>
-      </Dialog.Content>
+      </Dialog.Popup>
+      </Dialog.Viewport>
     </Dialog.Portal>
   </Dialog.Root>
 }

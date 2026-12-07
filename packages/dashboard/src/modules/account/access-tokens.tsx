@@ -1,5 +1,14 @@
 import { message, messageText } from '../../i18n/errors.js'
-import { Alert, Button, Checkbox, Container, Heading, Input, Label, Select, StatusBadge, Text } from '@medusajs/ui'
+import { Alert } from '../../components/ui/alert.js'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { Select } from "../../components/ui/select.js"
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -89,17 +98,17 @@ export function AccessTokens() {
   return <Container className="grid gap-4 p-5">
     <div className="flex items-center justify-between gap-3">
       <div><Heading level="h2">{t('account.tokens.title')}</Heading>
-        <Text size="small" className="text-ui-fg-subtle">{t('account.tokens.description')}</Text></div>
-      {!open && <Button type="button" size="small" onClick={() => { setSecret(undefined); setOpen(true) }}>{t('account.tokens.create')}</Button>}
+        <Text size="small" className="text-muted-foreground">{t('account.tokens.description')}</Text></div>
+      {!open && <Button type="button" size="sm" onClick={() => { setSecret(undefined); setOpen(true) }}>{t('account.tokens.create')}</Button>}
     </div>
     {secret && <Alert variant="warning">
       <div className="grid gap-2">
         <Text size="small" weight="plus">{t('account.tokens.secretTitle')}</Text>
         <Text size="small">{t('account.tokens.secretDescription')}</Text>
-        <code className="block break-all rounded-md bg-ui-bg-field p-2 text-xs">{secret}</code>
+        <code className="block break-all rounded-md bg-background p-2 text-xs">{secret}</code>
         <div className="flex gap-2">
-          <Button type="button" size="small" variant="secondary" onClick={() => void navigator.clipboard.writeText(secret)}>{t('account.tokens.copy')}</Button>
-          <Button type="button" size="small" variant="secondary" onClick={() => setSecret(undefined)}>{t('account.tokens.stored')}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(secret)}>{t('account.tokens.copy')}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setSecret(undefined)}>{t('account.tokens.stored')}</Button>
         </div>
       </div>
     </Alert>}
@@ -112,13 +121,13 @@ export function AccessTokens() {
             <Select.Trigger id="token-expiry"><Select.Value /></Select.Trigger>
             <Select.Content>{['7', '30', '90', '365'].map(value => <Select.Item key={value} value={value}>{t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
           </Select></div>
-        <fieldset className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{t('account.tokens.capabilities')}</legend>
+        <fieldset className="grid gap-2"><legend className="text-foreground text-sm font-medium">{t('account.tokens.capabilities')}</legend>
           {permissions.map(permission => <div key={permission} className="flex items-center gap-2">
             <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => { const next = new Set(current); if (value === true) next.add(permission); else next.delete(permission); return next })} />
             <Label htmlFor={`perm-${permission}`}>{permissionLabel(t, permission)}</Label></div>)}
         </fieldset>
         {([['models', models, setModels, modelIds, t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, localeCodes, t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
-          <fieldset key={key} className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{title}</legend>
+          <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm font-medium">{title}</legend>
             <div className="flex items-center gap-2"><Checkbox id={`${key}-all`} checked={scope.all} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`${key}-all`}>{all}</Label></div>
             {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
               <Checkbox id={`${key}-${option}`} checked={scope.selected.has(option)} onCheckedChange={value => set(toggle(scope, option, value === true))} /><Label htmlFor={`${key}-${option}`}>{option}</Label></div>)}
@@ -129,23 +138,23 @@ export function AccessTokens() {
         <Text size="small">{[...granted].map(permission => permissionLabel(t, permission)).join(', ')}</Text>
         <Text size="small">{t('account.tokens.models')}: {summary(models, t('account.tokens.allModels'))}</Text>
         <Text size="small">{t('account.tokens.locales')}: {summary(locales, t('account.tokens.allLocales'))}</Text>
-        <Text size="xsmall" className="text-ui-fg-subtle">{t('account.tokens.reviewNote')}</Text>
+        <Text size="xsmall" className="text-muted-foreground">{t('account.tokens.reviewNote')}</Text>
       </div>}
-      {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+      {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
       <div className="flex gap-2">
-        <Button type="submit" isLoading={busy} disabled={busy || !complete}>{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
+        <Button type="submit" loading={busy} disabled={busy || !complete}>{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
         <Button type="button" variant="secondary" onClick={() => reviewing ? setReviewing(false) : reset()}>{reviewing ? t('account.tokens.back') : t('common.actions.cancel')}</Button>
       </div>
     </form>}
-    {credentials.isError ? <Text size="small" className="text-ui-fg-error">{t('account.tokens.loadFailed')}</Text> : <ul className="grid gap-3">
+    {credentials.isError ? <Text size="small" className="text-destructive">{t('account.tokens.loadFailed')}</Text> : <ul className="grid gap-3">
       {(credentials.data ?? []).map(credential => <li key={credential.id} className="flex items-start justify-between gap-3">
         <div className="min-w-0 grid gap-0.5">
           <Text size="small" weight="plus" className="truncate">{credential.name} <StatusBadge color={credential.status === 'active' ? 'green' : 'grey'}>{t(credential.status === 'active' ? 'account.tokens.active' : credential.status === 'revoked' ? 'account.tokens.revoked' : 'account.tokens.expired')}</StatusBadge></Text>
-          <Text size="xsmall" className="text-ui-fg-subtle">{credential.prefix ? `${credential.prefix}… · ` : ''}{credential.expiresAt ? t('account.expires', { date: new Date(credential.expiresAt).toLocaleDateString() }) : ''}{credential.lastUsedAt ? ` · ${t('account.tokens.lastUsed', { date: new Date(credential.lastUsedAt).toLocaleString() })}` : ''}</Text>
-          <Text size="xsmall" className="text-ui-fg-subtle">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
-          <Text size="xsmall" className="text-ui-fg-subtle">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>
+          <Text size="xsmall" className="text-muted-foreground">{credential.prefix ? `${credential.prefix}… · ` : ''}{credential.expiresAt ? t('account.expires', { date: new Date(credential.expiresAt).toLocaleDateString() }) : ''}{credential.lastUsedAt ? ` · ${t('account.tokens.lastUsed', { date: new Date(credential.lastUsedAt).toLocaleString() })}` : ''}</Text>
+          <Text size="xsmall" className="text-muted-foreground">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
+          <Text size="xsmall" className="text-muted-foreground">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>
         </div>
-        {credential.status === 'active' && <Button type="button" size="small" variant="secondary" onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
+        {credential.status === 'active' && <Button type="button" size="sm" variant="secondary" onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
       </li>)}
     </ul>}
   </Container>

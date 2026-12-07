@@ -2,7 +2,13 @@ import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Button, Checkbox, Input, Label, Popover, Select, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { Popover } from "../../components/ui/popover.js"
+import { Select } from "../../components/ui/select.js"
+import { Text } from '../../components/ui/typography.js'
 import { formatContentLink, isSafeRichTextUrl, parseContentLink } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
@@ -48,8 +54,8 @@ export function LinkPicker({ client, locale, value, newTab, apply, remove }: {
           linkOnly value={target?.id ?? null} onChange={id => setTarget(typeof id === 'string' ? { model: activeModel.id, id } : undefined)} />
       </div>}
       {target && activeModel && !activeModel.upload && <Link to={dashboardRoutes.document} params={{ model: target.model, id: target.id }}
-        search={{ stage: 'draft', locale }} target="_blank" rel="noopener noreferrer" className="txt-small text-ui-fg-interactive">{t('editor.relationships.link.inspect')}</Link>}
-      <Text size="xsmall" className="text-ui-fg-subtle">{t('editor.relationships.link.publicationAvailability')}</Text>
+        search={{ stage: 'draft', locale }} target="_blank" rel="noopener noreferrer" className="text-sm text-link">{t('editor.relationships.link.inspect')}</Link>}
+      <Text size="xsmall" className="text-muted-foreground">{t('editor.relationships.link.publicationAvailability')}</Text>
     </> : <>
       <Label className="grid gap-1">{type === 'anchor' ? t('editor.relationships.link.fragment') : t('editor.relationships.link.url')}
         <Input aria-label={type === 'anchor' ? t('editor.relationships.link.fragment') : t('editor.relationships.link.url')} value={url} onChange={event => setUrl(event.target.value)}
@@ -57,12 +63,12 @@ export function LinkPicker({ client, locale, value, newTab, apply, remove }: {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (valid) apply(href, blank) }
           }} />
       </Label>
-      {url && !valid && <Text size="xsmall" className="text-ui-fg-error" role="status">{type === 'anchor' ? t('editor.relationships.link.invalidFragment') : t('editor.relationships.link.invalidUrl')}</Text>}
+      {url && !valid && <Text size="xsmall" className="text-destructive" role="status">{type === 'anchor' ? t('editor.relationships.link.invalidFragment') : t('editor.relationships.link.invalidUrl')}</Text>}
     </>}
-    {newTab !== undefined && <Label size="small" className="flex items-center gap-2"><Checkbox checked={blank} onCheckedChange={value => setBlank(value === true)} />{t('editor.relationships.link.newTab')}</Label>}
+    {newTab !== undefined && <Label className="flex items-center gap-2"><Checkbox checked={blank} onCheckedChange={value => setBlank(value === true)} />{t('editor.relationships.link.newTab')}</Label>}
     <div className="flex justify-end gap-2">
-      {value && <Button type="button" variant="secondary" size="small" onClick={remove}>{t('common.actions.remove')}</Button>}
-      <Button type="button" size="small" disabled={!valid} onClick={() => apply(href, blank)}>{t('common.actions.apply')}</Button>
+      {value && <Button type="button" variant="secondary" size="sm" onClick={remove}>{t('common.actions.remove')}</Button>}
+      <Button type="button" size="sm" disabled={!valid} onClick={() => apply(href, blank)}>{t('common.actions.apply')}</Button>
     </div>
   </div>
 }

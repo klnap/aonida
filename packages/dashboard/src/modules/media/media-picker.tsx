@@ -1,8 +1,11 @@
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, FocusModal, Heading, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { InlineError } from '../../components/dashboard-states.js'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
 import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -82,12 +85,12 @@ export function AssetPicker({ client, mode = 'single', collections, kinds, initi
       onCloseAutoFocus={event => {
         if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
       }}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('media.select')}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('media.select')}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 overflow-auto p-4 md:px-6">
         <FocusModal.Description className="sr-only">{t('media.chooseForField')}</FocusModal.Description>
-        {error !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-ui-fg-error">{messageText(t, error)}</Text>}
+        {error !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, error)}</Text>}
         {bootstrap.isError && <InlineError error={bootstrap.error} retrying={bootstrap.isFetching} retry={() => void bootstrap.refetch()} />}
-        {bootstrap.isPending && <Text size="small" role="status" className="text-ui-fg-subtle">{t('media.loadingCollections')}</Text>}
+        {bootstrap.isPending && <Text size="small" role="status" className="text-muted-foreground">{t('media.loadingCollections')}</Text>}
         {availableBootstrap && <MediaWorkspace client={client} bootstrap={availableBootstrap} mode={mode}
           allowedModels={collections} allowedKinds={kinds} maxSelection={maxSelection} state={view} onStateChange={setView}
           droppedFiles={droppedFiles} onUploadBusy={setUploading}
@@ -100,7 +103,7 @@ export function AssetPicker({ client, mode = 'single', collections, kinds, initi
           selection={selection} onSelectionChange={setSelection} onNestedModal={setNested} />}
       </FocusModal.Body>
       <FocusModal.Footer>
-        <Button type="button" isLoading={busy} disabled={!canConfirm} onClick={() => void confirm()}>{mode === 'multiple' && selection.size ? t('media.selectCount', { count: selection.size }) : t('media.selectAction')}</Button>
+        <Button type="button" loading={busy} disabled={!canConfirm} onClick={() => void confirm()}>{mode === 'multiple' && selection.size ? t('media.selectCount', { count: selection.size }) : t('media.selectAction')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal>

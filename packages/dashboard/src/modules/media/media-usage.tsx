@@ -1,7 +1,7 @@
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
 import type { AssetUsage } from '@aonida/backend/browser'
 import { normalizeMediaFraming } from '@aonida/backend/browser'
 import type { MediaFraming } from '@aonida/backend/browser'
@@ -42,9 +42,9 @@ export function AssetUsageControl({ client, model, usage, kind, disabled, crossC
   return <div className="grid gap-3">
     {usage && <AssetUsagePreview usage={usage} client={client} />}
     {!disabled && <div className="flex flex-wrap gap-1">
-      <Button type="button" variant="secondary" size="small" onClick={() => setPicking(true)}>{usage ? t('media.replaceAsset') : t('media.chooseAsset')}</Button>
-      {usage && <Button type="button" variant="secondary" size="small" disabled={!metadata.data} onClick={() => setEditing(true)}>{t('media.editFraming')}</Button>}
-      {usage && <Button type="button" variant="transparent" size="small" onClick={() => onChange(null)}>{t('media.removeAsset')}</Button>}
+      <Button type="button" variant="secondary" size="sm" onClick={() => setPicking(true)}>{usage ? t('media.replaceAsset') : t('media.chooseAsset')}</Button>
+      {usage && <Button type="button" variant="secondary" size="sm" disabled={!metadata.data} onClick={() => setEditing(true)}>{t('media.editFraming')}</Button>}
+      {usage && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}>{t('media.removeAsset')}</Button>}
     </div>}
     {picking && <ChooseAssetModal client={client} model={crossCollection ? undefined : model} kind={kind} initialSelection={usage ? [{ model: usage.model, id: usage.assetId }] : undefined} onClose={() => setPicking(false)} onSelect={choice => {
       if (usage?.model !== choice.model || usage.assetId !== choice.document.id) onChange(defaultUsage(choice))

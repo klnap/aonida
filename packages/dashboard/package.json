@@ -21,8 +21,6 @@
     "./CHILLAX-ATTRIBUTION.txt": "./dist/CHILLAX-ATTRIBUTION.txt"
   },
   "peerDependencies": {
-    "@medusajs/icons": "^2.23.1",
-    "@medusajs/ui": "^4.3.1",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-router": "^1.170.46",
     "react": "^19.3.1",
@@ -41,6 +39,7 @@
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
     "@tanstack/react-hotkeys": "0.30.1",
+    "@tanstack/react-table": "9.3.1",
     "@tiptap/suggestion": "3.35.1",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/react": "0.1.0-beta.24",
@@ -49,16 +48,13 @@
     "codemirror": "^6.0.2",
     "i18next": "26.7.2",
     "react-i18next": "17.1.13",
-    "radix-ui": "1.8.1",
+    "sonner": "2.0.8",
     "@base-ui/react": "1.9.0",
     "@tabler/icons-react": "3.55.0",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2"
   },
   "devDependencies": {
-    "@medusajs/icons": "2.23.1",
-    "@medusajs/ui": "4.3.1",
-    "@medusajs/ui-preset": "2.23.1",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-query": "5.108.4",
     "@tanstack/react-router": "1.170.46",
@@ -78,9 +74,8 @@
     "@aonida/backend": "workspace:*"
   },
   "scripts": {
-    "build": "rm -rf dist && bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json && bun run build:styles",
-    "typecheck": "bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json --noEmit",
-    "generate-typography-catalog": "bun scripts/generate-typography-catalog.ts",
+    "build": "rm -rf dist && bun run generate-icon-catalog && tsc -p tsconfig.json && bun run build:styles",
+    "typecheck": "bun run generate-icon-catalog && tsc -p tsconfig.json --noEmit",
     "generate-icon-catalog": "bun scripts/generate-icon-catalog.ts",
     "build:styles": "bun scripts/build-styles.ts",
     "test": "bun test src"

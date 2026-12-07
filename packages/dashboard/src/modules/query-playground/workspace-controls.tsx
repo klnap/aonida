@@ -1,5 +1,7 @@
-import { BarsArrowDown } from '@medusajs/icons'
-import { clx, IconButton, Tooltip } from '@medusajs/ui'
+import { IconSortDescending as BarsArrowDown } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Tooltip } from "../../components/ui/tooltip.js"
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -7,7 +9,7 @@ export function WordWrap({ wrapped, onChange }: { wrapped: boolean; onChange(wra
   const { t } = useTranslation('dashboard')
   const label = t('developer.queryPlayground.layout.wordWrap')
   return <Tooltip content={t(wrapped ? 'developer.queryPlayground.layout.disableWrap' : 'developer.queryPlayground.layout.enableWrap')}>
-    <IconButton type="button" size="small" variant="transparent" className={wrapped ? 'bg-ui-bg-base-hover text-ui-fg-base' : undefined}
+    <IconButton type="button" size="icon-sm" variant="ghost" className={wrapped ? 'bg-muted text-foreground' : undefined}
       aria-label={label} aria-pressed={wrapped} onClick={() => onChange(!wrapped)}><BarsArrowDown aria-hidden="true" /></IconButton>
   </Tooltip>
 }
@@ -85,7 +87,7 @@ export function WorkspaceSeparator({ dimension, value, label, controls, onChange
 
   return <div ref={separator} role="separator" tabIndex={0} aria-label={label} aria-controls={controls}
     aria-orientation={vertical ? 'vertical' : 'horizontal'} aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.round(value)}
-    className={clx('relative z-10 shrink-0 touch-none bg-ui-border-base outline-hidden hover:bg-ui-border-interactive focus-visible:bg-ui-border-interactive data-[active]:bg-ui-border-interactive before:absolute before:content-[\'\']',
+    className={clx('relative z-10 shrink-0 touch-none bg-border outline-hidden hover:bg-ring focus-visible:bg-ring data-[active]:bg-ring before:absolute before:content-[\'\']',
       vertical ? 'hidden w-px cursor-col-resize before:inset-y-0 before:-inset-x-1.5 lg:block' : 'h-px cursor-row-resize before:inset-x-0 before:-inset-y-1.5')}
     onPointerDown={event => {
       if (event.button !== 0 || drag.current) return

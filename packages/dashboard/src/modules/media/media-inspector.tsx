@@ -4,7 +4,12 @@ import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Button, Drawer, Heading, Skeleton, Text } from '@medusajs/ui'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import type { MediaCatalogEntry } from '@aonida/backend/browser'
 import type { AssetUsage } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -13,6 +18,17 @@ import { mediaQueryKey, mediaUsageKey, posterTarget } from '../../core/api/media
 import { formatDuration, formatFileSize } from '../../components/dashboard-format.js'
 import { assetMetadataOptions, AssetUsagePreview, MediaThumbnail, asUsage } from './media-preview.js'
 import { MediaPlayer } from '@aonida/backend/media/react'
+import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
+import type { LayoutDefinition } from '../../core/layout/types.js'
+import type { ReactNode } from 'react'
+
+const mediaInspectorLayout: LayoutDefinition = {
+  id: 'dashboard.media.inspector', zones: [{ id: 'main' }], entries: [
+    { id: 'preview', zone: 'main', required: true },
+    { id: 'metadata', zone: 'main', required: true },
+    { id: 'usage', zone: 'main', hideable: true },
+  ],
+}
 
 
 export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, showRecord, registerModal, placement = 'panel', previewUsage, document: knownDocument, metadata: knownMetadata }: {
@@ -29,6 +45,12 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   metadata?: DashboardMediaMetadata | undefined
 }) {
   const { t, i18n } = useTranslation('dashboard')
+  const activeLayout = showRecord ? mediaInspectorLayout : {
+    ...mediaInspectorLayout,
+    entries: mediaInspectorLayout.entries.filter(entry => entry.id !== 'usage'),
+  }
+  const layout = useDashboardLayout(activeLayout, bootstrap.workspaceIdentity, bootstrap.authentication?.account?.email, entry =>
+    t(entry.id === 'preview' ? 'media.previewInfo' : entry.id === 'metadata' ? 'media.metadata' : 'media.usedInDocuments'))
   const playerLabels = {
     playPause: t('media.player.playPause'), play: t('media.player.play'), pause: t('media.player.pause'), seek: t('media.player.seek'),
     muteUnmute: t('media.player.muteUnmute'), mute: t('media.player.mute'), unmute: t('media.player.unmute'), volume: t('media.player.volume'),
@@ -66,19 +88,19 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   const setEditor = (open: boolean) => { setEditing(open); registerModal(open) }
   const visibleFields = modelSchema?.fields.filter(field => field.trackChanges !== false && !field.admin?.condition &&
     !['framing', 'posterFraming', 'poster', 'name'].includes(field.name) && typeof document?.[field.name] !== 'object') ?? []
-  const content = <>
-    {!file && metadata.isPending ? <Skeleton className="h-36 w-full" /> : file ? (
+  const preview: ReactNode = !file && metadata.isPending ? <Skeleton className="h-36 w-full" /> : file ? (
       usage && (file.kind === 'image' || file.kind === 'video') ?
         <AssetUsagePreview usage={usage} client={client} metadata={file} onDuration={setDuration} /> :
         file.kind === 'audio' ? <MediaPlayer labels={playerLabels} media={<audio preload="metadata" src={url} onLoadedMetadata={event => {
           if (Number.isFinite(event.currentTarget.duration)) setDuration(event.currentTarget.duration)
         }} />} /> : <MediaThumbnail asset={{ ...asset, file, kind: file.kind }} client={client} />
-    ) : <div className="grid justify-items-center gap-2 rounded-lg bg-ui-bg-subtle px-3 py-6 text-ui-fg-subtle" role="status">
+    ) : <div className="grid justify-items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground" role="status">
       {metadata.error && 'status' in metadata.error && metadata.error.status === 404 ? t('media.unavailableStorage') : t('media.previewFailed')}
-      <Button type="button" size="small" variant="transparent" onClick={() => void metadata.refetch()}>{t('media.retry')}</Button>
-    </div>}
+      <Button type="button" size="sm" variant="ghost" onClick={() => void metadata.refetch()}>{t('media.retry')}</Button>
+    </div>
+  const metadataSection = <>
     <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere"><Heading level="h3">{file?.filename ?? asset.filename}</Heading>{kindLabel && <Badge>{kindLabel}</Badge>}</div>
-    <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 txt-small [&_dt]:text-ui-fg-subtle [&_dd]:wrap-anywhere">
+    <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 text-sm [&_dt]:text-muted-foreground [&_dd]:wrap-anywhere">
       <dt>{t('media.collection')}</dt><dd>{modelSchema?.label ?? model}</dd>
       <dt>{t('media.mimeType')}</dt><dd>{file?.contentType ?? asset.file?.contentType ?? '—'}</dd>
       <dt>{t('media.size')}</dt><dd>{size === undefined ? t('common.actions.blank') : formatFileSize(size, i18n.language)}</dd>
@@ -91,13 +113,26 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
         return value == null || value === '' ? null : <div className="contents" key={field.name}><dt>{field.label ?? field.name}</dt><dd>{String(value)}</dd></div>
       })}
     </dl>
-    <div className="flex flex-wrap items-center justify-between gap-2 [&>a]:txt-small [&>a]:text-ui-fg-interactive [&>a]:underline">
-      {editable && <Button type="button" size="small" variant="secondary" disabled={!document} onClick={() => setEditor(true)}>{t('media.edit', { kind: kindLabel })}</Button>}
+    <div className="flex flex-wrap items-center justify-between gap-2 [&>a]:text-sm [&>a]:text-link [&>a]:underline">
+      {editable && <Button type="button" size="sm" variant="secondary" disabled={!document} onClick={() => setEditor(true)}>{t('media.edit', { kind: kindLabel })}</Button>}
       {showRecord && placement !== 'page' && <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(model, id) }}>{t('media.openRecord')}</Link>}
       {file && <a href={`${url}?download=1`} download={file.filename}>{t('media.downloadOriginal')}</a>}
-      {onDelete && <Button type="button" size="small" variant="transparent" onClick={onDelete}>{t('media.delete')}</Button>}
+      {onDelete && <Button type="button" size="sm" variant="ghost" onClick={onDelete}>{t('media.delete')}</Button>}
     </div>
-    {showRecord && <MediaReferences client={client} asset={asset} bootstrap={bootstrap} />}
+  </>
+  const sectionContent: Record<string, ReactNode> = {
+    preview,
+    metadata: metadataSection,
+  }
+  const content = <div className="grid min-w-0 gap-3">
+    {placement !== 'page' && layout.editor}
+    {[...(layout.resolved.zones.main ?? []), ...layout.resolved.hidden].map(entry => {
+      const hidden = layout.resolved.hidden.some(item => item.id === entry.id)
+      const section = entry.id === 'usage' && showRecord
+        ? <MediaReferences client={client} asset={asset} bootstrap={bootstrap} suspended={hidden} />
+        : sectionContent[entry.id]
+      return <div key={entry.id} hidden={hidden}>{section}</div>
+    })}
     {editable && editing && file && document && modelSchema && <Suspense fallback={<Skeleton className="h-8 w-full" />}>
       <MediaEditorSlot model={modelSchema} document={document} metadata={file} client={client}
         onClose={() => setEditor(false)} onSaved={saved => {
@@ -108,7 +143,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
           setEditor(false)
         }} />
     </Suspense>}
-  </>
+  </div>
   if (placement === 'page') return <section className="grid min-w-0 content-start gap-4" aria-label={t('media.previewInfo')}>{content}</section>
   if (placement === 'drawer') return <Drawer open onOpenChange={open => { if (!open && !editing) onClose() }}>
     <Drawer.Content aria-label={t('media.inspector')} onCloseAutoFocus={event => {
@@ -118,32 +153,32 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
       <Drawer.Body className="min-h-0 overflow-y-auto"><div className="grid min-w-0 gap-3">{content}</div></Drawer.Body>
     </Drawer.Content>
   </Drawer>
-  return <aside className="sticky top-3 grid max-h-[min(76vh,960px)] min-w-0 gap-3 overflow-y-auto rounded-lg border border-ui-border-base bg-ui-bg-base p-3.5" aria-label={t('media.inspector')}>
+  return <aside className="sticky top-3 grid max-h-[min(76vh,960px)] min-w-0 gap-3 overflow-y-auto rounded-lg border border-border bg-background p-3.5" aria-label={t('media.inspector')}>
     <header className="flex items-center justify-between gap-2">
       <Heading level="h2">{t('media.inspector')}</Heading>
-      <Button type="button" variant="transparent" size="small" onClick={onClose}>{t('media.close')}</Button>
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}>{t('media.close')}</Button>
     </header>
     {content}
   </aside>
 }
 
-function MediaReferences({ client, asset, bootstrap }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap }) {
+function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
   const { t } = useTranslation('dashboard')
   const [page, setPage] = useState(1)
   const query = useQuery({ queryKey: [...mediaUsageKey, asset.model, asset.id, page],
-    queryFn: ({ signal }) => client.mediaUsage(asset, page, signal) })
+    queryFn: ({ signal }) => client.mediaUsage(asset, page, signal), enabled: !suspended })
   const data = query.data
-  return <section className="grid gap-1.5 border-t border-ui-border-base pt-2.5 txt-small [&_li]:grid [&_li]:gap-0.5 [&_li]:border-b [&_li]:border-ui-border-base [&_li]:py-2 [&_li]:wrap-anywhere [&_a]:text-ui-fg-interactive [&_a]:underline" aria-label={t('media.usedInDocuments')}>
+  return <section className="grid gap-1.5 border-t border-border pt-2.5 text-sm [&_li]:grid [&_li]:gap-0.5 [&_li]:border-b [&_li]:border-border [&_li]:py-2 [&_li]:wrap-anywhere [&_a]:text-link [&_a]:underline" aria-label={t('media.usedInDocuments')}>
     <Heading level="h3">{t('media.usedInDocuments')}</Heading>
     {query.isPending && <Skeleton className="h-10 w-full" />}
     {query.isError && <div className="flex flex-wrap items-center gap-2">
-      <Text size="small" role="alert" className="text-ui-fg-error">{t('media.usageUnavailable')}</Text>
-      <Button type="button" size="small" variant="transparent" onClick={() => void query.refetch()}>{t('media.retry')}</Button>
+      <Text size="small" role="alert" className="text-destructive">{t('media.usageUnavailable')}</Text>
+      <Button type="button" size="sm" variant="ghost" onClick={() => void query.refetch()}>{t('media.retry')}</Button>
     </div>}
     {data && <>
       {!data.ready ? <p role="status">{t('media.usageBlocked')}</p> : <>
       <div className="flex flex-wrap gap-x-3 gap-y-1"><span>{t('media.documentCount', { count: data.documents })}</span><span>{t('media.referenceCount', { count: data.total })}</span></div>
-      <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 txt-small [&_dt]:text-ui-fg-subtle [&_dd]:wrap-anywhere">
+      <dl className="grid grid-cols-[1fr_1.5fr] gap-x-2.5 gap-y-1 text-sm [&_dt]:text-muted-foreground [&_dd]:wrap-anywhere">
         <dt>{t('media.working')}</dt><dd>{data.working}</dd>
         <dt>{t('media.published')}</dt><dd>{data.published}</dd>
         <dt>{t('media.historical')}</dt><dd>{data.historical}</dd>
@@ -164,9 +199,9 @@ function MediaReferences({ client, asset, bootstrap }: { client: DashboardClient
           {ref.scope === 'revision' && <small>{t('media.revision', { id: ref.recordId })}</small>}
         </li>
       })}</ul>
-      {data.total > 10 && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 txt-small text-ui-fg-subtle [&>div]:flex [&>div]:items-center [&>div]:gap-2">
-        <Button type="button" size="small" variant="transparent" disabled={page === 1} onClick={() => setPage(page - 1)}>{t('media.previous')}</Button>
-        <Button type="button" size="small" variant="transparent" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>{t('media.next')}</Button>
+      {data.total > 10 && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-muted-foreground [&>div]:flex [&>div]:items-center [&>div]:gap-2">
+        <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage(page - 1)}>{t('media.previous')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>{t('media.next')}</Button>
       </div>}
       </>}
     </>}

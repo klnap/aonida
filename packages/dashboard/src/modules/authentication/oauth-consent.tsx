@@ -1,4 +1,9 @@
-import { Alert, Badge, Button, Checkbox, Label, Text } from '@medusajs/ui'
+import { Alert } from '../../components/ui/alert.js'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { Text } from '../../components/ui/typography.js'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,10 +36,10 @@ export function OAuthConsent() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
 
-  if (view.isPending) return <AuthLayout title={t('oauth.consent.loading')}><Text size="small" className="text-ui-fg-subtle">{t('oauth.consent.loading')}</Text></AuthLayout>
-  if (view.isError || !view.data) return <AuthLayout title={t('oauth.consent.invalid')}><Alert variant="error">{t('oauth.consent.invalid')}</Alert></AuthLayout>
+  if (view.isPending) return <AuthLayout title={t('oauth.consent.loading')}><Text size="small" className="text-muted-foreground">{t('oauth.consent.loading')}</Text></AuthLayout>
+  if (view.isError || !view.data) return <AuthLayout title={t('oauth.consent.invalid')}><Alert variant="destructive">{t('oauth.consent.invalid')}</Alert></AuthLayout>
   const { request } = view.data
-  if (!request.resourceMatches) return <AuthLayout title={t('oauth.consent.title', { name: request.clientName })}><Alert variant="error">{t('oauth.consent.wrongResource')}</Alert></AuthLayout>
+  if (!request.resourceMatches) return <AuthLayout title={t('oauth.consent.title', { name: request.clientName })}><Alert variant="destructive">{t('oauth.consent.wrongResource')}</Alert></AuthLayout>
   const selection = granted ?? new Set(request.requested.filter(permission => permission.endsWith(':read')))
   const complete = selection.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0)
 
@@ -57,21 +62,21 @@ export function OAuthConsent() {
     <div className="grid gap-4">
       {request.redirectHosts.length > 0 && <div className="grid gap-0.5">
         <Text size="small" weight="plus">{t('oauth.consent.returnsTo', { hosts: request.redirectHosts.join(', ') })}</Text>
-        <Text size="xsmall" className="text-ui-fg-subtle">{t('oauth.consent.identityNote')}</Text>
+        <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.identityNote')}</Text>
       </div>}
-      <fieldset className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{t('oauth.consent.actions')}</legend>
-        <Text size="xsmall" className="text-ui-fg-subtle">{t('oauth.consent.requestedOnly')}</Text>
+      <fieldset className="grid gap-2"><legend className="text-foreground text-sm font-medium">{t('oauth.consent.actions')}</legend>
+        <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.requestedOnly')}</Text>
         {request.requested.map(permission => <div key={permission} className="flex items-center gap-2">
           <Checkbox id={`consent-${permission}`} checked={selection.has(permission)} disabled={busy}
             onCheckedChange={value => setGranted(() => { const next = new Set(selection); if (value === true) next.add(permission); else next.delete(permission); return next })} />
           <Label htmlFor={`consent-${permission}`}>{permissionLabel(t, permission)}</Label>
           {consequential.has(permission) && <Badge size="2xsmall" color="orange">{t('oauth.consent.consequential')}</Badge>}
         </div>)}
-        {selection.has('publication:publish') && <Text size="xsmall" className="text-ui-fg-subtle">{t('oauth.consent.publishNote')}</Text>}
-        {selection.has('translation:generate') && <Text size="xsmall" className="text-ui-fg-subtle">{t('oauth.consent.translateNote')}</Text>}
+        {selection.has('publication:publish') && <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.publishNote')}</Text>}
+        {selection.has('translation:generate') && <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.translateNote')}</Text>}
       </fieldset>
       {([['models', models, setModels, view.data.models.map(model => model.id), t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, view.data.locales.map(locale => locale.code), t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
-        <fieldset key={key} className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{title}</legend>
+        <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm font-medium">{title}</legend>
           <div className="flex items-center gap-2"><Checkbox id={`consent-${key}-all`} checked={scope.all} disabled={busy} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`consent-${key}-all`}>{all}</Label></div>
           {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
             <Checkbox id={`consent-${key}-${option}`} checked={scope.selected.has(option)} disabled={busy}
@@ -81,10 +86,10 @@ export function OAuthConsent() {
         <Checkbox id="consent-offline" checked={offline} disabled={busy} onCheckedChange={value => setOffline(value === true)} />
         <Label htmlFor="consent-offline">{t('oauth.consent.offline')}</Label>
       </div>}
-      {!complete && <Text size="xsmall" className="text-ui-fg-subtle">{t('oauth.consent.choose')}</Text>}
-      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+      {!complete && <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.choose')}</Text>}
+      {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
       <div className="flex gap-2">
-        <Button type="button" isLoading={busy} disabled={busy || !complete} onClick={() => void decide(true)}>{t('oauth.consent.approve')}</Button>
+        <Button type="button" loading={busy} disabled={busy || !complete} onClick={() => void decide(true)}>{t('oauth.consent.approve')}</Button>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => void decide(false)}>{t('oauth.consent.deny')}</Button>
       </div>
     </div>

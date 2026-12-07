@@ -1,5 +1,5 @@
-import { ArrowDownMini, ArrowUpMini } from '@medusajs/icons'
-import { DropdownMenu } from '@medusajs/ui'
+import { IconArrowDown as ArrowDownMini, IconArrowUp as ArrowUpMini } from '@tabler/icons-react'
+import { DropdownMenu } from "./ui/dropdown-menu.js"
 import { createContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 

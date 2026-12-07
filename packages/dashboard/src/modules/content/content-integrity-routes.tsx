@@ -7,11 +7,21 @@ import { DashboardMessageError, message, messageText } from '../../i18n/errors.j
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useRef, useState } from 'react'
-import { EllipsisHorizontal, Eye, Trash } from '@medusajs/icons'
+import { IconDots as EllipsisHorizontal, IconEye as Eye, IconTrash as Trash } from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { Button, DataTable, Drawer, DropdownMenu, Heading, IconButton, Select, StatusBadge, Text, createDataTableColumnHelper, useDataTable } from '@medusajs/ui'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { DataTable } from '../../components/data-table.js'
+import { createDataTableColumnHelper } from '../../components/data-table.js'
+import { useDataTable } from '../../components/data-table.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
@@ -66,7 +76,7 @@ export function ContentHealthRoute() {
     search: { state: model?.titleField ? search.q ?? '' : '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, replace: true }) },
     pagination: { state: { pageIndex: page - 1, pageSize: 10 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 } }) },
     columns: [
-      healthColumns.accessor('title', { header: t('collections.table.document'), cell: ({ row }) => <Button type="button" size="small" variant="transparent" aria-haspopup="dialog"
+      healthColumns.accessor('title', { header: t('collections.table.document'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
         className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere" onClick={event => {
           detailOpener.current = event.currentTarget
           setDetail({ id: row.original.id, key: context })
@@ -115,13 +125,13 @@ export function ContentHealthRoute() {
               </Select.Content>
             </Select>}
           </div>} />}
-        beforeTable={data && <Text size="small" className="text-ui-fg-subtle" role="status">{t('integrity.health.pageCounts', {
+        beforeTable={data && <Text size="small" className="text-muted-foreground" role="status">{t('integrity.health.pageCounts', {
           evaluated: data.evaluated,
           matching: data.rows.filter(row => row.issues.length > 0 && !row.unavailable).length,
           unavailable: data.rows.filter(row => row.unavailable).length,
         })}</Text>}>
         {!model ? <Text size="small" className="p-4">{t(search.model ? 'integrity.health.modelUnavailable' : 'integrity.health.none')}</Text>
-          : needsLocaleContext ? <Text role="status" size="small" className="p-4 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text>
+          : needsLocaleContext ? <Text role="status" size="small" className="p-4 text-center text-muted-foreground">{t('localization.chooseModelLocale')}</Text>
           : health.isPending ? <CollectionSkeleton label={t('integrity.health.loading')} />
           : health.isError ? <ErrorPanel title={t('integrity.health.loadFailed')} error={health.error} retrying={health.isFetching} retry={() => void health.refetch()} />
           : <DataTable.Table emptyState={{ empty: emptyState, filtered: emptyState }} />}
@@ -139,24 +149,20 @@ export function ContentHealthRoute() {
         <Drawer.Body className="min-h-0 overflow-y-auto overscroll-contain">
           {shown.unavailable ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status">{t('integrity.health.refresh')}</Text>
-            <Button type="button" size="small" variant="secondary" isLoading={health.isFetching} onClick={() => void health.refetch()}>{t('common.actions.retry')}</Button>
+            <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}>{t('common.actions.retry')}</Button>
           </div> : <IntegrityIssues issues={shown.issues} renderAction={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return null
             const hash = `field=${encodeURIComponent(key)}`
             const search = { locale: issue.locale ?? scope.selection, stage }
             const title = t('integrity.health.goToField', { field: displayFieldPath(model.fields, issue.field) })
-            return <Button asChild size="small" variant="transparent" className="justify-self-start">
-              {model.singleton
-                ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={search} hash={hash}>{title}</Link>
-                : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={search} hash={hash}>{title}</Link>}
+            return <Button nativeButton={false} render={model.singleton ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={search} hash={hash} /> : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={search} hash={hash} />} size="sm" variant="ghost" className="justify-self-start">
+              {title}
             </Button>
           }} />}
         </Drawer.Body>
-        {!shown.unavailable && <Drawer.Footer><Button asChild size="small" variant="secondary">
-          {model.singleton
-            ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale: scope.selection, stage }}>{t('common.actions.openDocument')}</Link>
-            : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={{ locale: scope.selection, stage }}>{t('common.actions.openDocument')}</Link>}
+        {!shown.unavailable && <Drawer.Footer><Button nativeButton={false} render={model.singleton ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale: scope.selection, stage }} /> : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={{ locale: scope.selection, stage }} />} size="sm" variant="secondary">
+          {t('common.actions.openDocument')}
         </Button></Drawer.Footer>}
       </Drawer.Content>
     </Drawer>}
@@ -277,10 +283,10 @@ export function TrashRoute() {
     search: { state: search.q ?? '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, state: true, replace: true }) },
     columns: [
       trashColumns.accessor('title', { header: t('collections.table.document'), cell: ({ row }) => <div className="grid min-w-0 justify-items-start gap-0.5">
-        <Button type="button" size="small" variant="transparent" aria-haspopup="dialog"
+        <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
           className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere"
           onClick={event => open(row.original, 'restore', event.currentTarget)}>{row.original.title}</Button>
-        {row.original.title !== row.original.id && <Text size="xsmall" className="px-2 text-ui-fg-muted wrap-anywhere">{row.original.id}</Text>}
+        {row.original.title !== row.original.id && <Text size="xsmall" className="px-2 text-muted-foreground wrap-anywhere">{row.original.id}</Text>}
       </div> }),
       ...(search.model ? [] : [trashColumns.accessor('model', { header: t('common.content.collection'), cell: ({ getValue }) => modelLabel(getValue()) })]),
       trashColumns.accessor('trashedAt', { header: t('trash.movedAt'), cell: ({ getValue }) => <time dateTime={getValue()} className="whitespace-nowrap">{formatDate(getValue(), i18n.language)}</time> }),
@@ -328,14 +334,14 @@ export function TrashRoute() {
         </Drawer.Header>
         <Drawer.Body className="grid min-h-0 content-start gap-4 overflow-y-auto overscroll-contain">
           <div className="justify-self-start"><StatusBadge color="grey">{t('trash.inTrash')}</StatusBadge></div>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 txt-small [&>dt]:text-ui-fg-subtle [&>dd]:wrap-anywhere">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-sm [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere">
             <dt>{t('common.content.collection')}</dt><dd>{modelLabel(selected.model)}</dd>
             <dt>{t('collections.table.documentId')}</dt><dd>{selected.id}</dd>
             <dt>{t('trash.movedAt')}</dt><dd><time dateTime={selected.trashedAt}>{formatDate(selected.trashedAt, i18n.language)}</time></dd>
             {selected.actorId && <><dt>{t('trash.movedBy')}</dt><dd>{selected.actorId}</dd></>}
             {selected.locales.length > 0 && <><dt>{t('trash.localesColumn')}</dt><dd>{localeList(selected.locales)}</dd></>}
           </dl>
-          <section aria-labelledby="trash-impact-heading" className="grid min-w-0 gap-2 border-t border-ui-border-base pt-4">
+          <section aria-labelledby="trash-impact-heading" className="grid min-w-0 gap-2 border-t border-border pt-4">
             <Heading id="trash-impact-heading" level="h3">{t('integrity.savedImpact')}</Heading>
             {purging && !canPurge(selected) ? <Text size="small">{t('trash.deletionUnavailable')}</Text>
               : impact.isPending ? <Text size="small" role="status">{t(purging ? 'trash.checkingDeletion' : 'trash.checkingRestore')}</Text>
@@ -345,47 +351,45 @@ export function TrashRoute() {
               </> : preview && <>
                 <div role="status" className="justify-self-start"><ImpactStatus status={preview.status} /></div>
                 {!purging && <Text size="small">{t(selectedModel?.publishing ? 'trash.restoreDescription' : 'trash.restoreWithoutPublishing')}</Text>}
-                {preview.locales.length > 0 && <Text size="small" className="text-ui-fg-subtle">{t('integrity.affectedLocales', { locales: localeList(preview.locales) })}</Text>}
+                {preview.locales.length > 0 && <Text size="small" className="text-muted-foreground">{t('integrity.affectedLocales', { locales: localeList(preview.locales) })}</Text>}
                 <IntegrityIssues issues={preview.issues} />
-                {purging && preview.permanentDeletion && <dl className="grid gap-1 txt-small">
-                  <dt className="txt-small-plus">{t('trash.removedData')}</dt>
+                {purging && preview.permanentDeletion && <dl className="grid gap-1 text-sm">
+                  <dt className="text-sm">{t('trash.removedData')}</dt>
                   <dd>{t('trash.draftScope', { count: preview.locales.length })}</dd>
                   <dd>{t('trash.historyCounts', { revisions: preview.permanentDeletion.revisions, checkpoints: preview.permanentDeletion.checkpoints })}</dd>
                   <dd>{t('trash.commentCounts', { comments: preview.permanentDeletion.comments, threads: preview.permanentDeletion.threads })}</dd>
-                  <dt className="mt-2 txt-small-plus">{t('trash.retainedData')}</dt>
+                  <dt className="mt-2 text-sm">{t('trash.retainedData')}</dt>
                   <dd>{t('trash.retainedDescription')}</dd>
                   {!!preview.permanentDeletion.historicalReferences && <dd>{t('trash.historicalImpact', { count: preview.permanentDeletion.historicalReferences })}</dd>}
                 </dl>}
                 {purging && preview.dependencies.length > 0 && <section className="grid min-w-0 gap-1">
                   <Heading level="h3">{t('integrity.blockingDependencies')}</Heading>
-                  <ul className="divide-y divide-ui-border-base">
+                  <ul className="divide-y divide-border">
                     {preview.dependencies.map((entry, index) => {
                       const source = bootstrap?.models.find(model => model.id === entry.sourceModel)
                       const canOpen = source && !source.upload && !entry.sourceTrashed && entry.available !== false && modelInPerspective(source, entry.stage)
                       return <li key={JSON.stringify([entry.sourceModel, entry.sourceId, entry.path, entry.locale, index])} className="grid min-w-0 gap-1 py-2">
                         {source ? <>
                           <Text size="small" weight="plus" className="wrap-anywhere">{entry.sourceTitle}</Text>
-                          <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{source.label} · {entry.path} · {entry.locale ? localeName(entry.locale, bootstrap?.localeMetadata) : t('common.status.shared')} · {t(entry.sourceTrashed ? 'trash.inTrash' : entry.stage === 'published' ? 'common.status.published' : 'integrity.workingScope')}</Text>
+                          <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{source.label} · {entry.path} · {entry.locale ? localeName(entry.locale, bootstrap?.localeMetadata) : t('common.status.shared')} · {t(entry.sourceTrashed ? 'trash.inTrash' : entry.stage === 'published' ? 'common.status.published' : 'integrity.workingScope')}</Text>
                         </> : <Text size="small">{t('integrity.unavailable')}</Text>}
-                        {canOpen && <Button asChild size="small" variant="transparent" className="justify-self-start">
-                          {source.singleton
-                            ? <Link to={dashboardRoutes.model} params={{ model: source.id }} search={{ locale: entry.locale, stage: entry.stage }}>{t('common.actions.openDocument')}</Link>
-                            : <Link to={dashboardRoutes.document} params={{ model: source.id, id: entry.sourceId }} search={{ locale: entry.locale, stage: entry.stage }}>{t('common.actions.openDocument')}</Link>}
+                        {canOpen && <Button nativeButton={false} render={source.singleton ? <Link to={dashboardRoutes.model} params={{ model: source.id }} search={{ locale: entry.locale, stage: entry.stage }} /> : <Link to={dashboardRoutes.document} params={{ model: source.id, id: entry.sourceId }} search={{ locale: entry.locale, stage: entry.stage }} />} size="sm" variant="ghost" className="justify-self-start">
+                          {t('common.actions.openDocument')}
                         </Button>}
                       </li>
                     })}
                   </ul>
-                  {preview.dependencies.length === 25 && <Text size="xsmall" className="text-ui-fg-subtle">{t('integrity.blockerLimit')}</Text>}
+                  {preview.dependencies.length === 25 && <Text size="xsmall" className="text-muted-foreground">{t('integrity.blockerLimit')}</Text>}
                 </section>}
               </>}
-            {!purging && !bootstrap?.mutationsAllowed && <Text size="small" className="text-ui-fg-subtle">{t('trash.restoreReadOnly')}</Text>}
-            {error !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-ui-fg-error">{messageText(t, error)}</Text>}
+            {!purging && !bootstrap?.mutationsAllowed && <Text size="small" className="text-muted-foreground">{t('trash.restoreReadOnly')}</Text>}
+            {error !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, error)}</Text>}
           </section>
         </Drawer.Body>
         <Drawer.Footer>{purging
-          ? <Button type="button" variant="danger" isLoading={busy} disabled={!canPurge(selected) || !canApply}
+          ? <Button type="button" variant="destructive" loading={busy} disabled={!canPurge(selected) || !canApply}
             onClick={() => void performPurge()}>{t('trash.deletePermanently')}</Button>
-          : <Button type="button" isLoading={busy} disabled={!bootstrap?.mutationsAllowed || !canApply}
+          : <Button type="button" loading={busy} disabled={!bootstrap?.mutationsAllowed || !canApply}
             onClick={() => void performRestore()}>{t(restoreAction)}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
@@ -406,7 +410,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
     onOpen(entry, operation, trigger.current)
   }
   return <DropdownMenu>
-    <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="small" variant="transparent" aria-label={t('trash.documentActions', { document: entry.title })}>
+    <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('trash.documentActions', { document: entry.title })}>
       <EllipsisHorizontal aria-hidden="true" />
     </IconButton></DropdownMenu.Trigger>
     <DropdownMenu.Content align="end" className="overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
@@ -418,7 +422,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
       <DropdownMenu.Item onSelect={() => inspect('restore')}><Eye className="me-2 shrink-0" aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
       {purgeAllowed && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => inspect('purge')}><Trash className="me-2 shrink-0" aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
+        <DropdownMenu.Item className="text-destructive" onSelect={() => inspect('purge')}><Trash className="me-2 shrink-0" aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

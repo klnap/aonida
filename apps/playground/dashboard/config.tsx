@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Images, Newspaper, SquaresPlus, Tag } from '@medusajs/icons'
+import { IconDownload as ArrowDownTray, IconBook2 as BookOpen, IconSettings as CogSixTooth, IconFileText as DocumentText, IconLibraryPhoto as Images, IconNews as Newspaper, IconLibraryPlus as SquaresPlus, IconTag as Tag } from '@tabler/icons-react'
 import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from '@aonida/cms/dashboard'
 
 const modelIcons = {

@@ -8,11 +8,21 @@ import type { DashboardDocument, DashboardModel } from '@aonida/backend/dashboar
 import type { LocalizationVariant } from '@aonida/backend/browser'
 import { DocumentStatus } from './editorial-components.js'
 import { displayValue, formatDate } from '../../components/dashboard-format.js'
-import { Badge, Button, Drawer, Heading, IconButton, Input, Select, Text, Tooltip } from '@medusajs/ui'
-import { ChevronDownMini, ChevronRightMini, SquareTwoStack, XMark } from '@medusajs/icons'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Select } from "../../components/ui/select.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRightMini, IconCopy as SquareTwoStack, IconX as XMark } from '@tabler/icons-react'
+import { Drawer } from '../../components/ui/drawer.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { message } from '../../i18n/errors.js'
 import { InspectorExtensionsContext } from '../../core/extensions/inspector-extensions.js'
+import { useBootstrap } from '../../core/api/dashboard-queries.js'
+import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 
 export const editorialFilters = [
   ['all', 'editor.document.outline.filterAll'], ['required', 'editor.document.outline.filterRequired'], ['empty', 'editor.document.outline.filterEmpty'],
@@ -172,15 +182,15 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     const invalid = outlineHasError(node)
     return <li key={node.key} className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
-        {hasChildren && !keywords.length ? <IconButton type="button" size="small" variant="transparent" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
+        {hasChildren && !keywords.length ? <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
           aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <ChevronDownMini aria-hidden="true" /> : <ChevronRightMini aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
-        <Button type="button" size="small" variant="transparent" aria-current={node.key === active ? 'location' : undefined}
+        <Button type="button" size="sm" variant="ghost" aria-current={node.key === active ? 'location' : undefined}
           className="h-auto min-w-0 flex-1 justify-start whitespace-normal" onClick={() => onReveal(node.key, desktop)}>
           <span className="min-w-0 text-start wrap-anywhere">{node.label}</span>
           {invalid && <Badge className="ms-auto shrink-0" aria-label={t('editor.document.outline.hasError')}>!</Badge>}
         </Button>
       </div>
-      {hasChildren && open && <ul className={`ms-3 grid gap-1 border-s border-ui-border-base ps-2 ${depth > 4 ? 'ms-1' : ''}`}>{treeContent(node.children, depth + 1)}</ul>}
+      {hasChildren && open && <ul className={`ms-3 grid gap-1 border-s border-border ps-2 ${depth > 4 ? 'ms-1' : ''}`}>{treeContent(node.children, depth + 1)}</ul>}
     </li>
   })
   const content = inspecting ? <DocumentInspector {...inspector} /> : <div className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-3">
@@ -204,30 +214,35 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
         <Select.Content>{editorialFilters.filter(([id]) => id === 'modified' ? !inspector.readOnly && inspector.model.publishing
           : id === 'unsaved' ? !inspector.readOnly : true).map(([id, title]) => <Select.Item key={id} value={id}>{t(title)}</Select.Item>)}</Select.Content>
       </Select>
-      {filter !== 'all' && <Button type="button" size="small" variant="transparent" onClick={() => onFilter('all')}>{t('editor.document.outline.reset')}</Button>}
-      <Button type="button" size="small" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}>{t('editor.document.outline.expand')}</Button>
-      <Button type="button" size="small" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}>{t('editor.document.outline.collapse')}</Button>
+      {filter !== 'all' && <Button type="button" size="sm" variant="ghost" onClick={() => onFilter('all')}>{t('editor.document.outline.reset')}</Button>}
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}>{t('editor.document.outline.expand')}</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}>{t('editor.document.outline.collapse')}</Button>
     </div>
     <nav ref={resultsList} aria-label={t('editor.document.outline.fields')} className="min-h-0 overflow-y-auto">
       <ul className="grid gap-1">{treeContent(results)}</ul>
-      {!results.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.document.outline.noMatches')}</Text>}
+      {!results.length && <Text size="small" className="text-muted-foreground">{t('editor.document.outline.noMatches')}</Text>}
     </nav>
   </div>
+  const switchPane = <Button type="button" size="sm" variant="ghost" onClick={() => setInspecting(value => !value)}>
+    {inspecting ? t('editor.document.outline.back') : t('editor.document.inspector.title')}
+  </Button>
   const heading = <div className="flex items-start justify-between gap-2">
     <div className="min-w-0"><Heading level="h3">{inspecting ? t('editor.document.inspector.title') : t('editor.document.outline.title')}</Heading>
-      <Text size="xsmall" className="text-ui-fg-subtle">{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Text></div>
+      <Text size="xsmall" className="text-muted-foreground">{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Text></div>
     <div className="flex shrink-0 items-center gap-1">
-      <Button type="button" size="small" variant="transparent" onClick={() => setInspecting(value => !value)}>{inspecting ? t('editor.document.outline.back') : t('editor.document.inspector.title')}</Button>
-      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="small" variant="transparent" aria-label={t('common.actions.close')} onClick={onClose}><XMark aria-hidden="true" /></IconButton></Tooltip>
+      {switchPane}
+      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><XMark aria-hidden="true" /></IconButton></Tooltip>
     </div>
   </div>
-  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-2 grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-md border border-ui-border-base bg-ui-bg-base p-3">
+  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-2 grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-panel corner-smooth border border-border bg-background p-3">
     {heading}{content}
   </aside>
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
     <Drawer.Content>
       <Drawer.Header><Drawer.Title>{inspecting ? t('editor.document.inspector.title') : t('editor.document.outline.title')}</Drawer.Title><Drawer.Description>{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-auto"><div className="grid min-h-0 gap-3">{content}</div></Drawer.Body>
+      <Drawer.Body className="min-h-0 overflow-auto px-4 py-3">
+        <div className="grid min-h-0 gap-3"><div className="flex justify-end">{switchPane}</div>{content}</div>
+      </Drawer.Body>
     </Drawer.Content>
   </Drawer>
 }
@@ -263,7 +278,7 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
   })
   const fieldPaths = model.fields.flatMap(field => collectInspectorFieldPaths(field))
   const copyIdentifier = (value: string, label: string) => <Tooltip content={label}>
-    <IconButton type="button" size="small" variant="transparent" aria-label={label} onClick={() => {
+    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label} onClick={() => {
       if (!navigator.clipboard) { toast.error(message('developer.inspector.copyFailed')); return }
       void navigator.clipboard.writeText(value).then(
         () => toast.success(message('developer.inspector.copied')),
@@ -272,16 +287,34 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     }}><SquareTwoStack aria-hidden="true" /></IconButton>
   </Tooltip>
   const copyTechnical = (value: string, kind: string) => copyIdentifier(value, t('developer.inspector.copyIdentifier', { kind }))
-  return <dl className="grid gap-3 txt-small [&_dt]:text-ui-fg-subtle">
-    <div><dt>{t('editor.document.id')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{document.id}</code>{copyIdentifier(document.id, t('editor.document.copyId'))}</dd></div>
-    <div><dt>{t('common.content.collection')}</dt><dd>{model.label}</dd></div>
-    {locale && <div><dt>{t('localization.locale')}</dt><dd>{locale}</dd></div>}
-    {model.publishing && <div><dt>{t('editor.document.publication')}</dt><dd><DocumentStatus status={coverage?.status ?? document.status ?? (readOnly ? 'published' : 'draft')} /></dd></div>}
-    {document.createdAt && <div><dt>{t('editor.document.created')}</dt><dd>{formatDate(document.createdAt, i18n.language)}</dd></div>}
-    {document.updatedAt && <div><dt>{t('editor.document.updated')}</dt><dd>{formatDate(document.updatedAt, i18n.language)}</dd></div>}
-    {!readOnly && document.version !== undefined && <div><dt>{t('editor.document.version')}</dt><dd>{document.version}</dd></div>}
-    {coverage && <div><dt>{t('editor.document.inspector.translationCoverage')}</dt><dd>{t('editor.document.requiredCoverage', { complete: coverage.complete, count: coverage.required })}</dd></div>}
-    {revision && <div><dt>{t('editor.document.inspector.latestRevision')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{revision.id}</code>{copyIdentifier(revision.id, t('editor.document.inspector.copyRevision'))}</dd></div>}
+  const bootstrap = useBootstrap().data
+  const rows: { id: string; label: string; value: ReactNode; required?: true }[] = [
+    { id: 'document', label: t('editor.document.id'), required: true,
+      value: <div className="flex items-center gap-2"><code className="wrap-anywhere">{document.id}</code>{copyIdentifier(document.id, t('editor.document.copyId'))}</div> },
+    { id: 'collection', label: t('common.content.collection'), required: true, value: model.label },
+    { id: 'locale', label: t('localization.locale'), value: locale },
+    { id: 'publication', label: t('editor.document.publication'), value: model.publishing
+      ? <DocumentStatus status={coverage?.status ?? document.status ?? (readOnly ? 'published' : 'draft')} /> : undefined },
+    { id: 'created', label: t('editor.document.created'), value: document.createdAt ? formatDate(document.createdAt, i18n.language) : undefined },
+    { id: 'updated', label: t('editor.document.updated'), value: document.updatedAt ? formatDate(document.updatedAt, i18n.language) : undefined },
+    { id: 'version', label: t('editor.document.version'), value: !readOnly ? document.version : undefined },
+    { id: 'coverage', label: t('editor.document.inspector.translationCoverage'), value: coverage
+      ? t('editor.document.requiredCoverage', { complete: coverage.complete, count: coverage.required }) : undefined },
+    { id: 'revision', label: t('editor.document.inspector.latestRevision'), value: revision
+      ? <div className="flex items-center gap-2"><code className="wrap-anywhere">{revision.id}</code>{copyIdentifier(revision.id, t('editor.document.inspector.copyRevision'))}</div> : undefined },
+  ]
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const layout = useDashboardLayout({
+    id: 'content.document.inspector', zones: [{ id: 'details' }],
+    entries: rows.map(row => ({ id: row.id, zone: 'details', ...(row.required ? { required: true } : { hideable: true }) })),
+  }, bootstrap?.workspaceIdentity, bootstrap?.recoveryIdentity, entry => byId.get(entry.id)!.label)
+  return <div className="min-h-0 overflow-y-auto">
+    {layout.editor}
+    <dl className="grid gap-3 text-sm [&_dt]:text-muted-foreground">
+      {layout.resolved.zones.details?.map(entry => {
+        const row = byId.get(entry.id)!
+        return row.value !== undefined ? <div key={row.id}><dt>{row.label}</dt><dd>{row.value}</dd></div> : null
+      })}
     {extensionSections.map(({ extension, items }) => <div key={extension.id}>
       <dt>{t(`modules.${extension.id}.inspector.title`, { ns: 'dashboard', defaultValue: t('developer.inspector.extensionDetails') })}</dt>
       <dd><dl className="grid gap-2">
@@ -290,17 +323,18 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     </div>)}
     {uiPlayground && <div>
       <dt>{t('developer.inspector.title')}</dt>
-      <dd className="grid gap-2"><Button type="button" size="small" variant="transparent" className="w-fit" aria-expanded={showDeveloperDetails}
+      <dd className="grid gap-2"><Button type="button" size="sm" variant="ghost" className="w-fit" aria-expanded={showDeveloperDetails}
         onClick={() => setShowDeveloperDetails(value => !value)}>{t(showDeveloperDetails ? 'developer.inspector.hide' : 'developer.inspector.show')}</Button>
         {showDeveloperDetails && <dl className="grid gap-2">
           <div><dt>{t('developer.inspector.modelId')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{model.id}</code>{copyTechnical(model.id, t('developer.inspector.modelId'))}</dd></div>
           <div><dt>{t('developer.inspector.localeScope')}</dt><dd>{model.localization === 'none' ? t('developer.inspector.sharedScope') : locale ?? t('localization.allLocales')}</dd></div>
-          <div><dt>{t('developer.inspector.perspective')}</dt><dd>{t(readOnly ? 'common.status.published' : 'publishing.allContent')}</dd></div>
+          <div><dt>{t('developer.inspector.perspective')}</dt><dd>{t(readOnly ? 'common.status.published' : 'publishing.draftPerspective')}</dd></div>
           {fieldPaths.map(path => <div key={path}><dt>{t('developer.inspector.fieldPath')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{path}</code>{copyTechnical(path, t('developer.inspector.fieldPath'))}</dd></div>)}
         </dl>}
       </dd>
     </div>}
-  </dl>
+    </dl>
+  </div>
 }
 
 function collectInspectorFieldPaths(field: DashboardModel['fields'][number]): string[] {

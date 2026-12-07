@@ -1,4 +1,4 @@
-import { Code, Heart, House, Images, Trash } from '@medusajs/icons'
+import { IconCode as Code, IconHeart as Heart, IconHome as House, IconLibraryPhoto as Images, IconTrash as Trash } from '@tabler/icons-react'
 import type { TFunction } from 'i18next'
 import { dashboardModelIcon } from '../extensions/dashboard-actions.js'
 import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } from '../extensions/dashboard-actions.js'

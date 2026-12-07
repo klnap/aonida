@@ -4,7 +4,7 @@ import { createChange, createReorder, definePrimitive } from '@ui-sdk/core'
 import type { BaseSlotProps, ReorderDraft, ReorderReason, SlotDefinition } from '@ui-sdk/core'
 import { usePart, usePrimitive } from '@ui-sdk/react/primitive'
 import type { PrimitiveHandle } from '@ui-sdk/react/primitive'
-import { DotsSix } from '@medusajs/icons'
+import { IconGripVertical as DotsSix } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 import { useContext } from 'react'
 import { I18nContext, useTranslation } from 'react-i18next'
@@ -112,13 +112,13 @@ function ReorderableItem({ handle, value, label, showHandle, renderItem, index, 
   const position = t('editor.fields.array.reorderItemPosition', { item: label, position: index + 1, total })
   const controlLabel = t('editor.fields.array.reorderItem', { item: label })
   const instructions = t('editor.fields.array.reorderInstructions', { item: label })
-  const grip = usePart(handle, 'handle', { value, label: controlLabel, available: showHandle, instructions }, { className: 'inline-grid size-7 touch-none cursor-grab place-items-center rounded text-ui-fg-muted hover:bg-ui-bg-base-hover hover:text-ui-fg-base active:cursor-grabbing data-[available=false]:hidden focus-visible:shadow-borders-focus', children: <DotsSix aria-hidden="true" /> }, 'button')
-  return usePart(handle, 'item', { value, label: position }, { className: 'min-w-0 data-[reorder-moving=true]:relative data-[reorder-moving=true]:z-1 data-[reorder-moving=true]:[transform:translate(var(--drag-x,0),var(--drag-y,0))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-border-interactive', children: renderItem(value, index, grip) }, 'li')
+  const grip = usePart(handle, 'handle', { value, label: controlLabel, available: showHandle, instructions }, { className: 'inline-grid size-7 touch-none cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:focus-outline', children: <DotsSix aria-hidden="true" /> }, 'button')
+  return usePart(handle, 'item', { value, label: position }, { className: 'min-w-0 data-[reorder-moving=true]:relative data-[reorder-moving=true]:z-1 data-[reorder-moving=true]:[transform:translate(var(--drag-x,0),var(--drag-y,0))] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring', children: renderItem(value, index, grip) }, 'li')
 }
 
 export function ReorderHandle({ handle, value, label }: { handle: PrimitiveHandle<typeof reorderableList>; value: string; label: string }) {
   const t = useReorderTranslation()
   const controlLabel = t('editor.fields.array.reorderItem', { item: label })
   const instructions = t('editor.fields.array.reorderInstructions', { item: label })
-  return usePart(handle, 'handle', { value, label: controlLabel, available: true, instructions }, { className: 'inline-grid size-7 cursor-grab place-items-center rounded text-ui-fg-muted hover:bg-ui-bg-base-hover hover:text-ui-fg-base active:cursor-grabbing data-[available=false]:hidden focus-visible:shadow-borders-focus', children: <DotsSix aria-hidden="true" /> }, 'button')
+  return usePart(handle, 'handle', { value, label: controlLabel, available: true, instructions }, { className: 'inline-grid size-7 cursor-grab place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing data-[available=false]:hidden focus-visible:focus-outline', children: <DotsSix aria-hidden="true" /> }, 'button')
 }

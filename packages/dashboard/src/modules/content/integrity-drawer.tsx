@@ -5,8 +5,14 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Button, Drawer, Heading, Select, StatusBadge, Tabs, Text } from '@medusajs/ui'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Select } from "../../components/ui/select.js"
+import { Tabs } from "../../components/ui/tabs.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import type { IntegrityIssue, ImpactInput, ImpactResult } from '@aonida/backend/browser'
+import { Drawer } from '../../components/ui/drawer.js'
 import type { DashboardClient } from '../../core/api/client.js'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 import { InlineError } from '../../components/dashboard-states.js'
@@ -27,15 +33,15 @@ export function IntegrityIssues({ issues, goToField, renderAction }: {
 }) {
   const { t } = useTranslation('dashboard')
   if (!issues.length) return null
-  return <ul className="divide-y divide-ui-border-base">
+  return <ul className="divide-y divide-border">
     {issues.map((issue, index) => <li key={JSON.stringify([issue.field, issue.locale, issue.code, index])} className="grid gap-1 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge color={issue.severity === 'blocking' ? 'red' : 'orange'}>{t(issue.severity === 'blocking' ? 'integrity.blocking' : 'integrity.warning')}</StatusBadge>
-        <Text size="xsmall" className="wrap-anywhere text-ui-fg-subtle">{[issue.field, issue.locale ?? t(issue.scope === 'shared' ? 'common.status.shared' : 'integrity.translation')].filter(Boolean).join(' · ')}</Text>
+        <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{[issue.field, issue.locale ?? t(issue.scope === 'shared' ? 'common.status.shared' : 'integrity.translation')].filter(Boolean).join(' · ')}</Text>
       </div>
       <Text size="small">{fieldIssueMessage(t, issue)}</Text>
       {renderAction?.(issue)}
-      {goToField && integrityFieldKey(issue) && <Button type="button" className="justify-self-start" size="small" variant="transparent" onClick={() => goToField(issue)}>{t('editor.document.outline.jump')}</Button>}
+      {goToField && integrityFieldKey(issue) && <Button type="button" className="justify-self-start" size="sm" variant="ghost" onClick={() => goToField(issue)}>{t('editor.document.outline.jump')}</Button>}
     </li>)}
   </ul>
 }
@@ -138,7 +144,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
         </div>}
         {view !== 'dependencies' && result.isSuccess && <>
           <IntegrityIssues issues={visibleIssues} goToField={goToField} />
-          {!visibleIssues.length && (view === 'quality' || readiness.data?.status === 'ready') && <Text size="small" className="text-ui-fg-subtle">
+          {!visibleIssues.length && (view === 'quality' || readiness.data?.status === 'ready') && <Text size="small" className="text-muted-foreground">
             {t(issues.length ? 'integrity.noMatchingIssues' : 'integrity.noIssues')}
           </Text>}
         </>}
@@ -166,39 +172,39 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
             </Select>}
           </div>
           {dependencies.isSuccess && <>
-            <ul className="divide-y divide-ui-border-base">{visibleDependencies.map((entry, index) => {
+            <ul className="divide-y divide-border">{visibleDependencies.map((entry, index) => {
               const relatedModel = models.find(candidate => candidate.id === (direction === 'incoming' ? entry.sourceModel : entry.model))
               const relatedId = direction === 'incoming' ? entry.sourceId : entry.id
               const title = direction === 'incoming' ? entry.sourceTitle : entry.targetTitle ?? relatedId
               const perspective = dependencyStage === 'published' && relatedModel?.publishing ? 'published' : 'draft'
               return <li key={JSON.stringify([relatedId, entry.path, entry.locale, index])} className="grid gap-1 py-2">
                 <Text size="small" weight="plus" className="break-all">{title}</Text>
-                <Text size="small" className="wrap-anywhere text-ui-fg-subtle">{[relatedModel?.label, entry.path, entry.locale ?? t('common.status.shared')].filter(Boolean).join(' · ')}</Text>
+                <Text size="small" className="wrap-anywhere text-muted-foreground">{[relatedModel?.label, entry.path, entry.locale ?? t('common.status.shared')].filter(Boolean).join(' · ')}</Text>
                 {(entry.available === false || (direction === 'incoming' && entry.sourceTrashed)) && <div>
                   <StatusBadge color="grey">{t(entry.sourceTrashed ? 'trash.inTrash' : 'integrity.unavailable')}</StatusBadge>
                 </div>}
-                {direction === 'outgoing' && dependencyStage === stage && <Button type="button" className="justify-self-start" variant="transparent" size="small"
+                {direction === 'outgoing' && dependencyStage === stage && <Button type="button" className="justify-self-start" variant="ghost" size="sm"
                   onClick={() => goToField({ documentId: id, severity: 'warning', code: 'REFERENCE_UNAVAILABLE', message: '', field: entry.path, scope: entry.scope,
                     ...(entry.locale && entry.scope === 'localized' ? { locale: entry.locale } : {}) })}>{t('editor.document.outline.jump')}</Button>}
                 {onRelated && dependencyStage === stage && relatedModel && !relatedModel.singleton && !relatedModel.upload &&
                   (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (stage !== 'published' || relatedModel.publishing) && (relatedModel.id !== model.id || relatedId !== id) && <div className="flex items-center gap-1">
-                    <Button type="button" size="small" variant="transparent" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? selected)}>{t('common.actions.peek')}</Button>
-                    {writable && stage === 'draft' && <Button type="button" size="small" variant="transparent"
+                    <Button type="button" size="sm" variant="ghost" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? selected)}>{t('common.actions.peek')}</Button>
+                    {writable && stage === 'draft' && <Button type="button" size="sm" variant="ghost"
                       onClick={() => onRelated('edit', relatedModel.id, relatedId, entry.locale ?? selected)}>{t('common.actions.edit')}</Button>}
                   </div>}
                 {relatedModel && !relatedModel.upload && (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (dependencyStage !== 'published' || relatedModel.publishing) && (relatedModel.singleton
-                  ? <Link to={dashboardRoutes.model} params={{ model: relatedModel.id }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="txt-small text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>
-                  : <Link to={dashboardRoutes.document} params={{ model: relatedModel.id, id: relatedId }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="txt-small text-ui-fg-interactive">{t('common.actions.openDocument')}</Link>)}
+                  ? <Link to={dashboardRoutes.model} params={{ model: relatedModel.id }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="text-sm text-link">{t('common.actions.openDocument')}</Link>
+                  : <Link to={dashboardRoutes.document} params={{ model: relatedModel.id, id: relatedId }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="text-sm text-link">{t('common.actions.openDocument')}</Link>)}
               </li>
             })}</ul>
             {(!dependencies.data.complete || dependencies.data.unsupported) ? <div className="flex flex-wrap items-center gap-2" role="status">
               <StatusBadge color="orange">{t('integrity.incomplete')}</StatusBadge>
-              <Text size="small" className="text-ui-fg-subtle">{t('integrity.incompleteAnalysis')}</Text>
+              <Text size="small" className="text-muted-foreground">{t('integrity.incompleteAnalysis')}</Text>
             </div> : !visibleDependencies.length && <Text size="small">{t('integrity.noDependencies')}</Text>}
             {(page > 1 || dependencies.data.hasMore) && <div className="flex items-center justify-between">
-              <Button type="button" size="small" variant="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}>{t('common.actions.previous')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}>{t('common.actions.previous')}</Button>
               <Text size="small">{t('collections.table.pagination.current', { page })}</Text>
-              <Button type="button" size="small" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => setPage(current => current + 1)}>{t('common.actions.next')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => setPage(current => current + 1)}>{t('common.actions.next')}</Button>
             </div>}
           </>}
         </div>}
@@ -217,11 +223,11 @@ export function RemovalImpactDrawer({ impact, title, onClose }: { impact: Impact
         <IntegrityIssues issues={impact.issues} />
         {impact.dependencies.length > 0 && <>
           <Heading level="h3" className="mt-4">{t('integrity.blockingDependencies')}</Heading>
-          <ul className="divide-y divide-ui-border-base">{impact.dependencies.map((entry, index) => <li key={JSON.stringify([entry.sourceId, entry.path, index])} className="grid gap-1 py-2">
+          <ul className="divide-y divide-border">{impact.dependencies.map((entry, index) => <li key={JSON.stringify([entry.sourceId, entry.path, index])} className="grid gap-1 py-2">
             <Text size="small" weight="plus">{entry.sourceTitle}</Text>
-            <Text size="xsmall" className="break-all text-ui-fg-subtle">{entry.sourceModel} · {entry.path} · {entry.locale ?? t('common.status.shared')} · {t(entry.stage === 'published' ? 'common.status.published' : 'publishing.allContent')}</Text>
+            <Text size="xsmall" className="break-all text-muted-foreground">{entry.sourceModel} · {entry.path} · {entry.locale ?? t('common.status.shared')} · {t(entry.stage === 'published' ? 'common.status.published' : 'publishing.draftPerspective')}</Text>
           </li>)}</ul>
-          {impact.dependencies.length === 25 && <Text size="xsmall" className="text-ui-fg-subtle">{t('integrity.dependencyLimit')}</Text>}
+          {impact.dependencies.length === 25 && <Text size="xsmall" className="text-muted-foreground">{t('integrity.dependencyLimit')}</Text>}
         </>}
       </Drawer.Body>
     </Drawer.Content>

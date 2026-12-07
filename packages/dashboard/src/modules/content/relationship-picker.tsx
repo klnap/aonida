@@ -3,8 +3,17 @@ import { dashboardErrorMessage, message } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { EllipsisHorizontal, Eye, XMark } from '@medusajs/icons'
-import { Button, Checkbox, DropdownMenu, IconButton, Input, Label, RadioGroup, Skeleton, Text, Tooltip } from '@medusajs/ui'
+import { IconDots as EllipsisHorizontal, IconEye as Eye, IconX as XMark } from '@tabler/icons-react'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { RadioGroup } from "../../components/ui/radio-group.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
 import type { DashboardClient } from '../../core/api/client.js'
 import type { DashboardDocument } from '@aonida/backend/dashboard-contract'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
@@ -185,14 +194,14 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
   const chosen = selected.filter(recordId => picked.has(recordId))
   const selectionTools = !disabled && chosen.length > 0 && <div role="group" aria-label={t('editor.fields.array.selectedActions')} className="flex flex-wrap items-center gap-1">
     <Text size="small">{t('editor.fields.array.selected', { count: chosen.length })}</Text>
-    <Button size="small" variant="transparent" type="button" disabled={same(selected, moveListSelection(selected, picked, -1))} onClick={() => reorder(moveListSelection(selected, picked, -1))}>{t('editor.fields.array.moveUp')}</Button>
-    <Button size="small" variant="transparent" type="button" disabled={same(selected, moveListSelection(selected, picked, 1))} onClick={() => reorder(moveListSelection(selected, picked, 1))}>{t('editor.fields.array.moveDown')}</Button>
-    <Button size="small" variant="transparent" type="button" onClick={() => removeRecords(chosen)}>{t(gallery ? 'media.gallery.removeSelected' : 'editor.relationships.removeSelectedRecords')}</Button>
-    <Button size="small" variant="transparent" type="button" onClick={clearSelection}>{t('editor.fields.array.clearSelection')}</Button>
+    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, -1))} onClick={() => reorder(moveListSelection(selected, picked, -1))}>{t('editor.fields.array.moveUp')}</Button>
+    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, 1))} onClick={() => reorder(moveListSelection(selected, picked, 1))}>{t('editor.fields.array.moveDown')}</Button>
+    <Button size="sm" variant="ghost" type="button" onClick={() => removeRecords(chosen)}>{t(gallery ? 'media.gallery.removeSelected' : 'editor.relationships.removeSelectedRecords')}</Button>
+    <Button size="sm" variant="ghost" type="button" onClick={clearSelection}>{t('editor.fields.array.clearSelection')}</Button>
   </div>
   const historyTools = !disabled && sortable && (history.canUndo || history.canRedo) &&
     <DropdownMenu>
-      <DropdownMenu.Trigger asChild><Button type="button" size="small" variant="transparent">{t('editor.fields.array.actions')}</Button></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost">{t('editor.fields.array.actions')}</Button></DropdownMenu.Trigger>
       <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
         <DropdownMenu.Item disabled={!history.canUndo} onSelect={() => travel('undo')}>{t('editor.fields.array.undo')}</DropdownMenu.Item>
         <DropdownMenu.Item disabled={!history.canRedo} onSelect={() => travel('redo')}>{t('editor.fields.array.redo')}</DropdownMenu.Item>
@@ -206,11 +215,11 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
   const rows = docs.map((record, index) => {
     const controlId = `${id}-${index}`
     const checked = selected.includes(record.id)
-    return <div key={record.id} className="flex min-h-9 items-center gap-2 px-3 py-1.5 has-[[data-state=checked]]:bg-ui-bg-subtle">
+    return <div key={record.id} className="flex min-h-9 items-center gap-2 px-3 py-1.5 has-[[data-checked]]:bg-muted">
       {multiple
         ? <Checkbox id={controlId} checked={checked} onCheckedChange={next => next === true ? select(record) : remove(record.id)} />
         : <RadioGroup.Item id={controlId} value={record.id} />}
-      <Label htmlFor={controlId} size="small" className="min-w-0 flex-1 cursor-pointer truncate" title={name(record)}>{name(record)}</Label>
+      <Label htmlFor={controlId} className="min-w-0 flex-1 cursor-pointer truncate" title={name(record)}>{name(record)}</Label>
     </div>
   })
 
@@ -229,10 +238,10 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
       setMediaPicker({ epoch, files })
     }}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <Text size="small" className="text-ui-fg-subtle">{t('editor.fields.array.itemCount', { count: selected.length })}</Text>
+      <Text size="small" className="text-muted-foreground">{t('editor.fields.array.itemCount', { count: selected.length })}</Text>
       {!disabled && <div className="flex gap-2">
         {historyTools}
-        <Button ref={addMediaTrigger} size="small" variant="secondary" type="button" onClick={() => setMediaPicker({ epoch })}>{t('media.gallery.add')}</Button>
+        <Button ref={addMediaTrigger} size="sm" variant="secondary" type="button" onClick={() => setMediaPicker({ epoch })}>{t('media.gallery.add')}</Button>
       </div>}
     </div>
     {selectionTools}
@@ -253,7 +262,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
             return
           }
           change(ids.map(id => id === recordId ? usage.assetId : id))
-        }} />} /> : <Text size="small" className="text-ui-fg-subtle">{t('media.gallery.empty')}</Text>}
+        }} />} /> : <Text size="small" className="text-muted-foreground">{t('media.gallery.empty')}</Text>}
     {mediaPicker && !disabled && <AssetPicker client={client} mode="multiple" collections={[model]} droppedFiles={mediaPicker.files}
       onClose={() => setMediaPicker(undefined)} onSelect={choices => {
         if (mediaPicker.epoch === (editorial?.historyEpoch() ?? 0)) change([...new Set([...currentIds(), ...choices.map(choice => choice.document.id)])])
@@ -269,19 +278,19 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
         const title = titleOf(recordId)
         const position = selected.indexOf(recordId)
         const canPeek = available && related && (related.canPeek?.(model, recordId) ?? true)
-        return <div className="flex items-center gap-2 rounded-md border border-ui-border-base bg-ui-bg-base p-1.5">
+        return <div className="flex items-center gap-2 rounded-md border border-border bg-background p-1.5">
           {grip}
           {!disabled && <Checkbox checked={picked.has(recordId)} aria-label={t('editor.fields.array.selectItem', { item: title })}
             onCheckedChange={checked => togglePick(recordId, checked === true)} />}
           {!disabled && available && related?.canEdit(model, recordId)
-            ? <Button type="button" size="small" variant="transparent" className="min-w-0 justify-start" title={title}
+            ? <Button type="button" size="sm" variant="ghost" className="min-w-0 justify-start" title={title}
                 aria-label={t('editor.relationships.editSelected', { document: title })}
                 onClick={event => related.open({ kind: 'edit', model, id: recordId, locale: targetLocale, opener: event.currentTarget, updated: rememberLabel })}>
                 <span className="truncate">{title}</span>
               </Button>
             : <Text as="span" size="small" className="min-w-0 truncate px-1" title={title}>{title}</Text>}
           {(!disabled || canPeek) && <DropdownMenu>
-            <DropdownMenu.Trigger asChild><IconButton type="button" size="small" variant="transparent" className="ms-auto" data-list-item-action
+            <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" className="ms-auto" data-list-item-action
               aria-label={t('editor.fields.array.itemActions', { item: title })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
               {canPeek && <DropdownMenu.Item onSelect={() => {
@@ -297,49 +306,49 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
               </>}
               {!disabled && <>
                 {(selected.length > 1 || canPeek) && <DropdownMenu.Separator />}
-                <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => removeRecords([recordId])}><XMark className="me-2 shrink-0" aria-hidden />{t('editor.relationships.remove')}</DropdownMenu.Item>
+                <DropdownMenu.Item className="text-destructive" onSelect={() => removeRecords([recordId])}><XMark className="me-2 shrink-0" aria-hidden />{t('editor.relationships.remove')}</DropdownMenu.Item>
               </>}
             </DropdownMenu.Content>
           </DropdownMenu>}
         </div>
       }} />}
-    {!sortable && selected.length > 0 && <ul className="flex flex-wrap gap-1.5 [&>li]:flex [&>li]:min-w-0 [&>li]:max-w-full [&>li]:items-center [&>li]:rounded-md [&>li]:border [&>li]:border-ui-border-base [&>li]:bg-ui-bg-subtle" aria-label={t('editor.relationships.selectedForField', { field: label })}>{selected.map(recordId => {
+    {!sortable && selected.length > 0 && <ul className="flex flex-wrap gap-1.5 [&>li]:flex [&>li]:min-w-0 [&>li]:max-w-full [&>li]:items-center [&>li]:rounded-md [&>li]:border [&>li]:border-border [&>li]:bg-muted" aria-label={t('editor.relationships.selectedForField', { field: label })}>{selected.map(recordId => {
       const match = docs.find(record => record.id === recordId)
       const title = available ? pickedLabels[recordId] ?? (match ? name(match) : recordId) : recordId
       return <li key={recordId}>
         {!disabled && available && !linkOnly && related?.canEdit(model, recordId)
-          ? <Button type="button" size="small" variant="transparent" className="min-w-0" title={title} aria-label={t('editor.relationships.editSelected', { document: title })} aria-haspopup="dialog"
+          ? <Button type="button" size="sm" variant="ghost" className="min-w-0" title={title} aria-label={t('editor.relationships.editSelected', { document: title })} aria-haspopup="dialog"
               onClick={event => related.open({ kind: 'edit', model, id: recordId, locale, opener: event.currentTarget, updated: rememberLabel })}>
               <span className="truncate">{title}</span>
             </Button>
           : <Text as="span" size="small" className="truncate px-2" title={title}>{title}</Text>}
         {!disabled && <Tooltip content={t('editor.relationships.remove')}>
-          <IconButton type="button" variant="transparent" size="small" className="shrink-0" aria-label={t('editor.relationships.removeSelected', { document: title })}
+          <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label={t('editor.relationships.removeSelected', { document: title })}
             onClick={() => remove(recordId)}><XMark aria-hidden="true" /></IconButton>
         </Tooltip>}
       </li>
     })}</ul>}
     {historyTools}
-    {disabled ? !selected.length && <Text size="small" className="text-ui-fg-subtle">{t('editor.relationships.empty')}</Text> : <>
+    {disabled ? !selected.length && <Text size="small" className="text-muted-foreground">{t('editor.relationships.empty')}</Text> : <>
       <div className="flex flex-wrap items-center gap-2"><Input ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" type="search" value={query.search} maxLength={200} aria-label={t('editor.relationships.searchField', { field: label })} placeholder={t('editor.relationships.search')} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
-      {!linkOnly && related?.canCreate(model) && <Button type="button" size="small" variant="secondary" onClick={event =>
+      {!linkOnly && related?.canCreate(model) && <Button type="button" size="sm" variant="secondary" onClick={event =>
         related.open({ kind: 'create', model, locale: targetLocale, opener: searchInput.current ?? event.currentTarget, select: record => {
           rememberLabel(record)
           if (onCreate && !sortable) onCreate(record.id)
           else select(record)
         } })}>{t('editor.relationships.createAndSelect')}</Button>}</div>
-      {!target ? <Text size="small" className="text-ui-fg-subtle">{t('editor.relationships.noAvailable')}</Text> : results.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
-        : results.isError ? <div role="alert" className="mt-1 txt-xsmall text-ui-fg-error">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="transparent" size="small" onClick={() => void results.refetch()}>{t('common.actions.retry')}</Button></div>
-        : !rows.length ? <Text size="small" className="text-ui-fg-subtle" role="status">{query.search ? t('editor.relationships.noMatches') : t('editor.relationships.noAvailable')}</Text>
-        : multiple ? <div className="grid max-h-56 divide-y divide-ui-border-base overflow-auto rounded-md border border-ui-border-base bg-ui-bg-base" role="group" aria-label={label}>{rows}</div>
-        : <RadioGroup className="grid max-h-56 divide-y divide-ui-border-base overflow-auto rounded-md border border-ui-border-base bg-ui-bg-base" aria-label={label} value={selected[0] ?? ''} onValueChange={recordId => {
+      {!target ? <Text size="small" className="text-muted-foreground">{t('editor.relationships.noAvailable')}</Text> : results.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
+        : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" onClick={() => void results.refetch()}>{t('common.actions.retry')}</Button></div>
+        : !rows.length ? <Text size="small" className="text-muted-foreground" role="status">{query.search ? t('editor.relationships.noMatches') : t('editor.relationships.noAvailable')}</Text>
+        : multiple ? <div className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" role="group" aria-label={label}>{rows}</div>
+        : <RadioGroup className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" aria-label={label} value={selected[0] ?? ''} onValueChange={recordId => {
           const record = docs.find(item => item.id === recordId)
           if (record) select(record)
         }}>{rows}</RadioGroup>}
-      {results.data && results.data.totalPages > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-ui-fg-subtle">
-        <Button type="button" variant="secondary" size="small" disabled={query.page <= 1} onClick={() => setQuery(previous => ({ ...previous, page: previous.page - 1 }))}>{t('common.actions.previous')}</Button>
+      {results.data && results.data.totalPages > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+        <Button type="button" variant="secondary" size="sm" disabled={query.page <= 1} onClick={() => setQuery(previous => ({ ...previous, page: previous.page - 1 }))}>{t('common.actions.previous')}</Button>
         <Text size="xsmall">{t('editor.relationships.pagination', { page: query.page, total: results.data.totalPages })}</Text>
-        <Button type="button" variant="secondary" size="small" disabled={query.page >= results.data.totalPages} onClick={() => setQuery(previous => ({ ...previous, page: previous.page + 1 }))}>{t('common.actions.next')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={query.page >= results.data.totalPages} onClick={() => setQuery(previous => ({ ...previous, page: previous.page + 1 }))}>{t('common.actions.next')}</Button>
       </div>}
     </>}
   </div>)

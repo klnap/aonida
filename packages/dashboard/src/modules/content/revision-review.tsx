@@ -1,5 +1,9 @@
-import { Button, FocusModal, Heading, Select, Text } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { useState } from 'react'
+import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
@@ -107,16 +111,16 @@ function richTextSummary(value: unknown, t: TFunction<'dashboard'>): string {
 
 export function RevisionValue({ value, field }: { value: unknown; field?: DashboardField }) {
   const { t } = useTranslation('dashboard')
-  if (value === undefined || value === null || value === '') return <Text size="small" className="text-ui-fg-muted">{value === undefined ? t('history.values.missing') : value === null ? t('history.values.null') : t('history.values.emptyText')}</Text>
+  if (value === undefined || value === null || value === '') return <Text size="small" className="text-muted-foreground">{value === undefined ? t('history.values.missing') : value === null ? t('history.values.null') : t('history.values.emptyText')}</Text>
   if (field?.type === 'richText') return <div className="grid gap-1">
     <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{richTextSummary(value, t) || t('history.values.emptyRichText')}</Text>
-    <details><summary className="cursor-pointer txt-xsmall text-ui-fg-muted">{t('history.values.richTextStructure')}</summary>
-      <pre className="mt-2 whitespace-pre-wrap wrap-anywhere txt-xsmall">{JSON.stringify(value, null, 2)}</pre></details>
+    <details><summary className="cursor-pointer text-xs text-muted-foreground">{t('history.values.richTextStructure')}</summary>
+      <pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></details>
   </div>
   if (typeof value !== 'object') return <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{String(value)}</Text>
-  if (Array.isArray(value) && !value.length) return <Text size="small" className="text-ui-fg-muted">{t('history.values.emptyList')}</Text>
-  return <details><summary className="cursor-pointer txt-small">{Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}</summary>
-    <pre className="mt-2 whitespace-pre-wrap wrap-anywhere txt-xsmall">{JSON.stringify(value, null, 2)}</pre></details>
+  if (Array.isArray(value) && !value.length) return <Text size="small" className="text-muted-foreground">{t('history.values.emptyList')}</Text>
+  return <details><summary className="cursor-pointer text-sm">{Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}</summary>
+    <pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></details>
 }
 
 function historicalPresentation(field: DashboardField, value: unknown): unknown {
@@ -171,7 +175,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
   renderValue?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined
 }) {
   const { t } = useTranslation('dashboard')
-  return <div className="divide-y divide-ui-border-base">{changes.map(change => {
+  return <div className="divide-y divide-border">{changes.map(change => {
     const kind = equalContent(change.before, change.after) ? 'unchanged' : change.before === undefined ? 'added' : change.after === undefined ? 'removed'
       : change.details.length && change.details.every(item => item.kind === 'moved') ? 'reordered' : 'modified'
     const words = !change.redacted && kind === 'modified' && (change.field.type === 'text' || change.field.type === 'textarea')
@@ -182,21 +186,21 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
         <Text size="small" weight="plus">{change.field.label ?? change.path.join(' / ')}</Text>
         <div className="flex items-center gap-2">{change.scope.locale
           ? <LocaleLabel locale={change.scope.locale} metadata={metadata} />
-          : change.scope.shared && <Text size="xsmall" className="text-ui-fg-muted">{t('history.values.shared')}</Text>}
-          <Text size="xsmall" className={kind === 'added' ? 'text-ui-tag-green-text' : kind === 'removed' ? 'text-ui-fg-error' : 'text-ui-fg-muted'}>{t(`history.values.${kind}`)}</Text></div>
+          : change.scope.shared && <Text size="xsmall" className="text-muted-foreground">{t('history.values.shared')}</Text>}
+          <Text size="xsmall" className={kind === 'added' ? 'text-success' : kind === 'removed' ? 'text-destructive' : 'text-muted-foreground'}>{t(`history.values.${kind}`)}</Text></div>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">{[[before, change.before], [after, change.after]].map(([label, value], index) =>
-        <div key={index} className="grid min-w-0 content-start gap-1 rounded-md bg-ui-bg-subtle p-3">
-          <Text size="xsmall" className="text-ui-fg-muted">{String(label ?? (index === 0 ? t('history.values.before') : t('history.values.after')))}</Text>
-          {change.redacted ? <Text size="small" className="text-ui-fg-muted">{t('history.values.hiddenByPolicy')}</Text>
+        <div key={index} className="grid min-w-0 content-start gap-1 rounded-md bg-muted p-3">
+          <Text size="xsmall" className="text-muted-foreground">{String(label ?? (index === 0 ? t('history.values.before') : t('history.values.after')))}</Text>
+          {change.redacted ? <Text size="small" className="text-muted-foreground">{t('history.values.hiddenByPolicy')}</Text>
             : words ? <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{words.filter(word => word.kind === 'same' || word.kind === (index === 0 ? 'removed' : 'added')).map((word, i) =>
-            <span key={i} data-kind={word.kind} className="data-[kind=added]:bg-ui-tag-green-bg data-[kind=added]:text-ui-tag-green-text data-[kind=removed]:bg-ui-tag-red-bg data-[kind=removed]:text-ui-tag-red-text data-[kind=removed]:line-through">{word.value}</span>)}</Text>
+            <span key={i} data-kind={word.kind} className="data-[kind=added]:bg-success/10 data-[kind=added]:text-success data-[kind=removed]:bg-destructive/10 data-[kind=removed]:text-destructive data-[kind=removed]:line-through">{word.value}</span>)}</Text>
             : value !== undefined && value !== null && value !== '' && ['relationship', 'media', 'upload'].includes(change.field.type) && renderValue
             ? renderValue(change.field, value, change.scope.locale) : <RevisionValue value={historicalPresentation(change.field, value)} field={change.field} />}
         </div>)}</div>
       {change.details.some(item => item.path.length > change.path.length) && <details>
-        <summary className="cursor-pointer txt-small text-ui-fg-subtle">{t('history.values.structuredChanges')}</summary>
-        <ul className="mt-1 grid gap-1 txt-xsmall text-ui-fg-muted">{change.details.map((item, i) =>
+        <summary className="cursor-pointer text-sm text-muted-foreground">{t('history.values.structuredChanges')}</summary>
+        <ul className="mt-1 grid gap-1 text-xs text-muted-foreground">{change.details.map((item, i) =>
           <li key={i}>{t(`history.values.${item.kind === 'moved' ? 'reordered' : item.kind}`)} · {describePath(item.path, t)}</li>)}</ul>
       </details>}
       {actions?.(change)}
@@ -229,17 +233,17 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
   const comparison = visible.map(change => ({ ...change, before: revisionValue(remote, change.name.split('.')), details: [] }))
   return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <FocusModal.Content>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{title ?? t('conflicts.title')}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{title ?? t('conflicts.title')}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-[920px] px-6 py-5">
-          <FocusModal.Description className="text-ui-fg-subtle">{t('conflicts.description')}</FocusModal.Description>
-          {blocked && <div className="mt-3 flex items-center gap-2"><Text role="alert" size="small" className="text-ui-fg-error">{blocked}</Text>
-            {onRetry && <Button size="small" variant="secondary" onClick={onRetry}>{t('conflicts.retry')}</Button>}</div>}
-          {recoveryVersion !== undefined && latestVersion !== undefined && <Text size="small" className="mt-3 text-ui-fg-muted">
+          <FocusModal.Description className="text-muted-foreground">{t('conflicts.description')}</FocusModal.Description>
+          {blocked && <div className="mt-3 flex items-center gap-2"><Text role="alert" size="small" className="text-destructive">{blocked}</Text>
+            {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}>{t('conflicts.retry')}</Button>}</div>}
+          {recoveryVersion !== undefined && latestVersion !== undefined && <Text size="small" className="mt-3 text-muted-foreground">
             {recoveryVersion === latestVersion ? t('conflicts.recoveryMatchesVersion', { version: latestVersion }) : t('conflicts.recoveryStartedAtVersion', { recoveryVersion, latestVersion })}
           </Text>}
-          {changes.length > visible.length && <Text size="small" className="mt-3 text-ui-fg-muted">{t('conflicts.localChangesAlreadyMatch', { count: changes.length - visible.length })}</Text>}
-          {remoteOnly.length > 0 && <details className="mt-3"><summary className="cursor-pointer txt-small">{t('conflicts.serverOnlyFields', { count: remoteOnly.length })}</summary>
+          {changes.length > visible.length && <Text size="small" className="mt-3 text-muted-foreground">{t('conflicts.localChangesAlreadyMatch', { count: changes.length - visible.length })}</Text>}
+          {remoteOnly.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-sm">{t('conflicts.serverOnlyFields', { count: remoteOnly.length })}</summary>
             <RevisionChangeList changes={remoteOnly} metadata={metadata} before={t('history.values.earlierSaved')} after={t('history.values.latestSaved')} />
           </details>}
           {!comparison.length && !changes.length && !blocked && <Text size="small" className="mt-3">{t('conflicts.noLocalValues')}</Text>}
@@ -249,22 +253,22 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
             const incompatible = remoteChanged && Array.isArray(change.before) !== Array.isArray(change.after)
             return <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="grid gap-1">
-                <Text size="xsmall" className="text-ui-fg-muted">{incompatible ? t('conflicts.differentValueStructures') : remoteChanged ? t('conflicts.changedBoth') : t('conflicts.changedLocallyOnly')}</Text>
-                {remoteChanged && !change.redacted && <details><summary className="cursor-pointer txt-xsmall text-ui-fg-muted">{t('history.values.earlierSaved')}</summary><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></details>}
+                <Text size="xsmall" className="text-muted-foreground">{incompatible ? t('conflicts.differentValueStructures') : remoteChanged ? t('conflicts.changedBoth') : t('conflicts.changedLocallyOnly')}</Text>
+                {remoteChanged && !change.redacted && <details><summary className="cursor-pointer text-xs text-muted-foreground">{t('history.values.earlierSaved')}</summary><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></details>}
               </div>
               <Select value={choiceFor(change)} onValueChange={choice => setChoices(previous => ({ ...previous, [change.key]: choice }))}>
                 <Select.Trigger aria-label={t('conflicts.resolutionFor', { field: change.field.label ?? change.path.join(' / ') })}><Select.Value placeholder={t('conflicts.chooseValue')} /></Select.Trigger>
                 <Select.Content><Select.Item value="latest">{t('conflicts.useLatest')}</Select.Item>
                   <Select.Item value="keep" disabled={!authorize(change)}>{t('conflicts.keepMine')}</Select.Item></Select.Content>
               </Select>
-              {onManual && <Button size="small" variant="transparent" disabled={busy} onClick={() => onManual(change)}>{t('conflicts.editManually')}</Button>}
+              {onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onManual(change)}>{t('conflicts.editManually')}</Button>}
             </div>
           }} />
-          {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+          {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
         </div>
       </FocusModal.Body>
       <FocusModal.Footer>
-        <Button type="button" disabled={Boolean(blocked) || busy || visible.some(change => !choiceFor(change) || choiceFor(change) === 'keep' && !authorize(change))} isLoading={busy}
+        <Button type="button" disabled={Boolean(blocked) || busy || visible.some(change => !choiceFor(change) || choiceFor(change) === 'keep' && !authorize(change))} loading={busy}
           onClick={async () => {
             setBusy(true); setError(undefined)
             try { await onResolve(new Set(visible.filter(change => choiceFor(change) === 'keep').map(change => change.key))) }

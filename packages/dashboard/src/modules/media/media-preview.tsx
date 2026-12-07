@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { DocumentText, Photo, PlaySolid, ExclamationCircle } from '@medusajs/icons'
-import { Button, Text } from '@medusajs/ui'
+import { IconFileText as DocumentText, IconPhoto as Photo, IconPlayerPlay as PlaySolid, IconAlertCircle as ExclamationCircle } from '@tabler/icons-react'
+import { Button } from '../../components/ui/button.js'
+import { Text } from '../../components/ui/typography.js'
 import { mediaGeometry } from '@aonida/backend/browser'
 import { MediaPlayer } from '@aonida/backend/media/react'
 import { normalizeAssetUsage } from '@aonida/backend/browser'
@@ -14,11 +15,11 @@ import type { DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
 export function MediaThumbnail({ asset, client, compact = false, fill = false }: { asset: MediaCatalogEntry; client: DashboardClient; compact?: boolean; fill?: boolean }) {
   const { t } = useTranslation('dashboard')
   const visual = asset.kind === 'image' && asset.file ? { ...asset, file: asset.file } : asset.poster
-  return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-ui-bg-subtle text-ui-fg-subtle [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md data-[compact=true]:h-10 data-[compact=true]:w-13 data-[compact=true]:rounded-sm data-[compact=true]:[&_small]:hidden" data-compact={compact} data-fill={fill}>
+  return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-muted text-muted-foreground [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md data-[compact=true]:h-10 data-[compact=true]:w-13 data-[compact=true]:rounded-sm data-[compact=true]:[&_small]:hidden" data-compact={compact} data-fill={fill}>
     {visual ? <ThumbnailImage key={`${visual.model}/${visual.id}`} source={visual} compact={compact} url={client.assetDeliveryURL(visual.model, visual.id)} /> :
       !asset.file ? <><ExclamationCircle /><small>{t('media.fileUnavailable')}</small></> :
         asset.kind === 'video' ? <PlaySolid /> : asset.kind === 'audio' ? <DocumentText /> : <><DocumentText /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
-    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-ui-bg-base p-1" aria-hidden="true"><PlaySolid /></span>}
+    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><PlaySolid /></span>}
   </div>
 }
 
@@ -79,13 +80,13 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
   const key = `${usage.model}/${usage.assetId}`
   const file = knownMetadata ?? metadata.data
   if ((!knownMetadata && metadata.isError) || failedSource === key) return <div className="flex flex-wrap items-center gap-2">
-    <Text size="small" role="status" className="text-ui-fg-subtle">{t('editor.richText.mediaUnavailable')}</Text>
-    <Button type="button" size="small" variant="transparent" onClick={() => {
+    <Text size="small" role="status" className="text-muted-foreground">{t('editor.richText.mediaUnavailable')}</Text>
+    <Button type="button" size="sm" variant="ghost" onClick={() => {
       setFailedSource(undefined)
       if (!knownMetadata && metadata.isError) void metadata.refetch()
     }}>{t('media.retry')}</Button>
   </div>
-  if (!file) return <Text size="small" role="status" className="text-ui-fg-subtle">{t('media.loading')}</Text>
+  if (!file) return <Text size="small" role="status" className="text-muted-foreground">{t('media.loading')}</Text>
   const dimensions = natural?.key === key ? natural : file
   const geometry = dimensions.width && dimensions.height ? mediaGeometry(dimensions.width, dimensions.height, usage.framing) : undefined
   const url = client.assetDeliveryURL(usage.model, usage.assetId)
@@ -100,7 +101,7 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
       {usage.caption && <figcaption>{usage.caption}</figcaption>}
     </figure>
   }
-  if (file.kind !== 'video') return <Text size="small" className="text-ui-fg-subtle">{t('editor.richText.mediaUnavailable')}</Text>
+  if (file.kind !== 'video') return <Text size="small" className="text-muted-foreground">{t('editor.richText.mediaUnavailable')}</Text>
   const video = <MediaPlayer labels={playerLabels} media={<video src={url} preload="metadata" playsInline onError={() => setFailedSource(key)} onLoadedMetadata={event => {
     const { videoWidth, videoHeight, duration } = event.currentTarget
     if (Number.isFinite(duration)) onDuration?.(duration)

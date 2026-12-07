@@ -3,11 +3,28 @@ import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ElementType, ReactNode } from 'react'
-import * as UI from '@medusajs/ui'
-import { EllipsisHorizontal } from '@medusajs/icons'
-import { Badge, Button, Container, DataTable, Heading, Input, FocusModal, Tabs, Text, createDataTableColumnHelper, useDataTable } from '@medusajs/ui'
+import type { ColumnSort } from '@tanstack/react-table'
+import type { DataTableFilteringState, DataTableRowSelectionState } from '../../components/data-table.js'
+import { Switch } from '../../components/ui/switch.js'
+import { Label } from '../../components/ui/label.js'
+import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
+import { RadioGroup } from '../../components/ui/radio-group.js'
+import { Select } from '../../components/ui/select.js'
+import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '../../components/ui/table.js'
+import { FocusModal } from '../../components/ui/focus-modal.js'
+import { IconDots as EllipsisHorizontal } from '@tabler/icons-react'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Tabs } from "../../components/ui/tabs.js"
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { DataTable } from '../../components/data-table.js'
+import { createDataTableColumnHelper } from '../../components/data-table.js'
+import { useDataTable } from '../../components/data-table.js'
 import { Page } from '../../layouts/page.js'
-import { medusaTokenCatalog } from './preset-tokens.js'
+import { dashboardTokens } from './tokens.js'
 import { ReorderableList } from '../../components/reorderable.js'
 import { DocumentToolbar, DocumentStatus, FieldActions, FieldLayout, PageHeading, PublicationAction } from '../content/editorial-components.js'
 import { ErrorPanel } from '../../components/dashboard-states.js'
@@ -22,7 +39,6 @@ import type { LocalizationWorkspace } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
-import { typographyScale } from './typography-catalog.generated.js'
 import { PlaygroundControls, PlaygroundForms } from './ui-playground-controls.js'
 import { PlaygroundNavigation, PlaygroundOverlays } from './ui-playground-interactions.js'
 import { EditorialFixturePatterns } from './ui-playground-fixtures.js'
@@ -30,17 +46,20 @@ import { EditorialFixturePatterns } from './ui-playground-fixtures.js'
 type Icon = ElementType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
 const panels = ['foundations', 'components', 'forms', 'dataDisplay', 'navigation', 'overlays', 'patterns'] as const
 const foundations = ['typography', 'colors', 'effects', 'icons'] as const
-const spacingExamples = [['gap-2', 'rounded-sm'], ['gap-4', 'rounded-md'], ['gap-6', 'rounded-lg']] as const
+const spacingExamples = [
+  ['gap-2', 'rounded-check'], ['gap-2', 'rounded-control'], ['gap-2', 'rounded-popup'], ['gap-2', 'rounded-panel'], ['gap-2', 'rounded-overlay'],
+] as const
+const typographyScale = ['text-xs', 'text-sm', 'text-base', 'text-xl', 'font-mono'] as const
 type Panel = typeof panels[number]
 type Foundation = typeof foundations[number]
 type PatternRow = { id: string; title: string; slug: string; summary: string; topic: string; status: 'draft' | 'published' | 'modified' | 'missing' }
 
 const examples = {
   foundations: ['Container', 'Heading', 'Text'],
-  components: ['Alert', 'Avatar', 'Badge', 'Button', 'Code', 'CodeBlock', 'Copy', 'Divider', 'Hint', 'IconBadge', 'IconButton', 'InlineTip', 'Kbd', 'Skeleton', 'StatusBadge', 'Tooltip'],
-  forms: ['Calendar', 'Checkbox', 'CurrencyInput', 'DatePicker', 'Input', 'Label', 'OtpInput', 'RadioGroup', 'Select', 'Switch', 'Textarea'],
+  components: ['Alert', 'Avatar', 'Badge', 'Button', 'Code', 'CodeBlock', 'Copy', 'Separator', 'IconButton', 'Kbd', 'Skeleton', 'StatusBadge', 'Tooltip'],
+  forms: ['Checkbox', 'Input', 'Label', 'RadioGroup', 'Select', 'Switch', 'Textarea'],
   dataDisplay: ['CommandBar', 'DataTable', 'Table', 'createDataTableColumnHelper', 'useDataTable'],
-  navigation: ['ProgressAccordion', 'ProgressTabs', 'Tabs'],
+  navigation: ['Tabs'],
   overlays: ['Command', 'Drawer', 'DropdownMenu', 'FocusModal', 'Popover', 'Prompt', 'toast'],
   patterns: [],
 } satisfies Record<Panel, readonly string[]>
@@ -56,7 +75,7 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
   const { t } = useTranslation('dashboard')
   const preference = `tbd-ui-playground:${workspacePreferenceScope(client.recoveryEndpoint, workspaceIdentity)}:panel:v1`
   const [panel, setPanel] = useState<Panel>(() => readPanel(preference))
-  const triggers = useRef<Partial<Record<Panel, HTMLButtonElement | null>>>({})
+  const triggers = useRef<Partial<Record<Panel, HTMLElement | null>>>({})
   function selectPanel(value: string) {
     const next = panels.find(item => item === value)
     if (!next) return
@@ -95,22 +114,22 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
 function ExportInventory({ onOpen }: { onOpen(panel: Panel): void }) {
   const { t } = useTranslation('dashboard')
   const [query, setQuery] = useState('')
-  const names = Object.keys(UI).filter(name => name !== 'default').sort()
+  const names = [...new Set(Object.values(examples).flat())].sort()
   const matching = names.filter(name => name.toLowerCase().includes(query.trim().toLowerCase()))
   return <Container className="grid min-w-0 gap-4">
     <Heading level="h2">{t('developer.uiPlayground.inventory')}</Heading>
-    <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.componentCount', { shown: matching.length, total: names.length, package: '@medusajs/ui 4.3.1' })}</Text>
+    <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.componentCount', { shown: matching.length, total: names.length, package: '@aonida/dashboard' })}</Text>
     <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.searchExports')} value={query} onChange={event => setQuery(event.target.value)} />
     {matching.length === 0 && <Text size="small" role="status">{t('developer.uiPlayground.noExamples')}</Text>}
     <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
       {matching.map(name => {
         const panel = panels.find(panel => (examples[panel] as readonly string[]).includes(name))
         const library = name === 'I18nProvider' || name === 'Toaster' || name === 'TooltipProvider'
-        return <li key={name} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-ui-border-base py-1">
-          <UI.Code className="wrap-anywhere">{name}</UI.Code>
-          {panel && !library ? <Button type="button" size="small" variant="transparent" onClick={() => {
+        return <li key={name} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border py-1">
+          <code className="wrap-anywhere">{name}</code>
+          {panel && !library ? <Button type="button" size="sm" variant="ghost" onClick={() => {
             onOpen(panel)
-          }}>{t(`developer.uiPlayground.${panel}`)}</Button> : <Text size="xsmall" className="text-ui-fg-muted">{t(library ? 'developer.uiPlayground.providerExport' : name === 'Toast' ? 'developer.uiPlayground.toastComposition' : 'developer.uiPlayground.utilityExport')}</Text>}
+          }}>{t(`developer.uiPlayground.${panel}`)}</Button> : <Text size="xsmall" className="text-muted-foreground">{t(library ? 'developer.uiPlayground.providerExport' : name === 'Toast' ? 'developer.uiPlayground.toastComposition' : 'developer.uiPlayground.utilityExport')}</Text>}
         </li>
       })}
     </ul>
@@ -151,8 +170,8 @@ function FoundationPanel() {
 
   const match = (name: string) => name.toLowerCase().includes(query.trim().toLowerCase())
   const filteredIcons = Object.entries(icons ?? {}).filter(([name]) => match(name))
-  const colors = medusaTokenCatalog.filter(item => item.token.startsWith('--color-') && match(item.token))
-  const shadows = medusaTokenCatalog.filter(item => item.token.startsWith('--shadow-'))
+  const colors = dashboardTokens.filter(item => item.token.startsWith('--color-') && match(item.token))
+  const shadows = dashboardTokens.filter(item => item.token.startsWith('--shadow-'))
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value)
@@ -172,20 +191,20 @@ function FoundationPanel() {
         <div className="grid gap-3">
           <Heading level="h2">{t('developer.uiPlayground.headingTwo')}</Heading>
           <Text size="large">{t('developer.uiPlayground.bodySample')}</Text>
-          <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.metadataSample')}</Text>
-          <UI.Code className="w-fit">{t('developer.uiPlayground.technicalTypeSample')}</UI.Code>
+          <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.metadataSample')}</Text>
+          <code className="w-fit">{t('developer.uiPlayground.technicalTypeSample')}</code>
         </div>
         <Heading level="h3">{t('developer.uiPlayground.typeScale')}</Heading>
-        <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.typographyInventory', { count: typographyScale.length, fonts: fontStatus })}</Text>
+        <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.typographyInventory', { count: typographyScale.length, fonts: fontStatus })}</Text>
         <div>{typographyScale.map(token => <TypographyUtilityRow key={token} token={token} />)}</div>
       </Tabs.Content>
       <Tabs.Content value="colors" className="grid gap-4 pt-4">
         <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.colors') })} value={query} onChange={event => setQuery(event.target.value)} />
-        <Text size="small" role="status" className="text-ui-fg-subtle">{t('developer.uiPlayground.colorCount', { count: colors.length })}</Text>
+        <Text size="small" role="status" className="text-muted-foreground">{t('developer.uiPlayground.colorCount', { count: colors.length })}</Text>
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
           {colors.map(({ token, source }) => <li key={token}>
             <Button type="button" variant="secondary" className="h-auto min-h-10 w-full justify-start gap-2 p-2 text-start" onClick={() => void copy(tailwindUtility(token))}>
-              <span className="size-6 shrink-0 rounded border border-ui-border-base" style={{ backgroundColor: `var(${source})` }} aria-hidden="true" />
+              <span className="size-6 shrink-0 rounded border border-border" style={{ backgroundColor: `var(${source})` }} aria-hidden="true" />
               <span className="min-w-0 wrap-anywhere font-mono text-xs">{tailwindUtility(token)}</span>
             </Button>
           </li>)}
@@ -195,19 +214,19 @@ function FoundationPanel() {
         <div className="grid gap-3">
           <Heading level="h3">{t('developer.uiPlayground.spacingRadius')}</Heading>
           <div className="flex flex-wrap gap-5">
-            {spacingExamples.map(([gap, radius]) => <div key={gap} className="grid gap-2"><div className={`flex ${gap}`}><span className={`size-8 ${radius} border border-ui-border-base bg-ui-bg-subtle`} /><span className={`size-8 ${radius} border border-ui-border-base bg-ui-bg-subtle`} /></div><UI.Code>{`${gap} · ${radius}`}</UI.Code></div>)}
+            {spacingExamples.map(([gap, radius]) => <div key={radius} className="grid gap-2"><div className={`flex ${gap}`}><span className={`size-8 ${radius} corner-smooth border border-border bg-muted`} /><span className={`size-8 ${radius} corner-smooth border border-border bg-muted`} /></div><code>{`${gap} · ${radius}`}</code></div>)}
           </div>
         </div>
         <div className="grid gap-4">
           <Heading level="h3">{t('developer.uiPlayground.elevation')}</Heading>
           <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4">
-            {shadows.map(({ token }) => <li key={token} className="grid min-h-20 content-end rounded-md bg-ui-bg-base p-3" style={{ boxShadow: `var(${token})` }}><UI.Code className="wrap-anywhere">{token}</UI.Code></li>)}
+            {shadows.map(({ token }) => <li key={token} className="grid min-h-20 content-end rounded-md bg-background p-3" style={{ boxShadow: `var(${token})` }}><code className="wrap-anywhere">{token}</code></li>)}
           </ul>
         </div>
       </Tabs.Content>
       <Tabs.Content value="icons" className="grid gap-4 pt-4">
         <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.icons') })} value={query} onChange={event => { setQuery(event.target.value); setShown(96) }} />
-        <Text size="small" role="status" className="text-ui-fg-subtle">{iconsError ? t('developer.uiPlayground.iconLoadFailed') : !icons ? t('developer.uiPlayground.loadingIcons') :
+        <Text size="small" role="status" className="text-muted-foreground">{iconsError ? t('developer.uiPlayground.iconLoadFailed') : !icons ? t('developer.uiPlayground.loadingIcons') :
           t('developer.uiPlayground.iconCount', { shown: Math.min(shown, filteredIcons.length), matching: filteredIcons.length, total: Object.keys(icons).length })}</Text>
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-2">
           {filteredIcons.slice(0, shown).map(([name, IconView]) => <li key={name}>
@@ -232,17 +251,17 @@ function TypographyUtilityRow({ token }: { token: string }) {
     const style = getComputedStyle(sample)
     setComputed(`${style.fontSize} · ${style.fontWeight} · ${style.lineHeight} · ${style.letterSpacing}`)
   }, [token])
-  return <div className="grid items-baseline gap-1 border-t border-ui-border-base py-2.5 sm:grid-cols-[minmax(210px,260px)_minmax(0,1fr)] sm:gap-4 [&>code]:txt-xsmall [&>code]:text-ui-fg-muted [&>span]:min-w-0 [&>span]:wrap-anywhere" data-typography-row={token}><code>{token}</code><span ref={sampleRef} className={token} data-typography-token={token}>{t('developer.uiPlayground.fontSpecimen')}</span><small>{computed ?? t('developer.uiPlayground.loadingComputedStyles')}</small></div>
+  return <div className="grid items-baseline gap-1 border-t border-border py-2.5 sm:grid-cols-[minmax(210px,260px)_minmax(0,1fr)] sm:gap-4 [&>code]:text-xs [&>code]:text-muted-foreground [&>span]:min-w-0 [&>span]:wrap-anywhere" data-typography-row={token}><code>{token}</code><span ref={sampleRef} className={token} data-typography-token={token}>{t('developer.uiPlayground.fontSpecimen')}</span><small>{computed ?? t('developer.uiPlayground.loadingComputedStyles')}</small></div>
 }
 
 function CollectionPatterns({ storageScope }: { storageScope: string }) {
   const { t, i18n } = useTranslation('dashboard')
   const [query, setQuery] = useState('')
   const [selectedView, setSelectedView] = useState('')
-  const [filters, setFilters] = useState<UI.DataTableFilteringState>({})
-  const [sorting, setSorting] = useState<UI.DataTableSortingState | null>({ id: 'title', desc: false })
+  const [filters, setFilters] = useState<DataTableFilteringState>({})
+  const [sorting, setSorting] = useState<ColumnSort | null>({ id: 'title', desc: false })
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
-  const [selection, setSelection] = useState<UI.DataTableRowSelectionState>({})
+  const [selection, setSelection] = useState<DataTableRowSelectionState>({})
   const [changed, setChanged] = useState<string[]>([])
   const [display, setDisplay] = useState('ready')
   const [addedRows, setAddedRows] = useState(0)
@@ -260,8 +279,8 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
     const helper = createDataTableColumnHelper<PatternRow>()
     return [
       helper.select(),
-      helper.accessor('title', { header: t('developer.uiPlayground.titleField'), enableSorting: true, sortLabel: t('developer.uiPlayground.titleField'), minSize: 180 }),
-      helper.accessor('slug', { header: t('developer.uiPlayground.slugField'), enableSorting: true, sortLabel: t('developer.uiPlayground.slugField'), minSize: 160 }),
+      helper.accessor('title', { header: t('developer.uiPlayground.titleField'), enableSorting: true, minSize: 180 }),
+      helper.accessor('slug', { header: t('developer.uiPlayground.slugField'), enableSorting: true, minSize: 160 }),
       helper.display({ id: 'status', header: t('developer.uiPlayground.statusLabel'), cell: ({ row }) => <DocumentStatus status={row.original.status} /> }),
     ]
   }, [t])
@@ -311,26 +330,26 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
     <Heading level="h2">{t('developer.uiPlayground.collectionExample')}</Heading>
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout heading={<PageHeading title={t('developer.uiPlayground.articles')} subtitle={t('developer.uiPlayground.editorialContent')} titleActions={
-        <UI.DropdownMenu>
-          <UI.DropdownMenu.Trigger asChild><UI.IconButton type="button" size="small" variant="transparent" aria-label={t('collections.actions.collection')}>
+        <DropdownMenu>
+          <DropdownMenu.Trigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
             <EllipsisHorizontal aria-hidden="true" />
-          </UI.IconButton></UI.DropdownMenu.Trigger>
-          <UI.DropdownMenu.Content align="start">
-            <UI.DropdownMenu.Item onSelect={() => {
+          </Button></DropdownMenu.Trigger>
+          <DropdownMenu.Content align="start">
+            <DropdownMenu.Item onSelect={() => {
               setDisplay('ready'); setQuery(''); reset()
               setFilters({ status: campaign.status, title: campaign.title, slug: campaign.slug, summary: campaign.summary, topic: campaign.topic })
-            }}>{t('developer.uiPlayground.showCollectionFilters')}</UI.DropdownMenu.Item>
-            <UI.DropdownMenu.Separator />
-            <UI.DropdownMenu.RadioGroup value={display} onValueChange={value => {
+            }}>{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            <DropdownMenu.RadioGroup value={display} onValueChange={value => {
               setDisplay(value)
               setFilters({})
               setQuery(value === 'noResults' ? 'fixture-no-matching-document' : '')
               reset()
             }}>
-              {(['ready', 'loading', 'refreshing', 'empty', 'noResults', 'failure'] as const).map(value => <UI.DropdownMenu.RadioItem key={value} value={value}>{t(`developer.uiPlayground.tableState.${value}`)}</UI.DropdownMenu.RadioItem>)}
-            </UI.DropdownMenu.RadioGroup>
-          </UI.DropdownMenu.Content>
-        </UI.DropdownMenu>} actions={<Button type="button" size="small" onClick={() => {
+              {(['ready', 'loading', 'refreshing', 'empty', 'noResults', 'failure'] as const).map(value => <DropdownMenu.RadioItem key={value} value={value}>{t(`developer.uiPlayground.tableState.${value}`)}</DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content>
+        </DropdownMenu>} actions={<Button type="button" size="sm" onClick={() => {
           setDisplay('ready'); setAddedRows(count => count + 1)
         }}>{t('common.actions.create')}</Button>} />}
         toolbar={<CollectionToolbar instance={instance} views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
@@ -367,10 +386,10 @@ function DisplayTable() {
   return <Container className="grid min-w-0 gap-3">
     <Heading level="h2">{t('developer.uiPlayground.summaryTable')}</Heading>
     <div className="overflow-x-auto">
-      <UI.Table>
-        <UI.Table.Header><UI.Table.Row><UI.Table.HeaderCell>{t('developer.uiPlayground.titleField')}</UI.Table.HeaderCell><UI.Table.HeaderCell>{t('developer.uiPlayground.statusLabel')}</UI.Table.HeaderCell></UI.Table.Row></UI.Table.Header>
-        <UI.Table.Body><UI.Table.Row><UI.Table.Cell>{t('developer.uiPlayground.summerCampaign')}</UI.Table.Cell><UI.Table.Cell><DocumentStatus status="published" /></UI.Table.Cell></UI.Table.Row></UI.Table.Body>
-      </UI.Table>
+      <Table>
+        <TableHeader><TableRow><TableHead>{t('developer.uiPlayground.titleField')}</TableHead><TableHead>{t('developer.uiPlayground.statusLabel')}</TableHead></TableRow></TableHeader>
+        <TableBody><TableRow><TableCell>{t('developer.uiPlayground.summerCampaign')}</TableCell><TableCell><DocumentStatus status="published" /></TableCell></TableRow></TableBody>
+      </Table>
     </div>
   </Container>
 }
@@ -394,14 +413,14 @@ function DocumentPatterns() {
     <Heading level="h2">{t('developer.uiPlayground.documentExample')}</Heading>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <Heading level="h3" className="wrap-anywhere">{titleValue || t('developer.uiPlayground.titleField')}</Heading>
-      <UI.Select size="small" value={scope} onValueChange={setScope}>
-        <UI.Select.Trigger aria-label={t('developer.uiPlayground.publicationScope')}><UI.Select.Value /></UI.Select.Trigger>
-        <UI.Select.Content>
-          <UI.Select.Item value={allLocaleOption}>{t('localization.allLocales')}</UI.Select.Item>
-          <UI.Select.Item value="en">{t('developer.uiPlayground.localeEnglish')}</UI.Select.Item>
-          <UI.Select.Item value="pl">{t('developer.uiPlayground.localePolish')}</UI.Select.Item>
-        </UI.Select.Content>
-      </UI.Select>
+      <Select size="small" value={scope} onValueChange={setScope}>
+        <Select.Trigger aria-label={t('developer.uiPlayground.publicationScope')}><Select.Value /></Select.Trigger>
+        <Select.Content>
+          <Select.Item value={allLocaleOption}>{t('localization.allLocales')}</Select.Item>
+          <Select.Item value="en">{t('developer.uiPlayground.localeEnglish')}</Select.Item>
+          <Select.Item value="pl">{t('developer.uiPlayground.localePolish')}</Select.Item>
+        </Select.Content>
+      </Select>
     </div>
     <DocumentToolbar className="static" status={<DocumentStatus status={status} />}
       primaryAction={<PublicationAction scope={scope} locales={['en', 'pl']} publishing={false} mayPublish
@@ -422,7 +441,7 @@ function DocumentPatterns() {
         <Input id="pattern-invalid" defaultValue="summer-campaign" aria-required="true" aria-invalid="true" aria-describedby="pattern-invalid-description pattern-invalid-error" />
       </FieldLayout>
       <FieldLayout id="pattern-featured" label={t('developer.uiPlayground.featuredFlag')} inlineControl shared>
-        <UI.Switch id="pattern-featured" aria-labelledby="pattern-featured-label" defaultChecked />
+        <Switch id="pattern-featured" aria-labelledby="pattern-featured-label" defaultChecked />
       </FieldLayout>
       <FieldLayout id="pattern-readonly" label={t('developer.uiPlayground.publishedTitle')}>
         <Input id="pattern-readonly" value={t('developer.uiPlayground.summerCampaign')} readOnly />
@@ -443,9 +462,9 @@ function ReorderPattern() {
   const labels = new Map([['title', t('developer.uiPlayground.titleField')], ['summary', t('developer.uiPlayground.summaryField')], ['category', t('developer.uiPlayground.categoryField')]])
   return <Container className="grid gap-4">
     <Heading level="h2">{t('developer.uiPlayground.reorderExample')}</Heading>
-    <Text size="small" className="text-ui-fg-subtle">{t('developer.uiPlayground.reorderHint')}</Text>
+    <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.reorderHint')}</Text>
     <ReorderableList label={t('developer.uiPlayground.reorderExample')} items={order.map(id => ({ id, label: labels.get(id)! }))} onReorder={setOrder}
-      renderItem={(id, index, handle) => <div className="flex min-w-0 items-center gap-3 rounded-md border border-ui-border-base px-3 py-2">
+      renderItem={(id, index, handle) => <div className="flex min-w-0 items-center gap-3 rounded-md border border-border px-3 py-2">
         {handle}<Text size="small">{labels.get(id)}</Text><Badge className="ms-auto" size="2xsmall">{index + 1}</Badge>
       </div>} />
   </Container>
@@ -498,7 +517,7 @@ function FocusModalPatterns() {
     {savedName && <Text role="status" size="small">{t('developer.uiPlayground.exampleSaved', { name: savedName })}</Text>}
     {example === 'form' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-key-description">
-        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('developer.uiPlayground.createKey')}</Heading></FocusModal.Title></FocusModal.Header>
+        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.createKey')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="min-h-0 overflow-auto">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8">
             <Text as="p" id="pattern-key-description" size="small">{t('developer.uiPlayground.keyDescription')}</Text>
@@ -517,11 +536,11 @@ function FocusModalPatterns() {
     </FocusModal>}
     {example === 'wide' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-wide-description">
-        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('developer.uiPlayground.revisionExample')}</Heading></FocusModal.Title></FocusModal.Header>
+        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.revisionExample')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="min-h-0 overflow-auto">
           <div className="grid gap-3 p-4 sm:p-6">
             <Text as="p" id="pattern-wide-description" size="small">{t('developer.uiPlayground.wideDescription')}</Text>
-            {Array.from({ length: 18 }, (_, index) => <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-ui-border-base px-3 py-2.5 max-sm:[&>:nth-child(2)]:col-span-full max-sm:[&>:nth-child(2)]:row-start-2 sm:grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto] sm:gap-4" key={index}><Text size="small">{t('developer.uiPlayground.numberedField', { number: index + 1 })}</Text><Text size="small">{t('developer.uiPlayground.comparisonValue')}</Text><Badge color={index % 2 ? 'grey' : 'green'}>{index % 2 ? t('developer.uiPlayground.unchanged') : t('developer.uiPlayground.changed')}</Badge></div>)}
+            {Array.from({ length: 18 }, (_, index) => <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-2.5 max-sm:[&>:nth-child(2)]:col-span-full max-sm:[&>:nth-child(2)]:row-start-2 sm:grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto] sm:gap-4" key={index}><Text size="small">{t('developer.uiPlayground.numberedField', { number: index + 1 })}</Text><Text size="small">{t('developer.uiPlayground.comparisonValue')}</Text><Badge color={index % 2 ? 'grey' : 'green'}>{index % 2 ? t('developer.uiPlayground.unchanged') : t('developer.uiPlayground.changed')}</Badge></div>)}
           </div>
         </FocusModal.Body>
         <FocusModal.Footer>
@@ -532,7 +551,7 @@ function FocusModalPatterns() {
     </FocusModal>}
     {example === 'read-only' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-readonly-description">
-        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('developer.uiPlayground.readonlyDocument')}</Heading></FocusModal.Title></FocusModal.Header>
+        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.readonlyDocument')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="min-h-0 overflow-auto">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8">
             <Text as="p" id="pattern-readonly-description" size="small">{t('developer.uiPlayground.readOnlyDescription')}</Text>
@@ -546,9 +565,9 @@ function FocusModalPatterns() {
     </FocusModal>}
     {example === 'nested' && <FocusModal open onOpenChange={open => { if (!open) { setNestedOpen(false); setExample(null) } }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus}>
-        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('developer.uiPlayground.videoExample')}</Heading></FocusModal.Title></FocusModal.Header>
+        <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.videoExample')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="min-h-0 overflow-auto">
-          <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="txt-small">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
+          <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="text-sm">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
         </FocusModal.Body>
         <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}>{t('common.actions.save')}</Button></FocusModal.Footer>
       </FocusModal.Content>
@@ -558,12 +577,12 @@ function FocusModalPatterns() {
           event.preventDefault()
           nestedOpener.current.focus({ preventScroll: true })
         }}>
-          <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{t('developer.uiPlayground.selectPoster')}</Heading></FocusModal.Title></FocusModal.Header>
+          <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.selectPoster')}</Heading></FocusModal.Title></FocusModal.Header>
           <FocusModal.Body className="min-h-0 overflow-auto"><div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><Text as="p" id="pattern-nested-description" size="small">{t('developer.uiPlayground.posterDescription')}</Text>
-            <UI.RadioGroup value={selectedPoster} onValueChange={setSelectedPoster} aria-label={t('developer.uiPlayground.selectPoster')}>
-              <div className="flex items-center gap-2"><UI.RadioGroup.Item id="fixture-poster-one" value="still-life" /><UI.Label htmlFor="fixture-poster-one">{t('developer.uiPlayground.fixtures.fixtureImage')}</UI.Label></div>
-              <div className="flex items-center gap-2"><UI.RadioGroup.Item id="fixture-poster-two" value="botanical" /><UI.Label htmlFor="fixture-poster-two">{t('developer.uiPlayground.fixtures.fixtureImageTwo')}</UI.Label></div>
-            </UI.RadioGroup>
+            <RadioGroup value={selectedPoster} onValueChange={setSelectedPoster} aria-label={t('developer.uiPlayground.selectPoster')}>
+              <div className="flex items-center gap-2"><RadioGroup.Item id="fixture-poster-one" value="still-life" /><Label htmlFor="fixture-poster-one">{t('developer.uiPlayground.fixtures.fixtureImage')}</Label></div>
+              <div className="flex items-center gap-2"><RadioGroup.Item id="fixture-poster-two" value="botanical" /><Label htmlFor="fixture-poster-two">{t('developer.uiPlayground.fixtures.fixtureImageTwo')}</Label></div>
+            </RadioGroup>
           </div></FocusModal.Body>
           <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setPoster(selectedPoster); setNestedOpen(false) }}>{t('developer.uiPlayground.select')}</Button></FocusModal.Footer>
         </FocusModal.Content>
@@ -606,8 +625,8 @@ function LocalizationPattern({ client }: { client: DashboardClient }) {
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <Heading level="h2">{t('developer.uiPlayground.localizationExample')}</Heading>
       <div className="flex flex-wrap gap-2">
-        <Button size="small" variant="secondary" onClick={() => setAll(value => !value)}>{all ? t('developer.uiPlayground.showSingleLocale') : t('developer.uiPlayground.showAllLocales')}</Button>
-        <Button size="small" variant="secondary" onClick={() => setPublished(value => !value)}>{published ? t('developer.uiPlayground.showAllContent') : t('developer.uiPlayground.showPublished')}</Button>
+        <Button size="sm" variant="secondary" onClick={() => setAll(value => !value)}>{all ? t('developer.uiPlayground.showSingleLocale') : t('developer.uiPlayground.showAllLocales')}</Button>
+        <Button size="sm" variant="secondary" onClick={() => setPublished(value => !value)}>{published ? t('developer.uiPlayground.showAllContent') : t('developer.uiPlayground.showPublished')}</Button>
       </div>
     </div>
     <LocalizationPatternForm key={String(published)} client={client} workspace={workspace} singleLocale={all ? undefined : 'pl'} readOnly={published} />

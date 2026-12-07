@@ -1,4 +1,4 @@
-import { Kbd } from '@medusajs/ui'
+import { Kbd, KbdGroup } from './ui/kbd.js'
 import { detectPlatform, useDefaultHotkeysOptions, useFormatForDisplay } from '@tanstack/react-hotkeys'
 import { useTranslation } from 'react-i18next'
 import type { CommandBarShortcut, DashboardShortcut } from '../core/extensions/dashboard-actions.js'
@@ -30,8 +30,8 @@ export function Shortcut({ shortcut, commandBarShortcut, className }: {
     return keys.length > 1 ? t('productivity.shortcutTogether', { keys: list }) : list
   })
   const label = t('productivity.shortcutPress', { keys: descriptions.reduce((previous, next) => previous ? t('productivity.shortcutNext', { previous, next }) : next, '') })
-  return <span role="img" className={className ?? 'flex shrink-0 flex-wrap items-center justify-end gap-1'} aria-label={label}>
+  return <KbdGroup role="img" className={className ?? 'flex shrink-0 flex-wrap items-center justify-end gap-1'} aria-label={label}>
     {steps.flatMap((step, index) => (shortcut ? format(step, { parts: true, useSymbols: mac }) : [step === 'Escape' ? t('productivity.escapeKey') : step === 'ArrowDown' ? '↓' : step === 'ArrowUp' ? '↑' : step === 'Enter' ? '↵' : step])
       .map((key, keyIndex) => <Kbd key={index + ':' + keyIndex} aria-hidden="true">{key}</Kbd>))}
-  </span>
+  </KbdGroup>
 }

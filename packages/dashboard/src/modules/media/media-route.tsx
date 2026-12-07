@@ -3,7 +3,8 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import { getRouteApi, Link, useNavigate, useRouterState, useSearch } from '@tanstack/react-router'
-import { Button, Skeleton } from '@medusajs/ui'
+import { Button } from '../../components/ui/button.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
 import { useQuery } from '@tanstack/react-query'
 import { MediaInspector } from './media-inspector.js'
 import { MediaWorkspace } from './media-workspace.js'
@@ -67,11 +68,11 @@ export function MediaDetailRoute() {
   const filename = getDocumentTitle(model, document) ?? entry?.filename ?? (typeof document.name === 'string' && document.name ? document.name : asset.id)
   return <Page>
     <PageHeading title={filename} actions={<>
-      {previous && <Button asChild size="small" variant="secondary">
-        <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(previous.model, previous.id) }} search={search} state={{ mediaOrigin: true }}>{t('collections.navigator.previous')}</Link>
+      {previous && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(previous.model, previous.id) }} search={search} state={{ mediaOrigin: true }} />} size="sm" variant="secondary">
+        {t('collections.navigator.previous')}
       </Button>}
-      {next && <Button asChild size="small" variant="secondary">
-        <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(next.model, next.id) }} search={search} state={{ mediaOrigin: true }}>{t('collections.navigator.next')}</Link>
+      {next && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(next.model, next.id) }} search={search} state={{ mediaOrigin: true }} />} size="sm" variant="secondary">
+        {t('collections.navigator.next')}
       </Button>}
     </>} />
     <MediaInspector key={mediaKey(asset)} asset={entry ?? { ...asset, filename, createdAt: document.createdAt, kind: null, file: null }}

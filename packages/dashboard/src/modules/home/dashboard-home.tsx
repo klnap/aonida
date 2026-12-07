@@ -1,8 +1,17 @@
 import { useContext, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDownMini, ChevronRight, MagnifyingGlass, StarSolid } from '@medusajs/icons'
-import { Button, Container, Heading, IconButton, Popover, Skeleton, StatusBadge, Tabs, Text, Tooltip } from '@medusajs/ui'
+import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRight, IconSearch as MagnifyingGlass, IconStarFilled as StarSolid } from '@tabler/icons-react'
+import { StatusBadge } from '../../components/status-badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Popover } from "../../components/ui/popover.js"
+import { Tabs } from "../../components/ui/tabs.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Container } from '../../components/ui/surface.js'
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
+import { Skeleton } from '../../components/ui/skeleton.js'
 import { Command } from 'cmdk'
 import { Page } from '../../layouts/page.js'
 import { DocumentStatus, PageHeading } from '../content/editorial-components.js'
@@ -22,6 +31,7 @@ import type { SavedView } from '../content/saved-views.js'
 import { message } from '../../i18n/errors.js'
 import { dashboardModelIcon, DashboardModelIconsContext } from '../../core/extensions/dashboard-actions.js'
 import { LocaleLabel } from '../../components/locale-label.js'
+import { ReorderableList } from '../../components/reorderable.js'
 import { formatDate } from '../../components/dashboard-format.js'
 import { editorialTabs } from '../../core/workspace/workspace-preferences.js'
 import type { EditorialTab } from '../../core/workspace/workspace-preferences.js'
@@ -36,8 +46,8 @@ const homeLayout: LayoutDefinition = {
   zones: [{ id: 'main' }, { id: 'sidebar' }],
   entries: [
     { id: 'continue-working', zone: 'main', required: true },
-    { id: 'favorites', zone: 'sidebar', hideable: true },
-    { id: 'saved-views', zone: 'sidebar', hideable: true },
+    { id: 'favorites', zone: 'sidebar', allowedZones: ['main', 'sidebar'], hideable: true },
+    { id: 'saved-views', zone: 'sidebar', allowedZones: ['main', 'sidebar'], hideable: true },
   ],
 }
 
@@ -93,7 +103,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
   const queryClient = useQueryClient()
   const confirm = useDashboardPrompt()
   const scopeIdentity = bootstrap.workspaceIdentity
-  const layoutQueryKey = ['dashboard', 'layouts', client.recoveryEndpoint, scopeIdentity, homeLayout.id]
+  const layoutQueryKey = ['dashboard', 'layouts', client.recoveryEndpoint, scopeIdentity, bootstrap.authentication?.account?.email, homeLayout.id]
   const layouts = useQuery({
     queryKey: layoutQueryKey,
     queryFn: ({ signal }) => client.getLayouts(homeLayout.id, signal),
@@ -107,6 +117,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     entries: [...homeLayout.entries, ...widgets.map(widget => ({
       id: `extension.${widget.extension}.${widget.id}`,
       zone: 'sidebar',
+      allowedZones: ['main', 'sidebar'],
       required: widget.required === true,
       hideable: widget.required !== true,
     }))],
@@ -139,22 +150,57 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     }
   }
 
-  function changeEntry(entry: LayoutEntry, direction: 'up' | 'down' | 'toggle') {
+  function changeEntry(entry: LayoutEntry) {
     if (!draft) return
-    const entries = [...(resolved.zones[entry.zone] ?? [])]
+    const zone = Object.keys(resolved.zones).find(id => resolved.zones[id]?.some(item => item.id === entry.id)) ?? entry.zone
+    const entries = [...(resolved.zones[zone] ?? [])]
     const hidden = [...resolved.hidden]
     const index = entries.findIndex(item => item.id === entry.id)
-    if (direction === 'toggle') {
-      if (!entry.hideable || entry.required) return
-      if (index >= 0) { entries.splice(index, 1); hidden.push(entry) }
-      else { hidden.splice(hidden.findIndex(item => item.id === entry.id), 1); entries.push(entry) }
-    } else {
-      const next = index + (direction === 'up' ? -1 : 1)
-      if (index < 0 || next < 0 || next >= entries.length) return
-      entries.splice(index, 1)
-      entries.splice(next, 0, entry)
+    if (!entry.hideable || entry.required) return
+    if (index >= 0) { entries.splice(index, 1); hidden.push(entry) }
+    else {
+      const hiddenIndex = hidden.findIndex(item => item.id === entry.id)
+      if (hiddenIndex < 0) return
+      hidden.splice(hiddenIndex, 1)
+      entries.push(entry)
     }
-    setDraft({ ...draft, preference: toLayoutPreference({ zones: { ...resolved.zones, [entry.zone]: entries }, hidden }) })
+    setDraft({ ...draft, preference: toLayoutPreference({ zones: { ...resolved.zones, [zone]: entries }, hidden }) })
+  }
+
+  function reorderZone(zone: string, ids: string[]) {
+    if (!draft) return
+    const entries = new Map([...Object.values(resolved.zones).flat(), ...resolved.hidden].map(entry => [entry.id, entry]))
+    const ordered = ids.flatMap(id => {
+      const entry = entries.get(id)
+      return entry && (entry.allowedZones ?? [entry.zone]).includes(zone) ? [entry] : []
+    })
+    if (ordered.length !== ids.length) return
+    setDraft({ ...draft, preference: toLayoutPreference({
+      zones: { ...resolved.zones, [zone]: ordered }, hidden: resolved.hidden,
+    }) })
+  }
+
+  function moveEntry(entry: LayoutEntry, zone: string) {
+    if (!draft || entry.required || !(entry.allowedZones ?? [entry.zone]).includes(zone)) return
+    const zones = Object.fromEntries(Object.entries(resolved.zones).map(([id, entries]) => [
+      id, id === zone ? [...entries.filter(item => item.id !== entry.id), entry] : entries.filter(item => item.id !== entry.id),
+    ]))
+    setDraft({ ...draft, preference: toLayoutPreference({ zones, hidden: resolved.hidden }) })
+  }
+
+  function moveEntryWithinZone(entry: LayoutEntry, direction: 'up' | 'down') {
+    if (!draft) return
+    const zone = Object.keys(resolved.zones).find(id => resolved.zones[id]?.some(item => item.id === entry.id))
+    if (!zone) return
+    const entries = [...resolved.zones[zone]!]
+    const index = entries.findIndex(item => item.id === entry.id)
+    const next = index + (direction === 'up' ? -1 : 1)
+    if (next < 0 || next >= entries.length) return
+    entries.splice(index, 1)
+    entries.splice(next, 0, entry)
+    setDraft({ ...draft, preference: toLayoutPreference({
+      zones: { ...resolved.zones, [zone]: entries }, hidden: resolved.hidden,
+    }) })
   }
 
   async function updateProject(edit: NonNullable<typeof draft>, reset = false) {
@@ -180,10 +226,10 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     const Widget = widget.component
     return <Widget stage={stage} locale={locale} />
   }
-  const rows = [...(resolved.zones.main ?? []), ...(resolved.zones.sidebar ?? []), ...resolved.hidden]
+  const zoneLabel = (zone: string) => t(`navigation.home.zones.${zone}`)
   return <div className="grid min-w-0 gap-3">
     {!draft && <div className="flex justify-end">
-      <Button type="button" size="small" variant="secondary" disabled={!canEdit} onClick={() => {
+      <Button type="button" size="sm" variant="secondary" disabled={!canEdit} onClick={() => {
         setError(undefined)
         setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
       }}>{t('navigation.home.customizeLayout')}</Button>
@@ -192,36 +238,59 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     {error !== undefined && <InlineError error={error} />}
     {draft && <Container className="grid gap-3 p-4">
       <Heading level="h2">{t('navigation.home.customizeLayout')}</Heading>
-      <ul className="grid gap-2">
-        {rows.map(entry => {
-          const index = (resolved.zones[entry.zone] ?? []).findIndex(item => item.id === entry.id)
-          const hidden = index < 0
-          const name = label(entry)
-          return <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2">
-            <Text>{name}</Text>
-            <div className="flex gap-1">
-              <Button size="small" variant="secondary" disabled={saving || index <= 0}
-                onClick={() => changeEntry(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}>↑</Button>
-              <Button size="small" variant="secondary" disabled={saving || hidden || index === (resolved.zones[entry.zone]?.length ?? 0) - 1}
-                onClick={() => changeEntry(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}>↓</Button>
-              <Button size="small" variant="secondary" disabled={saving || !entry.hideable || entry.required}
-                onClick={() => changeEntry(entry, 'toggle')} aria-label={t(hidden ? 'navigation.home.showWidgetName' : 'navigation.home.hideWidgetName', { name })}>
-                {t(hidden ? 'navigation.home.showWidget' : 'navigation.home.hideWidget')}
-              </Button>
+      {(['main', 'sidebar'] as const).map(zone => <section key={zone} className="grid gap-2">
+        <Heading level="h3">{zoneLabel(zone)}</Heading>
+        <ReorderableList label={t('navigation.home.reorderZone', { zone: zoneLabel(zone) })}
+          items={(resolved.zones[zone] ?? []).map(entry => ({ id: entry.id, label: label(entry) }))}
+          showHandles={!saving} onReorder={ids => reorderZone(zone, ids)}
+          renderItem={(id, _index, handle) => {
+            const entry = resolved.zones[zone]?.find(item => item.id === id)
+            if (!entry) return null
+            const index = resolved.zones[zone]?.findIndex(item => item.id === id) ?? -1
+            const name = label(entry)
+            const targets = (entry.allowedZones ?? [entry.zone]).filter(target => target !== zone)
+            return <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+              <div className="flex min-w-0 items-center gap-2">{handle}
+                <Text className="truncate">{name}</Text></div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button size="sm" variant="secondary" disabled={saving || index === 0}
+                  onClick={() => moveEntryWithinZone(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}>↑</Button>
+                <Button size="sm" variant="secondary" disabled={saving || index === (resolved.zones[zone]?.length ?? 0) - 1}
+                  onClick={() => moveEntryWithinZone(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}>↓</Button>
+                {targets.map(target => <Button key={target} size="sm" variant="secondary" disabled={saving}
+                  onClick={() => moveEntry(entry, target)} aria-label={t('navigation.home.moveToZone', { name, zone: zoneLabel(target) })}>
+                  {t('navigation.home.moveToZoneShort', { zone: zoneLabel(target) })}</Button>)}
+                <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
+                  onClick={() => changeEntry(entry)} aria-label={t('navigation.home.hideWidgetName', { name })}>
+                  {t('navigation.home.hideWidget')}
+                </Button>
+              </div>
             </div>
+          }} />
+      </section>)}
+      {resolved.hidden.length > 0 && <section className="grid gap-2">
+        <Heading level="h3">{t('navigation.home.zones.hidden')}</Heading>
+        <ul className="grid gap-2">{resolved.hidden.map(entry => {
+          const name = label(entry)
+          return <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
+            <Text>{name}</Text>
+            <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
+              onClick={() => changeEntry(entry)} aria-label={t('navigation.home.showWidgetName', { name })}>
+              {t('navigation.home.showWidget')}
+            </Button>
           </li>
-        })}
-      </ul>
+        })}</ul>
+      </section>}
       <div className="flex flex-wrap gap-2">
-        <Button size="small" variant="secondary" disabled={!canEdit || saving} onClick={() => void persist(() => client.savePersonalLayout(homeLayout.id, draft.preference))}>
+        <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void persist(() => client.savePersonalLayout(homeLayout.id, draft.preference))}>
           {t('navigation.home.savePersonal')}
         </Button>
-        <Button size="small" variant="secondary" disabled={!canEdit || saving} onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
-        {state?.personal && <Button size="small" variant="transparent" disabled={!canEdit || saving}
+        <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
+        {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving}
           onClick={() => void persist(() => client.resetPersonalLayout(homeLayout.id))}>{t('navigation.home.resetPersonal')}</Button>}
-        {state?.project && <Button size="small" variant="transparent" disabled={!canEdit || saving}
+        {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving}
           onClick={() => void updateProject(draft, true)}>{t('navigation.home.resetProject')}</Button>}
-        <Button size="small" variant="transparent" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
       </div>
     </Container>}
     <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
@@ -297,29 +366,29 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
   return <>
     {feed.isError && <div className="px-4"><InlineError error={message('navigation.home.editorialFeedFailed')}
       retrying={feed.isFetching} retry={() => void feed.refetch()} /></div>}
-    {entries && (entries.length ? <ul className={`divide-y divide-ui-border-base overflow-y-auto overscroll-y-contain border-t border-ui-border-base ${editorialScroll}`}>
+    {entries && (entries.length ? <ul className={`divide-y divide-border overflow-y-auto overscroll-y-contain border-t border-border ${editorialScroll}`}>
       {entries.map(entry => {
         const model = bootstrap.models.find(item => item.id === entry.model)
         if (!model) return null
         const Icon = dashboardModelIcon(model, icons)
         return <li key={JSON.stringify([entry.model, entry.id])} className="px-2 py-1">
           <button type="button" onClick={() => onOpen(entry, model.singleton, mode)}
-            className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-ui-bg-base-hover focus-visible:shadow-borders-focus">
-            <Icon aria-hidden={true} className="size-4 shrink-0 text-ui-fg-subtle" />
+            className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:focus-outline">
+            <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />
             <span className="grid min-w-0 flex-1 gap-0.5">
               <Text as="span" size="small" weight="plus" className="truncate">{model.singleton ? model.label : entry.title ?? t('collections.table.document')}</Text>
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 txt-xsmall text-ui-fg-subtle">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 {!model.singleton && <span className="min-w-0 truncate">{model.labels?.plural ?? model.label}</span>}
                 {entry.locale && <LocaleLabel locale={entry.locale} metadata={bootstrap.localeMetadata} />}
                 <time dateTime={entry.occurredAt}>{formatDate(entry.occurredAt, i18n.language)}</time>
               </span>
             </span>
             {entry.status && <DocumentStatus status={entry.status} />}
-            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ui-fg-muted rtl:rotate-180" />
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
           </button>
         </li>
       })}
-    </ul> : !feed.isError && <Text size="small" className="px-4 py-3 text-ui-fg-subtle">{t(editorialEmpty[mode])}</Text>)}
+    </ul> : !feed.isError && <Text size="small" className="px-4 py-3 text-muted-foreground">{t(editorialEmpty[mode])}</Text>)}
   </>
 }
 
@@ -347,28 +416,24 @@ function CreatePicker({ models, destinations, onSelect }: {
   }
 
   return <Popover open={open} onOpenChange={changeOpen}>
-    <Popover.Trigger asChild><Button type="button" size="small">{t('common.actions.create')}<ChevronDownMini aria-hidden="true" /></Button></Popover.Trigger>
+    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<ChevronDownMini aria-hidden="true" /></Button></Popover.Trigger>
     <Popover.Content align="end" aria-label={t('navigation.home.createCollection')}
       className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
-      onOpenAutoFocus={event => {
-        if (!input.current) return
-        event.preventDefault()
-        input.current.focus()
-      }}>
+      initialFocus={() => input.current}>
       <Command label={t('navigation.home.createCollection')} shouldFilter={false} loop>
-        <div className="flex items-center gap-2 border-b border-ui-border-base px-3 py-2">
-          <MagnifyingGlass aria-hidden="true" className="size-4 shrink-0 text-ui-fg-muted" />
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+          <MagnifyingGlass aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <Command.Input ref={input} value={search} onValueChange={setSearch} maxLength={120}
             placeholder={t('navigation.home.searchCollections')} aria-label={t('navigation.home.searchCollections')}
-            className="h-7 min-w-0 flex-1 rounded-sm bg-transparent txt-small outline-hidden placeholder:text-ui-fg-muted focus-visible:shadow-borders-focus" />
+            className="h-7 min-w-0 flex-1 rounded-sm bg-transparent text-sm outline-hidden placeholder:text-muted-foreground focus-visible:focus-outline" />
         </div>
         <Command.List label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
           {items.length ? items.map(({ id, label, icon: Icon }) => <Command.Item key={id} value={id}
-            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md p-2 txt-small outline-hidden hover:bg-ui-bg-base-hover aria-selected:bg-ui-bg-base-hover"
+            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md p-2 text-sm outline-hidden hover:bg-muted aria-selected:bg-muted"
             onSelect={() => { changeOpen(false); onSelect(id) }}>
-            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-ui-fg-subtle" />}
+            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
             <span className="truncate">{label}</span>
-          </Command.Item>) : <Text role="status" size="small" className="px-2 py-3 text-ui-fg-subtle">
+          </Command.Item>) : <Text role="status" size="small" className="px-2 py-3 text-muted-foreground">
             {t(models.length ? 'navigation.home.noMatchingCollections' : 'navigation.home.noCreateCollections')}
           </Text>}
         </Command.List>
@@ -390,30 +455,30 @@ function PreferenceRows({ entries, status = 'ready', empty, emptyDescription, sc
       <Skeleton className="h-4 w-2/3" /><Skeleton className="h-3 w-1/3" />
     </div>
     return <div className="px-4 pb-4 pt-2">
-      <Text role={status === 'unavailable' ? 'status' : undefined} size="small" className="text-ui-fg-subtle">
+      <Text role={status === 'unavailable' ? 'status' : undefined} size="small" className="text-muted-foreground">
         {status === 'unavailable' ? t('navigation.home.preferencesUnavailable') : empty}
       </Text>
-      {status === 'ready' && emptyDescription && <Text size="xsmall" className="mt-1 text-ui-fg-muted">{emptyDescription}</Text>}
+      {status === 'ready' && emptyDescription && <Text size="xsmall" className="mt-1 text-muted-foreground">{emptyDescription}</Text>}
     </div>
   }
 
   return <>
-    {status === 'unavailable' && <Text role="status" size="small" className="px-4 pb-3 text-ui-fg-subtle">
+    {status === 'unavailable' && <Text role="status" size="small" className="px-4 pb-3 text-muted-foreground">
       {t('navigation.home.preferencesUnavailable')}
     </Text>}
-    <ul className={`divide-y divide-ui-border-base overflow-y-auto overscroll-y-contain border-t border-ui-border-base ${scrollClass}`}>
+    <ul className={`divide-y divide-border overflow-y-auto overscroll-y-contain border-t border-border ${scrollClass}`}>
       {entries.map(({ id, icon: Icon, label, detail, remove, run }) => <li key={id} className="flex min-w-0 items-center gap-1 px-2 py-1">
         <button type="button" onClick={run}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-ui-bg-base-hover focus-visible:shadow-borders-focus">
-            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-ui-fg-subtle" />}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:focus-outline">
+            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
           <span className="grid min-w-0 flex-1 gap-0.5">
             <Text as="span" size="small" weight="plus" className="truncate">{label}</Text>
-            {detail && <Text as="span" size="xsmall" className="truncate text-ui-fg-subtle">{detail}</Text>}
+            {detail && <Text as="span" size="xsmall" className="truncate text-muted-foreground">{detail}</Text>}
           </span>
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ui-fg-muted rtl:rotate-180" />
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
         </button>
         {remove && <Tooltip content={t('productivity.unfavorite')}>
-          <IconButton type="button" variant="transparent" size="small" className="shrink-0"
+          <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0"
             aria-label={t('navigation.home.removeFavorite', { label })} onClick={remove}>
             <StarSolid aria-hidden="true" />
           </IconButton>
@@ -451,7 +516,7 @@ function HomeSavedViews({ models, destinations, stage, actor, onOpen }: {
   if (!views.length && !unavailable) return null
   return <Container className="min-w-0 p-0">
     <Heading level="h2" className="px-4 py-3">{t('navigation.home.savedViews')}</Heading>
-    {unavailable && <Text role="status" size="small" className="px-4 pb-3 text-ui-fg-subtle">{t('navigation.home.savedViewsUnavailable')}</Text>}
+    {unavailable && <Text role="status" size="small" className="px-4 pb-3 text-muted-foreground">{t('navigation.home.savedViewsUnavailable')}</Text>}
     {views.length > 0 && <PreferenceRows scrollClass="max-h-72" empty=""
       entries={views.map(({ model, view }) => {
         const destination = destinations.get(dashboardDestinationKey({ model: model.id }))
@@ -512,9 +577,9 @@ function RecoveryNotice({ bootstrap, recents, actor, locale }: {
   return <Container className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
     <div className="min-w-0 flex-1">
       <Heading level="h2">{t('navigation.home.attention')}</Heading>
-      <Text size="small" className="mt-1 truncate text-ui-fg-subtle">{entry.label}</Text>
+      <Text size="small" className="mt-1 truncate text-muted-foreground">{entry.label}</Text>
     </div>
     <StatusBadge color="orange">{t('navigation.home.recoveryAvailable')}</StatusBadge>
-    <Button size="small" variant="secondary" onClick={entry.run}>{t('navigation.home.resumeEditing')}</Button>
+    <Button size="sm" variant="secondary" onClick={entry.run}>{t('navigation.home.resumeEditing')}</Button>
   </Container>
 }

@@ -1,5 +1,7 @@
-import { ChevronDownMini, ChevronRightMini } from '@medusajs/icons'
-import { IconButton, Tooltip, clx } from '@medusajs/ui'
+import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRightMini } from '@tabler/icons-react'
+import { cn as clx } from 'cn'
+import { Button as IconButton } from '../components/ui/button.js'
+import { Tooltip } from "../components/ui/tooltip.js"
 import { useId } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
@@ -60,7 +62,7 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
   const childrenId = `${useId()}-children`
   const rowClass = clx(
-    'txt-compact-small-plus flex min-h-7 min-w-0 flex-1 items-center gap-x-2 rounded-md pe-2 text-start outline-hidden focus-visible:shadow-borders-focus',
+    'text-sm flex min-h-7 min-w-0 flex-1 items-center gap-x-2 rounded-md pe-2 text-start outline-hidden focus-visible:focus-outline',
     depth === 0 ? 'py-0.5 ps-0.5' : ['py-1', nestedIndent[depth - 1] ?? nestedIndent[5]],
   )
   const label = <>
@@ -70,9 +72,9 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
 
   return <li className="flex min-w-0 flex-col gap-y-1">
     <div className={clx(
-      'flex min-w-0 items-center gap-x-0.5 rounded-md transition-fg',
-      row.current ? 'bg-ui-bg-base text-ui-fg-base shadow-elevation-card-rest' : depth === 0 ? 'text-ui-fg-subtle' : 'text-ui-fg-muted',
-      !row.current && (row.href || row.onNavigate || canCollapse) && 'hover:bg-ui-bg-subtle-hover',
+      'flex min-w-0 items-center gap-x-0.5 rounded-md transition-colors',
+      row.current ? 'bg-background text-foreground shadow-xs' : depth === 0 ? 'text-muted-foreground' : 'text-muted-foreground',
+      !row.current && (row.href || row.onNavigate || canCollapse) && 'hover:bg-accent',
     )} data-current={row.current || undefined} data-active-descendant={row.activeDescendant || undefined}>
       {row.href ? <a
         href={row.href}
@@ -90,14 +92,14 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
         aria-expanded={isExpanded}
         aria-controls={childrenId}
         onClick={() => onToggle(row.id, !isExpanded)}
-      >{label}<span className="ms-auto shrink-0 text-ui-fg-muted" aria-hidden="true">{isExpanded ? <ChevronDownMini /> : <ChevronRightMini />}</span></button> : <div className={rowClass}>
+      >{label}<span className="ms-auto shrink-0 text-muted-foreground" aria-hidden="true">{isExpanded ? <ChevronDownMini /> : <ChevronRightMini />}</span></button> : <div className={rowClass}>
         {label}
       </div>}
       {canCollapse && (row.href || row.onNavigate) && <Tooltip content={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}>
         <IconButton
           type="button"
-          size="small"
-          variant="transparent"
+          size="icon-sm"
+          variant="ghost"
           className="size-7 shrink-0"
           aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
           aria-expanded={isExpanded}
@@ -119,14 +121,14 @@ export function NavigationRail({ label, items, horizontal }: {
   horizontal?: boolean
 }) {
   return <nav aria-label={label} className={clx(
-    'flex min-h-0 min-w-0 shrink-0 items-center gap-1 border-ui-border-base bg-ui-bg-subtle',
+    'flex min-h-0 min-w-0 shrink-0 items-center gap-1 border-border bg-muted',
     horizontal ? 'w-full overflow-x-auto border-b px-1 pb-2' : 'h-full w-[52px] flex-col overflow-y-auto border-e px-1.5 py-2',
   )}>
     {items.map(item => {
       const Icon = item.icon
       const className = clx(
-        'flex size-9 shrink-0 items-center justify-center rounded-md text-ui-fg-subtle outline-hidden transition-fg hover:bg-ui-bg-subtle-hover focus-visible:shadow-borders-focus',
-        item.current && 'bg-ui-bg-base text-ui-fg-base shadow-elevation-card-rest',
+        'flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-accent focus-visible:focus-outline',
+        item.current && 'bg-background text-foreground shadow-xs',
       )
       const contents: ReactNode = <Icon aria-hidden={true} className="size-4" />
       return <Tooltip key={item.id} content={item.label}>

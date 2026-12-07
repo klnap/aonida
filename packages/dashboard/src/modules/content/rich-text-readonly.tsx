@@ -24,12 +24,12 @@ export function RichTextReadOnly({ client, content, featureNames = [] }: { reado
     void loader().then(value => { if (active) setLoaded(value) }).catch(() => { if (active) setError(true) })
     return () => { active = false }
   }, [missing, loader, loaded])
-  if (missing && !error) return <span className="text-ui-fg-muted">{t('editor.richText.renderingLoading')}</span>
-  if (missing || error) return <span className="grid gap-1 rounded-md border border-ui-border-error p-3 txt-small text-ui-fg-subtle [&>strong]:text-ui-fg-error" role="status">{t('editor.richText.rendererUnavailable')}</span>
+  if (missing && !error) return <span className="text-muted-foreground">{t('editor.richText.renderingLoading')}</span>
+  if (missing || error) return <span className="grid gap-1 rounded-md border border-destructive p-3 text-sm text-muted-foreground [&>strong]:text-destructive" role="status">{t('editor.richText.rendererUnavailable')}</span>
   try {
     const normalized = normalizeHeadingAnchors(content)
     const items = contentsOpen ? extractTableOfContents(normalized) : []
-    return <div ref={containerRef} className="wrap-anywhere [&_a]:text-ui-fg-interactive [&_a]:underline [&_ol]:list-decimal [&_ol]:ps-5 [&_ul]:list-disc [&_ul]:ps-5">
+    return <div ref={containerRef} className="wrap-anywhere [&_a]:text-link [&_a]:underline [&_ol]:list-decimal [&_ol]:ps-5 [&_ul]:list-disc [&_ul]:ps-5">
       <RichTextContentsMenu items={items} onOpenChange={setContentsOpen} onNavigate={id => {
         const target = containerRef.current?.querySelector<HTMLElement>(`:is(h1,h2,h3,h4,h5,h6)#${CSS.escape(id)}`)
         if (!target) return false
@@ -41,5 +41,5 @@ export function RichTextReadOnly({ client, content, featureNames = [] }: { reado
       {RichText({ data: normalized, features, featureNames, renderMedia: usage => <AssetUsagePreview usage={usage} client={client} /> })}
     </div>
   }
-  catch { return <span className="grid gap-1 rounded-md border border-ui-border-error p-3 txt-small text-ui-fg-subtle [&>strong]:text-ui-fg-error" role="status">{t('editor.richText.renderFailed')}</span> }
+  catch { return <span className="grid gap-1 rounded-md border border-destructive p-3 text-sm text-muted-foreground [&>strong]:text-destructive" role="status">{t('editor.richText.renderFailed')}</span> }
 }

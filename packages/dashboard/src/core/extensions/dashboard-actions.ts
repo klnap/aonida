@@ -1,6 +1,6 @@
 import { createContext } from 'react'
 import type { ComponentType } from 'react'
-import { File, Images, SquaresPlus } from '@medusajs/icons'
+import { IconFile as File, IconLibraryPhoto as Images, IconLibraryPlus as SquaresPlus } from '@tabler/icons-react'
 import type { CustomFieldEditor } from './custom-fields.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import type { DashboardInspectorExtension } from './inspector-extensions.js'

@@ -1,8 +1,17 @@
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useId, useRef, useState } from 'react'
 import { Link, useBlocker } from '@tanstack/react-router'
-import { Badge, Button, Checkbox, Drawer, FocusModal, Heading, Input, Label, Select, Text } from '@medusajs/ui'
+import { Badge } from '../../components/ui/badge.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { Checkbox } from "../../components/ui/checkbox.js"
+import { Select } from "../../components/ui/select.js"
+import { Heading } from '../../components/ui/typography.js'
+import { Text } from '../../components/ui/typography.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { FocusModal } from '../../components/ui/focus-modal.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
 import { replaceableText, supportsTrash } from '@aonida/backend/dashboard-contract'
@@ -53,7 +62,7 @@ function CollectionValueInput({ field, value, onChange }: {
     </Select>
   }
   const type = field.type === 'datetime' ? 'datetime-local' : field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'
-  return <Input aria-label={label} size="small" type={type} value={value} onChange={event => onChange(event.target.value)} />
+  return <Input aria-label={label} type={type} value={value} onChange={event => onChange(event.target.value)} />
 }
 
 export function CollectionOperations({ model, client, mode, initialKind, ids, scope, locales, activeLocale, localeMetadata, onClose, onResults, openDocument, restoreFocus }: {
@@ -133,22 +142,22 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       <Drawer.Description>{t(scope === 'selection' ? 'collections.bulk.selectedResults' : 'collections.bulk.matchingResults', { count: results.length, collection: model.label })}</Drawer.Description></Drawer.Header>
       <Drawer.Body className="overflow-auto">
         <OutcomeCounts records={results} />
-        <ul className="mt-3 divide-y divide-ui-border-base">
+        <ul className="mt-3 divide-y divide-border">
           {results.map(record => <li key={record.id} className="py-2">
             <details>
-              <summary className="cursor-pointer rounded-sm py-1 txt-small focus-visible:shadow-borders-focus">
+              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:focus-outline">
                 <span className="inline-flex max-w-full items-center gap-2 align-middle">
                   <span className="truncate">{record.title}</span><OutcomeBadge status={record.status} />
                 </span>
               </summary>
               <div className="grid justify-items-start gap-2 py-2">
-                <Text size="xsmall" className="wrap-anywhere text-ui-fg-muted">{record.id}
+                <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{record.id}
                   {record.locales?.length ? ` · ${record.locales.map(code => localeName(code, localeMetadata)).join(', ')}` : review?.change.locale ? ` · ${localeName(review.change.locale, localeMetadata)}` : ''}
                 </Text>
                 <RecordMessage record={record} />
                   {review?.change.kind === 'trash' && record.status === 'completed'
-                  ? <Button asChild size="small" variant="secondary"><Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }}>{t('collections.bulk.viewInTrash')}</Link></Button>
-                  : <Button size="small" variant="secondary" onClick={() => openDocument(record.id)}>{t('collections.bulk.openDocument')}</Button>}
+                  ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary">{t('collections.bulk.viewInTrash')}</Button>
+                  : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}>{t('collections.bulk.openDocument')}</Button>}
               </div>
             </details>
           </li>)}
@@ -156,7 +165,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       </Drawer.Body>
       {results.some(record => record.status === 'not-processed') && results.every(record => record.status !== 'unknown' && record.status !== 'completed') && (
         <Drawer.Footer>
-          <Button size="small" onClick={() => { setResults(undefined); setReview(undefined) }}>
+          <Button size="sm" onClick={() => { setResults(undefined); setReview(undefined) }}>
             {t('collections.bulk.reviewCurrent')}
           </Button>
         </Drawer.Footer>
@@ -165,29 +174,29 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
   </Drawer>
   return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <FocusModal.Content onCloseAutoFocus={onCloseAutoFocus}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="text-end wrap-anywhere">{review ? t('collections.bulk.reviewTitle', { operation: operationLabel(review.change) }) : title}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{review ? t('collections.bulk.reviewTitle', { operation: operationLabel(review.change) }) : title}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain"><div className="mx-auto grid min-w-0 max-w-2xl gap-4 p-6">
         <FocusModal.Description>{t(scope === 'selection' ? 'collections.bulk.selectedDescription' : 'collections.bulk.matchingDescription', { collection: model.label, count: ids.length })}</FocusModal.Description>
-        {error !== undefined && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+        {error !== undefined && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
         {review ? <>
           <Text size="small">{'field' in review.change && `${field?.label ?? review.change.field} · `}{review.change.locale ? localeName(review.change.locale, localeMetadata)
             : review.change.kind === 'publish-all' ? t('collections.bulk.allExistingLocales') : review.change.kind === 'trash' || model.localization === 'none' ? t('collections.bulk.wholeDocument') : t('collections.bulk.sharedField')}</Text>
           <OutcomeCounts records={review.preview.records} />
           {review.change.kind === 'replace' && <>
             <dl className="grid gap-2 sm:grid-cols-2">
-              <div className="min-w-0"><dt className="txt-xsmall text-ui-fg-muted">{t('collections.findReplace.find')}</dt>
+              <div className="min-w-0"><dt className="text-xs text-muted-foreground">{t('collections.findReplace.find')}</dt>
                 <dd><RevisionValue value={review.change.find} /></dd></div>
-              <div className="min-w-0"><dt className="txt-xsmall text-ui-fg-muted">{t('collections.findReplace.replaceWith')}</dt>
+              <div className="min-w-0"><dt className="text-xs text-muted-foreground">{t('collections.findReplace.replaceWith')}</dt>
                 <dd><RevisionValue value={review.change.replacement} /></dd></div>
             </dl>
             <div className="flex flex-wrap gap-x-3 gap-y-1"><Text size="small">{t('collections.bulk.documentsWithMatches', { count: review.preview.records.filter(item => (item.matches ?? 0) > 0).length })}</Text><Text size="small">{t('collections.bulk.occurrences', { count: review.preview.records.reduce((sum, item) => sum + (item.matches ?? 0), 0) })}</Text></div>
-            {review.preview.records.some(item => item.matches === undefined) && <Text size="small" className="text-ui-fg-muted">{t('collections.findReplace.partialMatchCount')}</Text>}
+            {review.preview.records.some(item => item.matches === undefined) && <Text size="small" className="text-muted-foreground">{t('collections.findReplace.partialMatchCount')}</Text>}
           </>}
           {review.change.kind === 'trash' && <Text size="small">{t('collections.bulk.trashConsequence')}</Text>}
           {sharedImpact && <label className="flex items-center gap-2"><Checkbox checked={confirmShared} onCheckedChange={checked => setConfirmShared(checked === true)} /> {t('collections.bulk.confirmShared')}</label>}
-          <ul className="divide-y divide-ui-border-base">
+          <ul className="divide-y divide-border">
             {review.preview.records.map(record => <li key={record.id} className="py-2"><details>
-              <summary className="cursor-pointer rounded-sm py-1 txt-small focus-visible:shadow-borders-focus">
+              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:focus-outline">
                 <span className="inline-flex max-w-full items-center gap-2 align-middle"><span className="truncate">{record.title}</span><OutcomeBadge status={record.status} /></span>
               </summary>
               <div className="grid gap-2 py-2">
@@ -213,7 +222,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
               </Select.Content>
             </Select>
           </div>}
-          {overLimit && <Text size="small" role="status" className="text-ui-fg-subtle">{t('collections.bulk.limit')}</Text>}
+          {overLimit && <Text size="small" role="status" className="text-muted-foreground">{t('collections.bulk.limit')}</Text>}
           {editable && <div className="grid gap-1">
             <Label htmlFor={`${formId}-field`}>{t('collections.bulk.field')}</Label>
             <Select value={fieldName} onValueChange={next => { setField(next); setValue(''); setClear(false) }}>
@@ -230,9 +239,9 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
               </Select.Item>)}</Select.Content>
             </Select>
           </div>}
-          {editable && field && !field.localized && model.localization !== 'none' && <Text size="small" className="text-ui-fg-muted">{t('collections.bulk.sharedField')}</Text>}
+          {editable && field && !field.localized && model.localization !== 'none' && <Text size="small" className="text-muted-foreground">{t('collections.bulk.sharedField')}</Text>}
           {mode === 'replace' ? <>
-            {field?.type === 'richText' && <Text size="small" className="text-ui-fg-muted">{t('collections.findReplace.richTextScope')}</Text>}
+            {field?.type === 'richText' && <Text size="small" className="text-muted-foreground">{t('collections.findReplace.richTextScope')}</Text>}
             <div className="grid gap-1"><Label htmlFor={`${formId}-find`}>{t('collections.findReplace.find')}</Label>
               <Input id={`${formId}-find`} maxLength={200} value={find} onChange={event => setFind(event.target.value)} />
             </div>
@@ -248,7 +257,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       </div></FocusModal.Body>
       <FocusModal.Footer className="flex-wrap">
         {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}>{t('collections.bulk.back')}</Button>}
-        <Button variant={review?.change.kind === 'trash' ? 'danger' : 'primary'} isLoading={busy} disabled={busy || overLimit || (!review && (editable && !field || requiresLocale && !locale || mode === 'replace' && !find))
+        <Button variant={review?.change.kind === 'trash' ? 'destructive' : 'default'} loading={busy} disabled={busy || overLimit || (!review && (editable && !field || requiresLocale && !locale || mode === 'replace' && !find))
           || Boolean(review && (!available || sharedImpact && !confirmShared))}
           onClick={() => void run(Boolean(review))}>{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
       </FocusModal.Footer>

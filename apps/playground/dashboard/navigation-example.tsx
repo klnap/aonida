@@ -1,41 +1,36 @@
 import { Link } from '@tanstack/react-router'
-import { Container, Heading, Text } from '@medusajs/ui'
 import { useTranslation } from 'react-i18next'
-import { dashboardRoutes } from '@aonida/cms/dashboard'
+import { Page, dashboardRoutes } from '@aonida/cms/dashboard'
 
 export function ExampleHome() {
   const { t } = useTranslation('dashboard')
-  return <Container className="grid gap-4">
-    <Heading level="h1">{t('navigation.dashboard')}</Heading>
-    <Text>{t('developer.navigationExample.homeDescription')}</Text>
+  return <Page>
+    <Page.Header title={t('navigation.dashboard')} subtitle={t('developer.navigationExample.homeDescription')} />
     <div className="flex flex-wrap gap-4">
-      <Link to={dashboardRoutes.model} params={{ model: 'editorial' }} className="txt-small-plus text-ui-fg-interactive">{t('developer.navigationExample.editorialOverview')}</Link>
-      <Link to={dashboardRoutes.media} search={{ stage: 'draft' }} className="txt-small-plus text-ui-fg-interactive">{t('navigation.media')}</Link>
+      <Link to={dashboardRoutes.model} params={{ model: 'editorial' }} className="text-sm text-link">{t('developer.navigationExample.editorialOverview')}</Link>
+      <Link to={dashboardRoutes.media} search={{ stage: 'draft' }} className="text-sm text-link">{t('navigation.media')}</Link>
     </div>
-  </Container>
+  </Page>
 }
 
 export function EditorialOverview() {
   const { t } = useTranslation('dashboard')
-  return <Container className="grid gap-4">
-    <Heading level="h1">{t('developer.navigationExample.editorialOverview')}</Heading>
-    <Text>{t('developer.navigationExample.overviewDescription')}</Text>
-    <Link to={dashboardRoutes.model} params={{ model: 'articles' }} className="txt-small-plus text-ui-fg-interactive">{t('developer.navigationExample.openArticles')}</Link>
-  </Container>
+  return <Page>
+    <Page.Header title={t('developer.navigationExample.editorialOverview')} subtitle={t('developer.navigationExample.overviewDescription')} />
+    <Link to={dashboardRoutes.model} params={{ model: 'articles' }} className="text-sm text-link">{t('developer.navigationExample.openArticles')}</Link>
+  </Page>
 }
 
 export function WorkspaceGuide() {
   const { t } = useTranslation('dashboard')
-  return <Container className="grid gap-4">
-    <Heading level="h1">{t('developer.navigationExample.workspaceGuide')}</Heading>
-    <Text>{t('developer.navigationExample.guideDescription')}</Text>
-  </Container>
+  return <Page>
+    <Page.Header title={t('developer.navigationExample.workspaceGuide')} subtitle={t('developer.navigationExample.guideDescription')} />
+  </Page>
 }
 
 export function ModuleReference() {
   const { t } = useTranslation('dashboard')
-  return <Container className="grid gap-4">
-    <Heading level="h1">{t('developer.navigationExample.moduleReference')}</Heading>
-    <Text>{t('developer.navigationExample.moduleDescription')}</Text>
-  </Container>
+  return <Page>
+    <Page.Header title={t('developer.navigationExample.moduleReference')} subtitle={t('developer.navigationExample.moduleDescription')} />
+  </Page>
 }

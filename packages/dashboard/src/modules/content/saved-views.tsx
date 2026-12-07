@@ -1,7 +1,14 @@
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArrowPath, Bookmarks, PencilSquare, Plus, SquareTwoStack, Trash } from '@medusajs/icons'
-import { Button, DropdownMenu, IconButton, Input, Label, Popover, Text, Tooltip } from '@medusajs/ui'
+import { IconRefresh as ArrowPath, IconBookmarks as Bookmarks, IconEdit as PencilSquare, IconPlus as Plus, IconCopy as SquareTwoStack, IconTrash as Trash } from '@tabler/icons-react'
+import { Button } from '../../components/ui/button.js'
+import { Button as IconButton } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
+import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
+import { Popover } from "../../components/ui/popover.js"
+import { Tooltip } from "../../components/ui/tooltip.js"
+import { Text } from '../../components/ui/typography.js'
 import { useTranslation } from 'react-i18next'
 import { canFilterCollectionField, collectionSortFields, isCollectionFilterValue } from '@aonida/backend/dashboard-contract'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
@@ -157,13 +164,13 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
         <DropdownMenu>
           <Tooltip content={viewsLabel}>
             <DropdownMenu.Trigger asChild>
-              <IconButton ref={trigger} type="button" size="small" variant="transparent" className={`relative ${active ? 'bg-ui-bg-base-hover text-ui-fg-base' : ''}`} aria-label={viewsLabel}>
+              <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" className={`relative ${active ? 'bg-muted text-foreground' : ''}`} aria-label={viewsLabel}>
                 <Bookmarks aria-hidden="true" />
-                {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-ui-fg-interactive" />}
+                {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-link" />}
               </IconButton>
             </DropdownMenu.Trigger>
           </Tooltip>
-          <DropdownMenu.Content align="end" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--radix-dropdown-menu-content-available-height)]`}
+          <DropdownMenu.Content align="end" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--available-height)]`}
             onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
             <DropdownMenu.RadioGroup value={active ? `view:${active.id}` : 'default'}>
               <DropdownMenu.RadioItem value="default" onSelect={() => onApply({})}>{t('collections.views.default')}</DropdownMenu.RadioItem>
@@ -179,7 +186,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
               </DropdownMenu.Item>}
               <DropdownMenu.Item onSelect={() => edit('rename')}><PencilSquare className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><SquareTwoStack className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
-              <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => { setError(undefined); void remove() }}><Trash className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
+              <DropdownMenu.Item className="text-destructive" onSelect={() => { setError(undefined); void remove() }}><Trash className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
             </>}
           </DropdownMenu.Content>
         </DropdownMenu>
@@ -191,17 +198,17 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
         <form className="grid gap-3" onSubmit={event => { event.preventDefault(); save() }}>
           <div className="grid gap-1">
             <Label htmlFor={nameId}>{editing === 'rename' ? t('collections.views.renameTitle') : t('collections.views.newName')}</Label>
-            <Input id={nameId} size="small" required maxLength={64} value={name} onChange={event => setName(event.target.value)} />
+            <Input id={nameId} required maxLength={64} value={name} onChange={event => setName(event.target.value)} />
           </div>
-          {error && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+          {error && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
           <div className="flex flex-wrap justify-end gap-2">
-            <Popover.Close asChild><Button type="button" size="small" variant="secondary">{t('collections.views.cancel')}</Button></Popover.Close>
-            <Button type="submit" size="small" disabled={!name.trim()}>{t('collections.views.save')}</Button>
+            <Popover.Close asChild><Button type="button" size="sm" variant="secondary">{t('collections.views.cancel')}</Button></Popover.Close>
+            <Button type="submit" size="sm" disabled={!name.trim()}>{t('collections.views.save')}</Button>
           </div>
         </form>
       </Popover.Content>
     </Popover>
-    {!editing && error && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+    {!editing && error && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
   </div>
 }
 
