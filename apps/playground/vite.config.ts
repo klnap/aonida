@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { createDashboardOverlay } from './vite-overlay'
 
 const appRoot = dirname(fileURLToPath(import.meta.url))
-const dashboardSource = resolve(appRoot, '../../dashboard/src')
+const dashboardSource = resolve(appRoot, '../../packages/dashboard/src')
 
 function developmentOverlay(): PluginOption {
   return [

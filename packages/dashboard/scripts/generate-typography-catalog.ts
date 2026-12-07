@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '..')
-const presetTypographyPath = resolve(root, '../apps/playground/node_modules/@medusajs/ui-preset/src/theme/tokens/typography.ts')
+const presetTypographyPath = resolve(root, 'node_modules/@medusajs/ui-preset/src/theme/tokens/typography.ts')
 const source = await readFile(presetTypographyPath, 'utf8')
 const names = [...source.matchAll(/^\s*"\.([a-z0-9-]+)":\s*\{/gm)].map(match => match[1]).filter((name): name is string => !!name)
 if (!names.length) throw new Error(`Could not read typography token names from ${presetTypographyPath}`)

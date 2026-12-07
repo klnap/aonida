@@ -4,10 +4,10 @@
     "incremental": false,
     "paths": {
       "@klnap/cms": [
-        "../../cms/src/index.ts"
+        "../../packages/backend/src/index.ts"
       ],
       "@klnap/cms/sdk": [
-        "../../cms/src/sdk/index.ts"
+        "../../packages/backend/src/sdk/index.ts"
       ],
       "@/*": [
         "./src/*"

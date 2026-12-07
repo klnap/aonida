@@ -6,7 +6,7 @@ This project is an early headless TypeScript CMS framework. Its MVP includes mod
 
 - `cms/` — `@klnap/cms`: schema compiler, runtime, operations, Local/Content/Management APIs, SDK, public renderers, MCP tools and the browser-safe `dashboard-contract` and `browser` entries.
 - `dashboard/` — `@klnap/dashboard`: the React Dashboard (Medusa UI today), its stylesheet and i18n catalog. It depends on `@klnap/cms` only through browser-safe entries. Source layout: `app/` (composition root), `core/` (API, navigation, extensions, workspace, layout), `layouts/`, `components/`, `modules/<domain>/`, `i18n/`, `styles/`, `assets/`.
-- `adapters/database/postgres/` — optional PostgreSQL package built on MikroORM and its Kysely integration, including the migration runner, Better Auth integration and layout preference storage.
+- `packages/database-postgres/` — optional PostgreSQL package built on MikroORM and its Kysely integration, including the migration runner, Better Auth integration and layout preference storage.
 - `modules/example/` — a consumer-style example module (`@klnap/cms-example-module`).
 - `apps/playground/` — a Bun consumer app with models, local PostgreSQL seed, Hono transport and Vite host for the Dashboard.
 - `apps/web/` — a Next.js consumer of the public Content API.
@@ -515,7 +515,7 @@ The application owns infrastructure, migrations and deployment. The CMS runtime 
 
 #### Migrations
 
-Migrations live in `apps/playground/migrations` and are applied only by the explicit `bun run db:migrate`. The runner (`migrate()` in `@klnap/database-postgres`, called by `adapters/database/postgres/migrate.ts`) holds a session-level advisory lock on one dedicated connection for the whole run. Migrations execute on MikroORM's own pool, so the lock connection is never shared. It waits at most 60 seconds for a competing migration, reports a lost lock connection, and its final unlock must succeed to prove the lock was held throughout. MikroORM runs all pending migrations in one transaction, so a failing migration leaves schema and history unchanged. History lives in `mikro_orm_migrations`.
+Migrations live in `apps/playground/migrations` and are applied only by the explicit `bun run db:migrate`. The runner (`migrate()` in `@klnap/database-postgres`, called by `packages/database-postgres/migrate.ts`) holds a session-level advisory lock on one dedicated connection for the whole run. Migrations execute on MikroORM's own pool, so the lock connection is never shared. It waits at most 60 seconds for a competing migration, reports a lost lock connection, and its final unlock must succeed to prove the lock was held throughout. MikroORM runs all pending migrations in one transaction, so a failing migration leaves schema and history unchanged. History lives in `mikro_orm_migrations`.
 
 History before MikroORM is frozen evidence: `meta/_journal.json` and `0000`–`0028` SQL files are never edited and run through the same Migrator as thin wrappers. Migrations created since live in `migrations/orm/*.ts`, extend `Migration` from `@klnap/database-postgres` and are forward-only. **Adopting an existing database:** run `bun run db:migrate` once. A database migrated by the previous tool carries `drizzle.__drizzle_migrations`; the runner checks that it is a strict prefix of the journal, that each recorded hash equals the SHA-256 of the committed SQL file, and that tables created by the adopted migrations exist, then records those names in `mikro_orm_migrations` in one transaction and applies only what remains. Divergent, tampered or incomplete history is refused and nothing is recorded; adoption is repeatable and never replays applied SQL. The legacy ledger is left in place as evidence. Diagnostics report `pending` until an un-adopted database has run the command. Model-owned tables (documents, locales, published copies, revisions, relation tables) are described to MikroORM by `buildEntitySchemas`; framework tables (comments, trash, locale registry, outbox, search, authentication) change only through hand-written migrations. Generated migrations never drop anything (safe mode) and carry no automatic `down`.
 
@@ -1167,7 +1167,7 @@ Implemented screens include schema-driven collections, create forms, a shared Co
 
 ### Dashboard interface language
 
-English is included and works without configuration. Its canonical catalog is `dashboard/src/i18n/translations/en.ts`. Each built-in language has one file with the same nested categories. Configure interface copy through `dashboard.i18n.translations`. Interface language is independent of document localization.
+English is included and works without configuration. Its canonical catalog is `packages/dashboard/src/i18n/translations/en.ts`. Each built-in language has one file with the same nested categories. Configure interface copy through `dashboard.i18n.translations`. Interface language is independent of document localization.
 
 ```ts
 import type { Config } from '@klnap/cms'
@@ -1210,7 +1210,7 @@ Consumer overrides take precedence over the built-in catalog for the same langua
 To add a built-in language, create one file such as `translations/pl.ts`, declare its translations against `DashboardTranslations`, and add it to `builtInDashboardTranslations` in `i18n/config.ts`.
 
 ```ts
-// dashboard/src/i18n/translations/pl.ts
+// packages/dashboard/src/i18n/translations/pl.ts
 import type { DashboardTranslations } from '../types.js'
 
 export const pl = {

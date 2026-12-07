@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { SQL } from 'bun'
 
-export const playgroundMigrations = resolve(import.meta.dir, '../../../../apps/playground/migrations')
+export const playgroundMigrations = resolve(import.meta.dir, '../../../apps/playground/migrations')
 const base = 'postgres://tbdcms:tbdcms-local@127.0.0.1:55432'
 
 /** Creates and drops a uniquely named database, only inside the labelled local Playground container. Never touches `tbdcms`. */

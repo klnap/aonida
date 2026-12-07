@@ -1,6 +1,6 @@
 import { Shortcut } from '../../components/shortcut.js'
 // Adapted from Medusa v2.23.1 dashboard/src/components/search/search.tsx
-// and dashboard/src/components/layout/user-menu/user-menu.tsx.
+// and packages/dashboard/src/components/layout/user-menu/user-menu.tsx.
 // Copyright (c) 2021 Medusajs. MIT License, see MEDUSA-LICENSE.txt.
 import { ArrowUturnLeft, MagnifyingGlass, Spinner, TriangleDownMini, XMark } from '@medusajs/icons'
 import { Badge, Button, DropdownMenu, Heading, IconButton, Input, Text, clx } from '@medusajs/ui'

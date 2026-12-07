@@ -1,52 +1,52 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['cms', 'dashboard', 'adapters/database/postgres', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
 module.exports = {
   forbidden: [
     {
       name: 'backend-not-dashboard',
       comment: 'The backend, adapters and SDK never import the Dashboard application.',
       severity: 'error',
-      from: { path: '^(cms/src|adapters/)' },
-      to: { path: '^dashboard/' },
+      from: { path: '^(packages/backend/src|packages/database-postgres/)' },
+      to: { path: '^packages/dashboard/' },
     },
     {
       name: 'dashboard-not-backend',
       comment: 'The Dashboard reaches the backend only through declared browser-safe @klnap/cms entries.',
       severity: 'error',
-      from: { path: '^dashboard/src' },
-      to: { path: '^(adapters/|apps/)|^cms/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
+      from: { path: '^packages/dashboard/src' },
+      to: { path: '^(packages/database-postgres/|apps/)|^packages/backend/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
     },
     {
       name: 'dashboard-layers',
       comment: 'Dashboard layering: app composes modules; modules use core, layouts and components; core and components never import modules or app.',
       severity: 'error',
-      from: { path: '^dashboard/src/(core|components|layouts)/' },
-      to: { path: '^dashboard/src/(modules|app)/' },
+      from: { path: '^packages/dashboard/src/(core|components|layouts)/' },
+      to: { path: '^packages/dashboard/src/(modules|app)/' },
     },
     {
       name: 'modules-not-app',
       severity: 'error',
-      from: { path: '^dashboard/src/modules/' },
-      to: { path: '^dashboard/src/app/' },
+      from: { path: '^packages/dashboard/src/modules/' },
+      to: { path: '^packages/dashboard/src/app/' },
     },
     {
       name: 'dashboard-no-server-packages',
       comment: 'No database or authentication implementation in browser code.',
       severity: 'error',
-      from: { path: '^(dashboard/src|cms/src/browser\\.ts|cms/src/dashboard-contract)' },
+      from: { path: '^(packages/dashboard/src|packages/backend/src/browser\\.ts|packages/backend/src/dashboard-contract)' },
       to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'core'], path: '^(node:|fs$|path$|crypto$|stream$|better-auth|@better-auth|@mikro-orm|kysely|postgres$|pg$|hono|@modelcontextprotocol)|node_modules/(better-auth|@better-auth|@mikro-orm|kysely|postgres|pg|hono|@modelcontextprotocol)/' },
     },
     {
       name: 'core-not-adapters-or-apps',
       severity: 'error',
-      from: { path: '^cms/src' },
-      to: { path: '^(adapters/|apps/|modules/)' },
+      from: { path: '^packages/backend/src' },
+      to: { path: '^(packages/database-postgres/|apps/|modules/)' },
     },
     {
       name: 'product-not-apps',
       comment: 'Reusable product code never imports an application.',
       severity: 'error',
-      from: { path: '^(cms/src|dashboard/src|adapters/|modules/)' },
+      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/|modules/)' },
       to: { path: '^apps/' },
     },
     ...packages.map(directory => ({

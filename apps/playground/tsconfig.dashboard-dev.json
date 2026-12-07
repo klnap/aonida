@@ -3,43 +3,43 @@
   "compilerOptions": {
     "paths": {
       "@klnap/cms": [
-        "../../cms/src/index.ts"
+        "../../packages/backend/src/index.ts"
       ],
       "@klnap/cms/browser": [
-        "../../cms/src/browser.ts"
+        "../../packages/backend/src/browser.ts"
       ],
       "@klnap/dashboard": [
-        "../../dashboard/src/index.ts"
+        "../../packages/dashboard/src/index.ts"
       ],
       "@klnap/dashboard/i18n": [
-        "../../dashboard/src/i18n/index.ts"
+        "../../packages/dashboard/src/i18n/index.ts"
       ],
       "@klnap/cms/dashboard-contract": [
-        "../../cms/src/dashboard-contract/index.ts"
+        "../../packages/backend/src/dashboard-contract/index.ts"
       ],
       "@klnap/cms/database": [
-        "../../cms/src/database/index.ts"
+        "../../packages/backend/src/database/index.ts"
       ],
       "@klnap/cms/sdk": [
-        "../../cms/src/sdk/index.ts"
+        "../../packages/backend/src/sdk/index.ts"
       ],
       "@klnap/cms/sdk/typegen": [
-        "../../cms/src/sdk/typegen.ts"
+        "../../packages/backend/src/sdk/typegen.ts"
       ],
       "@klnap/cms/management-contracts": [
-        "../../cms/src/management-contracts.ts"
+        "../../packages/backend/src/management-contracts.ts"
       ],
       "@klnap/cms/mcp": [
-        "../../cms/src/mcp.ts"
+        "../../packages/backend/src/mcp.ts"
       ],
       "@klnap/cms/media": [
-        "../../cms/src/media/index.ts"
+        "../../packages/backend/src/media/index.ts"
       ],
       "@klnap/database-postgres": [
-        "../../adapters/database/postgres/src/index.ts"
+        "../../packages/database-postgres/src/index.ts"
       ],
       "@klnap/database-postgres/authentication": [
-        "../../adapters/database/postgres/src/authentication.ts"
+        "../../packages/database-postgres/src/authentication.ts"
       ],
       "@klnap/cms-example-module": [
         "../../modules/example/index.ts"

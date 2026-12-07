@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findKeys } from 'i18next-cli'
 import ts from 'typescript'
-import { builtInDashboardTranslations } from '../dashboard/src/i18n/config.ts'
-import { resolveDashboardI18n } from '../cms/src/i18n.ts'
-import type { TranslationMessages } from '../dashboard/src/i18n/types.ts'
+import { builtInDashboardTranslations } from '../packages/dashboard/src/i18n/config.ts'
+import { resolveDashboardI18n } from '../packages/backend/src/i18n.ts'
+import type { TranslationMessages } from '../packages/dashboard/src/i18n/types.ts'
 import config from '../i18next.config.ts'
 
 const resources = new Map<string, string>()
@@ -125,7 +125,7 @@ for (const key of resources.keys()) {
 const inputPatterns = typeof config.extract.input === 'string' ? [config.extract.input] : config.extract.input
 for (const pattern of inputPatterns) {
   for await (const file of new Bun.Glob(pattern).scan()) {
-    if (file.endsWith('.generated.ts') || file.startsWith('dashboard/src/i18n/translations/')) continue
+    if (file.endsWith('.generated.ts') || file.startsWith('packages/dashboard/src/i18n/translations/')) continue
     const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true)
     function report(node: ts.Node, problem: string) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))

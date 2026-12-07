@@ -1,5 +1,5 @@
 import { migrate } from './src/migrations.js'
-import config from '../../../apps/playground/migrations.config.js'
+import config from '../../apps/playground/migrations.config.js'
 
 /** Explicit, application-run migration for the Playground. See `migrate()` for locking, adoption and failure behaviour. */
 try {

@@ -3,9 +3,7 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "cms",
-    "dashboard",
-    "adapters/database/*",
+    "packages/*",
     "apps/playground",
     "apps/web",
     "modules/*"
@@ -33,7 +31,7 @@
     "graphify:query": "graphify query",
     "graphify:path": "graphify path",
     "graphify:explain": "graphify explain",
-    "check:architecture": "depcruise cms/src dashboard/src adapters/database/postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise cms/src dashboard/src adapters/database/postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
+    "check:architecture": "depcruise packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/backend/src packages/dashboard/src packages/database-postgres/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
     "test": "bun run --filter @klnap/dashboard test && bun run --filter @klnap/cms test && bun run --filter @klnap/database-postgres test"
   },
   "devDependencies": {
