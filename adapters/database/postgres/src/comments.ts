@@ -1,9 +1,9 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { Executor, SQL } from './orm/index.js'
 import { commentAnchorKey } from '@klnap/cms'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from '@klnap/cms'
 import type { CommentStorage, DocumentReference } from '@klnap/cms/database'
 
-interface Executor { execute(query: SQL): PromiseLike<unknown> }
 type Row = Record<string, unknown>
 
 const rows = async (db: Executor, query: SQL) => await db.execute(query) as Row[]

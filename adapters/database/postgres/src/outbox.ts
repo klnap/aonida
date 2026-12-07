@@ -1,5 +1,5 @@
-import { sql } from 'drizzle-orm'
-import type { SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { SQL } from './orm/index.js'
 import { OperationError } from '@klnap/cms'
 import type { OutboxEvent } from '@klnap/cms/database'
 import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@klnap/cms/database'

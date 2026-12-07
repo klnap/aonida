@@ -28,7 +28,6 @@
     "@types/react-dom": "19.3.0",
     "@visulima/vite-overlay": "2.0.42",
     "@vitejs/plugin-react": "6.3.1",
-    "drizzle-orm": "^0.44.7",
     "tailwindcss": "4.3.5",
     "vite": "8.4.1"
   },
@@ -46,7 +45,9 @@
     "build:dashboard": "bun run vite --config vite.config.ts build",
     "dashboard": "bun run scripts/dashboard.ts",
     "dashboard:serve": "bun run build:dashboard && bun run server/index.ts",
-    "db:schema": "bun --tsconfig-override tsconfig.dashboard-dev.json scripts/generate-schema.ts",
-    "auth:reset-password": "bun --tsconfig-override tsconfig.dashboard-dev.json scripts/reset-administrator-password.ts"
+    "auth:reset-password": "bun --tsconfig-override tsconfig.dashboard-dev.json scripts/reset-administrator-password.ts",
+    "persistence:check": "bun run scripts/persistence-check.ts",
+    "schema:check": "bun run scripts/schema-check.ts",
+    "db:generate": "bun run scripts/generate-migration.ts"
   }
 }

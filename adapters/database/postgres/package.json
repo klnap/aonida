@@ -18,28 +18,27 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "generate-schema": "bun run ../../../apps/playground/scripts/generate-schema.ts",
-    "generate-migration": "drizzle-kit generate --config ../../../apps/playground/drizzle.config.ts",
-    "migrate": "bun run migrate.ts"
+    "migrate": "bun run migrate.ts",
+    "test": "bun test test"
   },
   "dependencies": {
     "@klnap/cms": "workspace:*",
-    "drizzle-orm": "^0.44.7",
-    "postgres": "^3.4.7"
+    "@mikro-orm/core": "7.2.13",
+    "@mikro-orm/migrations": "7.2.13",
+    "@mikro-orm/postgresql": "7.2.13",
+    "kysely": "0.29.9",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
     "@types/pg": "8.23.1",
-    "better-auth": "1.7.29",
-    "drizzle-kit": "^0.31.5",
-    "pg": "8.23.1"
+    "better-auth": "1.7.29"
   },
   "peerDependencies": {
     "better-auth": "1.7.29",
     "@better-auth/api-key": "1.7.29",
-    "pg": "^8.23.1",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29"
   },
@@ -48,9 +47,6 @@
       "optional": true
     },
     "@better-auth/api-key": {
-      "optional": true
-    },
-    "pg": {
       "optional": true
     },
     "@better-auth/mcp": {

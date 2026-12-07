@@ -9,9 +9,13 @@ export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
 export type { PostgresSearchProvisioning, SearchBackfillProgress } from './search-provisioning.js'
-import postgres from 'postgres'
-import { drizzle } from 'drizzle-orm/postgres-js'
-import { sql, type SQL } from 'drizzle-orm'
+import { createOrm, databaseOf, sql } from './orm/index.js'
+import { readMigrationStatus } from './migrations.js'
+/** Base class for application migrations created with `db:generate` or written by hand. */
+export { Migration } from '@mikro-orm/migrations'
+export { migrate, diffSchema, createMigration, MigrationHistoryError } from './migrations.js'
+export type { MigrateOptions, MigrateResult, SchemaDiffOptions, CreateMigrationOptions } from './migrations.js'
+import type { Database, Executor, SQL } from './orm/index.js'
 import { ContentError, OperationError, canonicalLocaleCode, effectiveModelLocales, prepareContentLocale, createArrayItemId, createBlockInstanceId, isDocumentId } from '@klnap/cms'
 import { postgresContentSession } from './content.js'
 import { editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
@@ -42,13 +46,13 @@ import type {
   EditorialFeedEntry,
   EditorialFeedQuery,
 } from '@klnap/cms/database'
-import { compilePostgresSchema, generateDrizzleSchemaSource } from './schema.js'
+import { compilePostgresSchema } from './schema.js'
 import type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSchema } from './schema.js'
 
 export interface PostgresOptions {
   readonly url: string
   readonly outbox?: PostgresOutboxOptions
-  /** The application's migration folder (containing meta/_journal.json). Only used to report migration status; the adapter never applies migrations. */
+  /** The application's migration folder (frozen `meta/_journal.json` history plus `orm/` migrations). Only used to report migration status; the adapter never applies migrations. */
   readonly migrations?: { readonly folder: string }
   readonly maxConnections?: number
   readonly connectTimeoutSeconds?: number
@@ -64,28 +68,20 @@ export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfi
     id: 'postgres',
     async initialize(schema) {
       const physical = compilePostgresSchema(schema)
-      return createAdapter(options, schema, physical)
+      const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
+      return createAdapter(options, schema, physical, orm)
     },
   }
 }
 
 export { postgresDatabase as postgres }
-export { compilePostgresSchema, generateDrizzleSchemaSource }
-
-interface Executor {
-  execute(query: SQL): PromiseLike<unknown>
-}
+export { compilePostgresSchema }
 
 type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
 type Scope = 'document' | 'localized'
 
-function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>): DatabaseAdapter {
-  const client = postgres(options.url, {
-    max: options.maxConnections ?? 5,
-    connect_timeout: options.connectTimeoutSeconds ?? 10,
-    onnotice: () => undefined,
-  })
-  const db = drizzle(client)
+function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
+  const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox)
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const capabilities: DatabaseCapabilities = {
@@ -144,10 +140,10 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
         const state = await makeLocalization(tx, models).read()
         if (!state.initialized) throw new ContentError(503, 'INTERNAL_ERROR', 'The CMS project has not been initialized.')
         return execute(postgresContentSession(tx, schema, context, state))
-      }, { isolationLevel: 'repeatable read', accessMode: 'read only' }),
+      }, { isolationLevel: 'repeatable read', readOnly: true }),
     },
     search: postgresSearch(schema, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery)),
-      { isolationLevel: 'repeatable read', accessMode: 'read only' })),
+      { isolationLevel: 'repeatable read', readOnly: true })),
     editorialFeed: input => safeOperation('read editorial feed', () => db.transaction(async transaction => {
       input.signal?.throwIfAborted()
       const executor = observeQueries(transaction, options.onQuery)
@@ -155,11 +151,11 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
       const state = await makeLocalization(executor, models).read()
       if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before using the editorial feed.')
       return readEditorialFeed(executor, schema.models, state.locales.map(locale => locale.code), state.defaultLocale, input)
-    }, { accessMode: 'read only' })),
+    }, { readOnly: true })),
     async transaction<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
       try {
         return await db.transaction(async transaction => {
-          const build = (tx: typeof transaction): DatabaseTransaction => {
+          const build = (tx: Database): DatabaseTransaction => {
             const executor = observeQueries(tx, options.onQuery)
             return {
               ...makeOperations(executor, models, operation => operation(executor)),
@@ -197,38 +193,10 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
       }
     },
     async close() {
-      try { await client.end({ timeout: 5 }) }
+      try { await orm.close() }
       catch (error) { throw databaseError(error, 'close connection') }
     },
   }
-}
-
-async function readMigrationStatus(db: { execute(query: SQL): PromiseLike<unknown> }, folder: string | undefined): Promise<MigrationStatus> {
-  if (!folder) return { state: 'unavailable', detail: 'No migration manifest was provided to the adapter.' }
-  let journal: number[]
-  try {
-    const { readFile } = await import('node:fs/promises')
-    const parsed = JSON.parse(await readFile(`${folder}/meta/_journal.json`, 'utf8')) as { entries?: { when?: unknown }[] }
-    journal = (parsed.entries ?? []).map(entry => entry.when).filter((when): when is number => typeof when === 'number')
-  } catch { return { state: 'unavailable', detail: 'The migration manifest could not be read.' } }
-  let applied: number[]
-  try {
-    const rows = await db.execute(sql`SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY created_at LIMIT 10000`) as { created_at: string | number }[]
-    applied = rows.map(row => Number(row.created_at))
-  } catch (error) {
-    // No history table at all means nothing has been applied yet.
-    if (typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { cause?: { code?: string } }).cause?.code === '42P01')) applied = []
-    else return { state: 'unavailable', detail: 'The migration history could not be read.' }
-  }
-  const known = new Set(journal)
-  const done = new Set(applied)
-  if (applied.some(when => !known.has(when))) return { state: 'incompatible', applied: applied.length, detail: 'The database records migrations that are not in the application manifest.' }
-  const missing = journal.filter(when => !done.has(when))
-  if (!missing.length) return { state: 'up-to-date', applied: applied.length, pending: 0 }
-  const newest = Math.max(0, ...applied)
-  // Drizzle only applies entries newer than the latest recorded one, so an older missing entry would never run.
-  if (missing.some(when => when < newest)) return { state: 'incompatible', applied: applied.length, pending: missing.length, detail: 'A migration older than the latest applied one is missing from the history.' }
-  return { state: 'pending', applied: applied.length, pending: missing.length }
 }
 
 function observeQueries(executor: Executor, onQuery?: () => void): Executor {
@@ -980,7 +948,7 @@ async function insertDocument(executor: Executor, model: PostgresModelSchema, ta
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
   const values: SQL[] = [sql`${id}`, ...(parentId !== undefined ? [sql`${parentId}`] : []), ...(locale !== undefined ? [sql`${locale}`] : [])]
   for (const column of columns) values.push(databaseParameter(flattened.values.get(pathKey(column.fieldPath!))!, column))
-  const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(sql.identifier), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
+  const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(name => sql.identifier(name)), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `Insert into "${table.name}" returned no row.`)
   await writeRelations(executor, model.relations, table, id, flattened.relations)

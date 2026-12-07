@@ -2,8 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SQL } from 'bun'
-import { drizzle } from 'drizzle-orm/bun-sql'
-import { migrate } from 'drizzle-orm/bun-sql/migrator'
+import { migrate } from '@klnap/database-postgres'
 
 /** Only create and drop a fresh database in the labelled local Playground container. */
 export async function withIsolatedFixture<T>(run: (fixture: { url: string; storageDirectory: string }) => Promise<T>): Promise<T> {
@@ -20,10 +19,7 @@ export async function withIsolatedFixture<T>(run: (fixture: { url: string; stora
   try {
     await admin.unsafe(`CREATE DATABASE ${database}`)
     created = true
-    const db = new SQL(url, { max: 1 })
-    try {
-      await migrate(drizzle(db), { migrationsFolder: join(import.meta.dir, '../migrations') })
-    } finally { await db.close() }
+    await migrate({ url, folder: join(import.meta.dir, '../migrations') })
     return await run({ url, storageDirectory })
   } finally {
     try {

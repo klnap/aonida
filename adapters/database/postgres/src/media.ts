@@ -1,11 +1,11 @@
 import { postgresMediaCatalog } from './media-catalog.js'
-import { sql, type SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { Executor, SQL } from './orm/index.js'
 import { OperationError } from '@klnap/cms'
 import { extractMediaReferences } from '@klnap/cms/database'
 import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord } from '@klnap/cms/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
-interface Executor { execute(query: SQL): PromiseLike<unknown> }
 type Row = Record<string, unknown>
 type ReadData = (executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Row) => Promise<DocumentData>
 

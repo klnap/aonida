@@ -34,7 +34,7 @@ module.exports = {
       comment: 'No database or authentication implementation in browser code.',
       severity: 'error',
       from: { path: '^(dashboard/src|cms/src/browser\\.ts|cms/src/dashboard-contract)' },
-      to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'core'], path: '^(node:|fs$|path$|crypto$|stream$|better-auth|@better-auth|drizzle-orm|postgres$|pg$|hono|@modelcontextprotocol)|node_modules/(better-auth|@better-auth|drizzle-orm|postgres|pg|hono|@modelcontextprotocol)/' },
+      to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'core'], path: '^(node:|fs$|path$|crypto$|stream$|better-auth|@better-auth|@mikro-orm|kysely|postgres$|pg$|hono|@modelcontextprotocol)|node_modules/(better-auth|@better-auth|@mikro-orm|kysely|postgres|pg|hono|@modelcontextprotocol)/' },
     },
     {
       name: 'core-not-adapters-or-apps',

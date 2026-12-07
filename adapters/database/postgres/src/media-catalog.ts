@@ -1,8 +1,8 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { Executor, SQL } from './orm/index.js'
 import type { DatabaseMediaOperations, MediaCatalogEntry, MediaReferenceEntry } from '@klnap/cms/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
-interface Executor { execute(query: SQL): PromiseLike<unknown> }
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
 type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
 type Row = Record<string, unknown>

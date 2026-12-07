@@ -1,10 +1,10 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { Executor, SQL } from './orm/index.js'
 import { isDocumentId, OperationError, searchFilename } from '@klnap/cms'
 import type { SearchDatabase } from '@klnap/cms/database'
 import type { PostgresSchema } from './schema.js'
 import { searchFingerprint, searchLanguages } from './search-schema.js'
 
-interface Executor { execute(query: SQL): PromiseLike<unknown> }
 type Transaction = <T>(run: (db: Executor) => Promise<T>) => Promise<T>
 
 const unavailable = () => new OperationError('SEARCH_UNAVAILABLE',

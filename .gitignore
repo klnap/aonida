@@ -37,3 +37,6 @@ artifacts/
 
 # Local Graphify output
 graphify-out/
+
+# Disposable migration test folders
+**/test/.tmp-*

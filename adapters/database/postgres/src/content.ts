@@ -1,11 +1,11 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { sql } from './orm/index.js'
+import type { Executor, SQL } from './orm/index.js'
 import { ContentError, CONTENT_QUERY_LIMITS, effectiveModelLocales } from '@klnap/cms'
 import { contentFieldUsage } from '@klnap/cms/database'
 import type { CompiledField, CompiledModel, ContentReadContext, ContentReadSession, ContentQuery, ContentPredicate, ContentProjection, ContentProjectionField, ContentSort, CursorKey, JsonValue, ProjectLocalizationState } from '@klnap/cms/database'
 import type { PhysicalColumn, PhysicalTable, PostgresModelSchema, PostgresSchema } from './schema.js'
 import { postgresPublicSearchMatches } from './search.js'
 
-interface Executor { execute(query: SQL): PromiseLike<unknown> }
 type Row = Record<string, unknown>
 type Column = { readonly definition: PhysicalColumn; readonly alias: string; readonly localized: boolean }
 type Element = { value: SQL; depth: number }
