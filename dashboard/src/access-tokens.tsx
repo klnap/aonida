@@ -1,0 +1,151 @@
+import { Alert, Button, Checkbox, Container, Heading, Input, Label, Select, StatusBadge, Text } from '@medusajs/ui'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
+import { permissions } from '@klnap/cms/browser'
+import type { Permission } from '@klnap/cms/browser'
+import { useBootstrap, useDashboardClient } from './dashboard-queries.js'
+import { useDashboardPrompt } from './dashboard-prompt.js'
+import { DashboardRequestError } from '@klnap/cms/dashboard-contract'
+
+export function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
+  switch (permission) {
+    case 'schema:read': return t('account.tokens.permission.schemaRead')
+    case 'documents:read': return t('account.tokens.permission.documentsRead')
+    case 'documents:write': return t('account.tokens.permission.documentsWrite')
+    case 'documents:delete': return t('account.tokens.permission.documentsDelete')
+    case 'publication:publish': return t('account.tokens.permission.publish')
+    case 'publication:unpublish': return t('account.tokens.permission.unpublish')
+    case 'revisions:read': return t('account.tokens.permission.revisionsRead')
+    case 'revisions:restore': return t('account.tokens.permission.revisionsRestore')
+    case 'references:read': return t('account.tokens.permission.referencesRead')
+    case 'trash:read': return t('account.tokens.permission.trashRead')
+    case 'trash:write': return t('account.tokens.permission.trashWrite')
+    case 'media:read': return t('account.tokens.permission.mediaRead')
+    case 'media:write': return t('account.tokens.permission.mediaWrite')
+    case 'media:delete': return t('account.tokens.permission.mediaDelete')
+    case 'translation:generate': return t('account.tokens.permission.translate')
+    case 'configuration:read': return t('account.tokens.permission.configurationRead')
+    case 'configuration:write': return t('account.tokens.permission.configurationWrite')
+  }
+}
+
+type Scope = { all: boolean; selected: ReadonlySet<string> }
+const toggle = (scope: Scope, value: string, on: boolean): Scope => {
+  const selected = new Set(scope.selected)
+  if (on) selected.add(value); else selected.delete(value)
+  return { ...scope, selected }
+}
+
+/** Issue, review and revoke machine credentials. The secret is shown once and kept only in this component's state. */
+export function AccessTokens() {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const prompt = useDashboardPrompt()
+  const bootstrap = useBootstrap().data
+  const credentials = useQuery({ queryKey: ['dashboard', 'account', 'credentials'], queryFn: () => client.listCredentials(), staleTime: 0 })
+  const [open, setOpen] = useState(false)
+  const [reviewing, setReviewing] = useState(false)
+  const [name, setName] = useState('')
+  const [days, setDays] = useState('30')
+  const [granted, setGranted] = useState<ReadonlySet<Permission>>(new Set())
+  const [models, setModels] = useState<Scope>({ all: false, selected: new Set() })
+  const [locales, setLocales] = useState<Scope>({ all: false, selected: new Set() })
+  const [secret, setSecret] = useState<string>()
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const modelIds = bootstrap?.models.map(model => model.id) ?? []
+  const localeCodes = bootstrap?.locales ?? []
+  const complete = Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'account', 'credentials'] })
+  const reset = () => { setOpen(false); setReviewing(false); setName(''); setDays('30'); setGranted(new Set()); setModels({ all: false, selected: new Set() }); setLocales({ all: false, selected: new Set() }); setError(undefined) }
+
+  async function create(event: FormEvent) {
+    event.preventDefault()
+    if (!reviewing) { setReviewing(true); return }
+    if (busy || !complete) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const created = await client.createCredential({ name: name.trim(), expiresInDays: Number(days), permissions: [...granted],
+        models: models.all ? '*' : [...models.selected], locales: locales.all ? '*' : [...locales.selected] })
+      setSecret(created.secret)
+      reset()
+      await refresh()
+    } catch (reason) { setError(reason instanceof DashboardRequestError ? reason.message : t('account.tokens.createFailed')); setReviewing(false) }
+    finally { setBusy(false) }
+  }
+  async function revoke(id: string, label: string) {
+    if (!await prompt(t => ({ title: t('account.tokens.revokeTitle', { name: label }), description: t('account.tokens.revokeDescription'), confirmText: t('account.tokens.revoke'), cancelText: t('common.actions.cancel') }))) return
+    await client.revokeCredential(id).catch(() => undefined)
+    await refresh()
+  }
+  const summary = (scope: Scope, all: string) => scope.all ? all : [...scope.selected].join(', ')
+
+  return <Container className="grid gap-4 p-5">
+    <div className="flex items-center justify-between gap-3">
+      <div><Heading level="h2">{t('account.tokens.title')}</Heading>
+        <Text size="small" className="text-ui-fg-subtle">{t('account.tokens.description')}</Text></div>
+      {!open && <Button type="button" size="small" onClick={() => { setSecret(undefined); setOpen(true) }}>{t('account.tokens.create')}</Button>}
+    </div>
+    {secret && <Alert variant="warning">
+      <div className="grid gap-2">
+        <Text size="small" weight="plus">{t('account.tokens.secretTitle')}</Text>
+        <Text size="small">{t('account.tokens.secretDescription')}</Text>
+        <code className="block break-all rounded-md bg-ui-bg-field p-2 text-xs">{secret}</code>
+        <div className="flex gap-2">
+          <Button type="button" size="small" variant="secondary" onClick={() => void navigator.clipboard.writeText(secret)}>{t('account.tokens.copy')}</Button>
+          <Button type="button" size="small" variant="secondary" onClick={() => setSecret(undefined)}>{t('account.tokens.stored')}</Button>
+        </div>
+      </div>
+    </Alert>}
+    {open && <form className="grid gap-4" onSubmit={event => void create(event)}>
+      {!reviewing ? <>
+        <div className="grid gap-1.5"><Label htmlFor="token-name">{t('account.tokens.name')}</Label>
+          <Input id="token-name" required maxLength={32} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></div>
+        <div className="grid gap-1.5"><Label htmlFor="token-expiry">{t('account.tokens.expires')}</Label>
+          <Select value={days} onValueChange={setDays}>
+            <Select.Trigger id="token-expiry"><Select.Value /></Select.Trigger>
+            <Select.Content>{['7', '30', '90', '365'].map(value => <Select.Item key={value} value={value}>{t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
+          </Select></div>
+        <fieldset className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{t('account.tokens.capabilities')}</legend>
+          {permissions.map(permission => <div key={permission} className="flex items-center gap-2">
+            <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => { const next = new Set(current); if (value === true) next.add(permission); else next.delete(permission); return next })} />
+            <Label htmlFor={`perm-${permission}`}>{permissionLabel(t, permission)}</Label></div>)}
+        </fieldset>
+        {([['models', models, setModels, modelIds, t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, localeCodes, t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
+          <fieldset key={key} className="grid gap-2"><legend className="text-ui-fg-base text-sm font-medium">{title}</legend>
+            <div className="flex items-center gap-2"><Checkbox id={`${key}-all`} checked={scope.all} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`${key}-all`}>{all}</Label></div>
+            {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
+              <Checkbox id={`${key}-${option}`} checked={scope.selected.has(option)} onCheckedChange={value => set(toggle(scope, option, value === true))} /><Label htmlFor={`${key}-${option}`}>{option}</Label></div>)}
+          </fieldset>)}
+      </> : <div className="grid gap-2" aria-live="polite">
+        <Heading level="h3">{t('account.tokens.review')}</Heading>
+        <Text size="small">{t('account.tokens.reviewSummary', { name: name.trim(), count: Number(days) })}</Text>
+        <Text size="small">{[...granted].map(permission => permissionLabel(t, permission)).join(', ')}</Text>
+        <Text size="small">{t('account.tokens.models')}: {summary(models, t('account.tokens.allModels'))}</Text>
+        <Text size="small">{t('account.tokens.locales')}: {summary(locales, t('account.tokens.allLocales'))}</Text>
+        <Text size="xsmall" className="text-ui-fg-subtle">{t('account.tokens.reviewNote')}</Text>
+      </div>}
+      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+      <div className="flex gap-2">
+        <Button type="submit" isLoading={busy} disabled={busy || !complete}>{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
+        <Button type="button" variant="secondary" onClick={() => reviewing ? setReviewing(false) : reset()}>{reviewing ? t('account.tokens.back') : t('common.actions.cancel')}</Button>
+      </div>
+    </form>}
+    {credentials.isError ? <Text size="small" className="text-ui-fg-error">{t('account.tokens.loadFailed')}</Text> : <ul className="grid gap-3">
+      {(credentials.data ?? []).map(credential => <li key={credential.id} className="flex items-start justify-between gap-3">
+        <div className="min-w-0 grid gap-0.5">
+          <Text size="small" weight="plus" className="truncate">{credential.name} <StatusBadge color={credential.status === 'active' ? 'green' : 'grey'}>{t(credential.status === 'active' ? 'account.tokens.active' : credential.status === 'revoked' ? 'account.tokens.revoked' : 'account.tokens.expired')}</StatusBadge></Text>
+          <Text size="xsmall" className="text-ui-fg-subtle">{credential.prefix ? `${credential.prefix}… · ` : ''}{credential.expiresAt ? t('account.expires', { date: new Date(credential.expiresAt).toLocaleDateString() }) : ''}{credential.lastUsedAt ? ` · ${t('account.tokens.lastUsed', { date: new Date(credential.lastUsedAt).toLocaleString() })}` : ''}</Text>
+          <Text size="xsmall" className="text-ui-fg-subtle">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
+          <Text size="xsmall" className="text-ui-fg-subtle">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>
+        </div>
+        {credential.status === 'active' && <Button type="button" size="small" variant="secondary" onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
+      </li>)}
+    </ul>}
+  </Container>
+}

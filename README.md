@@ -319,7 +319,7 @@ Dashboard Home lives at `/dashboard`. A collection has `/dashboard/:model`, `/da
 Configure navigation in the Dashboard client entry point. The automatic Sidebar uses the available models, system pages and registered application pages, without model-type headings. The brand links to Home in all modes.
 
 ```tsx
-import { Dashboard } from '@klnap/cms/admin'
+import { Dashboard } from '@klnap/dashboard'
 
 export default function App() {
   return <Dashboard />
@@ -329,7 +329,7 @@ export default function App() {
 Provide `navigation.items` to curate one Sidebar. Models inherit schema labels and icons. Use `label`, `labelKey` or `icon` for each occurrence's presentation. An item with children can have its own destination. Use `collapsible: false` to keep children visible under a heading.
 
 ```tsx
-import { Dashboard, type DashboardNavigation } from '@klnap/cms/admin'
+import { Dashboard, type DashboardNavigation } from '@klnap/dashboard'
 
 const navigation = {
   items: [
@@ -349,7 +349,7 @@ Use `navigation.sections` for the icon rail and contextual Sidebar. Select a sec
 ```tsx
 import { lazy } from 'react'
 import { DocumentText, Images, SquaresPlus } from '@medusajs/icons'
-import { Dashboard, type DashboardNavigation, type DashboardPage } from '@klnap/cms/admin'
+import { Dashboard, type DashboardNavigation, type DashboardPage } from '@klnap/dashboard'
 
 const Home = lazy(() => import('./home.js'))
 const Editorial = lazy(() => import('./editorial.js'))
@@ -947,7 +947,7 @@ For an eligible asset, a selection such as `illustration: { url: true, mimeType:
 
 ## Public React rendering
 
-Import public components from `@klnap/cms/ui` or its equivalent `@klnap/cms/ui/react` entry point. The components use native React markup and can run in a Next.js Server Component without a client directive. The rendering entry points require React. Dashboard reorder controls and the Medusa token catalog are available from `@klnap/cms/ui/dashboard`.
+Import public components from `@klnap/cms/ui` or its equivalent `@klnap/cms/ui/react` entry point. The components use native React markup and can run in a Next.js Server Component without a client directive. The rendering entry points require React. Dashboard reorder controls and the Medusa token catalog are available from `@klnap/dashboard`.
 
 ```tsx
 // app/articles/[slug]/page.tsx
@@ -1141,12 +1141,12 @@ The Query Playground library permits 100 presets, 30 groups and 1.5 MB of serial
 ## Dashboard package API
 
 ```tsx
-import { Dashboard } from '@klnap/cms/admin'
+import { Dashboard } from '@klnap/dashboard'
 import { Button, Container } from '@klnap/cms/ui'
-import '@klnap/cms/ui/styles.css'
+import '@klnap/dashboard/styles.css'
 ```
 
-`@klnap/cms/admin` exports the React `Dashboard` and does not load the CMS core or database adapter. Import native components from `@medusajs/ui` and icons from `@medusajs/icons`. `@klnap/cms/ui/dashboard` exports the shared reorder behavior and installed preset token catalogue. `@klnap/cms/ui/styles.css` is generated from Tailwind CSS 4, the official Medusa preset, and the UI SDK interaction layer during `bun run build`; Dashboard consumers do not need to configure Tailwind. The CSS bundle includes licensed self-hosted Inter and Roboto Mono font assets from the corresponding Medusa Dashboard release, with no external font CDN dependency. React 19, React DOM, TanStack Router/Query, Medusa UI, and its icons are optional peer dependencies for applications importing these entrypoints. UI SDK is used only for the accessible array/block reorder interaction and is not required by CMS core or the database adapter.
+`@klnap/dashboard` exports the React `Dashboard` and does not load the CMS core or database adapter. Import native components from `@medusajs/ui` and icons from `@medusajs/icons`. `@klnap/dashboard` exports the shared reorder behavior and installed preset token catalogue. `@klnap/dashboard/styles.css` is generated from Tailwind CSS 4, the official Medusa preset, and the UI SDK interaction layer during `bun run build`; Dashboard consumers do not need to configure Tailwind. The CSS bundle includes licensed self-hosted Inter and Roboto Mono font assets from the corresponding Medusa Dashboard release, with no external font CDN dependency. React 19, React DOM, TanStack Router/Query, Medusa UI, and its icons are optional peer dependencies for applications importing these entrypoints. UI SDK is used only for the accessible array/block reorder interaction and is not required by CMS core or the database adapter.
 
 Dashboard interaction and visual policy: Medusa UI owns visual components and overlays; Medusa Icons are the default icon set; Medusa preset semantic tokens are the source for Dashboard colors and elevation. UI SDK supplies headless behavior only when the existing Medusa/Tiptap control does not provide the needed interaction. Full UI and icon inventories are exposed by the opt-in `Dashboard` UI Playground (`uiPlayground` prop); the playground loads the complete icon set lazily. Collection Saved Views are local browser preferences scoped by origin and model and preserve search, filters, and sorting; they are not user-synced or Perspectives. The public UI exports are browser-only and do not include server or database implementations.
 
@@ -1158,11 +1158,11 @@ Implemented screens include schema-driven collections, create forms, a shared Co
 
 ### Dashboard interface language
 
-English is included and works without configuration. Its canonical catalog is `cms/src/admin/i18n/translations/en.ts`. Each built-in language has one file with the same nested categories. Configure interface copy through `dashboard.i18n.translations`. Interface language is independent of document localization.
+English is included and works without configuration. Its canonical catalog is `dashboard/src/i18n/translations/en.ts`. Each built-in language has one file with the same nested categories. Configure interface copy through `dashboard.i18n.translations`. Interface language is independent of document localization.
 
 ```ts
 import type { Config } from '@klnap/cms'
-import type { DashboardTranslations } from '@klnap/cms/admin/i18n'
+import type { DashboardTranslations } from '@klnap/dashboard/i18n'
 
 const english = {
   common: { actions: { save: 'Save changes' } },
@@ -1201,7 +1201,7 @@ Consumer overrides take precedence over the built-in catalog for the same langua
 To add a built-in language, create one file such as `translations/pl.ts`, declare its translations against `DashboardTranslations`, and add it to `builtInDashboardTranslations` in `i18n/config.ts`.
 
 ```ts
-// cms/src/admin/i18n/translations/pl.ts
+// dashboard/src/i18n/translations/pl.ts
 import type { DashboardTranslations } from '../types.js'
 
 export const pl = {
@@ -1216,7 +1216,7 @@ export const pl = {
 
 Call `t('comments.threads.reply', { count })` with a numeric count so i18next can choose the language’s plural form. Keep named interpolation parameters such as `{{name}}` intact. The configuration shape is unchanged by catalog consolidation. Update overrides for renamed paths, for example `actions.save` → `common.actions.save`, `collection.savedViews` → `collections.views`, and `queryPlayground.run` → `developer.queryPlayground.execution.run`.
 
-Modules contribute language dictionaries through `Module.dashboardTranslations`. For example, module `example` can set `{ en: { callout: { title: 'Callout' } } }`. It is read as `modules.example.callout.title`. A consumer can override it with `translations.en.modules.example.callout.title`. The catalog, message-key and interpolation types are exported from `@klnap/cms/admin/i18n`. See [Dashboard internationalization](docs/architecture/foundation.md#dashboard-internationalization) for the public key contract and verification scope.
+Modules contribute language dictionaries through `Module.dashboardTranslations`. For example, module `example` can set `{ en: { callout: { title: 'Callout' } } }`. It is read as `modules.example.callout.title`. A consumer can override it with `translations.en.modules.example.callout.title`. The catalog, message-key and interpolation types are exported from `@klnap/dashboard/i18n`. See [Dashboard internationalization](docs/architecture/foundation.md#dashboard-internationalization) for the public key contract and verification scope.
 
 
 ### Translatable validation feedback

@@ -3,7 +3,9 @@
   "compilerOptions": {
     "paths": {
       "@klnap/cms": ["../../cms/src/index.ts"],
-      "@klnap/cms/admin": ["../../cms/src/admin/index.ts"],
+      "@klnap/cms/browser": ["../../cms/src/browser.ts"],
+      "@klnap/dashboard": ["../../dashboard/src/index.ts"],
+      "@klnap/dashboard/i18n": ["../../dashboard/src/i18n/index.ts"],
       "@klnap/cms/dashboard-contract": ["../../cms/src/dashboard-contract/index.ts"],
       "@klnap/cms/database": ["../../cms/src/database/index.ts"],
       "@klnap/cms/sdk": ["../../cms/src/sdk/index.ts"],

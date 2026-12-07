@@ -4,9 +4,9 @@ import { lazy, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { isNotFound } from '@tanstack/react-router'
 import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Images, Newspaper, SquaresPlus, Tag } from '@medusajs/icons'
-import { Dashboard } from '@klnap/cms/admin'
-import type { DashboardExtension, DashboardNavigation, DashboardPage } from '@klnap/cms/admin'
-import '@klnap/cms/ui/styles.css'
+import { Dashboard } from '@klnap/dashboard'
+import type { DashboardExtension, DashboardNavigation, DashboardPage } from '@klnap/dashboard'
+import '@klnap/dashboard/styles.css'
 
 type DevelopmentWindow = Window & {
   __visulima_overlay__?: {

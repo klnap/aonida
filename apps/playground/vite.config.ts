@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { createDashboardOverlay } from './vite-overlay'
 
 const appRoot = dirname(fileURLToPath(import.meta.url))
-const packageSource = resolve(appRoot, '../../cms/src')
+const dashboardSource = resolve(appRoot, '../../dashboard/src')
 
 function developmentOverlay(): PluginOption {
   return [
@@ -48,8 +48,8 @@ export default defineConfig(({ command, mode }) => ({
     // Preserve the published package entrypoints for compiled builds.
     ...(command === 'serve' ? {
       alias: {
-        '@klnap/cms/admin': resolve(packageSource, 'admin/index.ts'),
-        '@klnap/cms/ui/styles.css': resolve(packageSource, 'ui/styles.css'),
+        '@klnap/dashboard/styles.css': resolve(dashboardSource, 'ui/styles.css'),
+        '@klnap/dashboard': resolve(dashboardSource, 'index.ts'),
       },
     } : {}),
   },

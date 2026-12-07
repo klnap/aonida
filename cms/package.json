@@ -3,8 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "files": [
-    "dist",
-    "src/admin/MEDUSA-LICENSE.txt"
+    "dist"
   ],
   "exports": {
     ".": {
@@ -14,14 +13,6 @@
     "./database": {
       "types": "./dist/database/index.d.ts",
       "import": "./dist/database/index.js"
-    },
-    "./admin": {
-      "types": "./dist/admin/index.d.ts",
-      "import": "./dist/admin/index.js"
-    },
-    "./admin/i18n": {
-      "types": "./dist/admin/i18n/index.d.ts",
-      "import": "./dist/admin/i18n/index.js"
     },
     "./dashboard-contract": {
       "types": "./dist/dashboard-contract/index.d.ts",
@@ -71,11 +62,6 @@
       "types": "./dist/ui/react.d.ts",
       "import": "./dist/ui/react.js"
     },
-    "./ui/dashboard": {
-      "types": "./dist/ui/dashboard.d.ts",
-      "import": "./dist/ui/dashboard.js"
-    },
-    "./ui/styles.css": "./dist/ui/styles.css",
     "./management-contracts": {
       "types": "./dist/management-contracts.d.ts",
       "import": "./dist/management-contracts.js"
@@ -83,36 +69,23 @@
     "./mcp": {
       "types": "./dist/mcp.d.ts",
       "import": "./dist/mcp.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./media/image-processing": {
+      "types": "./dist/media/image-processing.d.ts",
+      "import": "./dist/media/image-processing.js"
     }
   },
   "peerDependencies": {
-    "@medusajs/icons": "^2.23.1",
-    "@medusajs/ui": "^4.3.1",
-    "@tanstack/react-query": "^5.108.4",
-    "@tanstack/react-router": "^1.170.46",
-    "react-hook-form": "^7.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@tiptap/react": "^3.35.1",
     "@modelcontextprotocol/server": "^2.4.0"
   },
   "peerDependenciesMeta": {
     "@modelcontextprotocol/server": {
-      "optional": true
-    },
-    "@medusajs/icons": {
-      "optional": true
-    },
-    "@medusajs/ui": {
-      "optional": true
-    },
-    "@tanstack/react-query": {
-      "optional": true
-    },
-    "@tanstack/react-router": {
-      "optional": true
-    },
-    "react-hook-form": {
       "optional": true
     },
     "react": {
@@ -120,26 +93,14 @@
     },
     "react-dom": {
       "optional": true
-    },
-    "@tiptap/react": {
-      "optional": true
     }
   },
   "dependencies": {
-    "@codemirror/autocomplete": "^6.20.4",
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/lang-javascript": "^6.2.5",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/lint": "^6.9.8",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
     "@jimp/core": "2.2.2",
     "@jimp/js-jpeg": "2.2.2",
     "@jimp/js-png": "2.2.2",
     "@jimp/plugin-crop": "2.2.2",
     "@jimp/plugin-resize": "2.2.2",
-    "@lezer/highlight": "^1.2.5",
-    "@tanstack/react-hotkeys": "0.30.1",
     "@tiptap/core": "3.35.1",
     "@tiptap/extension-placeholder": "3.35.1",
     "@tiptap/extension-table": "3.35.1",
@@ -149,33 +110,20 @@
     "@tiptap/pm": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
     "@tiptap/static-renderer": "3.35.1",
-    "@tiptap/suggestion": "3.35.1",
-    "@ui-sdk/core": "0.1.0-beta.24",
-    "@ui-sdk/react": "0.1.0-beta.24",
-    "acorn": "^8.19.0",
     "buffer": "6.0.3",
-    "cmdk": "1.1.1",
-    "codemirror": "^6.0.2",
     "country-flag-icons": "1.6.20",
-    "i18next": "26.7.2",
     "image-meta": "0.3.1",
     "media-chrome": "4.19.5",
     "mediabunny": "1.66.5",
-    "radix-ui": "1.8.1",
-    "react-i18next": "17.1.13",
     "typeid-js": "^1.2.0"
   },
   "scripts": {
-    "build": "bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json",
-    "typecheck": "bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json --noEmit",
-    "generate-typography-catalog": "bun scripts/generate-typography-catalog.ts",
-    "generate-icon-catalog": "bun scripts/generate-icon-catalog.ts"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@tiptap/react": "3.35.1",
     "@types/react": "19.3.3",
-    "@types/react-dom": "19.3.0",
-    "react-hook-form": "7.92.0"
+    "@types/react-dom": "19.3.0"
   }
 }

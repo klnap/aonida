@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Container, Heading, Text } from '@medusajs/ui'
 import { useTranslation } from 'react-i18next'
-import { dashboardRoutes } from '@klnap/cms/admin'
+import { dashboardRoutes } from '@klnap/dashboard'
 
 export function ExampleHome() {
   const { t } = useTranslation('dashboard')

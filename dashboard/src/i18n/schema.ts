@@ -1,0 +1,66 @@
+import { resolveDashboardText as resolve } from '@klnap/cms/browser'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@klnap/cms/dashboard-contract'
+
+export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string): DashboardBootstrap {
+  return { ...bootstrap, models: bootstrap.models.map(model => localizeModel(model, language)) }
+}
+
+function localizeModel(model: DashboardModel, language: string): DashboardModel {
+  const text = model.dashboardText
+  const description = resolve(text?.description, language) ?? model.description
+  return {
+    ...model,
+    label: resolve(text?.label, language) ?? model.label,
+    ...(description === undefined ? {} : { description }),
+    ...(model.labels ? { labels: {
+      singular: resolve(text?.singular, language) ?? model.labels.singular,
+      plural: resolve(text?.plural, language) ?? model.labels.plural,
+    } } : {}),
+    ...(model.admin ? { admin: {
+      ...model.admin,
+      ...(model.admin.tabs ? { tabs: model.admin.tabs.map(tab => ({
+        ...tab,
+        label: resolve(tab.dashboardText?.label, language) ?? tab.label,
+        ...(resolve(tab.dashboardText?.description, language) ?? tab.description
+          ? { description: resolve(tab.dashboardText?.description, language) ?? tab.description } : {}),
+      })) } : {}),
+      ...(model.admin.columns ? { columns: model.admin.columns.map(column => ({
+        ...column,
+        ...(column.dashboardText?.label ? { label: resolve(column.dashboardText.label, language) ?? column.label } : {}),
+      })) } : {}),
+    } } : {}),
+    fields: model.fields.map(field => localizeField(field, language)),
+  }
+}
+
+function localizeField(field: DashboardField, language: string): DashboardField {
+  const text = field.dashboardText
+  const label = resolve(text?.label, language) ?? field.label
+  const description = resolve(text?.description, language) ?? field.description
+  const conditionDescription = resolve(text?.conditionDescription, language) ?? field.admin?.conditionDescription
+  return {
+    ...field,
+    ...(label === undefined ? {} : { label }),
+    ...(description === undefined ? {} : { description }),
+    ...(field.admin ? { admin: {
+      ...field.admin,
+      ...(conditionDescription === undefined ? {} : { conditionDescription }),
+      ...(field.admin.section ? { section: {
+        ...field.admin.section,
+        label: resolve(field.admin.section.dashboardText?.label, language) ?? field.admin.section.label,
+        ...(resolve(field.admin.section.dashboardText?.description, language) ?? field.admin.section.description
+          ? { description: resolve(field.admin.section.dashboardText?.description, language) ?? field.admin.section.description } : {}),
+      } } : {}),
+    } } : {}),
+    ...(field.options ? { options: field.options.map(option => ({
+      ...option, label: resolve(option.dashboardText?.label, language) ?? option.label,
+    })) } : {}),
+    ...(field.fields ? { fields: field.fields.map(child => localizeField(child, language)) } : {}),
+    ...(field.blocks ? { blocks: field.blocks.map(block => {
+      const label = resolve(block.dashboardText?.label, language) ?? block.label
+      const description = resolve(block.dashboardText?.description, language) ?? block.description
+      return { ...block, ...(label === undefined ? {} : { label }), ...(description === undefined ? {} : { description }),
+        fields: block.fields.map(child => localizeField(child, language)) }
+    }) } : {}),
+  }
+}

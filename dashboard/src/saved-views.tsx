@@ -1,0 +1,232 @@
+import { useDashboardPrompt } from './dashboard-prompt.js'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { ArrowPath, Bookmarks, PencilSquare, Plus, SquareTwoStack, Trash } from '@medusajs/icons'
+import { Button, DropdownMenu, IconButton, Input, Label, Popover, Text, Tooltip } from '@medusajs/ui'
+import { useTranslation } from 'react-i18next'
+import { canFilterCollectionField, collectionSortFields, isCollectionFilterValue } from '@klnap/cms/dashboard-contract'
+import type { DashboardField } from '@klnap/cms/dashboard-contract'
+import { message, messageText } from './i18n/errors.js'
+import type { DashboardMessage } from './i18n/errors.js'
+
+type ViewState = Pick<import('./dashboard-queries.js').SearchState, 'q' | 'filters' | 'sort' | 'translation' | 'publication'> & {
+  readonly columnVisibility?: Readonly<Record<string, boolean>>
+  readonly columnOrder?: readonly string[]
+}
+export type SavedView = { id: string; name: string; state: ViewState }
+type ViewAvailability = { publicationAvailable: boolean; translationAvailable: boolean; publicationTranslationAvailable: boolean }
+type Props = Partial<ViewAvailability> & { storageScope: string; modelId: string; legacyKey?: string | undefined; fields: readonly DashboardField[]; columns: readonly string[]; value: ViewState; selected: string; onApply(state: ViewState, id?: string): void }
+const VERSION = 2
+
+function storageKey(scope: string, model: string) {
+  return `tbd-studio:${encodeURIComponent(scope)}:${model}:saved-views:v${VERSION}`
+}
+function previousStorageKey(scope: string, model: string) {
+  return `tbd-studio:${encodeURIComponent(scope)}:${model}:saved-views:v1`
+}
+
+export function legacySavedViewKey(endpoint: string, actor: string, model: string) {
+  if (actor === 'local:admin' && endpoint === new URL('/api/admin', window.location.origin).href)
+    return `tbd-studio:${encodeURIComponent(window.location.origin)}:${model}:saved-views:v1`
+}
+
+export function readSavedViews(scope: string, model: string, legacyKey?: string) {
+  const stored = localStorage.getItem(storageKey(scope, model))
+  const previous = stored === null ? localStorage.getItem(previousStorageKey(scope, model)) : null
+  const legacy = stored === null && previous === null && legacyKey ? localStorage.getItem(legacyKey) : null
+  const raw: unknown = JSON.parse(stored ?? previous ?? legacy ?? '[]')
+  const views = Array.isArray(raw) ? raw.slice(0, 100).filter(isSavedView) : []
+  return { views, needsMigration: previous !== null || legacy !== null || Array.isArray(raw) && views.length !== raw.length }
+}
+
+function stateForPerspective(state: ViewState, availability: ViewAvailability): ViewState {
+  return {
+    ...state,
+    publication: availability.publicationAvailable ? state.publication : undefined,
+    translation: availability.translationAvailable && (availability.publicationTranslationAvailable ||
+      state.translation === 'missing' || state.translation === 'exists') ? state.translation : undefined,
+  }
+}
+
+function viewFields(fields: readonly DashboardField[]) {
+  return new Map(fields.filter(canFilterCollectionField).map(field => [field.name, field]))
+}
+
+function viewSorts(fields: readonly DashboardField[]) {
+  return new Set(['id', 'createdAt', 'updatedAt', ...collectionSortFields(fields).map(field => field.id)])
+}
+
+export function prepareSavedView(view: SavedView, fields: readonly DashboardField[], availability: ViewAvailability, columns: readonly string[]) {
+  const state = sanitizeState(view.state, viewFields(fields), viewSorts(fields), columns)
+  const criteriaUnavailable = Object.keys(state.filters ?? {}).length !== Object.keys(view.state.filters ?? {}).length ||
+    Boolean(view.state.sort && view.state.sort !== '-updatedAt' && view.state.sort !== state.sort) ||
+    Boolean(Array.isArray(view.state.columnOrder) && view.state.columnOrder.some(id => !columns.includes(id))) ||
+    Boolean(view.state.columnVisibility && typeof view.state.columnVisibility === 'object' &&
+      Object.keys(view.state.columnVisibility).some(id => !columns.includes(id)))
+  return { state: stateForPerspective(state, availability), criteriaUnavailable }
+}
+
+export function confirmSavedViewCriteria(prompt: ReturnType<typeof useDashboardPrompt>, view: SavedView) {
+  return prompt(t => ({ title: t('collections.views.unavailableCriteriaTitle', { view: view.name }),
+    description: t('collections.views.unavailableCriteriaDescription'),
+    confirmText: t('common.actions.apply'), cancelText: t('common.actions.cancel') }))
+}
+
+export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, publicationAvailable = true, translationAvailable = true, publicationTranslationAvailable = true, value, selected, onApply }: Props) {
+  const { t } = useTranslation('dashboard')
+  const prompt = useDashboardPrompt()
+  const key = storageKey(storageScope, modelId)
+  const [views, setViews] = useState<SavedView[]>([])
+  const [name, setName] = useState('')
+  const [error, setError] = useState<DashboardMessage>()
+  const nameId = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [editing, setEditing] = useState<"save" | "rename" | null>(null)
+  const allowedFields = useMemo(() => viewFields(fields), [fields])
+  const allowedSorts = useMemo(() => viewSorts(fields), [fields])
+
+  useEffect(() => {
+    try {
+      const { views, needsMigration } = readSavedViews(storageScope, modelId, legacyKey)
+      setViews(views)
+      if (needsMigration) localStorage.setItem(key, JSON.stringify(views))
+    } catch { setViews([]) }
+  }, [key, legacyKey, modelId, storageScope])
+
+  const availability = { publicationAvailable, translationAvailable, publicationTranslationAvailable }
+  const forPerspective = (state: ViewState) => stateForPerspective(state, availability)
+  const apply = async (view: SavedView) => {
+    const { state, criteriaUnavailable } = prepareSavedView(view, fields, availability, columns)
+    if (criteriaUnavailable && !await confirmSavedViewCriteria(prompt, view)) return
+    onApply(state, view.id)
+  }
+  const persist = (next: SavedView[]): boolean => {
+    if (next.length > 100) {
+      setError(message('collections.views.tooMany'))
+      return false
+    }
+    try { localStorage.setItem(key, JSON.stringify(next)); setViews(next); return true } catch { setError(message('collections.views.storageFailed')); return false }
+  }
+  const save = (): void => {
+    const cleanName = name.trim().slice(0, 64)
+    if (!cleanName) return
+    const existing = editing === 'rename' ? views.find(view => view.id === selected) : undefined
+    if (editing === 'rename' && !existing) return
+    const nextView = { id: existing?.id ?? crypto.randomUUID(), name: cleanName, state: editing === 'rename' && existing ? existing.state : sanitizeState(value, allowedFields, allowedSorts, columns) }
+    if (!persist(existing ? views.map(view => view.id === existing.id ? nextView : view) : [...views, nextView])) return
+    if (!existing) onApply(nextView.state, nextView.id)
+    setName('')
+    setError(undefined)
+    setEditing(null)
+  }
+  const duplicate = (): void => {
+    const current = views.find(view => view.id === selected)
+    if (!current) return
+    const copy = { ...current, id: crypto.randomUUID(), name: t('collections.views.copyName', { view: current.name.slice(0, 59) }).slice(0, 64) }
+    if (persist([...views, copy])) void apply(copy)
+  }
+  const remove = async (): Promise<void> => {
+    const current = views.find(view => view.id === selected)
+    if (!current || !await prompt(t => ({ title: t('collections.views.deleteTitle', { view: current.name }), description: t('collections.views.deleteDescription'), variant: 'danger', confirmText: t('collections.views.delete'), cancelText: t('common.actions.cancel') }))) return
+    if (persist(views.filter(view => view.id !== current.id))) onApply(value)
+  }
+
+  const active = views.find(view => view.id === selected)
+  const definition = sanitizeState(value, allowedFields, allowedSorts, columns)
+  const changed = active && (
+    JSON.stringify(forPerspective(sanitizeState(active.state, allowedFields, allowedSorts, columns))) !== JSON.stringify(forPerspective(definition)) ||
+    Object.keys(active.state.filters ?? {}).length !== Object.keys(sanitizeState(active.state, allowedFields, allowedSorts, columns).filters ?? {}).length ||
+    Boolean(active.state.sort && active.state.sort !== '-updatedAt' && !allowedSorts.has(active.state.sort.replace(/^-/, ''))))
+  const updateView = (view: SavedView) => {
+    const state = {
+      ...definition,
+      ...(!publicationAvailable && view.state.publication ? { publication: view.state.publication } : {}),
+      ...(!forPerspective(view.state).translation && view.state.translation ? { translation: view.state.translation } : {}),
+    }
+    setError(undefined)
+    persist(views.map(item => item.id === view.id ? { ...item, state } : item))
+  }
+  const edit = (mode: 'save' | 'rename') => {
+    setError(undefined)
+    setName(mode === 'rename' ? active?.name ?? '' : '')
+    setEditing(mode)
+  }
+  const viewsLabel = t('collections.views.ariaLabel', { view: active?.name ?? t('collections.views.default'), modified: changed ? t('collections.views.modifiedSuffix') : '' })
+  return <div className="min-w-0">
+    <Popover open={editing !== null} onOpenChange={open => { if (!open) setEditing(null) }}>
+      <Popover.Anchor asChild><div className="flex justify-end">
+        <DropdownMenu>
+          <Tooltip content={viewsLabel}>
+            <DropdownMenu.Trigger asChild>
+              <IconButton ref={trigger} type="button" size="small" variant="transparent" className={`relative ${active ? 'bg-ui-bg-base-hover text-ui-fg-base' : ''}`} aria-label={viewsLabel}>
+                <Bookmarks aria-hidden="true" />
+                {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-ui-fg-interactive" />}
+              </IconButton>
+            </DropdownMenu.Trigger>
+          </Tooltip>
+          <DropdownMenu.Content align="end" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--radix-dropdown-menu-content-available-height)]`}
+            onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
+            <DropdownMenu.RadioGroup value={active ? `view:${active.id}` : 'default'}>
+              <DropdownMenu.RadioItem value="default" onSelect={() => onApply({})}>{t('collections.views.default')}</DropdownMenu.RadioItem>
+              {views.map(view => <DropdownMenu.RadioItem key={view.id} value={`view:${view.id}`} onSelect={() => void apply(view)}>
+                <span className="max-w-56 truncate">{view.name}</span>
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => edit('save')}><Plus className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.saveAs')}</DropdownMenu.Item>
+            {active && <>
+              {changed && <DropdownMenu.Item onSelect={() => updateView(active)}>
+                <ArrowPath className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.update')}
+              </DropdownMenu.Item>}
+              <DropdownMenu.Item onSelect={() => edit('rename')}><PencilSquare className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><SquareTwoStack className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
+              <DropdownMenu.Item className="text-ui-fg-error" onSelect={() => { setError(undefined); void remove() }}><Trash className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
+            </>}
+          </DropdownMenu.Content>
+        </DropdownMenu>
+      </div></Popover.Anchor>
+      <Popover.Content align="end" className="w-64 max-w-[calc(100vw-1rem)]" onCloseAutoFocus={event => {
+        event.preventDefault()
+        trigger.current?.focus({ preventScroll: true })
+      }}>
+        <form className="grid gap-3" onSubmit={event => { event.preventDefault(); save() }}>
+          <div className="grid gap-1">
+            <Label htmlFor={nameId}>{editing === 'rename' ? t('collections.views.renameTitle') : t('collections.views.newName')}</Label>
+            <Input id={nameId} size="small" required maxLength={64} value={name} onChange={event => setName(event.target.value)} />
+          </div>
+          {error && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Popover.Close asChild><Button type="button" size="small" variant="secondary">{t('collections.views.cancel')}</Button></Popover.Close>
+            <Button type="submit" size="small" disabled={!name.trim()}>{t('collections.views.save')}</Button>
+          </div>
+        </form>
+      </Popover.Content>
+    </Popover>
+    {!editing && error && <Text size="small" role="alert" className="text-ui-fg-error">{messageText(t, error)}</Text>}
+  </div>
+}
+
+function sanitizeState(state: ViewState, allowed: ReadonlyMap<string, DashboardField>, sorts: ReadonlySet<string>, columns: readonly string[]): ViewState {
+  const filters = Object.fromEntries(Object.entries(state.filters ?? {}).filter(([name, value]) => {
+    const field = allowed.get(name)
+    return field && typeof value === 'string' && isCollectionFilterValue(field, value)
+  }).sort(([a], [b]) => a.localeCompare(b)).slice(0, 32))
+  const sort = typeof state.sort === 'string' && sorts.has(state.sort.replace(/^-/, '')) ? state.sort : undefined
+  const columnVisibility = state.columnVisibility && typeof state.columnVisibility === 'object'
+    ? Object.fromEntries(Object.entries(state.columnVisibility).filter(([id, visible]) => columns.includes(id) && typeof visible === 'boolean')) : undefined
+  const columnOrder = Array.isArray(state.columnOrder)
+    ? [...new Set(state.columnOrder.filter((id): id is string => typeof id === 'string' && columns.includes(id)))] : undefined
+  return { ...(typeof state.q === 'string' && state.q ? { q: state.q.slice(0, 200) } : {}), ...(Object.keys(filters).length ? { filters } : {}), ...(sort && sort !== '-updatedAt' ? { sort } : {}), ...(validTranslation(state.translation) ? { translation: state.translation } : {}), ...(state.publication === 'draft' || state.publication === 'published' || state.publication === 'modified' ? { publication: state.publication } : {}),
+    ...(columnVisibility && Object.keys(columnVisibility).length ? { columnVisibility } : {}), ...(columnOrder?.length ? { columnOrder } : {}) }
+}
+
+function isSavedView(value: unknown): value is SavedView {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Partial<SavedView>
+  return typeof item.id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(item.id) && typeof item.name === 'string' &&
+    item.name.trim().length > 0 && item.name.length <= 64 && Boolean(item.state && typeof item.state === 'object' && !Array.isArray(item.state)) &&
+    JSON.stringify(item.state)!.length < 16_384
+}
+
+function validTranslation(value: unknown): value is NonNullable<ViewState['translation']> {
+  return value === 'missing' || value === 'exists' || value === 'published' || value === 'unpublished'
+}

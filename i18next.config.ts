@@ -1,13 +1,13 @@
 import { defineConfig } from 'i18next-cli'
-import { builtInDashboardTranslations } from './cms/src/admin/i18n/config.ts'
+import { builtInDashboardTranslations } from './dashboard/src/i18n/config.ts'
 
 const scratch = '.i18next-check'
 
 export default defineConfig({
   locales: Object.keys(builtInDashboardTranslations),
   extract: {
-    input: ['cms/src/admin/**/*.{ts,tsx}', 'cms/src/media/**/*.tsx', 'cms/src/ui/**/*.tsx', 'modules/**/*.{ts,tsx}', 'apps/playground/dashboard/**/*.tsx'],
-    ignore: ['**/*.generated.ts', 'cms/src/admin/i18n/translations/**'],
+    input: ['dashboard/src/**/*.{ts,tsx}', 'cms/src/media/**/*.tsx', 'modules/**/*.{ts,tsx}', 'apps/playground/dashboard/**/*.tsx'],
+    ignore: ['**/*.generated.ts', 'dashboard/src/i18n/translations/**'],
     output: process.env.DASHBOARD_I18N_CHECK_OUTPUT ?? `${scratch}/{{language}}/{{namespace}}.json`,
     defaultNS: 'dashboard',
     functions: ['t', '*.t', 'message', 'uiMessage'],
