@@ -46,6 +46,7 @@ import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { Page } from '../../layouts/page.js'
 import { useTranslation } from 'react-i18next'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
+import { asUsage } from '../media/media-preview.js'
 type UI = ReactNode
 
 const collectionToolbarLayout = {
@@ -187,8 +188,21 @@ const CollectionCells = createContext<{
   order(document: DashboardDocument): UI
 } | null>(null)
 
-function CollectionCell({ document, field, title = false }: { document: DashboardDocument; field: DashboardField | undefined; title?: boolean }) {
-  return useContext(CollectionCells)?.field(document, field, title)
+function CollectionCell({ document, field, title = false, thumbnail }: {
+  document: DashboardDocument; field: DashboardField | undefined; title?: boolean; thumbnail?: string | undefined
+}) {
+  const content = useContext(CollectionCells)?.field(document, field, title)
+  return thumbnail ? <div className="flex items-center gap-3">
+    <CollectionThumbnail value={document[thumbnail]} />
+    {content}
+  </div> : content
+}
+function CollectionThumbnail({ value, standalone = false }: { value: unknown; standalone?: boolean }) {
+  const client = useDashboardClient()
+  const usage = asUsage(value)
+  const source = usage?.poster ?? usage
+  return <DataTable.Thumbnail src={source ? client.assetThumbnailURL(source.model, source.assetId) : undefined}
+    alt={standalone ? usage?.alt ?? '' : ''} />
 }
 function TranslationCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.translations(document) }
 function PublicationCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.status(document) }
@@ -361,7 +375,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
     const configured = model.admin?.columns
       ? model.admin.columns.flatMap(column => {
-        const field = scalar.find(candidate => candidate.name === column.field)
+        const field = model.fields.find(candidate => candidate.name === column.field &&
+          !candidate.admin?.condition && (candidate.type === 'assetUsage' || scalar.includes(candidate)))
         return field ? [field] : []
       })
       : []
@@ -449,20 +464,26 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     const titleLabel = titleConfig?.label ?? (model.titleField ? title?.label ?? humanize(titleField) : t('collections.table.document'))
     const width = (value: 'compact' | 'standard' | 'wide' | undefined) => value === 'compact' ? 96 : value === 'wide' ? 288 : 160
     const primary = helper.accessor(titleField, { header: titleLabel, size: width(titleConfig?.width), minSize: width(titleConfig?.width),
-      enableSorting: !title || canSortCollectionField(title), cell: context => <CollectionCell document={context.row.original} field={title} title /> })
-    const scalarColumns = fields.map(field => {
+      enableSorting: !title || canSortCollectionField(title),
+      cell: ({ row }) => <CollectionCell document={row.original} field={title} title thumbnail={titleConfig?.thumbnail} />,
+    })
+    const configuredFieldColumns = fields.map(field => {
       const config = configuredColumns.get(field.name)
       const label = config?.label ?? field.label ?? humanize(field.name)
+      if (field.type === 'assetUsage') return helper.display({
+        id: field.name, header: label, size: width(config?.width ?? 'compact'), minSize: width(config?.width ?? 'compact'),
+        cell: ({ row }) => <CollectionThumbnail value={row.original[field.name]} standalone />,
+      })
       return helper.accessor(field.name, {
-      header: label, size: width(config?.width), minSize: width(config?.width), enableSorting: canSortCollectionField(field),
-      cell: context => <CollectionCell document={context.row.original} field={field} />,
-    })
+        header: label, size: width(config?.width), minSize: width(config?.width), enableSorting: canSortCollectionField(field),
+        cell: ({ row }) => <CollectionCell document={row.original} field={field} thumbnail={config?.thumbnail} />,
+      })
     })
     const translated = model.localization !== 'none' ? [helper.display({ id: 'translations', header: t('collections.table.translations'), cell: context => <TranslationCell document={context.row.original} /> })] : []
     const status = model.publishing && !allLocales ? [helper.display({ id: 'publication-status', header: t('collections.table.status'), cell: context => <PublicationCell document={context.row.original} /> })] : []
     const updated = helper.accessor('updatedAt', { header: t('collections.table.updated'), enableSorting: true, cell: context => formatDate(context.getValue(), i18n.language) })
     const ordering = canOrder ? [helper.display({ id: 'manual-order', header: t('collections.table.order'), cell: context => <OrderCell document={context.row.original} /> })] : []
-    return [...(writable ? [helper.select()] : []), primary, ...scalarColumns, ...translated, ...status, ...ordering, updated]
+    return [...(writable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated]
   }, [allLocales, configuredColumns, fields, model, titleField, writable, canOrder, t, i18n.language])
   const [unappliedFilters, setUnappliedFilters] = useState<DataTableFilteringState>({})
   const sorting = { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') }

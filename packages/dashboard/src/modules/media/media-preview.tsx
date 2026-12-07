@@ -4,6 +4,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query'
 import { IconFileText as DocumentText, IconPhoto as Photo, IconPlayerPlay as PlaySolid, IconAlertCircle as ExclamationCircle } from '@tabler/icons-react'
 import { Button } from '../../components/ui/button.js'
 import { Text } from '../../components/ui/typography.js'
+import { DataTable } from '../../components/data-table.js'
 import { mediaGeometry } from '@aonida/backend/browser'
 import { MediaPlayer } from '@aonida/backend/media/react'
 import { normalizeAssetUsage } from '@aonida/backend/browser'
@@ -15,18 +16,19 @@ import type { DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
 export function MediaThumbnail({ asset, client, compact = false, fill = false }: { asset: MediaCatalogEntry; client: DashboardClient; compact?: boolean; fill?: boolean }) {
   const { t } = useTranslation('dashboard')
   const visual = asset.kind === 'image' && asset.file ? { ...asset, file: asset.file } : asset.poster
-  return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-muted text-muted-foreground [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md data-[compact=true]:h-10 data-[compact=true]:w-13 data-[compact=true]:rounded-sm data-[compact=true]:[&_small]:hidden" data-compact={compact} data-fill={fill}>
-    {visual ? <ThumbnailImage key={`${visual.model}/${visual.id}`} source={visual} compact={compact} url={client.assetDeliveryURL(visual.model, visual.id)} /> :
+  if (compact) return <DataTable.Thumbnail src={visual ? client.assetThumbnailURL(visual.model, visual.id) : undefined}
+    fallback={!asset.file ? <ExclamationCircle /> : asset.kind === 'video' ? <PlaySolid /> : asset.kind === 'image' ? <Photo /> : <DocumentText />} />
+  return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-muted text-muted-foreground [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md" data-fill={fill}>
+    {visual ? <ThumbnailImage key={`${visual.model}/${visual.id}`} source={visual} url={client.assetDeliveryURL(visual.model, visual.id)} /> :
       !asset.file ? <><ExclamationCircle /><small>{t('media.fileUnavailable')}</small></> :
         asset.kind === 'video' ? <PlaySolid /> : asset.kind === 'audio' ? <DocumentText /> : <><DocumentText /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
     {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><PlaySolid /></span>}
   </div>
 }
 
-function ThumbnailImage({ source, url, compact }: {
+function ThumbnailImage({ source, url }: {
   source: NonNullable<MediaCatalogEntry['poster']>
   url: string
-  compact: boolean
 }) {
   const { t } = useTranslation('dashboard')
   const [failed, setFailed] = useState(false)
@@ -38,7 +40,7 @@ function ThumbnailImage({ source, url, compact }: {
     width: `min(100cqw, ${geometry.aspectRatio * 100}cqh)`,
   }}>
     <img alt="" src={url} loading="lazy" decoding="async" onError={() => setFailed(true)}
-      className={geometry ? 'absolute max-w-none object-fill' : compact ? 'block max-h-10 max-w-full object-contain' : 'block max-h-32 max-w-full object-contain'}
+      className={geometry ? 'absolute max-w-none object-fill' : 'block max-h-32 max-w-full object-contain'}
       style={geometry?.imageStyle} />
   </div>
 }

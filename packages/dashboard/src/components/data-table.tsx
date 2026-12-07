@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-table'
 import type { ColumnDef, ColumnSort, PaginationState, RowData } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { IconArrowsSort, IconChevronDown, IconChevronUp, IconX } from '@tabler/icons-react'
+import { IconArrowsSort, IconChevronDown, IconChevronUp, IconPhoto, IconX } from '@tabler/icons-react'
 import { Button } from './ui/button.js'
 import { Checkbox } from './ui/checkbox.js'
 import { Input } from './ui/input.js'
@@ -34,7 +34,7 @@ export function createDataTableColumnHelper<T extends RowData>() {
   return {
     accessor: helper.accessor,
     display: helper.display,
-    select: () => helper.display({ id: 'select', size: 36, minSize: 36, maxSize: 36,
+    select: () => helper.display({ id: 'select', size: 48, minSize: 48, maxSize: 48,
       header: ({ table }) => <SelectionBox page
         checked={table.getIsAllPageRowsSelected()} mixed={table.getIsSomePageRowsSelected()}
         disabled={table.getRowModel().rows.every(row => !row.getCanSelect())}
@@ -143,6 +143,15 @@ function Search(props: Pick<ComponentProps<typeof Input>, 'placeholder' | 'aria-
   const instance = useInstance()
   return <Input {...props} type="search" value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
+function Thumbnail({ src, alt = '', fallback = <IconPhoto /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
+  const [failedSource, setFailedSource] = useState<string>()
+  return <span className="inline-grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-muted align-middle text-muted-foreground">
+    {src && failedSource !== src
+      ? <img src={src} alt={alt} loading="lazy" decoding="async" width={32} height={32}
+        className="size-full object-cover" onError={() => setFailedSource(src)} />
+      : <span aria-hidden="true" className="[&_svg]:size-4">{fallback}</span>}
+  </span>
+}
 type EmptyTable = { heading: ReactNode; description?: ReactNode }
 function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: EmptyTable } }) {
   const { t } = useTranslation('dashboard')
@@ -152,12 +161,13 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
   return <SemanticTable>
     <TableHeader className="sticky z-10 bg-background">
-      {table.getHeaderGroups().map(group => <TableRow key={group.id}>
+      {table.getHeaderGroups().map(group => <TableRow key={group.id} className="border-border">
         {group.headers.map(header => {
           const sorted = header.column.getIsSorted()
           const label = flexRender(header.column.columnDef.header,header.getContext())
           const SortIcon = sorted === 'asc' ? IconChevronUp : sorted === 'desc' ? IconChevronDown : IconArrowsSort
           return <TableHead key={header.id} colSpan={header.colSpan}
+            className="h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle"
             style={{ minWidth: header.column.columnDef.minSize, width: header.column.columnDef.size }}
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
             {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()} className="-ms-2">
@@ -167,12 +177,12 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
         })}
       </TableRow>)}
     </TableHeader>
-    <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} data-state={row.getIsSelected() ? 'selected' : undefined}
+    <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} className="h-[3.25rem] border-border" data-state={row.getIsSelected() ? 'selected' : undefined}
       onClick={options.onRowClick ? event => {
         if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"]')) return
         options.onRowClick?.(event,row.original)
       } : undefined}>
-      {row.getVisibleCells().map(cell => <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
+      {row.getVisibleCells().map(cell => <TableCell key={cell.id} className="px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle">{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
     </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="py-8 text-center text-muted-foreground">
       {options.isLoading ? <Skeleton className="mx-auto h-4 w-32" /> :
         <><p className="font-medium">{empty?.heading ?? t('collections.table.noMatches')}</p>{empty?.description && <p className="mt-1 text-xs">{empty.description}</p>}</>}
@@ -184,9 +194,9 @@ function Pagination({ translations }: { translations: { of: string; results: str
   const state = options.pagination?.state
   if (!state) return null
   const total = table.getRowCount()
-  return <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border p-3 text-sm text-muted-foreground tabular-nums">
+  return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-4 py-4 text-sm sm:px-6 text-muted-foreground tabular-nums">
     <span>{total ? state.pageIndex * state.pageSize + 1 : 0}–{Math.min(total,(state.pageIndex + 1) * state.pageSize)} {translations.of} {total} {translations.results}</span>
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-3">
       <span>{state.pageIndex + 1} {translations.of} {Math.max(1,table.getPageCount())} {translations.pages}</span>
       <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>{translations.prev}</Button>
       <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>{translations.next}</Button>
@@ -253,4 +263,4 @@ function FilterBar() {
   })}</div>
 }
 
-export const DataTable = Object.assign(Root,{ Search, Table, FilterBar, Pagination })
+export const DataTable = Object.assign(Root,{ Search, Thumbnail, Table, FilterBar, Pagination })

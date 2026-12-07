@@ -401,6 +401,10 @@ export class DashboardClient {
     return `${this.#baseUrl}/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}`
   }
 
+  assetThumbnailURL(model: string, id: string): string {
+    return `${this.assetDeliveryURL(model, id)}/thumbnail`
+  }
+
   getAssetMetadata(model: string, id: string, signal?: AbortSignal): Promise<DashboardMediaMetadata> {
     return this.#request(`/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}/metadata`, signal, isMediaMetadata)
   }
@@ -639,6 +643,7 @@ function isDashboardAdmin(value: unknown): boolean {
       (tab.description === undefined || isString(tab.description)) && Array.isArray(tab.fields) && tab.fields.every(isString))) &&
     (value.columns === undefined || Array.isArray(value.columns) && value.columns.every(column => isRecord(column) && isString(column.field) &&
       (column.label === undefined || isString(column.label)) && (column.visible === undefined || typeof column.visible === 'boolean') &&
+      (column.thumbnail === undefined || isString(column.thumbnail)) &&
       (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide')))
 }
 function isDashboardModel(value: unknown): boolean {

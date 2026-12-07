@@ -9,6 +9,7 @@ import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, ma
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/backend/media'
+import { createImageThumbnail } from '@aonida/backend/media/image-processing'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
@@ -36,8 +37,46 @@ export function trustInternalRequest(request: Request, principal: RestrictedPrin
   return request
 }
 
+// Image source Blobs are held only while the single bounded thumbnail slot is active.
+let thumbnailProcessing = false
+const thumbnailWaiters: Array<() => void> = []
+async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Promise<T> {
+  if (thumbnailProcessing) {
+    if (thumbnailWaiters.length >= 64) throw new OperationError('INVALID_OPERATION', 'Too many image thumbnails are being prepared.')
+    await new Promise<void>(resolve => thumbnailWaiters.push(resolve))
+  } else {
+    thumbnailProcessing = true
+  }
+  try { return await operation() }
+  finally {
+    const next = thumbnailWaiters.shift()
+    if (next) next()
+    else thumbnailProcessing = false
+  }
+}
+
 export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
+  const thumbnailCache = new Map<string, Blob>()
+  const thumbnailJobs = new Map<string, Promise<Blob>>()
+  const getCachedThumbnail = async (key: string, create: () => Promise<Blob>): Promise<Blob> => {
+    const cached = thumbnailCache.get(key)
+    if (cached) {
+      thumbnailCache.delete(key)
+      thumbnailCache.set(key, cached)
+      return cached
+    }
+    const active = thumbnailJobs.get(key)
+    if (active) return active
+    const job = create().then(thumbnail => {
+      const oldest = thumbnailCache.keys().next()
+      if (thumbnailCache.size >= 256 && !oldest.done) thumbnailCache.delete(oldest.value)
+      thumbnailCache.set(key, thumbnail)
+      return thumbnail
+    })
+    thumbnailJobs.set(key, job)
+    try { return await job } finally { thumbnailJobs.delete(key) }
+  }
   const originPolicy = options.origin ? new URL(options.origin) : undefined
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const acceptHost = (host: string) => originPolicy ? host.toLowerCase() === originPolicy.host.toLowerCase() : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
@@ -1490,6 +1529,37 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
+  app.get('/api/admin/models/:model/assets/:id/thumbnail', async context => {
+    try {
+      const model = requireModel(models, context.req.param('model'))
+      if (!model.upload) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist.')
+      const id = context.req.param('id')
+      const metadata = await runtime.media.stat({ model: model.id, id })
+      if (!metadata || metadata.kind !== 'image' || !metadata.width || !metadata.height) {
+        return errorResponse(context, 404, 'ASSET_THUMBNAIL_UNAVAILABLE', 'An image thumbnail is unavailable for this asset.')
+      }
+      if (metadata.size > 25 * 1024 * 1024 || metadata.width * metadata.height > 20_000_000) {
+        return errorResponse(context, 413, 'ASSET_THUMBNAIL_LIMIT', 'This image exceeds the thumbnail processing limits.')
+      }
+      const key = JSON.stringify([model.id, id, metadata.createdAt, metadata.size, metadata.contentType, metadata.width, metadata.height])
+      const thumbnail = await getCachedThumbnail(key, () => withThumbnailProcessingSlot(async () => {
+        const file = await runtime.media.get({ model: model.id, id })
+        if (!file) throw new OperationError('OPERATION_NOT_FOUND', 'Asset file is unavailable.')
+        const source = await readBlobWithinLimit(file.body, 25 * 1024 * 1024)
+        return createImageThumbnail(source)
+      }))
+      return new Response(thumbnail, { headers: {
+        'content-type': thumbnail.type,
+        'content-length': String(thumbnail.size),
+        'content-disposition': 'inline; filename="thumbnail"',
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+      } })
+    } catch (error) {
+      return handleError(context, error)
+    }
+  })
+
   app.on(['GET', 'HEAD'], '/api/admin/models/:model/assets/:id', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -2016,6 +2086,7 @@ function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime
         ...(column.label === undefined ? {} : { label: resolveDashboardText(column.label, 'en') ?? column.field, ...projectDisplayText({ label: column.label }) }),
         ...(column.visible === undefined ? {} : { visible: column.visible }),
         ...(column.width === undefined ? {} : { width: column.width }),
+        ...(column.thumbnail === undefined ? {} : { thumbnail: column.thumbnail }),
       })) } : {}),
     } } : {}),
     ...(model.manualOrderField ? { manualOrderField: model.manualOrderField } : {}),
@@ -2393,6 +2464,26 @@ function mediaHeaders(file: { contentType: string; size: number; filename: strin
     'x-content-type-options': 'nosniff',
     ...(range ? { 'content-range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
   })
+}
+
+async function readBlobWithinLimit(stream: ReadableStream<Uint8Array>, limit: number): Promise<Blob> {
+  const reader = stream.getReader()
+  const chunks: BlobPart[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        throw new OperationError('INVALID_OPERATION', 'Image exceeds the thumbnail processing limits.')
+      }
+      chunks.push(new Uint8Array(value))
+    }
+  } finally { reader.releaseLock() }
+  if (size === 0) throw new OperationError('INVALID_OPERATION', 'Image file is empty.')
+  return new Blob(chunks)
 }
 
 function requireSearch(url: string, allowed: readonly string[]): URLSearchParams {

@@ -12,8 +12,9 @@ export const Articles: Collection = {
       { id: 'details', label: 'Details', fields: ['illustration', 'featured', 'externalId', 'category', 'relatedArticles', 'seo', 'links'] },
     ],
     columns: [
-      { field: 'title', visible: true, width: 'wide' },
+      { field: 'title', visible: true, width: 'wide', thumbnail: 'illustration' },
       { field: 'slug', visible: true },
+      { field: 'illustration', label: 'Illustration', visible: false, width: 'compact' },
       { field: 'featured', label: 'Featured', visible: false, width: 'compact' },
     ],
   },

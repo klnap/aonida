@@ -42,6 +42,8 @@ export interface AdminTabConfig {
 
 export interface CollectionColumnConfig {
   readonly field: string
+  /** Show a thumbnail from this root assetUsage field beside the column value. An assetUsage column shows its own thumbnail. */
+  readonly thumbnail?: string
   readonly label?: LocalizedDashboardText
   readonly visible?: boolean
   readonly width?: 'compact' | 'standard' | 'wide'
@@ -51,7 +53,7 @@ export interface CollectionColumnConfig {
 export interface ModelAdminConfig {
   /** Place configured root fields in tabs. Unassigned fields remain together in a General tab. */
   readonly tabs?: readonly AdminTabConfig[]
-  /** Additional scalar columns shown after the required document identity column. */
+  /** Presentation of the identity column and optional scalar or asset columns. */
   readonly columns?: readonly CollectionColumnConfig[]
 }
 

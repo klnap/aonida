@@ -40,14 +40,14 @@ export function CollectionToolbar({ instance, views, searchPlaceholder, refreshi
 
   // Keep the native filter editors in their own row and share their state with the toolbar actions.
   return <div className="min-w-0">
-    <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-      <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2">
+    <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
+      <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">
         {searchPlaceholder && <div className="w-64 min-w-0 max-w-full shrink">
           <DataTable.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} />
         </div>}
         {refreshing && <Text size="xsmall" className="text-muted-foreground" role="status">{t('collections.table.updating')}</Text>}
       </div>
-      {(filterOptions.length > 0 || hasActiveFilters || views) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+      {(filterOptions.length > 0 || hasActiveFilters || views) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
         {filterOptions.length > 0 && <DropdownMenu>
           <Tooltip content={t('collections.table.addFilter')}>
             <DropdownMenu.Trigger asChild>
@@ -141,7 +141,7 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
 
   return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-3">
     {heading}
-    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-background py-2 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border">{toolbar}</div>}
+    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-background py-4 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border">{toolbar}</div>}
     {beforeTable}
     {tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
   </div>

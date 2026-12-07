@@ -89,6 +89,17 @@ Routes and Home widgets belong to the registered server module. Set `extensions[
 
 See [Playground’s Dashboard configuration](apps/playground/dashboard/config.tsx) for registered routes, navigation sections, and a lazy Rich Text extension.
 
+Collection columns can show a thumbnail beside a value or in a dedicated column. Set `thumbnail` to an unconditional root `assetUsage` field to place it beside a scalar column. Add the asset field itself to show it as a separate column.
+
+```ts
+admin: {
+  columns: [
+    { field: 'title', thumbnail: 'illustration', width: 'wide' },
+    { field: 'illustration', label: 'Illustration', width: 'compact', visible: false },
+  ],
+}
+```
+
 Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Trusted application scripts can open the same PostgreSQL runtime with `createApplicationRuntime(config)` and close it in a `finally` block.
 
 ## Commands and production

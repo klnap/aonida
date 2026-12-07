@@ -357,15 +357,21 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!column || typeof column !== 'object' || Array.isArray(column) || typeof column.field !== 'string') {
         fail('INVALID_MODEL', `${path}.field must be a root field name.`)
       }
-      for (const key of Object.keys(column)) if (!['field', 'label', 'visible', 'width'].includes(key)) {
+      for (const key of Object.keys(column)) if (!['field', 'label', 'visible', 'width', 'thumbnail'].includes(key)) {
         fail('INVALID_MODEL', `${path}.${key} is not a supported collection column option.`)
       }
       const field = known.get(column.field)
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type) || field.admin?.condition) {
-        fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar collection field.`)
+      if (!['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+        fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
+      }
+      if (column.thumbnail !== undefined) {
+        const source = typeof column.thumbnail === 'string' ? known.get(column.thumbnail) : undefined
+        if (field.type === 'assetUsage' || source?.type !== 'assetUsage' || source.admin?.condition) {
+          fail('INVALID_MODEL', `${path}.thumbnail must reference an unconditional root assetUsage field for a scalar column.`)
+        }
       }
       if (column.visible !== undefined && typeof column.visible !== 'boolean') fail('INVALID_MODEL', `${path}.visible must be boolean.`)
       if (column.width !== undefined && !['compact', 'standard', 'wide'].includes(column.width)) fail('INVALID_MODEL', `${path}.width must be compact, standard or wide.`)
@@ -383,6 +389,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),
       ...(column.visible === undefined ? {} : { visible: column.visible }),
       ...(column.width === undefined ? {} : { width: column.width }),
+      ...(column.thumbnail === undefined ? {} : { thumbnail: column.thumbnail }),
     })) } : {}),
   }
 }
