@@ -1,11 +1,11 @@
 import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
-import { createHealthHandler, createRuntime, jsonLogger } from '@klnap/cms-backend'
+import { createHealthHandler, jsonLogger } from '@klnap/cms-backend'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@klnap/cms-http'
-import { postgres } from '@klnap/database-postgres'
 import { createAuthentication } from '@klnap/database-postgres/authentication'
 import { migrationOptions } from './config.js'
+import { createApplicationRuntime } from './runtime.js'
 import type { ApplicationConfig } from './config.js'
 
 export interface ApplicationOptions {
@@ -18,9 +18,9 @@ export interface ApplicationOptions {
 }
 
 export async function startApplication(config: ApplicationConfig, options: ApplicationOptions) {
-  const { database, dashboard, administration, delivery, authentication: authConfig, remoteMcp: remoteConfig, ...native } = config
+  const { dashboard, administration, delivery, authentication: authConfig, remoteMcp: remoteConfig } = config
   const allowWrites = administration?.readOnly !== true
-  const logger = native.logger ?? jsonLogger()
+  const logger = config.logger ?? jsonLogger()
   const originValue = authConfig?.baseURL ?? process.env.AUTH_BASE_URL ??
     (options.production ? undefined : `http://127.0.0.1:${options.port}`)
   if (!originValue) throw new Error('Production requires AUTH_BASE_URL with the public HTTPS origin.')
@@ -32,7 +32,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
 
   if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
   const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
-  const { url, folder } = migrationOptions(config, options.root)
+  const { url } = migrationOptions(config, options.root)
   const authentication = createAuthentication({
     ...authConfig,
     databaseUrl: url,
@@ -43,7 +43,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     logger,
     ...(remoteConfig ? { remote: remoteConfig } : {}),
   })
-  let runtime: Awaited<ReturnType<typeof createRuntime>> | undefined
+  let runtime: Awaited<ReturnType<typeof createApplicationRuntime>> | undefined
   let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
   let server: ReturnType<typeof Bun.serve> | undefined
   let closed: Promise<void> | undefined
@@ -55,13 +55,11 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   })()
 
   try {
-    const cms = await createRuntime({
-      ...native,
-      ...(publicMediaUrl ? { contentAPI: { ...native.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
-      ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
+    const cms = await createApplicationRuntime({
+      ...config,
       logger,
-      database: postgres({ url, migrations: { folder } }),
-    })
+      ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
+    }, { root: options.root })
     runtime = cms
     const usable = async () => {
       const [databaseStatus, authStatus] = await Promise.all([cms.ready(), authentication.status()])

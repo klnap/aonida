@@ -1,5 +1,8 @@
 import { resolve } from 'node:path'
 import type { Config, Permission } from '@klnap/cms-backend'
+import type { PostgresOptions } from '@klnap/database-postgres'
+
+export type OutboxDelivery = NonNullable<PostgresOptions['outbox']>
 
 export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'> {
   readonly database: {
@@ -17,7 +20,7 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
     }
   }
   readonly administration?: { readonly readOnly?: boolean }
-  readonly delivery?: { readonly localAssetIds?: readonly string[] }
+  readonly delivery?: { readonly localAssetIds?: readonly string[]; readonly outbox?: OutboxDelivery }
   readonly authentication?: {
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
@@ -33,6 +36,10 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
 
 export function defineConfig(config: ApplicationConfig): ApplicationConfig {
   if (!Array.isArray(config?.models)) throw new TypeError('cms.config.ts must define a models array.')
+  return config
+}
+
+export function migrationOptions(config: ApplicationConfig, root: string) {
   if (!config.database || typeof config.database.url !== 'string' || !config.database.url.trim()) {
     throw new TypeError('Set DATABASE_URL and pass it as database.url in cms.config.ts.')
   }
@@ -40,9 +47,5 @@ export function defineConfig(config: ApplicationConfig): ApplicationConfig {
   try { protocol = new URL(config.database.url).protocol }
   catch { throw new TypeError('database.url must be a PostgreSQL connection URL.') }
   if (protocol !== 'postgres:' && protocol !== 'postgresql:') throw new TypeError('database.url must use postgres:// or postgresql://.')
-  return config
-}
-
-export function migrationOptions(config: ApplicationConfig, root: string) {
   return { url: config.database.url, folder: resolve(root, config.database.migrations ?? 'migrations') }
 }

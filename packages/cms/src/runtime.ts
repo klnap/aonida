@@ -1,0 +1,21 @@
+import { createRuntime, jsonLogger } from '@klnap/cms-backend'
+import { postgres } from '@klnap/database-postgres'
+import { migrationOptions } from './config.js'
+import type { ApplicationConfig } from './config.js'
+
+/** Opens a project for trusted application scripts. The caller owns its lifetime. */
+export function createApplicationRuntime(config: ApplicationConfig, options: { readonly root?: string } = {}) {
+  const { url, folder } = migrationOptions(config, options.root ?? process.cwd())
+  const { database, dashboard, administration, authentication, delivery, remoteMcp, ...native } = config
+  const logger = native.logger ?? jsonLogger()
+  return createRuntime({
+    ...native,
+    ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
+    logger,
+    database: postgres({
+      url,
+      migrations: { folder },
+      ...(delivery?.outbox ? { outbox: { logger, ...delivery.outbox } } : {}),
+    }),
+  })
+}

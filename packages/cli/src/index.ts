@@ -339,8 +339,8 @@ async function downloadMedia(c: Context): Promise<unknown> {
 
 function helpText(): string {
   return `TBD CMS local development CLI\n\n` +
-    `Usage: bun run --filter @klnap/cms-playground tbd -- <command> --url http://127.0.0.1:4173 [--json]\n` +
-    `Target may instead come from TBD_CMS_URL. Only a loopback Playground origin is accepted.\n\n` +
+    `Usage: bun run tbd <command> --url http://127.0.0.1:4173 [--json]\n` +
+    `Target may instead come from TBD_CMS_URL. The local client accepts an explicit loopback development origin.\n\n` +
     `Commands:\n${Object.values(commands).map(command => `  ${command.usage}`).join('\n')}\n\n` +
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
@@ -351,7 +351,6 @@ function helpText(): string {
     `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +
     `Configuration: 'config export' writes the portable runtime configuration; 'config plan' compares a configuration file with the target and writes a project-specific plan (read-only); 'config apply' applies a reviewed plan atomically. A changed target rejects the plan (replan). Locales are never deleted. --output refuses to replace a file without --overwrite.\n` +
     `A transport failure during a mutation reports outcome=unknown; inspect state before retrying.\n` +
-    `The Playground is local development infrastructure, not an authenticated production Management API.\n` +
     `Exit codes: 0 success, 1 request rejected, 2 invalid command/input, 3 transport/server/unknown outcome.\n`
 }
 

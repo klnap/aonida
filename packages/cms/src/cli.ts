@@ -17,6 +17,7 @@ const commands = [
   'migration:create    Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
   'migration:status    Report migration history and pending changes.',
+  'outbox:process      Process one delivery batch from the configured Outbox.',
   'types:generate      Generate Content API types (optionally provide an output file).',
 ]
 
@@ -45,13 +46,13 @@ async function run(): Promise<number> {
   }
   const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
   const config = defineConfig(exported.default)
-  const migration = migrationOptions(config, root)
 
   if (command === 'migrate') {
-    console.log(JSON.stringify(await migrate(migration)))
+    console.log(JSON.stringify(await migrate(migrationOptions(config, root))))
     return 0
   }
   if (command === 'migration:status' || command === 'migration:create') {
+    const migration = migrationOptions(config, root)
     const schema = compileApplicationSchema(config)
     const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(schema)
     let status
@@ -66,6 +67,23 @@ async function run(): Promise<number> {
     }
     const file = await createMigration({ ...migration, schema: compilePostgresSchema(schema), publicEntrypoint: true, ...(argument ? { name: argument } : {}) })
     console.log(file ? `Created ${file}. Review it before running tbd migrate.` : 'The compiled schema matches the database. Nothing to generate.')
+    return 0
+  }
+  if (command === 'outbox:process') {
+    if (!config.delivery?.outbox) throw new Error('Configure delivery.outbox before processing queued deliveries.')
+    const { createApplicationRuntime } = await import('./runtime.js')
+    const controller = new AbortController()
+    const stop = () => controller.abort()
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+    try {
+      const runtime = await createApplicationRuntime(config, { root })
+      try { console.log(JSON.stringify(await runtime.database!.outbox!.process({ signal: controller.signal }))) }
+      finally { await runtime.close() }
+    } finally {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+    }
     return 0
   }
   if (command === 'types:generate') {
