@@ -25,7 +25,9 @@ const root = process.cwd()
 const source = resolve(root, 'cms.config.ts')
 const state = resolve(root, '.tbd')
 const built = resolve(state, 'build')
-const args = process.argv.slice(2)
+const argv = process.argv.slice(2)
+const watchWorker = argv[0] === '__dev-worker'
+const args = watchWorker ? ['dev', ...argv.slice(1)] : argv
 const [command, argument, ...extra] = args
 
 async function run(): Promise<number> {
@@ -39,11 +41,13 @@ async function run(): Promise<number> {
   const localPreview = command === 'dev' && argument === '--built'
   const acceptsArgument = command === 'migration:create' || command === 'types:generate' || localPreview
   if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run tbd --help.`)
+  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('tbd dev requires a development environment.')
   const useBuild = command === 'start' || localPreview
   const filename = useBuild ? resolve(built, 'cms.config.js') : source
   if (!await Bun.file(filename).exists()) {
     throw new Error(useBuild ? 'Run tbd build before starting the application.' : 'Run this command from the project directory containing cms.config.ts.')
   }
+  if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
   const config = defineConfig(exported.default)
 
@@ -117,7 +121,6 @@ async function run(): Promise<number> {
     return 0
   }
 
-  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('tbd dev requires a development environment.')
   const port = Number(process.env.PORT ?? 4173)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.')
   const { startApplication } = await import('./application.js')
@@ -140,9 +143,31 @@ async function run(): Promise<number> {
   return 0
 }
 
-try { process.exitCode = await run() }
-catch (error) {
+async function watchDevelopment(): Promise<number> {
+  const worker = Bun.spawn([process.execPath, '--watch', import.meta.path, '__dev-worker'], {
+    cwd: root,
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  const stop = () => { worker.kill('SIGTERM') }
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  try { return await worker.exited }
+  finally {
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
+  }
+}
+
+try {
+  const exitCode = await run()
+  // Bun's watch loop remains active after the application has closed its resources.
+  if (watchWorker) process.exit(exitCode)
+  process.exitCode = exitCode
+} catch (error) {
   const message = error instanceof Error ? error.message : 'The command failed.'
   console.error(message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|secret|token)=\S+/gi, '$1=[redacted]'))
+  if (watchWorker) process.exit(1)
   process.exitCode = 1
 }
