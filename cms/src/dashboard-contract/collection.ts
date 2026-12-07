@@ -1,7 +1,8 @@
 import type { ErrorCode, FieldIssue, FieldValidation, OperationErrorReason, OperationMessage, OperationParameters } from '../errors.js'
 import type { JsonValue } from '../types.js'
 import type { DashboardField, DashboardModel } from './types.js'
-import { humanize } from './dashboard-format.js'
+
+export function humanize(value: string): string { return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase()) }
 
 export const collectionBatchLimit = 50
 

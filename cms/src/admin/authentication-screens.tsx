@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next'
 import { AuthLayout, PasswordField } from './auth-layout.js'
 import { bootstrapKey, useDashboardClient } from './dashboard-queries.js'
 import { ProjectSetup } from './project-setup.js'
-import { DashboardRequestError } from './types.js'
-import type { DashboardAuthRequiredError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
+import type { DashboardAuthRequiredError } from '../dashboard-contract/types.js'
 
 const emailPattern = '[^\\s@]+@[^\\s@]+\\.[^\\s@]+'
 

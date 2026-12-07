@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
-import type { DashboardModel } from './types.js'
+import type { DashboardModel } from '../dashboard-contract/types.js'
 
 
-export function humanize(value: string): string { return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase()) }
+export { humanize } from '../dashboard-contract/collection.js'
 export function displayValue(value: unknown, t: TFunction<'dashboard'>): string {
   if (value === null || value === undefined || value === '') return t('common.actions.blank')
   if (typeof value === 'number' && Number.isFinite(value)) return t('common.content.numberValue', { value })

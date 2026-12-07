@@ -1,6 +1,6 @@
 import { OperationError } from '../../errors.js'
 import type { TFunction } from 'i18next'
-import { DashboardRequestError } from '../types.js'
+import { DashboardRequestError } from '../../dashboard-contract/types.js'
 import type { ErrorCode, FieldIssue, FieldValidation, FieldIssueReason, OperationErrorReason, OperationMessage, OperationParameters } from '../../errors.js'
 import type { DashboardMessageArguments, DashboardMessageKey } from './types.js'
 import { en } from './translations/en.js'

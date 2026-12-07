@@ -6,13 +6,13 @@ import { InlineError } from './dashboard-states.js'
 import { isUnavailableResource } from './workspace-access.js'
 import type { MediaIdentity, MediaKind } from '../media/catalog.js'
 import type { DashboardClient } from './client.js'
-import type { DashboardDocument, DashboardMediaMetadata } from './types.js'
+import type { DashboardDocument, DashboardMediaMetadata } from '../dashboard-contract/types.js'
 import { MediaWorkspace } from './media-workspace.js'
 import type { MediaSelection } from './media-workspace.js'
 import { mediaKey, posterTarget } from './media-state.js'
 import type { MediaViewState } from './media-state.js'
 import { isDashboardMessage, message, messageText } from './i18n/errors.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 export interface AssetChoice {
   readonly model: string

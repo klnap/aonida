@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { OperationError, diffContent, effectiveModelLocales, validateContentFieldValue } from '@klnap/cms'
 import type { Runtime, ImpactResult, JsonValue, LocalDocument, OperationContext, OperationErrorReason } from '@klnap/cms'
-import { collectionBatchLimit, replaceableText } from '@klnap/cms/admin/collection-types'
-import type { CollectionChange, CollectionChangeRecord, DashboardModel } from '@klnap/cms/admin'
+import { collectionBatchLimit, replaceableText } from '@klnap/cms/dashboard-contract'
+import type { CollectionChange, CollectionChangeRecord, DashboardModel } from '@klnap/cms/dashboard-contract'
 
 const textLimit = 12_000
 const simpleTypes = new Set(['text', 'number', 'checkbox', 'select', 'date', 'datetime'])

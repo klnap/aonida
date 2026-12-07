@@ -12,8 +12,8 @@ import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms/media'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms'
-import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/admin'
-import { readNumericCollectionFilter } from '@klnap/cms/admin/collection-types'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms/dashboard-contract'
+import { readNumericCollectionFilter } from '@klnap/cms/dashboard-contract'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms/database'
 
@@ -1964,7 +1964,7 @@ function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime
   }
 }
 
-function projectDisplayText(text: { [K in keyof import('@klnap/cms/admin').DashboardDisplayText]?: import('@klnap/cms/admin/i18n').LocalizedDashboardText | undefined }) {
+function projectDisplayText(text: { [K in keyof import('@klnap/cms/dashboard-contract').DashboardDisplayText]?: import('@klnap/cms').LocalizedDashboardText | undefined }) {
   const { description } = text
   const fallback = resolveDashboardText(description, 'en')
   const localized = Object.fromEntries(Object.entries(text).filter(([, value]) => typeof value === 'object'))

@@ -1,4 +1,4 @@
-import type { DashboardField, DashboardModel } from './types.js'
+import type { DashboardField, DashboardModel } from '../dashboard-contract/types.js'
 import type { RevisionChange } from './revision-review.js'
 import { revisionChanges } from './revision-review.js'
 import type { RevisionScope } from './revision-review.js'

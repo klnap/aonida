@@ -1,22 +1,22 @@
 import type { TranslationSuggestion } from '../translation.js'
-import { DashboardAuthRequiredError } from './types.js'
+import { DashboardAuthRequiredError } from '../dashboard-contract/types.js'
 import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '../management.js'
 import type { Permission } from '../authorization.js'
-import type { AuthenticationState } from './types.js'
+import type { AuthenticationState } from '../dashboard-contract/types.js'
 import type { QueryPlaygroundData, PresetLibrary } from '../content/query-presets.js'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '../operations/integrity-types.js'
 import type { Dependency } from '../operations/integrity.js'
-import { collectionOutcomes } from './collection-types.js'
-import type { CollectionChange, CollectionChangePreview } from './collection-types.js'
+import { collectionOutcomes } from '../dashboard-contract/collection.js'
+import type { CollectionChange, CollectionChangePreview } from '../dashboard-contract/collection.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '../media/catalog.js'
-import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from './types.js'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '../dashboard-contract/types.js'
 import type { ContentLocale, ProjectLocalizationState } from '../database/types.js'
 import type { ModelLocalePolicy } from '../database/types.js'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '../localization.js'
-import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from './search-types.js'
+import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '../dashboard-contract/search.js'
 import type { EditorialFeedEntry, EditorialFeedMode } from '../editorial-feed.js'
 import { isDocumentId } from '../identity.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 import type { PublishAllResult } from '../operations/types.js'
 import { fieldValidationReasons, operationErrorReasons } from '../errors.js'
 
@@ -359,7 +359,7 @@ export class DashboardClient {
     return this.#request(path, undefined, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
   }
 
-  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('./types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
+  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('../dashboard-contract/types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
     const query = new URLSearchParams({ page: String(params.page), q: params.search })
     if (params.kind) query.set('kind', params.kind)
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
@@ -703,7 +703,7 @@ function isEditorialFeed(value: unknown): value is { entries: readonly Editorial
     (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
 }
 
-function isAssetPage(value: unknown): value is { docs: { document: import('./types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
+function isAssetPage(value: unknown): value is { docs: { document: import('../dashboard-contract/types.js').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
   return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
     value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
 }

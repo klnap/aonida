@@ -23,9 +23,9 @@
       "types": "./dist/admin/i18n/index.d.ts",
       "import": "./dist/admin/i18n/index.js"
     },
-    "./admin/collection-types": {
-      "types": "./dist/admin/collection-types.d.ts",
-      "import": "./dist/admin/collection-types.js"
+    "./dashboard-contract": {
+      "types": "./dist/dashboard-contract/index.d.ts",
+      "import": "./dist/dashboard-contract/index.js"
     },
     "./rich-text": {
       "types": "./dist/rich-text/index.d.ts",

@@ -5,7 +5,7 @@ import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } 
 import { dashboardDestinationKey } from './dashboard-navigation.js'
 import type { CompiledDashboardNavigation, CompiledDashboardNavigationItem, DashboardDestinationRef } from './dashboard-navigation.js'
 import type { WorkspaceNavigationEntry } from './dashboard-productivity.js'
-import type { DashboardBootstrap } from './types.js'
+import type { DashboardBootstrap } from '../dashboard-contract/types.js'
 import { workspaceAccess } from './workspace-access.js'
 
 export interface WorkspaceNavigationItem {

@@ -4,7 +4,7 @@
     "paths": {
       "@klnap/cms": ["../../cms/src/index.ts"],
       "@klnap/cms/admin": ["../../cms/src/admin/index.ts"],
-      "@klnap/cms/admin/collection-types": ["../../cms/src/admin/collection-types.ts"],
+      "@klnap/cms/dashboard-contract": ["../../cms/src/dashboard-contract/index.ts"],
       "@klnap/cms/database": ["../../cms/src/database/index.ts"],
       "@klnap/cms/sdk": ["../../cms/src/sdk/index.ts"],
       "@klnap/cms/sdk/typegen": ["../../cms/src/sdk/typegen.ts"],

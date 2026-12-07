@@ -3,7 +3,7 @@ import { Button, FocusModal, Heading, IconButton } from '@medusajs/ui'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { LocalizationWorkspace } from '../operations/types.js'
-import type { DashboardDocument } from './types.js'
+import type { DashboardDocument } from '../dashboard-contract/types.js'
 import { useDashboardToast } from './dashboard-toast.js'
 import { message } from './i18n/errors.js'
 

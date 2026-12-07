@@ -16,14 +16,14 @@ import { SelectionCommandBar } from './selection-command-bar.js'
 import { mediaKinds } from '../media/catalog.js'
 import type { MediaCatalogEntry, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort } from '../media/catalog.js'
 import type { DashboardClient } from './client.js'
-import type { DashboardBootstrap } from './types.js'
+import type { DashboardBootstrap } from '../dashboard-contract/types.js'
 import { MediaUploadAction } from './media-upload-queue.js'
 import { MediaInspector } from './media-inspector.js'
 import { MediaThumbnail } from './media-preview.js'
 import { mediaCatalogOptions, mediaKey, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from './media-state.js'
 import type { MediaViewState } from './media-state.js'
 import { dashboardErrorCode, dashboardErrorReason, isDashboardMessage, message, messageText, operationMessageText } from './i18n/errors.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 export type MediaSelection = ReadonlyMap<string, MediaIdentity & { readonly filename?: string }>
 type Props = {

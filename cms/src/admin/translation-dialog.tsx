@@ -11,7 +11,7 @@ import { message as uiMessage } from './i18n/errors.js'
 import { LocaleLabel, localeName } from './locale-label.js'
 import { useBootstrap } from './dashboard-queries.js'
 import { useDashboardToast } from './dashboard-toast.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from './types.js'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '../dashboard-contract/types.js'
 
 /** Visible text of a value, for review only. Never rendered as markup. */
 function previewText(value: unknown): string {

@@ -20,15 +20,15 @@ import { CircleHalfSolid, Code, EllipsisHorizontal, GlobeEurope, ChevronRight, C
 import { Avatar, Button, Divider, DropdownMenu, clx, Heading, I18nProvider, IconButton, Select, Skeleton, Text, Toaster, Tooltip, TooltipProvider } from '@medusajs/ui'
 import { DashboardClient } from './client.js'
 import { DashboardErrorBoundary, DashboardRouteError } from './dashboard-error.js'
-import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from './types.js'
-import { DashboardAuthRequiredError } from './types.js'
+import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '../dashboard-contract/types.js'
+import { DashboardAuthRequiredError } from '../dashboard-contract/types.js'
 import type { RichTextFeatureDefinition } from '../types.js'
 import { RichTextFeatureLoaderContext, RichTextFeaturesContext } from './rich-text-context.js'
 import { LocaleLabel, localeName } from './locale-label.js'
 import { Shell, Topbar } from './shell.js'
 import { getDocumentTitle } from './editorial-components.js'
 import { CollectionRoute, translationFilter } from './collection-route.js'
-import { supportsTrash } from './collection-types.js'
+import { supportsTrash } from '../dashboard-contract/collection.js'
 
 const unavailableBootstrap: DashboardBootstrap = {
   project: { initialized: false, locales: [], modelLocaleSelections: [] },

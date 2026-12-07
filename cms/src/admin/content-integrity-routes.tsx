@@ -2,7 +2,7 @@ import { dashboardRoutes } from './dashboard-routes.js'
 import { useDashboardPrompt } from './dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective, workspaceAccess } from './workspace-access.js'
 import { refreshEditorialFeed, refreshWorkspaceSearch } from './dashboard-queries.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 import { DashboardMessageError, message, messageText } from './i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -16,7 +16,7 @@ import { useBootstrap, useDashboardClient } from './dashboard-queries.js'
 import { resolveLocaleScope } from './locale-scope.js'
 import { LocaleLabel, localeName } from './locale-label.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
-import { supportsTrash } from './collection-types.js'
+import { supportsTrash } from '../dashboard-contract/collection.js'
 import { ErrorPanel, InlineError } from './dashboard-states.js'
 import { useDashboardToast } from './dashboard-toast.js'
 import { formatDate } from './dashboard-format.js'
@@ -425,7 +425,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
   </DropdownMenu>
 }
 
-function displayFieldPath(fields: readonly import('./types.js').DashboardField[], path: string): string {
+function displayFieldPath(fields: readonly import('../dashboard-contract/types.js').DashboardField[], path: string): string {
   const cleanPath = path.replace(/\[\d+\]/g, '[]')
   for (const field of fields) {
     if (field.path === cleanPath) return field.label ?? field.name

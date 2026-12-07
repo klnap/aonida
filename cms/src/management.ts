@@ -6,7 +6,7 @@ import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAl
 import type { RevisionDocument, RevisionFindResult } from './operations/types.js'
 import type { Dependency } from './operations/integrity.js'
 import type { ImpactResult, IntegrityIssue, TrashEntry } from './operations/integrity-types.js'
-import type { CollectionChangeRecord } from './admin/collection-types.js'
+import type { CollectionChangeRecord } from './dashboard-contract/collection.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
 import { OperationError } from './errors.js'

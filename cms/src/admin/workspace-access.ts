@@ -1,6 +1,6 @@
-import { supportsTrash } from './collection-types.js'
-import { DashboardRequestError } from './types.js'
-import type { DashboardModel } from './types.js'
+import { supportsTrash } from '../dashboard-contract/collection.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
+import type { DashboardModel } from '../dashboard-contract/types.js'
 
 export function modelInPerspective(model: DashboardModel, stage: 'draft' | 'published'): boolean {
   return stage === 'draft' || model.publishing

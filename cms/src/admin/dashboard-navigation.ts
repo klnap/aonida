@@ -2,7 +2,7 @@ import type { ComponentType } from 'react'
 import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } from './dashboard-actions.js'
 import type { DashboardMessageKey } from './i18n/types.js'
 import { dashboardSegmentPattern, isDashboardReservedSegment } from './dashboard-routes.js'
-import type { DashboardModel } from './types.js'
+import type { DashboardModel } from '../dashboard-contract/types.js'
 
 export interface DashboardPage {
   /** Stable destination identity used by navigation references. */

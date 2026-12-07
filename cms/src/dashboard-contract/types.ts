@@ -1,4 +1,4 @@
-import type { DashboardI18nResources, LocalizedDashboardText } from './i18n/types.js'
+import type { DashboardI18nResources, LocalizedDashboardText } from '../i18n.js'
 import type { ModelLocalePolicy, ProjectLocalizationState } from '../database/types.js'
 
 export interface DashboardDisplayText {

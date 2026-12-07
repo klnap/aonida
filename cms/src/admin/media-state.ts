@@ -69,6 +69,6 @@ function boundedInteger(value: unknown, min: number, max = Number.MAX_SAFE_INTEG
 }
 export function mediaKey(asset: MediaIdentity): string { return `${asset.model}/${asset.id}` }
 
-export function posterTarget(fields: readonly import('./types.js').DashboardField[] | undefined): string | undefined {
+export function posterTarget(fields: readonly import('../dashboard-contract/types.js').DashboardField[] | undefined): string | undefined {
   return fields?.find(field => field.name === 'poster' && field.type === 'relationship' && !field.hasMany)?.relationTo
 }

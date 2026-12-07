@@ -9,7 +9,7 @@ import type { LocalizationWorkspace } from '../operations/types.js'
 import type { JsonValue } from '../types.js'
 import { messageText } from './i18n/errors.js'
 import { LocaleLabel } from './locale-label.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from './types.js'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '../dashboard-contract/types.js'
 
 type Data = Readonly<Record<string, unknown>>
 export interface RevisionScope {

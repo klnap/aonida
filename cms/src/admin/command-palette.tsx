@@ -16,8 +16,8 @@ import type { CommandBarShortcut, DashboardActionContext, DashboardActionIcon, D
 import { InlineError } from './dashboard-states.js'
 import { localeName } from './locale-label.js'
 import type { MediaIdentity } from '../media/catalog.js'
-import type { DashboardSearchResult } from './search-types.js'
-import type { DashboardBootstrap, DashboardModel } from './types.js'
+import type { DashboardSearchResult } from '../dashboard-contract/search.js'
+import type { DashboardBootstrap, DashboardModel } from '../dashboard-contract/types.js'
 
 export interface CommandEntry {
   readonly id: string

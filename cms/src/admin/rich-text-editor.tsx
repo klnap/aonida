@@ -25,12 +25,12 @@ import { MEDIA_IMAGE_NODE, MEDIA_VIDEO_NODE } from '../media/usage.js'
 import { AssetUsageControl, ChooseAssetModal, defaultUsage } from './media-usage.js'
 import { asUsage } from './media-preview.js'
 import type { DashboardClient } from './client.js'
-import type { DashboardField } from './types.js'
+import type { DashboardField } from '../dashboard-contract/types.js'
 import { useDashboardToast } from './dashboard-toast.js'
 import { mediaQueryKey } from './media-state.js'
 import { isDashboardMessage, message } from './i18n/errors.js'
 import type { DashboardMessage } from './i18n/errors.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 const emptyDocument: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
 type Command = { id: string; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }

@@ -8,7 +8,7 @@ import { Link } from '@tanstack/react-router'
 import { Button, Drawer, Heading, Select, StatusBadge, Tabs, Text } from '@medusajs/ui'
 import type { IntegrityIssue, ImpactInput, ImpactResult } from '../operations/integrity-types.js'
 import type { DashboardClient } from './client.js'
-import type { DashboardModel } from './types.js'
+import type { DashboardModel } from '../dashboard-contract/types.js'
 import { InlineError } from './dashboard-states.js'
 
 export type IntegrityView = 'readiness' | 'dependencies' | 'quality'

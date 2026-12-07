@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import type { JsonValue } from '../types.js'
-import type { DashboardField } from './types.js'
+import type { DashboardField } from '../dashboard-contract/types.js'
 
 export interface CustomFieldEditorProps {
   readonly field: DashboardField

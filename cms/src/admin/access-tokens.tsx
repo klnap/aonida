@@ -8,7 +8,7 @@ import { permissions } from '../authorization.js'
 import type { Permission } from '../authorization.js'
 import { useBootstrap, useDashboardClient } from './dashboard-queries.js'
 import { useDashboardPrompt } from './dashboard-prompt.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 export function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
   switch (permission) {

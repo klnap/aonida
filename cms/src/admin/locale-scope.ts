@@ -1,4 +1,4 @@
-import type { DashboardBootstrap, DashboardModel } from './types.js'
+import type { DashboardBootstrap, DashboardModel } from '../dashboard-contract/types.js'
 import { isRecord } from './dashboard-format.js'
 
 export const allLocaleOption = 'all'

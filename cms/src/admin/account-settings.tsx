@@ -7,7 +7,7 @@ import { AccessTokens } from './access-tokens.js'
 import { PasswordField } from './auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
 import { bootstrapKey, useBootstrap, useDashboardClient } from './dashboard-queries.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 /** The signed-in administrator's own account: password change and their own sessions. Nothing here reaches other users. */
 export function AccountSettings() {

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { DashboardClient } from './client.js'
-import type { DashboardDocument, DashboardModel } from './types.js'
+import type { DashboardDocument, DashboardModel } from '../dashboard-contract/types.js'
 import type { LocalizationVariant } from '../operations/types.js'
 import { DocumentStatus } from './editorial-components.js'
 import { displayValue, formatDate } from './dashboard-format.js'

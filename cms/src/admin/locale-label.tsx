@@ -1,4 +1,4 @@
-import type { DashboardBootstrap } from './types.js'
+import type { DashboardBootstrap } from '../dashboard-contract/types.js'
 
 export function localeName(code: string, metadata?: DashboardBootstrap['localeMetadata']): string {
   const label = metadata?.[code]?.label

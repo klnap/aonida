@@ -12,9 +12,9 @@ import { Avatar, Button, Drawer, DropdownMenu, IconButton, Select, Skeleton, Tex
 import { commentAnchorKey } from '../comments/types.js'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '../comments/types.js'
 import type { CommentMutation, DashboardClient } from './client.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 import { message, messageText } from './i18n/errors.js'
-import type { DashboardBootstrap, DashboardField } from './types.js'
+import type { DashboardBootstrap, DashboardField } from '../dashboard-contract/types.js'
 import { localeName } from './locale-label.js'
 import { humanize } from './dashboard-format.js'
 

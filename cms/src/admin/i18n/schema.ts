@@ -1,5 +1,5 @@
 import { resolveDashboardText as resolve } from '../../i18n.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '../types.js'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '../../dashboard-contract/types.js'
 
 export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string): DashboardBootstrap {
   return { ...bootstrap, models: bootstrap.models.map(model => localizeModel(model, language)) }

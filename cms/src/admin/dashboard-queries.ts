@@ -8,7 +8,7 @@ import { DashboardClient } from './client.js'
 import { allLocaleOption, resolveLocaleScope } from './locale-scope.js'
 import type { MediaViewState } from './media-state.js'
 import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
-import type { DashboardBootstrap, DashboardModel } from './types.js'
+import type { DashboardBootstrap, DashboardModel } from '../dashboard-contract/types.js'
 
 export type SearchState = {
   publication?: 'draft' | 'published' | 'modified' | undefined

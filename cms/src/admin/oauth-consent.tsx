@@ -6,7 +6,7 @@ import type { Permission } from '../authorization.js'
 import { permissionLabel } from './access-tokens.js'
 import { AuthLayout } from './auth-layout.js'
 import { useDashboardClient } from './dashboard-queries.js'
-import { DashboardRequestError } from './types.js'
+import { DashboardRequestError } from '../dashboard-contract/types.js'
 
 /** Permissions that delete, publish, spend or restore: shown with a warning and never preselected. */
 const consequential: ReadonlySet<Permission> = new Set(['documents:delete', 'publication:publish', 'publication:unpublish', 'revisions:restore', 'trash:write', 'media:delete', 'translation:generate'])

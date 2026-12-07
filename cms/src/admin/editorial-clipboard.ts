@@ -1,6 +1,6 @@
 import type { CompiledField } from '../schema.js'
 import type { LogicalDataType, RichTextFeatureDefinition } from '../types.js'
-import type { DashboardField } from './types.js'
+import type { DashboardField } from '../dashboard-contract/types.js'
 import type { en } from './i18n/translations/en.js'
 import { isRecord } from './dashboard-format.js'
 

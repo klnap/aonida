@@ -9,7 +9,7 @@ import { normalizeAssetUsage } from '../media/usage.js'
 import type { AssetUsage } from '../media/usage.js'
 import type { MediaCatalogEntry } from '../media/catalog.js'
 import type { DashboardClient } from './client.js'
-import type { DashboardMediaMetadata } from './types.js'
+import type { DashboardMediaMetadata } from '../dashboard-contract/types.js'
 
 export function MediaThumbnail({ asset, client, compact = false, fill = false }: { asset: MediaCatalogEntry; client: DashboardClient; compact?: boolean; fill?: boolean }) {
   const { t } = useTranslation('dashboard')

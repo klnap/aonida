@@ -260,6 +260,7 @@ export type { Dependency } from './operations/integrity.js'
 export type { LinkField } from './types.js'
 
 export { resolveDashboardI18n, resolveDashboardText } from './i18n.js'
+export type { LocalizedDashboardText, TranslationMessages, DashboardI18nConfig, DashboardI18nResources } from './i18n.js'
 
 export { publicQuerySchema } from './content/query-presets.js'
 export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } from './content/query-presets.js'
