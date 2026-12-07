@@ -30,24 +30,41 @@ interface Manifest { readonly legacy: readonly LegacyEntry[]; readonly future: r
 
 export class MigrationHistoryError extends Error {}
 
-async function loadManifest(folder: string, loadFuture: boolean): Promise<Manifest> {
-  const journal = JSON.parse(await readFile(join(folder, 'meta/_journal.json'), 'utf8')) as { entries: { idx: number; when: number; tag: string }[] }
-  const entries = [...journal.entries].sort((a, b) => a.idx - b.idx)
+const frameworkBaseline = 'FrameworkSchema0001'
+
+class FrameworkSchema0001 extends Migration {
+  override async up(): Promise<void> {
+    this.addSql(await readFile(new URL('./framework-schema.sql', import.meta.url), 'utf8'))
+  }
+}
+
+async function ifPresent<T>(promise: Promise<T>): Promise<T | undefined> {
+  try {
+    return await promise
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+async function loadManifest(folder: string): Promise<Manifest> {
+  const text = await ifPresent(readFile(join(folder, 'meta/_journal.json'), 'utf8'))
+  const journal = text === undefined ? undefined : JSON.parse(text) as { entries: { idx: number; when: number; tag: string }[] }
+  const entries = [...(journal?.entries ?? [])].sort((a, b) => a.idx - b.idx)
   entries.forEach((entry, index) => { if (entry.idx !== index) throw new MigrationHistoryError(`The migration journal is not contiguous at entry ${entry.tag}.`) })
   const legacy = await Promise.all(entries.map(async entry => {
     const text = await readFile(join(folder, `${entry.tag}.sql`), 'utf8')
     return { name: entry.tag, when: entry.when, hash: createHash('sha256').update(text).digest('hex'), statements: text.split('--> statement-breakpoint') }
   }))
-  const future: Manifest['future'][number][] = []
-  if (loadFuture) {
-    const directory = join(folder, 'orm')
-    const files = await readdir(directory).catch(() => [] as string[])
-    for (const file of files.filter(name => /\.(ts|js)$/.test(name) && !name.endsWith('.d.ts')).sort()) {
-      const loaded = await import(resolve(directory, file)) as Record<string, unknown>
-      const migration = Object.values(loaded).find((value): value is MigrationClass => typeof value === 'function')
-      if (!migration) throw new MigrationHistoryError(`Migration file ${file} exports no migration class.`)
-      future.push({ name: basename(file, extname(file)), class: migration })
-    }
+  const future: Manifest['future'][number][] = journal ? [] : [{ name: frameworkBaseline, class: FrameworkSchema0001 }]
+  const directory = join(folder, 'orm')
+  const files = await ifPresent(readdir(directory)) ?? []
+  for (const file of files.filter(name => /\.(ts|js)$/.test(name) && !name.endsWith('.d.ts')).sort()) {
+    const name = basename(file, extname(file))
+    if (name === frameworkBaseline || future.some(entry => entry.name === name)) throw new MigrationHistoryError(`Duplicate migration name "${name}".`)
+    const loaded = await import(resolve(directory, file)) as Record<string, unknown>
+    const migration = Object.values(loaded).find((value): value is MigrationClass => typeof value === 'function')
+    if (!migration) throw new MigrationHistoryError(`Migration file ${file} exports no migration class.`)
+    future.push({ name, class: migration })
   }
   return { legacy, future }
 }
@@ -110,7 +127,7 @@ async function verifyAdoptedTables(db: Database, manifest: Manifest, adopt: read
 export async function readMigrationStatus(db: Database, folder: string | undefined): Promise<MigrationStatus> {
   if (!folder) return { state: 'unavailable', detail: 'No migration manifest was provided to the adapter.' }
   let manifest: Manifest
-  try { manifest = await loadManifest(folder, true) } catch { return { state: 'unavailable', detail: 'The migration manifest could not be read.' } }
+  try { manifest = await loadManifest(folder) } catch { return { state: 'unavailable', detail: 'The migration manifest could not be read.' } }
   try {
     const { executed, toAdopt } = await inspectHistory(db, manifest)
     const done = new Set(executed)
@@ -145,18 +162,19 @@ export interface MigrateResult { readonly adopted: readonly string[]; readonly a
  * migration leaves the schema and the history unchanged. Adoption is its own transaction and safe to repeat.
  */
 export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
-  const manifest = await loadManifest(options.folder, true)
+  const manifest = await loadManifest(options.folder)
   const lock = new Client({ connectionString: options.url, connectionTimeoutMillis: 10_000 })
   let lost: Error | undefined
   lock.on('error', error => { lost = error })
   await lock.connect()
+  let locked = false
   let orm: MikroORM | undefined
   let migrator: Migrator | undefined
   try {
     const deadline = Date.now() + (options.lockWaitMs ?? defaultLockWaitMs)
     for (;;) {
       const { rows } = await lock.query('SELECT pg_try_advisory_lock($1) AS locked', [migrationLock])
-      if (rows[0]?.locked === true) break
+      if (rows[0]?.locked === true) { locked = true; break }
       if (Date.now() >= deadline) throw new MigrationHistoryError(`Another migration holds the lock. Waited ${(options.lockWaitMs ?? defaultLockWaitMs) / 1000} s; nothing was changed.`)
       await new Promise(resolve => setTimeout(resolve, 500))
     }
@@ -194,8 +212,10 @@ export async function migrate(options: MigrateOptions): Promise<MigrateResult> {
     let failure: unknown
     try { await orm?.close() } catch (error) { failure = error }
     try {
-      const { rows } = await lock.query('SELECT pg_advisory_unlock($1) AS released', [migrationLock])
-      if (rows[0]?.released !== true && !failure) failure = new MigrationHistoryError('The migration lock was not held throughout the run. Verify the schema and history before running again.')
+      if (locked) {
+        const { rows } = await lock.query('SELECT pg_advisory_unlock($1) AS released', [migrationLock])
+        if (rows[0]?.released !== true && !failure) failure = new MigrationHistoryError('The migration lock was not held throughout the run. Verify the schema and history before running again.')
+      }
     } catch (error) { failure ??= error }
     try { await lock.end() } catch (error) { failure ??= error }
     if (failure) throw failure

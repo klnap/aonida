@@ -132,3 +132,20 @@ describe('migration adoption', () => {
     } finally { await m.dispose() }
   }, 180_000)
 })
+
+test('fresh application migration history installs only the framework schema and leaves setup uninitialized', async () => {
+  const folder = join(import.meta.dir, `.tmp-migrations-${crypto.randomUUID()}`)
+  try {
+    await withDatabase(async (url, sql) => {
+      expect(await status(url, folder)).toMatchObject({ state: 'pending', pending: 1 })
+      expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: ['FrameworkSchema0001'] })
+      expect(await status(url, folder)).toMatchObject({ state: 'up-to-date', applied: 1, pending: 0 })
+      const [schema] = await sql`SELECT to_regclass('public.articles') AS articles, to_regclass('auth.session')::text AS sessions`
+      expect(schema).toMatchObject({ articles: null, sessions: 'auth.session' })
+      expect(await sql`SELECT * FROM public.cms_project_settings`).toHaveLength(0)
+      expect(await sql`SELECT * FROM public.cms_administrators`).toHaveLength(0)
+      expect(await sql`SELECT * FROM public.query_playground_installation`).toHaveLength(1)
+      expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
+    })
+  } finally { await rm(folder, { recursive: true, force: true }) }
+})

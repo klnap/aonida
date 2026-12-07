@@ -13,8 +13,7 @@ import type { PhysicalColumn, PhysicalTable, PostgresSchema } from './schema.js'
  */
 type PropertyOptions = Record<string, unknown>
 /** Relation targets resolve lazily, so tables can reference each other in any order. */
-const registry = new Map<string, EntitySchema>()
-const ref = (name: string) => () => registry.get(name)!
+type EntityReference = (name: string) => () => EntitySchema
 
 const columnTypes: Record<PhysicalColumn['dataType'], string> = {
   text: 'text', doublePrecision: 'double precision', boolean: 'boolean', date: 'date', timestamp: 'timestamptz', jsonb: 'jsonb', smallint: 'smallint', integer: 'int',
@@ -33,7 +32,7 @@ function defaultExpression(column: PhysicalColumn): string | undefined {
   return String(value)
 }
 
-function property(column: PhysicalColumn, table: string, target: string | undefined): PropertyOptions {
+function property(column: PhysicalColumn, table: string, target: string | undefined, ref: EntityReference): PropertyOptions {
   const common = { fieldName: column.name, columnType: columnTypes[column.dataType], nullable: !notNullColumns.has(column.name) && column.dataType !== 'smallint', ...(defaultExpression(column) ? { defaultRaw: defaultExpression(column) } : {}) }
   if (column.name === 'id') return { type: 'string', primary: true, ...common, nullable: false }
   if (target) {
@@ -45,14 +44,14 @@ function property(column: PhysicalColumn, table: string, target: string | undefi
   return { type: column.dataType === 'boolean' ? 'boolean' : column.dataType === 'jsonb' ? 'json' : column.dataType === 'timestamp' ? 'Date' : ['doublePrecision', 'smallint', 'integer'].includes(column.dataType) ? 'number' : 'string', ...common }
 }
 
-function modelTable(table: PhysicalTable, singleton: boolean, documentTables: ReadonlyMap<string, string>, parentTable: string | undefined): EntitySchema {
+function modelTable(table: PhysicalTable, singleton: boolean, documentTables: ReadonlyMap<string, string>, parentTable: string | undefined, ref: EntityReference): EntitySchema {
   const properties: Record<string, PropertyOptions> = {}
   const indexes: Record<string, unknown>[] = []
   const uniques: Record<string, unknown>[] = []
   const checks: Record<string, unknown>[] = []
   for (const column of table.columns) {
     const target = column.name === 'parent_id' ? parentTable : column.relationTo ? documentTables.get(column.relationTo) : undefined
-    properties[column.name] = property(column, table.name, target)
+    properties[column.name] = property(column, table.name, target, ref)
   }
   if (table.kind === 'localized') {
     uniques.push({ name: constraintName('uq', table.name, 'parent_locale'), properties: ['parent_id', 'locale'] })
@@ -71,7 +70,7 @@ function modelTable(table: PhysicalTable, singleton: boolean, documentTables: Re
   return new EntitySchema({ name: table.name, tableName: table.name, properties, indexes, uniques, checks } as never)
 }
 
-function revisionTable(name: string, documentTable: string): EntitySchema {
+function revisionTable(name: string, documentTable: string, ref: EntityReference): EntitySchema {
   const common = (columnType: string, nullable: boolean) => ({ columnType, nullable })
   return new EntitySchema({
     name, tableName: name,
@@ -90,7 +89,7 @@ function revisionTable(name: string, documentTable: string): EntitySchema {
   } as never)
 }
 
-function relationTable(name: string, sourceTable: string, targetTable: string): EntitySchema {
+function relationTable(name: string, sourceTable: string, targetTable: string, ref: EntityReference): EntitySchema {
   return new EntitySchema({
     name, tableName: name,
     properties: {
@@ -108,19 +107,20 @@ function relationTable(name: string, sourceTable: string, targetTable: string): 
 export function buildEntitySchemas(schema: PostgresSchema): EntitySchema[] {
   const documentTables = new Map(schema.models.map(entry => [entry.model.id, entry.document.name]))
   const entities: EntitySchema[] = []
-  registry.clear()
+  const registry = new Map<string, EntitySchema>()
+  const ref: EntityReference = name => () => registry.get(name)!
   for (const entry of schema.models) {
     const singleton = Boolean(entry.model.singleton)
-    entities.push(modelTable(entry.document, singleton, documentTables, undefined))
-    if (entry.localized) entities.push(modelTable(entry.localized, singleton, documentTables, entry.document.name))
-    if (entry.publishedDocument) entities.push(modelTable(entry.publishedDocument, singleton, documentTables, undefined))
+    entities.push(modelTable(entry.document, singleton, documentTables, undefined, ref))
+    if (entry.localized) entities.push(modelTable(entry.localized, singleton, documentTables, entry.document.name, ref))
+    if (entry.publishedDocument) entities.push(modelTable(entry.publishedDocument, singleton, documentTables, undefined, ref))
     // The published locale table's parent key references the working document table, as in every existing database.
-    if (entry.publishedLocalized && entry.publishedDocument) entities.push(modelTable(entry.publishedLocalized, singleton, documentTables, entry.document.name))
-    if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name))
+    if (entry.publishedLocalized && entry.publishedDocument) entities.push(modelTable(entry.publishedLocalized, singleton, documentTables, entry.document.name, ref))
+    if (entry.revisionTable) entities.push(revisionTable(entry.revisionTable, entry.document.name, ref))
     for (const relation of entry.relations) {
       const target = documentTables.get(relation.targetModel)!
-      entities.push(relationTable(relation.name, relation.sourceTable, target))
-      if (relation.publishedName && relation.publishedSourceTable) entities.push(relationTable(relation.publishedName, relation.publishedSourceTable, target))
+      entities.push(relationTable(relation.name, relation.sourceTable, target, ref))
+      if (relation.publishedName && relation.publishedSourceTable) entities.push(relationTable(relation.publishedName, relation.publishedSourceTable, target, ref))
     }
   }
   for (const entity of entities) registry.set(entity.meta.className, entity)
