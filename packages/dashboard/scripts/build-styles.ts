@@ -10,6 +10,7 @@ const fontSourceDirectory = resolve(root, 'src/assets/fonts')
 const fontOutputDirectory = resolve(outputDirectory, 'fonts')
 await mkdir(fontOutputDirectory, { recursive: true })
 await copyFile(resolve(root, 'src/assets/MEDUSA-LICENSE.txt'), resolve(outputDirectory, 'MEDUSA-LICENSE.txt'))
+await copyFile(resolve(root, "src/assets/SHADCN-LICENSE.txt"), resolve(outputDirectory, "SHADCN-LICENSE.txt"))
 await Promise.all(['Inter-OFL.txt', 'Roboto-Mono-OFL.txt', 'NOTICE.txt'].map(name => copyFile(resolve(fontSourceDirectory, name), resolve(fontOutputDirectory, name))))
 await build({
   configFile: false,

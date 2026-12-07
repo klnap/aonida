@@ -1,5 +1,7 @@
 import { message, messageText } from '../../i18n/errors.js'
-import { Alert, Button, Input, Label, Text } from '@medusajs/ui'
+import { Alert } from '../../components/ui/alert.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -7,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
 import { useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { bootstrapKey } from '../../core/api/dashboard-queries.js'
-import { AuthLayout, PasswordField } from '../../layouts/auth-layout.js'
+import { AuthLayout, AuthSubmit, PasswordField } from '../../layouts/auth-layout.js'
 import { LocalePicker } from '../localization/locale-picker.js'
 
 /**
@@ -51,8 +53,8 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
   }
 
   return <AuthLayout title={t(administratorOnly ? 'setup.administratorTitle' : 'setup.title')} description={t(administratorOnly ? 'setup.administratorDescription' : 'setup.description')}
-    footer={<Text size="xsmall" className="text-ui-fg-subtle">{t('setup.authNote')}</Text>}>
-    {!setupAvailable ? <Alert variant="error">{t('setup.unavailable')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+    footer={<p className="text-xs text-muted-foreground">{t('setup.authNote')}</p>}>
+    {!setupAvailable ? <Alert variant="destructive">{t('setup.unavailable')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
       {!administratorOnly && <>
         <div className="grid gap-1.5"><Label htmlFor="project-name">{t('setup.projectName')}</Label>
           <Input id="project-name" required minLength={1} maxLength={120} value={projectName} disabled={busy} onChange={event => setProjectName(event.target.value)} autoComplete="organization" />
@@ -72,10 +74,10 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       <div className="grid gap-1.5"><Label htmlFor="setup-token">{t('setup.credential')}</Label>
         <Input id="setup-token" type="password" required autoComplete="off" value={token} disabled={busy} onChange={event => setToken(event.target.value)} />
-        <Text size="xsmall" className="text-ui-fg-subtle">{t('setup.credentialHelp')}</Text>
+        <p className="text-xs text-muted-foreground">{t('setup.credentialHelp')}</p>
       </div>
-      {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
-      <Button type="submit" isLoading={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</Button>
+      {error !== undefined && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
+      <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
     </form>}
   </AuthLayout>
 }

@@ -1,6 +1,7 @@
 @import "@ui-sdk/core/layer.css";
 @import "tailwindcss";
 @import "@medusajs/ui-preset/theme.css";
+@import "./rhea.css";
 @source "../";
 @source "../../../cms/src/dashboard.html";
 @source "../../node_modules/@medusajs/ui/dist";

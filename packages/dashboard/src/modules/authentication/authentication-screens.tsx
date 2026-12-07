@@ -1,9 +1,13 @@
-import { Alert, Button, Input, Label, Text } from '@medusajs/ui'
+import { message, messageText } from '../../i18n/errors.js'
+import { Alert } from '../../components/ui/alert.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Label } from '../../components/ui/label.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AuthLayout, PasswordField } from '../../layouts/auth-layout.js'
+import { AuthLayout, AuthSubmit, PasswordField } from '../../layouts/auth-layout.js'
 import { bootstrapKey, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { ProjectSetup } from './project-setup.js'
 import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
@@ -18,7 +22,7 @@ export function AuthenticationFlow({ required }: { required: DashboardAuthRequir
   const [view, setView] = useState<'sign-in' | 'forgot'>('sign-in')
   const resetToken = window.location.pathname.endsWith('/reset-password') ? new URLSearchParams(window.location.search).get('token') : null
   if (state.status === 'setup-required') return <ProjectSetup administratorOnly={required.projectInitialized} setupAvailable={required.setupAvailable} minPasswordLength={state.minPasswordLength} />
-  if (state.status === 'unavailable') return <AuthLayout title={t('auth.unavailableTitle')}><Alert variant="error">{t('auth.unavailable')}</Alert></AuthLayout>
+  if (state.status === 'unavailable') return <AuthLayout title={t('auth.unavailableTitle')}><Alert variant="destructive">{t('auth.unavailable')}</Alert></AuthLayout>
   if (state.status === 'forbidden') return <Forbidden />
   if (resetToken !== null && state.recovery) return <ResetPassword token={resetToken} minPasswordLength={state.minPasswordLength} />
   if (view === 'forgot' && state.recovery) return <ForgotPassword onBack={() => setView('sign-in')} />
@@ -31,7 +35,7 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
   const queryClient = useQueryClient()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<ReturnType<typeof message>>()
   const [busy, setBusy] = useState(false)
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -49,7 +53,7 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
       // One message for every credential failure, so the screen never says whether an account exists.
-      setError(reason instanceof DashboardRequestError && reason.status === 429 ? t('auth.tooManyAttempts') : reason instanceof DashboardRequestError && reason.status === 0 ? t('auth.unreachable') : t('auth.invalidCredentials'))
+      setError(reason instanceof DashboardRequestError && reason.status === 429 ? message('auth.tooManyAttempts') : reason instanceof DashboardRequestError && reason.status === 0 ? message('auth.unreachable') : message('auth.invalidCredentials'))
     } finally { setBusy(false) }
   }
   return <AuthLayout title={t('auth.signInTitle')} description={t('auth.signInDescription')}>
@@ -58,10 +62,10 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
         <Input id="auth-email" type="email" required autoComplete="username" autoFocus value={email} disabled={busy} maxLength={254} pattern={emailPattern} onChange={event => setEmail(event.target.value)} />
       </div>
       <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="current-password" disabled={busy} />
-      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
-      <Button type="submit" isLoading={busy} disabled={busy || !email || !password}>{t('auth.signIn')}</Button>
+      {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
+      <AuthSubmit busy={busy} disabled={busy || !email || !password}>{t('auth.signIn')}</AuthSubmit>
     </form>
-    {recovery && <Button type="button" variant="transparent" onClick={onForgot}>{t('auth.forgotPassword')}</Button>}
+    {recovery && <Button type="button" variant="ghost" onClick={onForgot}>{t('auth.forgotPassword')}</Button>}
   </AuthLayout>
 }
 
@@ -81,13 +85,13 @@ function ForgotPassword({ onBack }: { onBack(): void }) {
     setBusy(false)
   }
   return <AuthLayout title={t('auth.forgotTitle')} description={sent ? undefined : t('auth.forgotDescription')}>
-    {sent ? <Alert variant="success">{t('auth.forgotSent')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+    {sent ? <Alert role="status">{t('auth.forgotSent')}</Alert> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
       <div className="grid gap-1.5"><Label htmlFor="auth-forgot-email">{t('auth.email')}</Label>
         <Input id="auth-forgot-email" type="email" required autoComplete="username" autoFocus value={email} disabled={busy} maxLength={254} pattern={emailPattern} onChange={event => setEmail(event.target.value)} />
       </div>
-      <Button type="submit" isLoading={busy} disabled={busy || !email}>{t('auth.sendLink')}</Button>
+      <AuthSubmit busy={busy} disabled={busy || !email}>{t('auth.sendLink')}</AuthSubmit>
     </form>}
-    <Button type="button" variant="transparent" onClick={onBack}>{t('auth.backToSignIn')}</Button>
+    <Button type="button" variant="ghost" onClick={onBack}>{t('auth.backToSignIn')}</Button>
   </AuthLayout>
 }
 
@@ -97,14 +101,14 @@ function ResetPassword({ token, minPasswordLength }: { token: string; minPasswor
   const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<ReturnType<typeof message>>()
   const [done, setDone] = useState(false)
   const [busy, setBusy] = useState(false)
   const leave = () => { window.history.replaceState(null, '', window.location.pathname.replace(/\/reset-password$/, '/')); void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    if (password !== confirmation) { setError(t('auth.passwordMismatch')); return }
+    if (password !== confirmation) { setError(message('auth.passwordMismatch')); return }
     setBusy(true)
     setError(undefined)
     try {
@@ -112,15 +116,15 @@ function ResetPassword({ token, minPasswordLength }: { token: string; minPasswor
       setPassword(''); setConfirmation('')
       setDone(true)
     } catch (reason) {
-      setError(reason instanceof DashboardRequestError && (reason.code === 'INVALID_TOKEN' || reason.status === 400 && reason.code !== 'PASSWORD_TOO_SHORT' && reason.code !== 'PASSWORD_TOO_LONG') ? t('auth.resetInvalid') : t('auth.resetFailed'))
+      setError(reason instanceof DashboardRequestError && (reason.code === 'INVALID_TOKEN' || reason.status === 400 && reason.code !== 'PASSWORD_TOO_SHORT' && reason.code !== 'PASSWORD_TOO_LONG') ? message('auth.resetInvalid') : message('auth.resetFailed'))
     } finally { setBusy(false) }
   }
   return <AuthLayout title={t('auth.resetTitle')} description={done ? undefined : t('auth.resetDescription', { count: minPasswordLength })}>
-    {done ? <><Alert variant="success">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}>{t('auth.signIn')}</Button></> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
+    {done ? <><Alert role="status">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}>{t('auth.signIn')}</Button></> : <form className="grid gap-4" onSubmit={event => void submit(event)}>
       <PasswordField label={t('auth.newPassword')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
-      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
-      <Button type="submit" isLoading={busy} disabled={busy || !password || !confirmation}>{t('auth.resetPassword')}</Button>
+      {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
+      <AuthSubmit busy={busy} disabled={busy || !password || !confirmation}>{t('auth.resetPassword')}</AuthSubmit>
     </form>}
   </AuthLayout>
 }
