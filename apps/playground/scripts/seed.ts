@@ -19,6 +19,7 @@ async function main(databaseUrl: string) {
       const pages = await seedPages(api)
       await seedArticleRelationships(api, articles)
       await seedEditorialStates(api, articles)
+      await seedFrenchArticles(api, articles)
       if (!await api.findOne({ model: 'example-records', where: { name: { eq: 'Example module record' } } })) {
         await api.create({ model: 'example-records', data: { name: 'Example module record' } })
       }
@@ -26,7 +27,8 @@ async function main(databaseUrl: string) {
       return { categories, articles, pages }
     })
     await seedComments(runtime, seeded.articles)
-    console.log(`Editorial demo seed complete: ${seeded.articles.length} articles, ${seeded.pages.length} pages, ${seeded.categories.length} categories, ${images.length} editorial image assets, Polish and English locale variants, publication states, relations, comments, and revision history.`)
+    if (process.env.AONIDA_DEMO_QUERY_ACTOR) await seedSavedQueries(runtime, process.env.AONIDA_DEMO_QUERY_ACTOR)
+    console.log(`Editorial demo seed complete: ${seeded.articles.length} articles, ${seeded.pages.length} pages, ${seeded.categories.length} categories, ${images.length} editorial image assets, Polish, English and French locale variants, publication states, relations, comments, and revision history.`)
   } finally {
     await runtime.close()
   }
@@ -35,7 +37,7 @@ async function main(databaseUrl: string) {
 async function prepareLocales(runtime: Runtime) {
   const project = await runtime.project.get()
   if (!project.initialized) throw new Error('Initialize the local Playground project before running the editorial seed.')
-  for (const locale of [{ code: 'pl', label: 'Polski', flag: 'PL' }, { code: 'en', label: 'English', flag: 'GB' }]) {
+  for (const locale of [{ code: 'pl', label: 'Polski', flag: 'PL' }, { code: 'en', label: 'English', flag: 'GB' }, { code: 'fr', label: 'Français', flag: 'FR' }]) {
     if (!project.locales.some(existing => existing.code === locale.code)) await runtime.project.registerLocale(locale)
   }
   for (const model of ['articles', 'pages', 'categories']) {
@@ -62,6 +64,44 @@ async function seedCategories(api: LocalTransactionAPI): Promise<SeedCategory[]>
     result.push({ id: document.id, created: true })
   }
   return result
+}
+
+async function seedFrenchArticles(api: LocalTransactionAPI, articles: readonly SeedArticle[]) {
+  // Seed identifiers stay stable even when an editor changes the title or slug.
+  const translations = [
+    { index: 1, title: 'Organiser les contenus selon les besoins du lecteur', content: 'Avant de nommer les rubriques, demandez aux lecteurs de retrouver une information précise. Notez les hésitations et reprenez les intitulés qui les détournent de leur objectif.' },
+    { index: 3, title: 'Vérifier les sources avant publication', content: 'Conservez la source à côté de chaque chiffre. Indiquez sa date et son périmètre pour que la rédaction puisse vérifier les données lors de la prochaine mise à jour.' },
+    { index: 5, title: 'Donner du contexte aux traductions', content: 'Accompagnez chaque demande de traduction du public visé, du message attendu et des termes à conserver. Une capture du formulaire aide à distinguer une consigne d’un titre.' },
+  ]
+  for (const { index, title, content } of translations) {
+    const article = articles.find(item => item.index === index)!
+    const workspace = await api.getLocalization({ model: 'articles', id: article.id })
+    const variant = workspace?.locales.find(item => item.locale === 'fr')
+    if (!variant || variant.started) continue
+    await api.createLocale({ model: 'articles', id: article.id, locale: 'fr',
+      expectedVersion: requiredVersion(workspace!), data: { title, slug: `playground-editorial-fr-${pad(index)}`, excerpt: content, content } })
+  }
+}
+
+// Presets are private. Seed only the explicitly selected demonstration account.
+async function seedSavedQueries(runtime: Runtime, actor: string) {
+  const store = runtime.database?.queryPresets
+  if (!store) throw new Error('The Playground database does not support saved queries.')
+  const examples = [
+    { collection: 'articles', name: 'Editorial demo · Article titles', select: { id: true, title: true } },
+    { collection: 'categories', name: 'Editorial demo · Topic catalogue', select: { id: true, name: true } },
+  ]
+  await store.update(actor, library => {
+    const presets = [...library.presets]
+    for (const { collection, name, select } of examples) {
+      const id = stableUuid(`editorial-demo-query:${collection}`)
+      if (presets.some(item => item.id === id || item.name === name)) continue
+      const now = new Date().toISOString()
+      presets.push({ id, name, source: JSON.stringify({ collection, select }, null, 2),
+        variables: '{}', groupId: null, isFavorite: false, version: 1, createdAt: now, updatedAt: now })
+    }
+    return { ...library, presets }
+  })
 }
 
 async function seedArticles(api: LocalTransactionAPI, categories: readonly SeedCategory[], images: readonly SeedImage[]): Promise<SeedArticle[]> {
