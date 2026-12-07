@@ -1,4 +1,4 @@
-import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './admin/i18n/types.js'
+import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from './errors.js'
 
 export type LocalizationMode = 'none' | 'field' | 'document'

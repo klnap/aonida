@@ -1,4 +1,4 @@
-import { resolveDashboardText as resolve } from './config.js'
+import { resolveDashboardText as resolve } from '../../i18n.js'
 import type { DashboardBootstrap, DashboardField, DashboardModel } from '../types.js'
 
 export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string): DashboardBootstrap {

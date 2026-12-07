@@ -1,7 +1,8 @@
 import { createInstance } from 'i18next'
 import type { i18n } from 'i18next'
 import { en } from './translations/en.js'
-import { builtInDashboardTranslations, parseMessages, resolveConfiguredLanguage, resolveDashboardI18n, validateDashboardOverrides } from './config.js'
+import { builtInDashboardTranslations, validateDashboardOverrides } from './config.js'
+import { parseMessages, resolveConfiguredLanguage, resolveDashboardI18n } from '../../i18n.js'
 import type { DashboardI18nResources, TranslationMessages } from './types.js'
 
 export const dashboardNamespace = 'dashboard'

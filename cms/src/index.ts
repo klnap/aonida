@@ -1,4 +1,4 @@
-import { resolveDashboardI18n } from './admin/i18n/config.js'
+import { resolveDashboardI18n } from './i18n.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from './registry.js'
 import { compileLogicalSchema } from './schema.js'
 import type { ArrayField, BlocksField, Config, Field, GroupField, MediaAPI, Model, Module, SelectField } from './types.js'
@@ -259,7 +259,7 @@ export type { Dependency } from './operations/integrity.js'
 
 export type { LinkField } from './types.js'
 
-export { resolveDashboardI18n, resolveDashboardText } from './admin/i18n/config.js'
+export { resolveDashboardI18n, resolveDashboardText } from './i18n.js'
 
 export { publicQuerySchema } from './content/query-presets.js'
 export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } from './content/query-presets.js'

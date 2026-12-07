@@ -1,6 +1,6 @@
 import { Suspense, cloneElement, createElement, lazy } from 'react'
 import type { ReactElement } from 'react'
-import { en } from '../admin/i18n/translations/en.js'
+import { defaultMediaPlayerLabels } from './player-labels.js'
 
 export type MediaPlayerLabels = {
   readonly playPause: string
@@ -31,22 +31,22 @@ const MediaChromePlayer = lazy(async () => {
       cloneElement(media, { slot: 'media' }),
       controls ? createElement(chrome.MediaControlBar, { className: '[--media-control-padding:7px] [--media-control-height:34px] text-ui-fg-base' },
         createElement(chrome.MediaPlayButton, { 'aria-label': labels.playPause },
-          createElement('span', { slot: 'tooltip-play' }, labels.play ?? en.media.player.play),
-          createElement('span', { slot: 'tooltip-pause' }, labels.pause ?? en.media.player.pause),
+          createElement('span', { slot: 'tooltip-play' }, labels.play ?? defaultMediaPlayerLabels.play),
+          createElement('span', { slot: 'tooltip-pause' }, labels.pause ?? defaultMediaPlayerLabels.pause),
         ),
         createElement(chrome.MediaTimeRange, { 'aria-label': labels.seek, className: 'min-w-11 flex-1' }),
         createElement(chrome.MediaTimeDisplay, { showDuration: true, noToggle: true }),
         createElement(chrome.MediaMuteButton, { 'aria-label': labels.muteUnmute },
-          createElement('span', { slot: 'tooltip-mute' }, labels.mute ?? en.media.player.mute),
-          createElement('span', { slot: 'tooltip-unmute' }, labels.unmute ?? en.media.player.unmute),
+          createElement('span', { slot: 'tooltip-mute' }, labels.mute ?? defaultMediaPlayerLabels.mute),
+          createElement('span', { slot: 'tooltip-unmute' }, labels.unmute ?? defaultMediaPlayerLabels.unmute),
         ),
         createElement(chrome.MediaVolumeRange, { 'aria-label': labels.volume, className: 'w-18' }),
         createElement(chrome.MediaPlaybackRateButton, { 'aria-label': labels.playbackSpeed, className: 'min-w-11' },
           createElement('span', { slot: 'tooltip-content' }, labels.playbackSpeed),
         ),
         createElement(chrome.MediaFullscreenButton, { 'aria-label': labels.fullscreen },
-          createElement('span', { slot: 'tooltip-enter' }, labels.enterFullscreen ?? en.media.player.enterFullscreen),
-          createElement('span', { slot: 'tooltip-exit' }, labels.exitFullscreen ?? en.media.player.exitFullscreen),
+          createElement('span', { slot: 'tooltip-enter' }, labels.enterFullscreen ?? defaultMediaPlayerLabels.enterFullscreen),
+          createElement('span', { slot: 'tooltip-exit' }, labels.exitFullscreen ?? defaultMediaPlayerLabels.exitFullscreen),
         ),
       ) : null,
     )
@@ -55,7 +55,7 @@ const MediaChromePlayer = lazy(async () => {
 })
 
 /** Shared controls around native media; Media Chrome and its controls load only when a player is rendered. */
-export function MediaPlayer({ media, className, controls = true, labels = en.media.player }: {
+export function MediaPlayer({ media, className, controls = true, labels = defaultMediaPlayerLabels }: {
   readonly media: ReactElement<any>
   readonly className?: string
   readonly controls?: boolean

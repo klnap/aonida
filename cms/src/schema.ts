@@ -1,5 +1,5 @@
-import { normalizeDashboardText } from './admin/i18n/config.js'
-import type { LocalizedDashboardText } from './admin/i18n/types.js'
+import { normalizeDashboardText } from './i18n.js'
+import type { LocalizedDashboardText } from './i18n.js'
 import { hasFlag } from 'country-flag-icons'
 import * as flagSvgs from 'country-flag-icons/string/3x2'
 import { fail } from './errors.js'

@@ -1,4 +1,4 @@
-import { resolveDashboardText } from '../admin/i18n/config.js'
+import { resolveDashboardText } from '../i18n.js'
 import { createHash } from 'node:crypto'
 import type { CompiledField } from '../schema.js'
 import type { JsonValue } from '../types.js'
