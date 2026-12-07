@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 import type { DashboardClient } from './client.js'
-import { mediaKinds, mediaSorts } from '@klnap/cms-backend/browser'
-import type { MediaIdentity, MediaKind, MediaSort } from '@klnap/cms-backend/browser'
+import { mediaKinds, mediaSorts } from '@aonida/backend/browser'
+import type { MediaIdentity, MediaKind, MediaSort } from '@aonida/backend/browser'
 
 export const mediaQueryKey = ['dashboard', 'media'] as const
 export const mediaUsageKey = ['dashboard', 'media-usage'] as const
@@ -69,6 +69,6 @@ function boundedInteger(value: unknown, min: number, max = Number.MAX_SAFE_INTEG
 }
 export function mediaKey(asset: MediaIdentity): string { return `${asset.model}/${asset.id}` }
 
-export function posterTarget(fields: readonly import('@klnap/cms-backend/dashboard-contract').DashboardField[] | undefined): string | undefined {
+export function posterTarget(fields: readonly import('@aonida/backend/dashboard-contract').DashboardField[] | undefined): string | undefined {
   return fields?.find(field => field.name === 'poster' && field.type === 'relationship' && !field.hasMany)?.relationTo
 }

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "tbd-cms-workspace",
+      "name": "aonida-workspace",
       "devDependencies": {
         "@types/node": "^26.6.11",
         "dependency-cruiser": "^18.9.0",
@@ -12,10 +12,10 @@
       },
     },
     "apps/playground": {
-      "name": "@klnap/cms-playground",
+      "name": "@aonida/playground",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
-        "@klnap/cms-example-module": "workspace:*",
+        "@aonida/cms": "workspace:*",
+        "@aonida/example-module": "workspace:*",
         "@medusajs/icons": "2.23.1",
         "@medusajs/ui": "4.3.1",
         "@tanstack/react-router": "1.170.46",
@@ -24,19 +24,19 @@
         "react-i18next": "17.1.13",
       },
       "devDependencies": {
+        "@aonida/database-postgres": "workspace:*",
+        "@aonida/http": "workspace:*",
         "@hono/bun": "1.0.1",
-        "@klnap/cms-http": "workspace:*",
-        "@klnap/database-postgres": "workspace:*",
         "@types/bun": "^1.4.5",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
       },
     },
     "apps/web": {
-      "name": "@klnap/cms-web-example",
+      "name": "@aonida/web",
       "dependencies": {
+        "@aonida/sdk": "workspace:*",
         "@klnap/cache-invalidation": "0.5.0",
-        "@klnap/cms-sdk": "workspace:*",
         "next": "16.5.0",
         "react": "19.3.1",
         "react-dom": "19.3.1",
@@ -51,22 +51,22 @@
       },
     },
     "modules/example": {
-      "name": "@klnap/cms-example-module",
+      "name": "@aonida/example-module",
       "dependencies": {
-        "@klnap/cms": "workspace:*",
+        "@aonida/cms": "workspace:*",
         "@tiptap/core": "3.35.1",
       },
     },
     "packages/backend": {
-      "name": "@klnap/cms-backend",
+      "name": "@aonida/backend",
       "version": "0.1.0",
       "dependencies": {
+        "@aonida/sdk": "workspace:*",
         "@jimp/core": "2.2.2",
         "@jimp/js-jpeg": "2.2.2",
         "@jimp/js-png": "2.2.2",
         "@jimp/plugin-crop": "2.2.2",
         "@jimp/plugin-resize": "2.2.2",
-        "@klnap/cms-sdk": "workspace:*",
         "@tiptap/core": "3.35.1",
         "@tiptap/extension-placeholder": "3.35.1",
         "@tiptap/extension-table": "3.35.1",
@@ -97,36 +97,38 @@
       ],
     },
     "packages/cli": {
-      "name": "@klnap/cms-cli",
+      "name": "@aonida/cli",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms-backend": "workspace:*",
-        "@klnap/cms-mcp": "workspace:*",
+        "@aonida/backend": "workspace:*",
+        "@aonida/mcp": "workspace:*",
       },
     },
     "packages/cms": {
-      "name": "@klnap/cms",
+      "name": "@aonida/cms",
       "version": "0.1.0",
       "bin": {
-        "tbd": "./dist/cli.js",
+        "aonida": "./dist/cli.js",
       },
       "dependencies": {
+        "@aonida/backend": "workspace:*",
+        "@aonida/cli": "workspace:*",
+        "@aonida/dashboard": "workspace:*",
+        "@aonida/database-postgres": "workspace:*",
+        "@aonida/http": "workspace:*",
+        "@aonida/mcp": "workspace:*",
         "@better-auth/api-key": "1.7.29",
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",
         "@hono/bun": "1.0.1",
-        "@klnap/cms-backend": "workspace:*",
-        "@klnap/cms-cli": "workspace:*",
-        "@klnap/cms-http": "workspace:*",
-        "@klnap/cms-mcp": "workspace:*",
-        "@klnap/dashboard": "workspace:*",
-        "@klnap/database-postgres": "workspace:*",
+        "@tailwindcss/vite": "4.3.5",
         "@visulima/vite-overlay": "2.0.42",
         "@vitejs/plugin-react": "6.3.1",
         "better-auth": "1.7.29",
         "hono": "4.13.23",
         "react": "19.3.1",
         "react-dom": "19.3.1",
+        "tailwindcss": "4.3.5",
         "vite": "8.4.1",
       },
       "devDependencies": {
@@ -134,14 +136,14 @@
       },
     },
     "packages/create-cms": {
-      "name": "@klnap/create-cms",
+      "name": "create-aonida",
       "version": "0.1.0",
       "bin": {
-        "create-cms": "./create.js",
+        "create-aonida": "./create.js",
       },
     },
     "packages/dashboard": {
-      "name": "@klnap/dashboard",
+      "name": "@aonida/dashboard",
       "version": "0.1.0",
       "dependencies": {
         "@base-ui/react": "1.9.0",
@@ -168,7 +170,7 @@
         "react-i18next": "17.1.13",
       },
       "devDependencies": {
-        "@klnap/cms-backend": "workspace:*",
+        "@aonida/backend": "workspace:*",
         "@medusajs/icons": "2.23.1",
         "@medusajs/ui": "4.3.1",
         "@medusajs/ui-preset": "2.23.1",
@@ -190,7 +192,7 @@
         "vite": "8.4.1",
       },
       "peerDependencies": {
-        "@klnap/cms-backend": "workspace:*",
+        "@aonida/backend": "workspace:*",
         "@medusajs/icons": "^2.23.1",
         "@medusajs/ui": "^4.3.1",
         "@tanstack/react-query": "^5.108.4",
@@ -202,10 +204,10 @@
       },
     },
     "packages/database-postgres": {
-      "name": "@klnap/database-postgres",
+      "name": "@aonida/database-postgres",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms-backend": "workspace:*",
+        "@aonida/backend": "workspace:*",
         "@mikro-orm/core": "7.2.13",
         "@mikro-orm/migrations": "7.2.13",
         "@mikro-orm/postgresql": "7.2.13",
@@ -233,12 +235,12 @@
       ],
     },
     "packages/http": {
-      "name": "@klnap/cms-http",
+      "name": "@aonida/http",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms-backend": "workspace:*",
-        "@klnap/cms-mcp": "workspace:*",
-        "@klnap/database-postgres": "workspace:*",
+        "@aonida/backend": "workspace:*",
+        "@aonida/database-postgres": "workspace:*",
+        "@aonida/mcp": "workspace:*",
         "hono": "4.13.23",
       },
       "devDependencies": {
@@ -246,19 +248,41 @@
       },
     },
     "packages/mcp": {
-      "name": "@klnap/cms-mcp",
+      "name": "@aonida/mcp",
       "version": "0.1.0",
       "dependencies": {
-        "@klnap/cms-backend": "workspace:*",
+        "@aonida/backend": "workspace:*",
         "@modelcontextprotocol/server": "2.4.0",
       },
     },
     "packages/sdk": {
-      "name": "@klnap/cms-sdk",
+      "name": "@aonida/sdk",
       "version": "0.1.0",
     },
   },
   "packages": {
+    "@aonida/backend": ["@aonida/backend@workspace:packages/backend"],
+
+    "@aonida/cli": ["@aonida/cli@workspace:packages/cli"],
+
+    "@aonida/cms": ["@aonida/cms@workspace:packages/cms"],
+
+    "@aonida/dashboard": ["@aonida/dashboard@workspace:packages/dashboard"],
+
+    "@aonida/database-postgres": ["@aonida/database-postgres@workspace:packages/database-postgres"],
+
+    "@aonida/example-module": ["@aonida/example-module@workspace:modules/example"],
+
+    "@aonida/http": ["@aonida/http@workspace:packages/http"],
+
+    "@aonida/mcp": ["@aonida/mcp@workspace:packages/mcp"],
+
+    "@aonida/playground": ["@aonida/playground@workspace:apps/playground"],
+
+    "@aonida/sdk": ["@aonida/sdk@workspace:packages/sdk"],
+
+    "@aonida/web": ["@aonida/web@workspace:apps/web"],
+
     "@babel/runtime": ["@babel/runtime@7.29.17", "", {}, "sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw=="],
 
     "@base-ui/react": ["@base-ui/react@1.9.0", "", { "dependencies": { "@babel/runtime": "^7.29.7 || ^8.0.0", "@base-ui/utils": "0.5.0", "@floating-ui/react-dom": "^2.1.9", "@floating-ui/utils": "^0.2.12", "use-sync-external-store": "^1.7.0" }, "peerDependencies": { "@date-fns/tz": "^1.2.0", "@types/react": "^17 || ^18 || ^19", "date-fns": "^4.0.0", "react": "^17 || ^18 || ^19", "react-dom": "^17 || ^18 || ^19" }, "optionalPeers": ["@date-fns/tz", "@types/react", "date-fns"] }, "sha512-S8CSYosASBKtpL8SWUfS78rFElfLijiCgA7oHOK22jCJ95FULsYyKwBNFOgudt0RA+/7yNc7F81bOvQnRgbBiQ=="],
@@ -446,30 +470,6 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@klnap/cache-invalidation": ["@klnap/cache-invalidation@0.5.0", "", { "dependencies": { "@standard-schema/spec": "^1.1.0", "standardwebhooks": "~1.3.0" }, "peerDependencies": { "next": ">=16.4.5 <17", "payload": ">=3.94.1 <4" }, "optionalPeers": ["next", "payload"] }, "sha512-TifvT+d59axHFDThz6Fo+Hpj+NGlQMcgK2/EwMVlTWshi+RVk683ky1+weRFnZAzYPMh8XFUTbDEzHYRwqHCnA=="],
-
-    "@klnap/cms": ["@klnap/cms@workspace:packages/cms"],
-
-    "@klnap/cms-backend": ["@klnap/cms-backend@workspace:packages/backend"],
-
-    "@klnap/cms-cli": ["@klnap/cms-cli@workspace:packages/cli"],
-
-    "@klnap/cms-example-module": ["@klnap/cms-example-module@workspace:modules/example"],
-
-    "@klnap/cms-http": ["@klnap/cms-http@workspace:packages/http"],
-
-    "@klnap/cms-mcp": ["@klnap/cms-mcp@workspace:packages/mcp"],
-
-    "@klnap/cms-playground": ["@klnap/cms-playground@workspace:apps/playground"],
-
-    "@klnap/cms-sdk": ["@klnap/cms-sdk@workspace:packages/sdk"],
-
-    "@klnap/cms-web-example": ["@klnap/cms-web-example@workspace:apps/web"],
-
-    "@klnap/create-cms": ["@klnap/create-cms@workspace:packages/create-cms"],
-
-    "@klnap/dashboard": ["@klnap/dashboard@workspace:packages/dashboard"],
-
-    "@klnap/database-postgres": ["@klnap/database-postgres@workspace:packages/database-postgres"],
 
     "@lezer/common": ["@lezer/common@1.5.7", "", {}, "sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg=="],
 
@@ -1001,9 +1001,11 @@
 
     "country-flag-icons": ["country-flag-icons@1.6.20", "", {}, "sha512-py8JiEKzjhYw6HPJ0L7SxLgCYim36UPRTZX43/kqGueUCZLSvnrqAiwW8HtQibur7mdkFQUkjOgdK+o/9FBtaw=="],
 
+    "create-aonida": ["create-aonida@workspace:packages/create-cms"],
+
     "crelt": ["crelt@1.0.7", "", {}, "sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA=="],
 
-    "csstype": ["csstype@3.2.3", "", {}, "sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ=="],
+    "csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
 
     "cva": ["cva@1.0.0-beta.12", "", { "dependencies": { "clsx": "^2.1.1" }, "peerDependencies": { "typescript": ">= 6.0.0" }, "optionalPeers": ["typescript"] }, "sha512-Xn85p3Jyr4oVh5t69/9uOyKlEazrYdolpXXPB1bpr5apy1MS76lde5ET/WLRk3TZNldsXnj/e4Dpyh1NXFSgUg=="],
 
@@ -1419,9 +1421,9 @@
 
     "zwitch": ["zwitch@2.0.4", "", {}, "sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A=="],
 
-    "@inquirer/core/@inquirer/type": ["@inquirer/type@4.3.1", "", { "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-WzfM7UPG5F8fhKPey5pTkAZQrGcGjOHbm6YLotuDdiuAkXEHiHSZh59yNeZs4RyrMHcZEZrl+GOcuLzzfLKJqg=="],
+    "@aonida/web/typescript": ["typescript@5.8.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-p1diW6TqL9L07nNxvRMM7hMMw4c5XOo/1ibL4aAIGmSAt9slTE1Xgw5KWuof2uTOvCg9BY7ZRi+GaF+7sfgPeQ=="],
 
-    "@klnap/cms-web-example/typescript": ["typescript@5.8.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-p1diW6TqL9L07nNxvRMM7hMMw4c5XOo/1ibL4aAIGmSAt9slTE1Xgw5KWuof2uTOvCg9BY7ZRi+GaF+7sfgPeQ=="],
+    "@inquirer/core/@inquirer/type": ["@inquirer/type@4.3.1", "", { "peerDependencies": { "@types/node": ">=18" }, "optionalPeers": ["@types/node"] }, "sha512-WzfM7UPG5F8fhKPey5pTkAZQrGcGjOHbm6YLotuDdiuAkXEHiHSZh59yNeZs4RyrMHcZEZrl+GOcuLzzfLKJqg=="],
 
     "@tailwindcss/node/enhanced-resolve": ["enhanced-resolve@5.27.1", "", { "dependencies": { "graceful-fs": "^4.2.4", "tapable": "^2.3.3" } }, "sha512-QnT3ioXm47iCbUZ4yz+I04XStINU9hslvd0XuifFqp9VjkEP3tOAhmhfbRCn4W5uFlpP76XqzFh4eQ8wRGRWMQ=="],
 
@@ -1437,7 +1439,7 @@
 
     "@tailwindcss/oxide-wasm32-wasi/tslib": ["tslib@2.9.1", "", { "bundled": true }, "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="],
 
-    "@types/react/csstype": ["csstype@3.2.4", "", {}, "sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ=="],
+    "@visulima/vite-overlay/csstype": ["csstype@3.2.3", "", {}, "sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ=="],
 
     "i18next-cli/i18next": ["i18next@27.2.2", "", { "peerDependencies": { "typescript": "^5 || ^6 || ^7" }, "optionalPeers": ["typescript"] }, "sha512-1/AJgz/bpE/YL6tqekQlZAzDhkmrUBbgU8+Xon/Lwv6c5WdYuyFZ9mb86OVfR2C2XujUDT7Rz23Ydaq4l981lA=="],
 

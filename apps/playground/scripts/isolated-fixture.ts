@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SQL } from 'bun'
-import { migrate } from '@klnap/database-postgres'
+import { migrate } from '@aonida/database-postgres'
 
 /** Only create and drop a fresh database in the labelled local Playground container. */
 export async function withIsolatedFixture<T>(run: (fixture: { url: string; storageDirectory: string }) => Promise<T>): Promise<T> {

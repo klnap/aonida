@@ -1,4 +1,4 @@
-import type { DashboardBootstrap } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
 
 export function localeName(code: string, metadata?: DashboardBootstrap['localeMetadata']): string {
   const label = metadata?.[code]?.label

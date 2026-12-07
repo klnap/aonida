@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/storage/local'
+export * from '@aonida/backend/storage/local'

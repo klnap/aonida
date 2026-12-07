@@ -1,9 +1,9 @@
 import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
-import { createHealthHandler, jsonLogger } from '@klnap/cms-backend'
-import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@klnap/cms-http'
-import { createAuthentication } from '@klnap/database-postgres/authentication'
+import { createHealthHandler, jsonLogger } from '@aonida/backend'
+import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@aonida/http'
+import { createAuthentication } from '@aonida/database-postgres/authentication'
 import { migrationOptions } from './config.js'
 import { createApplicationRuntime } from './runtime.js'
 import type { ApplicationConfig } from './config.js'
@@ -67,7 +67,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     }
     const migration = await cms.database!.operations!.migrationStatus()
     if (migration.state !== 'up-to-date') {
-      throw new Error(`Migration history is ${migration.state}. ${migration.detail ?? ''} Check with tbd migration:status and apply reviewed migrations with tbd migrate.`)
+      throw new Error(`Migration history is ${migration.state}. ${migration.detail ?? ''} Check with aonida migration:status and apply reviewed migrations with aonida migrate.`)
     }
     if (!await usable()) throw new Error('The database or authentication schema is unavailable. Check the connection and apply the application migrations.')
 

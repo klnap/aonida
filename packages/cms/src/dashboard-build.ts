@@ -1,10 +1,11 @@
 import { createServer as createHttpServer } from 'node:http'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { build, createServer } from 'vite'
 import type { InlineConfig, PluginOption } from 'vite'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import type { ApplicationConfig } from './config.js'
 
 function developmentOverlay(): PluginOption {
@@ -32,31 +33,73 @@ function developmentOverlay(): PluginOption {
   ]
 }
 
-async function dashboardConfig(project: ApplicationConfig, root: string): Promise<InlineConfig> {
-  const host = resolve(root, '.tbd/dashboard')
-  const browserEntry = project.dashboard?.entry
-  let extension = ''
-  if (browserEntry) {
-    const file = resolve(root, browserEntry)
-    const fromProject = relative(root, file)
-    if (!fromProject || fromProject === '..' || fromProject.startsWith(`..${sep}`) || isAbsolute(fromProject) || !await Bun.file(file).exists()) {
-      throw new Error('dashboard.entry must point to an existing browser module inside the application.')
-    }
-    const specifier = relative(host, file).split(sep).join('/')
-    extension = `import config from ${JSON.stringify(specifier.startsWith('.') ? specifier : `./${specifier}`)}\n`
+const sensitiveFiles = /(?:^|\/)(?:\.env(?:\.[^/]+)?|[^/]+\.(?:key|pem|pfx|p12))$|\/(?:\.aonida|\.tbd)\/build(?:-[^/]+)?\//
+const serverFiles = /(?:^|\/)(?:(?:aonida|cms)\.config\.[cm]?[jt]s|[^/]+\.server\.[cm]?[jt]sx?)$/
+const browserEntries = /^(?:dashboard(?:\.css|-contract)?|browser|media(?:\/react|\/image-processing)?|rich-text(?:\/react|\/toc)?|sdk|ui(?:\/react)?)$/
+
+function browserBoundary(): PluginOption {
+  return {
+    name: 'aonida:dashboard-browser-boundary',
+    enforce: 'pre',
+    resolveId(source) {
+      const specifier = source.split('?')[0]!
+      if (/^@aonida\/(?:database-postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
+        /^@aonida\/(?:cms|backend)(?:\/|$)/.test(specifier) &&
+        !browserEntries.test(specifier.replace(/^@aonida\/(?:cms|backend)\/?/, ''))) {
+        this.error(`Server package ${specifier} cannot be imported by the Dashboard.`)
+      }
+    },
+    load(id) {
+      const filename = id.split('?')[0]!.replaceAll('\\', '/')
+      if (serverFiles.test(filename) || sensitiveFiles.test(filename)) {
+        this.error('Server-only modules cannot be imported by the Dashboard.')
+      }
+    },
   }
+}
+
+async function browserPath(root: string, host: string, path: string, key: string): Promise<string> {
+  const file = await realpath(resolve(root, path)).catch(() => undefined)
+  const fromProject = file && relative(await realpath(root), file)
+  if (!file || !fromProject || fromProject === '..' || fromProject.startsWith(`..${sep}`) || isAbsolute(fromProject) || !await Bun.file(file).exists()) {
+    throw new Error(`${key} must point to an existing file inside the application.`)
+  }
+  const specifier = relative(host, resolve(root, path)).split(sep).join('/')
+  return specifier.startsWith('.') ? specifier : `./${specifier}`
+}
+
+async function dashboardConfig(project: ApplicationConfig, root: string): Promise<InlineConfig> {
+  const host = resolve(root, '.aonida/dashboard')
+  const browserEntry = project.dashboard?.entry
+  const stylesheet = project.dashboard?.styles
+  const extension = browserEntry
+    ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
+    : ''
+  const css = stylesheet ? await browserPath(root, host, stylesheet, 'dashboard.styles') : '@aonida/cms/dashboard.css'
+  const favicon = project.dashboard?.favicon
+  const icon = favicon
+    ? resolve(host, await browserPath(root, host, favicon, 'dashboard.favicon'))
+    : new URL(import.meta.resolve('@aonida/dashboard/favicon.svg'))
+  const iconExtension = extname(favicon ?? 'favicon.svg').toLowerCase()
+  if (!['.svg', '.png', '.ico'].includes(iconExtension)) {
+    throw new Error('dashboard.favicon must be an SVG, PNG or ICO file.')
+  }
+  const iconName = `favicon${iconExtension}`
+  const html = await readFile(new URL('./dashboard.html', import.meta.url), 'utf8')
   await mkdir(host, { recursive: true })
   await Promise.all([
-    writeFile(resolve(host, 'index.html'), await readFile(new URL('./dashboard.html', import.meta.url))),
-    writeFile(resolve(host, 'main.js'), `import { mountDashboard } from '@klnap/cms/dashboard'\n${extension}mountDashboard(document.getElementById('root')${browserEntry ? ', config' : ''})\n`),
+    writeFile(resolve(host, iconName), await readFile(icon)),
+    writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
+    writeFile(resolve(host, 'main.js'), `import { mountDashboard } from '@aonida/cms/dashboard'\nimport ${JSON.stringify(css)}\n${extension}mountDashboard(document.getElementById('root')${browserEntry ? ', config' : ''})\n`),
   ])
   return {
     configFile: false,
     envDir: false,
-    envPrefix: 'TBD_PUBLIC_',
+    envPrefix: ['PUBLIC_', 'TBD_PUBLIC_'],
+    publicDir: false,
     root: host,
     base: '/dashboard/',
-    plugins: [react()],
+    plugins: [browserBoundary(), react(), stylesheet ? tailwindcss() : false],
     resolve: { dedupe: ['react', 'react-dom'] },
   }
 }
@@ -80,7 +123,11 @@ export async function developDashboard(project: ApplicationConfig, root: string,
     server: {
       middlewareMode: { server: http },
       hmr: { server: http },
-      fs: { allow: [root] },
+      fs: {
+        allow: [root],
+        deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
+          '**/*.server.*', '**/aonida.config.*', '**/cms.config.*', '**/{.aonida,.tbd}/{build,build-*}/**'],
+      },
       proxy: Object.fromEntries(proxyPaths.map(path => [path, proxy])),
     },
   })

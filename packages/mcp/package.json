@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/cms-mcp",
+  "name": "@aonida/mcp",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@klnap/cms-backend": "workspace:*"
+    "@aonida/backend": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {

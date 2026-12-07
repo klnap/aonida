@@ -1,4 +1,5 @@
 node_modules/
+.aonida/
 .tbd/
 dist/
 apps/playground/.generated/

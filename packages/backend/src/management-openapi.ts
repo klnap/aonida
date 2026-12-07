@@ -151,10 +151,10 @@ export function managementOpenApi(): Record<string, unknown> {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'TBD-CMS Management API (local Playground)',
+      title: 'aonida. Management API',
       version: '1',
-      description: 'Management transport of the local Playground. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. '
-        + 'Requests are also restricted to loopback Hosts, refused in production mode and, for mutations, gated by DASHBOARD_LOCAL_MUTATIONS, a same-origin Origin header (cookies) and application/json (except uploads); these are restrictions, never authentication. Sending both a session cookie and a key is rejected as ambiguous. '
+      description: 'Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. '
+        + 'The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. '
         + 'Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying.',
     },
     servers: [{ url: 'http://127.0.0.1:{port}', variables: { port: { default: '4173' } } }],

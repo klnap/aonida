@@ -5,11 +5,11 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { permissions } from '@klnap/cms-backend/browser'
-import type { Permission } from '@klnap/cms-backend/browser'
+import { permissions } from '@aonida/backend/browser'
+import type { Permission } from '@aonida/backend/browser'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
-import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
 export function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
   switch (permission) {

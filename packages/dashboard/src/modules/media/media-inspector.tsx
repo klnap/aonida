@@ -5,14 +5,14 @@ import { useTranslation } from 'react-i18next'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Drawer, Heading, Skeleton, Text } from '@medusajs/ui'
-import type { MediaCatalogEntry } from '@klnap/cms-backend/browser'
-import type { AssetUsage } from '@klnap/cms-backend/browser'
+import type { MediaCatalogEntry } from '@aonida/backend/browser'
+import type { AssetUsage } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardBootstrap, DashboardDocument, DashboardMediaMetadata } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardDocument, DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
 import { mediaQueryKey, mediaUsageKey, posterTarget } from '../../core/api/media-state.js'
 import { formatDuration, formatFileSize } from '../../components/dashboard-format.js'
 import { assetMetadataOptions, AssetUsagePreview, MediaThumbnail, asUsage } from './media-preview.js'
-import { MediaPlayer } from '@klnap/cms-backend/media/react'
+import { MediaPlayer } from '@aonida/backend/media/react'
 
 
 export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, showRecord, registerModal, placement = 'panel', previewUsage, document: knownDocument, metadata: knownMetadata }: {

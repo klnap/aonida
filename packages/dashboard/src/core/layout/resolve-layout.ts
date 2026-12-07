@@ -1,5 +1,5 @@
-import { layoutPreferenceVersion } from '@klnap/cms-backend/dashboard-contract'
-import type { LayoutPreference } from '@klnap/cms-backend/dashboard-contract'
+import { layoutPreferenceVersion } from '@aonida/backend/dashboard-contract'
+import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
 import { LayoutDefinitionError } from './types.js'
 import type { LayoutDefinition, LayoutEntry, LayoutSource, ResolvedLayout } from './types.js'
 

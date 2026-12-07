@@ -1,4 +1,4 @@
-import type { createRuntime, JsonValue } from '@klnap/cms'
+import type { createRuntime, JsonValue } from '@aonida/cms'
 
 type Runtime = Awaited<ReturnType<typeof createRuntime>>
 

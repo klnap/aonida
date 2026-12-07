@@ -1,4 +1,4 @@
-import { Migration } from '@klnap/database-postgres'
+import { Migration } from '@aonida/database-postgres'
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class Migration20261207005505_missing_revision_locale_indexes extends Migration {

@@ -3,157 +3,157 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "paths": {
-      "@klnap/cms": [
+      "@aonida/cms": [
         "./packages/cms/src/index.ts"
       ],
-      "@klnap/cms/database": [
+      "@aonida/cms/database": [
         "./packages/cms/src/database.ts"
       ],
-      "@klnap/cms/dashboard-contract": [
+      "@aonida/cms/dashboard-contract": [
         "./packages/cms/src/dashboard-contract.ts"
       ],
-      "@klnap/cms/rich-text": [
+      "@aonida/cms/rich-text": [
         "./packages/cms/src/rich-text.ts"
       ],
-      "@klnap/cms/rich-text/react": [
+      "@aonida/cms/rich-text/react": [
         "./packages/cms/src/rich-text/react.ts"
       ],
-      "@klnap/cms/rich-text/toc": [
+      "@aonida/cms/rich-text/toc": [
         "./packages/cms/src/rich-text/toc.ts"
       ],
-      "@klnap/cms/media": [
+      "@aonida/cms/media": [
         "./packages/cms/src/media.ts"
       ],
-      "@klnap/cms/media/react": [
+      "@aonida/cms/media/react": [
         "./packages/cms/src/media/react.ts"
       ],
-      "@klnap/cms/sdk": [
+      "@aonida/cms/sdk": [
         "./packages/cms/src/sdk.ts"
       ],
-      "@klnap/cms/sdk/typegen": [
+      "@aonida/cms/sdk/typegen": [
         "./packages/cms/src/sdk/typegen.ts"
       ],
-      "@klnap/cms/storage": [
+      "@aonida/cms/storage": [
         "./packages/cms/src/storage.ts"
       ],
-      "@klnap/cms/storage/local": [
+      "@aonida/cms/storage/local": [
         "./packages/cms/src/storage/local.ts"
       ],
-      "@klnap/cms/ui": [
+      "@aonida/cms/ui": [
         "./packages/cms/src/ui.ts"
       ],
-      "@klnap/cms/ui/react": [
+      "@aonida/cms/ui/react": [
         "./packages/cms/src/ui/react.ts"
       ],
-      "@klnap/cms/management-contracts": [
+      "@aonida/cms/management-contracts": [
         "./packages/cms/src/management-contracts.ts"
       ],
-      "@klnap/cms/browser": [
+      "@aonida/cms/browser": [
         "./packages/cms/src/browser.ts"
       ],
-      "@klnap/cms/media/image-processing": [
+      "@aonida/cms/media/image-processing": [
         "./packages/cms/src/media/image-processing.ts"
       ],
-      "@klnap/dashboard": [
+      "@aonida/dashboard": [
         "./packages/dashboard/src/index.ts"
       ],
-      "@klnap/dashboard/i18n": [
+      "@aonida/dashboard/i18n": [
         "./packages/dashboard/src/i18n/index.ts"
       ],
-      "@klnap/database-postgres": [
+      "@aonida/database-postgres": [
         "./packages/database-postgres/src/index.ts"
       ],
-      "@klnap/database-postgres/authentication": [
+      "@aonida/database-postgres/authentication": [
         "./packages/database-postgres/src/authentication.ts"
       ],
       "@/*": [
         "./apps/web/src/*"
       ],
-      "@klnap/cms-example-module": [
+      "@aonida/example-module": [
         "./modules/example/index.ts"
       ],
-      "@klnap/cms-example-module/rich-text": [
+      "@aonida/example-module/rich-text": [
         "./modules/example/rich-text.ts"
       ],
-      "@klnap/cms-sdk": [
+      "@aonida/sdk": [
         "./packages/sdk/src/index.ts"
       ],
-      "@klnap/cms-sdk/contracts": [
+      "@aonida/sdk/contracts": [
         "./packages/sdk/src/contracts.ts"
       ],
-      "@klnap/cms-mcp": [
+      "@aonida/mcp": [
         "./packages/mcp/src/index.ts"
       ],
-      "@klnap/cms-mcp/management-client": [
+      "@aonida/mcp/management-client": [
         "./packages/mcp/src/management-client.ts"
       ],
-      "@klnap/cms-mcp/stdio": [
+      "@aonida/mcp/stdio": [
         "./packages/mcp/src/stdio.ts"
       ],
-      "@klnap/cms-cli": [
+      "@aonida/cli": [
         "./packages/cli/src/index.ts"
       ],
-      "@klnap/cms-http": [
+      "@aonida/http": [
         "./packages/http/src/index.ts"
       ],
-      "@klnap/cms-backend": [
+      "@aonida/backend": [
         "./packages/backend/src/index.ts"
       ],
-      "@klnap/cms-backend/database": [
+      "@aonida/backend/database": [
         "./packages/backend/src/database/index.ts"
       ],
-      "@klnap/cms-backend/dashboard-contract": [
+      "@aonida/backend/dashboard-contract": [
         "./packages/backend/src/dashboard-contract/index.ts"
       ],
-      "@klnap/cms-backend/rich-text": [
+      "@aonida/backend/rich-text": [
         "./packages/backend/src/rich-text/index.ts"
       ],
-      "@klnap/cms-backend/rich-text/react": [
+      "@aonida/backend/rich-text/react": [
         "./packages/backend/src/rich-text/react.tsx"
       ],
-      "@klnap/cms-backend/rich-text/toc": [
+      "@aonida/backend/rich-text/toc": [
         "./packages/backend/src/rich-text/toc.tsx"
       ],
-      "@klnap/cms-backend/media": [
+      "@aonida/backend/media": [
         "./packages/backend/src/media/index.ts"
       ],
-      "@klnap/cms-backend/media/react": [
+      "@aonida/backend/media/react": [
         "./packages/backend/src/media/react.ts"
       ],
-      "@klnap/cms-backend/sdk": [
+      "@aonida/backend/sdk": [
         "./packages/backend/src/sdk/index.ts"
       ],
-      "@klnap/cms-backend/sdk/typegen": [
+      "@aonida/backend/sdk/typegen": [
         "./packages/backend/src/sdk/typegen.ts"
       ],
-      "@klnap/cms-backend/storage": [
+      "@aonida/backend/storage": [
         "./packages/backend/src/storage/index.ts"
       ],
-      "@klnap/cms-backend/storage/local": [
+      "@aonida/backend/storage/local": [
         "./packages/backend/src/storage/local.ts"
       ],
-      "@klnap/cms-backend/ui": [
+      "@aonida/backend/ui": [
         "./packages/backend/src/ui/index.ts"
       ],
-      "@klnap/cms-backend/ui/react": [
+      "@aonida/backend/ui/react": [
         "./packages/backend/src/ui/react.ts"
       ],
-      "@klnap/cms-backend/management-contracts": [
+      "@aonida/backend/management-contracts": [
         "./packages/backend/src/management-contracts.ts"
       ],
-      "@klnap/cms-backend/browser": [
+      "@aonida/backend/browser": [
         "./packages/backend/src/browser.ts"
       ],
-      "@klnap/cms-backend/media/image-processing": [
+      "@aonida/backend/media/image-processing": [
         "./packages/backend/src/media/image-processing.ts"
       ],
-      "@klnap/cms/dashboard": [
+      "@aonida/cms/dashboard": [
         "./packages/cms/src/dashboard.ts"
       ],
-      "@klnap/cms/mcp": [
+      "@aonida/cms/mcp": [
         "./packages/cms/src/mcp.ts"
       ],
-      "@klnap/cms/migrations": [
+      "@aonida/cms/migrations": [
         "./packages/cms/src/migrations.ts"
       ]
     }

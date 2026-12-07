@@ -11,6 +11,12 @@ const fontOutputDirectory = resolve(outputDirectory, 'fonts')
 await mkdir(fontOutputDirectory, { recursive: true })
 await copyFile(resolve(root, 'src/assets/MEDUSA-LICENSE.txt'), resolve(outputDirectory, 'MEDUSA-LICENSE.txt'))
 await copyFile(resolve(root, "src/assets/SHADCN-LICENSE.txt"), resolve(outputDirectory, "SHADCN-LICENSE.txt"))
+await Promise.all([
+  ['favicon.svg', 'favicon.svg'],
+  ['aonida-wordmark-light.svg', 'aonida-wordmark-light.svg'],
+  ['aonida-wordmark-dark.svg', 'aonida-wordmark-dark.svg'],
+  ['CHILLAX-ATTRIBUTION.txt', 'CHILLAX-ATTRIBUTION.txt'],
+].map(([source, destination]) => copyFile(resolve(root, `src/assets/${source}`), resolve(outputDirectory, destination))))
 await Promise.all(['Inter-OFL.txt', 'Roboto-Mono-OFL.txt', 'NOTICE.txt'].map(name => copyFile(resolve(fontSourceDirectory, name), resolve(fontOutputDirectory, name))))
 await build({
   configFile: false,
@@ -31,4 +37,4 @@ await build({
   },
 })
 await rm(resolve(outputDirectory, 'styles-build.js'), { force: true })
-console.log('Compiled @klnap/dashboard/styles.css with the Medusa UI preset and Dashboard sources.')
+console.log('Compiled @aonida/dashboard/styles.css with the Medusa UI preset and Dashboard sources.')

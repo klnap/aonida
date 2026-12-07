@@ -3,7 +3,7 @@ import { openAsBlob } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { concat, exchange, invalidArguments as usage, managementApi as api, ManagementClientError as CLIError, request, resolveManagementTarget, safeMessage, segment, transferTimeoutMs } from '@klnap/cms-mcp/management-client'
+import { concat, exchange, invalidArguments as usage, managementApi as api, ManagementClientError as CLIError, request, resolveManagementTarget, safeMessage, segment, transferTimeoutMs } from '@aonida/mcp/management-client'
 import process from 'node:process'
 import type {
   ManagementConfigurationApplyResponse,
@@ -11,7 +11,7 @@ import type {
   ManagementConfigurationResponse,
   ManagementModelLocalePolicyResponse,
   ManagementTranslationResponse,
-} from '@klnap/cms-backend'
+} from '@aonida/backend'
 
 const maxInputBytes = 1_048_576
 const maxUploadBytes = 100 * 1_048_576
@@ -50,7 +50,7 @@ const save = (method: 'POST' | 'PATCH' | 'PUT', path: (c: Context) => string, wi
   request(c.target, method, path(c), { ...(withScope ? editScope(c.options) : optional(c.options, 'locale')), data: await readJSONInput(requiredOption(c.options, 'file')), ...(withScope ? optionalVersion(c.options) : {}) })
 
 const commands: Record<string, Command> = {
-  'mcp': { usage: 'mcp [--allow-writes] [--allow-translation]', options: ['allow-writes', 'allow-translation'], async run(c) { const { serveMcp } = await import('@klnap/cms-mcp/stdio'); await serveMcp({ target: c.target, allowWrites: c.options.get('allow-writes') === true, allowTranslation: c.options.get('allow-translation') === true }) } },
+  'mcp': { usage: 'mcp [--allow-writes] [--allow-translation]', options: ['allow-writes', 'allow-translation'], async run(c) { const { serveMcp } = await import('@aonida/mcp/stdio'); await serveMcp({ target: c.target, allowWrites: c.options.get('allow-writes') === true, allowTranslation: c.options.get('allow-translation') === true }) } },
   'status': { usage: 'status', run: get(() => `${api}/project`) },
   'diagnostics': { usage: 'diagnostics', run: get(() => `${api}/diagnostics`) },
   'openapi': { usage: 'openapi', run: get(() => `${api}/openapi.json`) },
@@ -338,14 +338,14 @@ async function downloadMedia(c: Context): Promise<unknown> {
 
 
 function helpText(): string {
-  return `TBD CMS local development CLI\n\n` +
-    `Usage: bun run tbd <command> --url http://127.0.0.1:4173 [--json]\n` +
-    `Target may instead come from TBD_CMS_URL. The local client accepts an explicit loopback development origin.\n\n` +
+  return `aonida. local development CLI\n\n` +
+    `Usage: bun run aonida <command> --url http://127.0.0.1:4173 [--json]\n` +
+    `Target may instead come from AONIDA_URL. The local client accepts an explicit loopback development origin.\n\n` +
     `Commands:\n${Object.values(commands).map(command => `  ${command.usage}`).join('\n')}\n\n` +
     `Updates to publishing-enabled documents and all publication, revision and Trash operations require an expected document version. Conflicts are returned without retry.\n` +
     `Trash and restore need the impact token printed by 'documents impact'. Permanent deletion is not available.\n` +
     `Input files are JSON objects of at most 1 MiB, or - for piped stdin. Uploads stream a file of at most 100 MiB; downloads stream to --out.\n` +
-    `Authentication: set TBD_API_KEY (environment only, never an argument) to a credential issued in the Dashboard under Account > Access tokens. What the CLI may do is decided by that credential; 401 means missing, invalid, expired or revoked, 403 means not permitted.\n` +
+    `Authentication: set AONIDA_API_KEY (environment only, never an argument) to a credential issued in the Dashboard under Account > Access tokens. What the CLI may do is decided by that credential; 401 means missing, invalid, expired or revoked, 403 means not permitted.\n` +
     `MCP: 'mcp' serves a local stdio MCP server for the fixed --url target. It is read-only unless --allow-writes (state-changing tools) or --allow-translation (provider-backed translation) is passed; the Management API still enforces its own switches. Stdout carries protocol messages only. Binary media transfer stays in this CLI.\n` +
     `Operations: 'diagnostics' reports bounded evidence (database, schema, migrations when a manifest is supplied, Outbox queue); 'outbox retry' requeues one terminal delivery with a fresh attempt budget and may deliver it again.\n` +
     `Translation: 'translation field|document|missing' sends editorial text to the configured provider (it may incur cost), returns a suggestion and saves nothing; existing target content is kept unless --replace-existing. Save accepted values with 'documents update --scope localized --locale <target> --version <suggestion.version>'.\n` +

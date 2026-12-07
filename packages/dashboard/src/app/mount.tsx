@@ -1,4 +1,3 @@
-import '@klnap/dashboard/styles.css'
 import { isNotFound } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

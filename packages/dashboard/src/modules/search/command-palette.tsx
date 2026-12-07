@@ -15,9 +15,9 @@ import { DashboardModelIconsContext, dashboardModelIcon } from '../../core/exten
 import type { CommandBarShortcut, CommandEntry, DashboardActionContext, DashboardActionIcon, DashboardActionSurface, DashboardShortcut, PaletteMode } from '../../core/extensions/dashboard-actions.js'
 import { InlineError } from '../../components/dashboard-states.js'
 import { localeName } from '../../components/locale-label.js'
-import type { MediaIdentity } from '@klnap/cms-backend/browser'
-import type { DashboardSearchResult } from '@klnap/cms-backend/dashboard-contract'
-import type { DashboardBootstrap, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { MediaIdentity } from '@aonida/backend/browser'
+import type { DashboardSearchResult } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
 
 interface PaletteProps {
   readonly mode: PaletteMode | undefined

@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/browser'
+export * from '@aonida/backend/browser'

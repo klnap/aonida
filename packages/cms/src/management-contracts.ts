@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/management-contracts'
+export * from '@aonida/backend/management-contracts'

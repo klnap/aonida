@@ -6,9 +6,9 @@ import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Button, Drawer, Heading, Select, StatusBadge, Tabs, Text } from '@medusajs/ui'
-import type { IntegrityIssue, ImpactInput, ImpactResult } from '@klnap/cms-backend/browser'
+import type { IntegrityIssue, ImpactInput, ImpactResult } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 import { InlineError } from '../../components/dashboard-states.js'
 
 export type IntegrityView = 'readiness' | 'dependencies' | 'quality'
@@ -61,7 +61,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
   version?: number | undefined
   locale?: string | undefined
   locales: readonly string[]
-  workspace?: import('@klnap/cms-backend/browser').LocalizationWorkspace | undefined
+  workspace?: import('@aonida/backend/browser').LocalizationWorkspace | undefined
   allLocales: boolean
   stage: 'draft' | 'published'
   writable: boolean

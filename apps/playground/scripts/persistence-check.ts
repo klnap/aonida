@@ -1,7 +1,7 @@
 import { SQL } from 'bun'
-import { createCMS, localStorage, OperationError } from '@klnap/cms'
-import { postgres } from '@klnap/database-postgres'
-import { config } from '../cms.config.js'
+import { createCMS, localStorage, OperationError } from '@aonida/cms'
+import { postgres } from '@aonida/database-postgres'
+import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /**

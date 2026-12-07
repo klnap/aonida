@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/sdk/typegen'
+export * from '@aonida/backend/sdk/typegen'

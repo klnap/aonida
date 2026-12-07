@@ -2,9 +2,9 @@ import { MediaEditorSlot } from './media-editor-slot.js'
 import { Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@medusajs/ui'
-import type { AssetUsage } from '@klnap/cms-backend/browser'
-import { normalizeMediaFraming } from '@klnap/cms-backend/browser'
-import type { MediaFraming } from '@klnap/cms-backend/browser'
+import type { AssetUsage } from '@aonida/backend/browser'
+import { normalizeMediaFraming } from '@aonida/backend/browser'
+import type { MediaFraming } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { AssetPicker } from './media-picker.js'
 import type { AssetChoice } from './media-picker.js'
@@ -62,7 +62,7 @@ export function ChooseAssetModal({ client, model, kind, initialSelection, onClos
   client: DashboardClient
   model?: string | undefined
   kind?: 'image' | 'video' | undefined
-  initialSelection?: readonly import('@klnap/cms-backend/browser').MediaIdentity[] | undefined
+  initialSelection?: readonly import('@aonida/backend/browser').MediaIdentity[] | undefined
   onClose(): void
   onSelect(choice: AssetChoice): void
 }) {

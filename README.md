@@ -1,22 +1,28 @@
-# TBD-CMS
+# aonida.
 
-TBD-CMS is an installable, code-first TypeScript CMS framework. Applications define native content models and explicit extensions; the framework owns PostgreSQL integration, migration tooling, authentication, APIs, Dashboard delivery and runtime lifecycle.
+The modern headless CMS for editors, developers, and agents.
+
+Made for editors.<br>
+Built for developers.<br>
+Ready for agents.
+
+The name takes inspiration from the Aonides, a classical poetic name for the Muses associated with Aonia and Mount Helicon.
 
 ## Create an application
 
 The current distribution can be installed from packed artifacts in a local registry. Public npm installation depends on a published release.
 
 ```sh
-bun create @klnap/cms my-project
+bun create aonida my-project
 cd my-project
 cp .env.example .env
 ```
 
-Set `DATABASE_URL` to a PostgreSQL database URL. Generate independent secrets with `openssl rand -hex 32` and set `BETTER_AUTH_SECRET` and `DASHBOARD_SETUP_TOKEN` in `.env`. The setup token grants one-time administrator provisioning authority. Keep the environment file private.
+Set `DATABASE_URL` to a PostgreSQL database URL. Generate independent secrets with `openssl rand -hex 32` and set `BETTER_AUTH_SECRET` and `AONIDA_SETUP_TOKEN` in `.env`. The setup token grants one-time administrator provisioning authority. Keep the environment file private.
 
 ```sh
-bun run tbd migration:create initial
-bun run tbd migrate
+bun run aonida migration:create initial
+bun run aonida migrate
 bun dev
 ```
 
@@ -24,10 +30,10 @@ Open the Dashboard at the local address reported by the CLI and complete protect
 
 ## Models and configuration
 
-The generated project has one primary configuration, `cms.config.ts`:
+The generated project has one primary configuration, `aonida.config.ts`:
 
 ```ts
-import { defineConfig } from '@klnap/cms'
+import { defineConfig } from '@aonida/cms'
 import { articles } from './src/models/articles.js'
 import { pages } from './src/models/pages.js'
 
@@ -39,14 +45,14 @@ export default defineConfig({
 
 Model definitions use the exported native `Collection` / `Singleton` contracts. Modules are registered explicitly in `modules`; they can provide models, field types, model extensions and lifecycle hooks. See `starters/default/src/models/` for the starter examples. Application-owned migrations live in `migrations/orm/`. The framework records its initial schema in the same migration history.
 
-Use `bun run tbd migration:create <name>` to generate a reviewed migration, `bun run tbd migrate` to apply it and `bun run tbd migration:status` to inspect migration state. `bun run tbd types:generate [output-file]` generates Content API types from the configured models.
+Use `bun run aonida migration:create <name>` to generate a reviewed migration, `bun run aonida migrate` to apply it and `bun run aonida migration:status` to inspect migration state. `bun run aonida types:generate [output-file]` generates Content API types from the configured models.
 
 ## Dashboard and application extensions
 
-The built-in Dashboard is part of the installed framework. Consumer browser code is registered through `dashboard.entry`; that module exports a typed `DashboardConfig` from `@klnap/cms/dashboard`:
+The built-in Dashboard is part of the installed framework. Consumer browser code is registered through `dashboard.entry`; that module exports a typed `DashboardConfig` from `@aonida/cms/dashboard`:
 
 ```tsx
-import type { DashboardConfig, DashboardExtension, DashboardPage } from '@klnap/cms/dashboard'
+import type { DashboardConfig, DashboardExtension, DashboardPage } from '@aonida/cms/dashboard'
 
 function EditorialPage() {
   return <h1>Editorial overview</h1>
@@ -68,10 +74,10 @@ const extensions = [{
 export default { pages, extensions } satisfies DashboardConfig
 ```
 
-Set `dashboard: { entry: './src/dashboard/index.tsx' }` in `cms.config.ts`. Add the server-side module to `modules` with the same stable ID and its interface translations.
+Set `dashboard: { entry: './src/dashboard/index.tsx' }` in `aonida.config.ts`. Add the server-side module to `modules` with the same stable ID and its interface translations.
 
 ```ts
-import type { Module } from '@klnap/cms'
+import type { Module } from '@aonida/cms'
 
 export const example = {
   id: 'example',
@@ -87,39 +93,39 @@ Application storage and translation adapters implement the exported `StorageAdap
 
 ## Commands and production
 
-Generated scripts are `bun dev`, `bun build` and `bun start`. The framework CLI is available as the project-local `tbd` executable; use `bun run tbd ...` so package managers do not resolve an unrelated global command. Run `bun run tbd --help` for supported commands.
+Generated scripts are `bun dev`, `bun build` and `bun start`. The framework CLI is available as the project-local `aonida` executable; use `bun run aonida ...` so package managers do not resolve an unrelated global command. Run `bun run aonida --help` for supported commands.
 
-`bun build` writes the server configuration and Dashboard assets to the Git-ignored `.tbd/build/` directory. Deploy that directory with the project's installed dependencies, application migrations, and environment configuration. Run `bun start` from the project directory. The production process loads the compiled server configuration and serves the built Dashboard over a loopback listener.
+`bun build` writes the server configuration and Dashboard assets to the Git-ignored `.aonida/build/` directory. Deploy that directory with the project's installed dependencies, application migrations, and environment configuration. Run `bun start` from the project directory. The production process loads the compiled server configuration and serves the built Dashboard over a loopback listener.
 
 Set `BETTER_AUTH_SECRET` and `AUTH_BASE_URL` to the production secret and public HTTPS origin. Configure the reverse proxy to terminate TLS and preserve the original `Host` header. The listener defaults to port 4173 and accepts `PORT`. A trusted proxy IP header, if configured, must be set by your reverse proxy after stripping incoming values. Check `/health/ready` and shut down with SIGINT or SIGTERM. In development, Vite reloads browser changes and Bun reloads changed server configuration and model modules. Restart `bun dev` after changing environment variables.
 
-To deliver cache invalidations, configure `delivery.outbox` with stable target names and a dispatcher, then run `bun run tbd outbox:process` from a trusted scheduled job. The command processes one batch. PostgreSQL owns claims and retries.
+To deliver cache invalidations, configure `delivery.outbox` with stable target names and a dispatcher, then run `bun run aonida outbox:process` from a trusted scheduled job. The command processes one batch. PostgreSQL owns claims and retries.
 
-Use a scoped key from **Account → Access tokens** in `TBD_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `TBD_CMS_URL`.
+Use a scoped key from **Account → Access tokens** in `AONIDA_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
 
 ```sh
-bun run tbd management --help
-bun run tbd status --url http://127.0.0.1:4173 --json
-bun run tbd mcp --url http://127.0.0.1:4173
+bun run aonida management --help
+bun run aonida status --url http://127.0.0.1:4173 --json
+bun run aonida mcp --url http://127.0.0.1:4173
 ```
 
-Remote MCP requires `remoteMcp: { resource: 'https://cms.example.com/mcp' }` on the same origin as `AUTH_BASE_URL`. Each connection uses an administrator-approved OAuth grant limited by permission, model and locale. See the [official Agent Skill](skills/tbd-cms/SKILL.md) for editorial workflows and tool contracts.
+Remote MCP requires `remoteMcp: { resource: 'http://127.0.0.1:4173/mcp' }` on the same origin as `AUTH_BASE_URL`. Each connection uses an administrator-approved OAuth grant limited by permission, model and locale. See the [official Agent Skill](skills/aonida/SKILL.md) for editorial workflows and tool contracts.
 
 ## Headless SDK
 
 Frontend applications can install the independent SDK without the CMS runtime:
 
 ```sh
-bun add @klnap/cms-sdk
+bun add @aonida/sdk
 ```
 
-Generate `content.generated.ts` in the CMS project with `bun run tbd types:generate content.generated.ts` and make those types available to the frontend.
+Generate `content.generated.ts` in the CMS project with `bun run aonida types:generate content.generated.ts` and make those types available to the frontend.
 
 ```ts
-import { createClient } from '@klnap/cms-sdk'
+import { createClient } from '@aonida/sdk'
 import type { ContentSchema } from './content.generated.js'
 
-const client = createClient<ContentSchema>({ url: 'https://cms.example.com', locale: 'en' })
+const client = createClient<ContentSchema>({ url: 'http://127.0.0.1:4173', locale: 'en' })
 const articles = await client.find({ collection: 'articles', select: { title: true } })
 ```
 
@@ -127,6 +133,16 @@ Public reads use the published representation and honor explicit grants on model
 
 ## Maintainer workspace
 
-The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, the example module in `modules/example/`, and the default starter in `starters/default/`. Main distributed packages are `@klnap/cms`, `@klnap/cms-sdk` and the creator `@klnap/create-cms`; the facade composes backend, HTTP, CLI, MCP, Dashboard and PostgreSQL packages. See [Architecture foundation](docs/architecture/foundation.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
+The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, the example module in `modules/example/`, and the default starter in `starters/default/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes backend, HTTP, CLI, MCP, Dashboard and PostgreSQL packages. See [Architecture foundation](docs/architecture/foundation.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
+
+## Dashboard styles and compatibility
+
+The default starter keeps server environment validation in `src/env.server.ts` with T3 Env Core and Zod. Dashboard code can access explicitly public `PUBLIC_*` environment values. The browser build rejects imports from server-only files and framework server entry points.
+
+Register `src/dashboard/global.css` as `dashboard.styles`. Import `@aonida/cms/dashboard.css` first for the built-in Dashboard, then add application styles and Tailwind utility sources. The framework supplies the Vite and Tailwind pipeline. Keep custom styles in the application and use explicit `@source` entries when extension code lives outside its Dashboard directory.
+
+Set `branding: { name, logo }` in the browser-side Dashboard config to supply the application identity. Both properties are optional. A name by itself replaces the default logo with the application name. Set `dashboard.favicon` in `aonida.config.ts` to an application SVG, PNG or ICO file. The default wordmark uses outlined Chillax Medium glyphs by Indian Type Foundry, and the interface uses Inter. [Chillax on Fontshare](https://www.fontshare.com/fonts/chillax)
+
+The CLI prefers `AONIDA_URL` and `AONIDA_API_KEY`. The setup endpoint prefers `AONIDA_SETUP_TOKEN`. Earlier environment names still work as fallbacks. Existing session cookies, API credentials, MCP tool names, webhook events, cache tags, browser preferences, advisory locks, and database identifiers retain their compatibility values. Existing pre-release projects use `aonida.config.ts`, new package imports, and a fresh application build. For source-based migration files that import the former framework package, update the import path and preserve the migration name and SQL.

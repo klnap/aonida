@@ -1,8 +1,8 @@
-import { createCMS, createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@klnap/cms'
-import { postgres } from '@klnap/database-postgres'
-import { validateRichText } from '@klnap/cms/rich-text'
-import { renameExampleRecord } from '@klnap/cms-example-module'
-import { config } from './cms.config.js'
+import { createCMS, createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@aonida/cms'
+import { postgres } from '@aonida/database-postgres'
+import { validateRichText } from '@aonida/cms/rich-text'
+import { renameExampleRecord } from '@aonida/example-module'
+import { config } from './aonida.config.js'
 
 import { withIsolatedFixture } from './scripts/isolated-fixture.js'
 
@@ -44,7 +44,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(firstRichSnapshot?.snapshot?.richContent !== undefined, 'Rich Text revisions preserve the original ProseMirror snapshot')
     const compiledRichModel = cms.schema.models.find(model => model.id === 'articles')
     if (!compiledRichModel) throw new Error('Articles compiled schema is unavailable.')
-    const richDiff = diffContent(compiledRichModel, firstRichSnapshot!.snapshot!, richChanged as unknown as Record<string, import('@klnap/cms').JsonValue>, { stage: 'draft', locale: 'pl' })
+    const richDiff = diffContent(compiledRichModel, firstRichSnapshot!.snapshot!, richChanged as unknown as Record<string, import('@aonida/cms').JsonValue>, { stage: 'draft', locale: 'pl' })
     assert(richDiff.changes.some(change => change.path.some(segment => segment.type === 'richTextNode')), 'schema-aware diff identifies ProseMirror structure and stable node paths')
     const richRestored = await cms.api.restoreRevision({ model: 'articles', id: richDraft.id, locale: 'pl', revisionId: firstRichRevision.id, expectedVersion: requiredVersion(richChanged) })
     assert(nestedNodeId(richRestored.richContent as unknown as { content: readonly unknown[] }, 'heading') === originalHeadingId, 'Rich Text restore preserves historical node IDs')

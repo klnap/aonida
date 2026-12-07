@@ -1,16 +1,16 @@
-import type { LayoutPreference } from '@klnap/cms/dashboard-contract'
+import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
-import { createCMS, localStorage } from '@klnap/cms'
-import { postgres } from '@klnap/database-postgres'
-import { config } from '../cms.config.js'
-import { createAdminAPI } from '@klnap/cms-http'
+import { createCMS, localStorage } from '@aonida/cms'
+import { postgres } from '@aonida/database-postgres'
+import { config } from '../aonida.config.js'
+import { createAdminAPI } from '@aonida/http'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
-const playwrightModule = process.env.TBD_DASHBOARD_PLAYWRIGHT_MODULE
-const executable = process.env.TBD_DASHBOARD_CHROMIUM
-if (!playwrightModule || !executable) throw new Error('Set TBD_DASHBOARD_PLAYWRIGHT_MODULE and TBD_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
+const playwrightModule = process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE
+const executable = process.env.AONIDA_DASHBOARD_CHROMIUM
+if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
 
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
@@ -67,7 +67,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       },
     }
     const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
-    const assets = join(import.meta.dir, '../.tbd/build/dashboard/')
+    const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
     app.get('/dashboard/_assets/*', serveStatic({
       root: assets,
       rewriteRequestPath: path => path.slice('/dashboard/'.length),
@@ -77,7 +77,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, TBD_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, TBD_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id }) },
+        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }

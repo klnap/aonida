@@ -1,4 +1,4 @@
-import type { PublicQueryField, PublicQuerySchema } from '@klnap/cms-sdk/contracts'
+import type { PublicQueryField, PublicQuerySchema } from '@aonida/sdk/contracts'
 import type { CompiledField, CompiledSchema } from '../schema.js'
 import { isPublicContentFilterField, isPublicContentProjectionField, isPublicContentSortField, publicSearchFields } from './plan.js'
 
@@ -20,7 +20,7 @@ export interface PresetStore {
   read(actor: string): Promise<PresetLibrary>
   update(actor: string, change: (library: PresetLibrary) => PresetLibrary): Promise<PresetLibrary>
 }
-export type { PublicQueryField, PublicQuerySchema } from '@klnap/cms-sdk/contracts'
+export type { PublicQueryField, PublicQuerySchema } from '@aonida/sdk/contracts'
 export interface QueryPlaygroundData extends PresetLibrary { schema: PublicQuerySchema }
 
 const filterableScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])

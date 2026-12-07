@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { EditorialFeedMode } from '@klnap/cms-backend/browser'
+import type { EditorialFeedMode } from '@aonida/backend/browser'
 
 export interface WorkspaceReference {
   readonly model: string

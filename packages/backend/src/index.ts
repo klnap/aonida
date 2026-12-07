@@ -148,7 +148,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     if (config.initialization?.locale) {
       if (!database?.localization) throw new OperationError('DATABASE_ADAPTER_ERROR', 'Config.initialization requires a database adapter with the project locale registry.')
       if (!(await database.localization.read()).initialized) {
-        await project.initialize({ projectName: config.initialization.projectName ?? 'TBD-CMS', locale: config.initialization.locale })
+        await project.initialize({ projectName: config.initialization.projectName ?? 'aonida.', locale: config.initialization.locale })
       }
     }
     if (database?.localization) {

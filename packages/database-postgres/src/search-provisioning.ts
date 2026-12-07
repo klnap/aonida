@@ -1,7 +1,7 @@
 import { createOrm, databaseOf, sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
-import { OperationError } from '@klnap/cms-backend'
-import type { CompiledSchema } from '@klnap/cms-backend/database'
+import { OperationError } from '@aonida/backend'
+import type { CompiledSchema } from '@aonida/backend/database'
 import { compilePostgresSchema } from './schema.js'
 import { dbObject, identity, installSource, qualified, searchFingerprint, searchInfrastructure, searchSources } from './search-schema.js'
 

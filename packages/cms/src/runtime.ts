@@ -1,5 +1,5 @@
-import { createRuntime, jsonLogger } from '@klnap/cms-backend'
-import { postgres } from '@klnap/database-postgres'
+import { createRuntime, jsonLogger } from '@aonida/backend'
+import { postgres } from '@aonida/database-postgres'
 import { migrationOptions } from './config.js'
 import type { ApplicationConfig } from './config.js'
 

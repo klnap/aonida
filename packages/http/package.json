@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/cms-http",
+  "name": "@aonida/http",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -12,10 +12,10 @@
     }
   },
   "dependencies": {
-    "@klnap/cms-mcp": "workspace:*",
-    "@klnap/database-postgres": "workspace:*",
+    "@aonida/mcp": "workspace:*",
+    "@aonida/database-postgres": "workspace:*",
     "hono": "4.13.23",
-    "@klnap/cms-backend": "workspace:*"
+    "@aonida/backend": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"

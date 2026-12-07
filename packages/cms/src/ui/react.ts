@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/ui/react'
+export * from '@aonida/backend/ui/react'

@@ -21,15 +21,17 @@ import { CircleHalfSolid, Code, EllipsisHorizontal, GlobeEurope, ChevronRight, C
 import { Avatar, Button, Divider, DropdownMenu, clx, Heading, I18nProvider, IconButton, Select, Skeleton, Text, Toaster, Tooltip, TooltipProvider } from '@medusajs/ui'
 import { DashboardClient } from '../core/api/client.js'
 import { DashboardErrorBoundary, DashboardRouteError } from '../components/dashboard-error.js'
-import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
-import { DashboardAuthRequiredError } from '@klnap/cms-backend/dashboard-contract'
-import type { RichTextFeatureDefinition } from '@klnap/cms-backend/browser'
+import type { DashboardBootstrap, DashboardDocumentResult, DashboardModel } from '@aonida/backend/dashboard-contract'
+import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
+import type { RichTextFeatureDefinition } from '@aonida/backend/browser'
 import { RichTextFeatureLoaderContext, RichTextFeaturesContext } from '../modules/content/rich-text-context.js'
 import { LocaleLabel, localeName } from '../components/locale-label.js'
 import { Shell, Topbar } from '../layouts/shell.js'
+import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/branding.js'
+import type { DashboardBranding } from '../layouts/branding.js'
 import { getDocumentTitle } from '../modules/content/editorial-components.js'
 import { CollectionRoute, translationFilter } from '../modules/content/collection-route.js'
-import { supportsTrash } from '@klnap/cms-backend/dashboard-contract'
+import { supportsTrash } from '@aonida/backend/dashboard-contract'
 
 const unavailableBootstrap: DashboardBootstrap = {
   project: { initialized: false, locales: [], modelLocaleSelections: [] },
@@ -65,7 +67,7 @@ import { NavigationRail, NavigationTree } from '../layouts/navigation-tree.js'
 import type { NavigationRow } from '../layouts/navigation-tree.js'
 import { resolveWorkspaceNavigation } from '../core/navigation/dashboard-workspace-navigation.js'
 import type { WorkspaceNavigationItem } from '../core/navigation/dashboard-workspace-navigation.js'
-import { isDocumentId } from '@klnap/cms-backend/browser'
+import { isDocumentId } from '@aonida/backend/browser'
 import { useDashboardNavigationState } from '../core/navigation/dashboard-navigation-state.js'
 import type { WorkspaceSession } from '../modules/query-playground/session.js'
 
@@ -207,7 +209,7 @@ const DashboardHomeContext = createContext<{
   destinations: ReadonlyMap<string, WorkspaceNavigationEntry>
 } | null>(null)
 
-export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, modelIcons, pages = noPages, home, navigation }: {
+export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLoader, uiPlayground = false, documentLanguage = false, extensions = noExtensions, modelIcons, pages = noPages, home, navigation, branding }: {
   readonly apiBaseUrl?: string | undefined
   readonly richTextFeatures?: readonly RichTextFeatureDefinition[]
   readonly richTextFeatureLoader?: (() => Promise<readonly RichTextFeatureDefinition[]>) | undefined
@@ -218,11 +220,12 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
   readonly pages?: readonly DashboardPage[]
   readonly home?: ComponentType
   readonly navigation?: DashboardNavigation
+  readonly branding?: DashboardBranding
 }): UI {
   const [queryClient] = useState(createDashboardQueryClient)
   const [instance] = useState(createDashboardI18n)
   const configuration = useMemo(() => ({ home, navigation, pages }), [home, navigation, pages])
-  return <I18nextProvider i18n={instance}>
+  return <DashboardBrandingProvider branding={branding}><I18nextProvider i18n={instance}>
     <DashboardErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <DashboardProvider apiBaseUrl={apiBaseUrl} richTextFeatures={richTextFeatures} richTextFeatureLoader={richTextFeatureLoader} uiPlayground={uiPlayground} extensions={extensions}>
@@ -234,20 +237,27 @@ export function Dashboard({ apiBaseUrl, richTextFeatures = [], richTextFeatureLo
         </DashboardProvider>
       </QueryClientProvider>
     </DashboardErrorBoundary>
-  </I18nextProvider>
+  </I18nextProvider></DashboardBrandingProvider>
 }
 
 function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n; documentLanguage: boolean }) {
   const client = useDashboardClient()
+  const branding = useDashboardBranding()
   const extensions = useContext(DashboardExtensionsContext)
   const uiPlayground = useContext(UIPlaygroundContext)
   const queryClient = useQueryClient()
   // A session that ends while the Dashboard is open brings the sign-in screen back instead of failing request by request.
   useEffect(() => {
     const refresh = () => { void queryClient.invalidateQueries({ queryKey: bootstrapKey }) }
-    window.addEventListener('tbd-auth-required', refresh)
-    return () => window.removeEventListener('tbd-auth-required', refresh)
+    window.addEventListener('aonida-auth-required', refresh)
+    return () => window.removeEventListener('aonida-auth-required', refresh)
   }, [queryClient])
+  useEffect(() => {
+    if (!documentLanguage) return
+    const previousTitle = document.title
+    document.title = branding.name
+    return () => { document.title = previousTitle }
+  }, [branding.name, documentLanguage])
   const bootstrap = useQuery({ ...bootstrapOptions(client), retry: (count, error) => !(error instanceof DashboardAuthRequiredError) && count < 3 })
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
@@ -301,9 +311,10 @@ function LocalizedDashboard({ instance, resources, documentLanguage }: {
 
 function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boolean }) {
   const { t, i18n } = useTranslation('dashboard')
+  const branding = useDashboardBranding()
   const language = i18n.language
   const direction = i18n.dir(language)
-  const title = t('navigation.dashboard')
+  const title = `${branding.name} · ${t('navigation.dashboard')}`
   useEffect(() => {
     if (!documentLanguage) return
     const root = document.documentElement
@@ -315,7 +326,7 @@ function DashboardLanguageRegion({ documentLanguage }: { documentLanguage: boole
     document.title = title
     return () => { root.lang = previousLanguage; root.dir = previousDirection; document.title = previousTitle }
   }, [documentLanguage, language, direction, title])
-  return <div className="contents" lang={language} dir={direction}>
+  return <div className="contents rhea" lang={language} dir={direction}>
     <I18nProvider locale={language}><DashboardPrompts><DashboardRouter /></DashboardPrompts></I18nProvider>
   </div>
 }
@@ -690,13 +701,13 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   onThemeChange(theme: ThemePreference): void
 }) {
   const { t } = useTranslation('dashboard')
+  const branding = useDashboardBranding()
   return <aside className="flex min-h-0 w-full flex-1 flex-col">
     <div className="shrink-0 px-3 pt-3 lg:pt-0">
       <div className="lg:grid lg:h-[var(--dashboard-topbar-height,calc(3.25rem_+_1px))] lg:grid-rows-[minmax(0,1fr)_1px]">
         <div className="lg:flex lg:items-center">
           <Link to={dashboardRoutes.home} className="flex w-full min-w-0 items-center gap-x-2.5 rounded-md px-2 py-1 text-ui-fg-base outline-hidden focus-visible:shadow-borders-focus">
-            <Avatar aria-hidden="true" size="xsmall" variant="squared" fallback="T" />
-            <Text size="small" leading="compact" weight="plus" className="truncate">{t('navigation.dashboard')}</Text>
+            <span className="flex min-w-0 items-center" role="img" aria-label={branding.name}>{branding.logo}</span>
           </Link>
         </div>
         <div className="my-2.5 lg:m-0"><Divider variant="dashed" /></div>

@@ -2,7 +2,7 @@ import type { MachineAccess } from './authorization.js'
 
 /**
  * The only identities the CMS domain sees. Authentication (Better Auth in the PostgreSQL integration) establishes
- * them and TBD authorizes them; the Core never receives or depends on an authentication session or credential object.
+ * them and the framework authorizes them; the Core never receives or depends on an authentication session or credential object.
  */
 export interface HumanPrincipal {
   readonly type: 'user'
@@ -10,7 +10,7 @@ export interface HumanPrincipal {
   readonly id: string
   readonly name: string
   readonly email: string
-  /** Explicit administrator grant held by TBD. Authenticated users without it are denied. */
+  /** Explicit administrator grant held by the framework. Authenticated users without it are denied. */
   readonly administrator: true
 }
 

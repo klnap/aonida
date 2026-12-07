@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
-import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 
 
-export { humanize } from '@klnap/cms-backend/dashboard-contract'
+export { humanize } from '@aonida/backend/dashboard-contract'
 export function displayValue(value: unknown, t: TFunction<'dashboard'>): string {
   if (value === null || value === undefined || value === '') return t('common.actions.blank')
   if (typeof value === 'number' && Number.isFinite(value)) return t('common.content.numberValue', { value })

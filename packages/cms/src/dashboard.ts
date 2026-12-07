@@ -1,1 +1,1 @@
-export * from '@klnap/dashboard'
+export * from '@aonida/dashboard'

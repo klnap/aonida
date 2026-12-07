@@ -1,5 +1,5 @@
-import { resolveDashboardText as resolve } from '@klnap/cms-backend/browser'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import { resolveDashboardText as resolve } from '@aonida/backend/browser'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 
 export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string): DashboardBootstrap {
   return { ...bootstrap, models: bootstrap.models.map(model => localizeModel(model, language)) }

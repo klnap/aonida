@@ -1,5 +1,5 @@
-import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from '@klnap/cms-backend'
-import type { Runtime } from '@klnap/cms-backend'
+import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from '@aonida/backend'
+import type { Runtime } from '@aonida/backend'
 import { Hono } from 'hono'
 
 export function createContentHTTPAPI(runtime: Runtime): Hono {

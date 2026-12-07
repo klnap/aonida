@@ -1,5 +1,5 @@
-import { OperationError } from '@klnap/cms-backend'
-import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from '@klnap/cms-backend/database'
+import { OperationError } from '@aonida/backend'
+import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from '@aonida/backend/database'
 
 export type PhysicalDataType = 'text' | 'doublePrecision' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 
@@ -8,7 +8,7 @@ export interface PhysicalColumn {
   readonly fieldPath?: readonly string[]
   readonly dataType: PhysicalDataType
   readonly unique: boolean
-  readonly defaultValue?: import('@klnap/cms-backend').DatabaseValue
+  readonly defaultValue?: import('@aonida/backend').DatabaseValue
   readonly relationTo?: string
 }
 
@@ -109,7 +109,7 @@ function makeTable(model: CompiledModel, name: string, kind: 'document' | 'local
   return { name, model: model.id, kind, columns }
 }
 
-function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', parentPath: readonly string[], columns: PhysicalColumn[], names: Set<string>, modelId: string, inheritedDefault?: Readonly<Record<string, import('@klnap/cms-backend').DatabaseValue>>): void {
+function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', parentPath: readonly string[], columns: PhysicalColumn[], names: Set<string>, modelId: string, inheritedDefault?: Readonly<Record<string, import('@aonida/backend').DatabaseValue>>): void {
   const path = [...parentPath, field.name]
   if (field.type === 'group') {
     const defaults = isRecord(field.defaultValue) ? field.defaultValue : inheritedDefault
@@ -170,7 +170,7 @@ function collectRelations(fields: readonly CompiledField[], nestedInJson = false
   })
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, import('@klnap/cms-backend').DatabaseValue>> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function isRecord(value: unknown): value is Readonly<Record<string, import('@aonida/backend').DatabaseValue>> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 
 export function physicalIdentifier(value: string): string {
   if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(value)) throw new OperationError('PHYSICAL_NAME_COLLISION', `Identifier "${value}" must begin with a letter and contain only letters, numbers, underscores, or hyphens.`)

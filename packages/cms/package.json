@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/cms",
+  "name": "@aonida/cms",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -85,18 +85,19 @@
     "./migrations": {
       "types": "./dist/migrations.d.ts",
       "import": "./dist/migrations.js"
-    }
+    },
+    "./dashboard.css": "./dist/dashboard.css"
   },
   "bin": {
-    "tbd": "./dist/cli.js"
+    "aonida": "./dist/cli.js"
   },
   "dependencies": {
-    "@klnap/cms-backend": "workspace:*",
-    "@klnap/cms-cli": "workspace:*",
-    "@klnap/cms-http": "workspace:*",
-    "@klnap/cms-mcp": "workspace:*",
-    "@klnap/dashboard": "workspace:*",
-    "@klnap/database-postgres": "workspace:*",
+    "@aonida/backend": "workspace:*",
+    "@aonida/cli": "workspace:*",
+    "@aonida/http": "workspace:*",
+    "@aonida/mcp": "workspace:*",
+    "@aonida/dashboard": "workspace:*",
+    "@aonida/database-postgres": "workspace:*",
     "better-auth": "1.7.29",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
@@ -107,12 +108,15 @@
     "@vitejs/plugin-react": "6.3.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@visulima/vite-overlay": "2.0.42"
+    "@visulima/vite-overlay": "2.0.42",
+    "@tailwindcss/vite": "4.3.5",
+    "tailwindcss": "4.3.5"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && chmod +x dist/cli.js"
-  }
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && cp src/dashboard.css dist/dashboard.css && chmod +x dist/cli.js"
+  },
+  "description": "The modern headless CMS for editors, developers, and agents."
 }

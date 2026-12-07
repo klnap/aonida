@@ -6,14 +6,14 @@ import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { Pool } from 'pg'
-import { isPermission, permissions as knownPermissions } from '@klnap/cms-backend'
+import { isPermission, permissions as knownPermissions } from '@aonida/backend'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@klnap/cms-backend'
+import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@aonida/backend'
 
 /**
- * Supported Better Auth integration (`@klnap/database-postgres/authentication`). Better Auth owns passwords, sessions,
+ * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,
  * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
- * against TBD's own administrator grant) and a verified API key into a machine principal that acts as itself with
+ * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
  * host and an optional mail sender. Nothing here is imported by the Core, the public Content API or browser bundles.
  *
@@ -156,7 +156,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   const dashboardPath = options.dashboardPath ?? '/dashboard'
   const recoveryEnabled = options.sendRecoveryEmail !== undefined
   const shared = {
-    appName: 'TBD CMS',
+    appName: 'aonida.',
     baseURL: base.origin,
     secret,
     database: pool,

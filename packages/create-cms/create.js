@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const args = process.argv.slice(2)
 if (!args.length || args.includes('--help')) {
-  console.log('Usage: bun create @klnap/cms <directory> [--no-install]')
+  console.log('Usage: bun create aonida <directory> [--no-install]')
 } else {
   try {
     const [directory, flag, ...rest] = args
@@ -32,7 +32,7 @@ if (!args.length || args.includes('--help')) {
       const install = Bun.spawn([process.execPath, 'install'], { cwd: destination, stdout: 'inherit', stderr: 'inherit' })
       if (await install.exited !== 0) throw new Error('Project created. Run bun install in the project directory to retry installation.')
     }
-    console.log(`Created ${relative(process.cwd(), destination)}. Configure your environment from .env.example, then run tbd migration:create and tbd migrate with bun run.`)
+    console.log(`Created ${relative(process.cwd(), destination)}. Configure your environment from .env.example, then run aonida migration:create and aonida migrate with bun run.`)
   } catch (error) {
     console.error(error instanceof Error && error.code === 'EEXIST' ? 'The project destination already exists.' : error.message)
     process.exitCode = 1

@@ -32,6 +32,12 @@ requireAcyclicPackages()
 module.exports = {
   forbidden: [
     {
+      name: 'dashboard-no-server-environment',
+      severity: 'error',
+      from: { path: '^(packages/dashboard/src/|(?:apps/|starters/)[^/]+/(?:src/)?dashboard/)' },
+      to: { path: '(?:^|/)(?:[^/]+\\.server\\.[cm]?[jt]sx?|aonida\\.config\\.[cm]?[jt]s)$' },
+    },
+    {
       name: 'sdk-independent',
       comment: 'The SDK owns the wire contract and transports it without runtime or package dependencies.',
       severity: 'error',
@@ -47,7 +53,7 @@ module.exports = {
     {
       name: 'playground-consumes-public-facade',
       severity: 'error',
-      from: { path: '^apps/playground/(?:cms\\.config\\.ts|config\\.ts|dashboard/|models/)' },
+      from: { path: '^apps/playground/(?:aonida\\.config\\.ts|config\\.ts|dashboard/|models/)' },
       to: { path: '^packages/(?!cms/|sdk/)' },
     },
     {
@@ -59,7 +65,7 @@ module.exports = {
     },
     {
       name: 'dashboard-not-backend',
-      comment: 'The Dashboard reaches the backend only through declared browser-safe @klnap/cms entries.',
+      comment: 'The Dashboard reaches the backend only through declared browser-safe @aonida/backend entries.',
       severity: 'error',
       from: { path: '^packages/dashboard/src' },
       to: { path: '^(packages/database-postgres/|apps/)|^packages/backend/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
@@ -122,7 +128,7 @@ module.exports = {
     tsConfig: { fileName: 'tsconfig.architecture.json' },
     tsPreCompilationDeps: true,
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(node_modules|/dist/|/\\.tbd/|\\.generated/|apps/medusa-reference|/data/)' },
+    exclude: { path: '(node_modules|/dist/|/(?:\\.aonida|\\.tbd)/|\\.generated/|apps/medusa-reference|/data/)' },
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'types', 'default'] },
   },
 }

@@ -1,9 +1,9 @@
 import { postgresMediaCatalog } from './media-catalog.js'
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import { OperationError } from '@klnap/cms-backend'
-import { extractMediaReferences } from '@klnap/cms-backend/database'
-import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord } from '@klnap/cms-backend/database'
+import { OperationError } from '@aonida/backend'
+import { extractMediaReferences } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type Row = Record<string, unknown>

@@ -2,13 +2,13 @@ import process from 'node:process'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { createManagementMcpServer } from './index.js'
-import { request } from './management-client.js'
+import { managementCredential, request } from './management-client.js'
 
 /**
- * Local MCP server: a thin stdio client of the running Playground's Management API.
+ * Local MCP server: a thin stdio client of the running application’s Management API.
  * It opens no database, starts no HTTP server and imports no CMS runtime. The target is fixed at startup.
  * stdout carries protocol messages only; everything else goes to stderr. The semantic tools are shared with the
- * authenticated Remote MCP endpoint (`@klnap/cms/mcp`); only the credential and transport differ.
+ * authenticated Remote MCP endpoint (`@aonida/cms/mcp`); only the credential and transport differ.
  */
 export interface McpOptions {
   readonly target: URL
@@ -27,9 +27,9 @@ export function buildMcpServer(options: McpOptions): McpServer {
 }
 
 export async function serveMcp(options: McpOptions): Promise<void> {
-  const handle = serveStdio(() => buildMcpServer(options), { onerror: error => process.stderr.write(`tbd mcp: ${error.message}\n`) })
-  if (!process.env.TBD_API_KEY) process.stderr.write('tbd mcp: TBD_API_KEY is not set; protected tools will be answered 401 by the CMS.\n')
-  process.stderr.write(`tbd mcp: serving ${options.target.origin} (writes ${options.allowWrites ? 'enabled' : 'disabled'}, translation ${options.allowTranslation ? 'enabled' : 'disabled'})\n`)
+  const handle = serveStdio(() => buildMcpServer(options), { onerror: error => process.stderr.write(`aonida mcp: ${error.message}\n`) })
+  if (!managementCredential()) process.stderr.write('aonida mcp: AONIDA_API_KEY is not set; protected tools will be answered 401 by the CMS.\n')
+  process.stderr.write(`aonida mcp: serving ${options.target.origin} (writes ${options.allowWrites ? 'enabled' : 'disabled'}, translation ${options.allowTranslation ? 'enabled' : 'disabled'})\n`)
   await new Promise<void>(resolve => {
     const stop = () => resolve()
     process.stdin.once('end', stop)

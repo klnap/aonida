@@ -1,10 +1,10 @@
 {
-  "name": "@klnap/cms-playground",
+  "name": "@aonida/playground",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@klnap/cms": "workspace:*",
-    "@klnap/cms-example-module": "workspace:*",
+    "@aonida/cms": "workspace:*",
+    "@aonida/example-module": "workspace:*",
     "@medusajs/icons": "2.23.1",
     "@medusajs/ui": "4.3.1",
     "react": "19.3.1",
@@ -17,30 +17,30 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@hono/bun": "1.0.1",
-    "@klnap/database-postgres": "workspace:*",
-    "@klnap/cms-http": "workspace:*"
+    "@aonida/database-postgres": "workspace:*",
+    "@aonida/http": "workspace:*"
   },
   "scripts": {
-    "start": "tbd start",
+    "start": "aonida start",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "database": "bun run database.ts",
     "playground:lifecycle": "bun run lifecycle.ts",
     "db:up": "bun run scripts/db-up.ts",
     "media:reconcile": "bun run scripts/reconcile-media.ts",
-    "content:typegen": "tbd types:generate .generated/cms.generated.ts",
+    "content:typegen": "aonida types:generate .generated/cms.generated.ts",
     "search:index": "bun scripts/search-index.ts",
     "db:seed": "bun run scripts/seed.ts",
-    "build:dashboard": "tbd build",
-    "dashboard": "tbd dev",
-    "dashboard:serve": "tbd dev --built",
+    "build:dashboard": "aonida build",
+    "dashboard": "aonida dev",
+    "dashboard:serve": "aonida dev --built",
     "auth:reset-password": "bun scripts/reset-administrator-password.ts",
     "persistence:check": "bun run scripts/persistence-check.ts",
     "schema:check": "bun run scripts/schema-check.ts",
     "db:generate": "bun run scripts/generate-migration.ts",
     "search:check": "bun run scripts/search-check.ts",
-    "dev": "tbd dev",
-    "build": "tbd build",
+    "dev": "aonida dev",
+    "build": "aonida build",
     "example:registry": "bun run index.ts",
-    "db:migrate": "tbd migrate"
+    "db:migrate": "aonida migrate"
   }
 }

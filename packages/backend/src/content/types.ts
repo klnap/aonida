@@ -1,4 +1,4 @@
-import type { ContentErrorCode } from '@klnap/cms-sdk/contracts'
+import type { ContentErrorCode } from '@aonida/sdk/contracts'
 import type { CompiledField, CompiledModel } from '../schema.js'
 import type { CompiledSearchField } from '../search.js'
 import type { ContentFilterOperator, JsonValue } from '../types.js'
@@ -111,7 +111,7 @@ export interface ContentQueryPlan {
 }
 export type ContentExecutor = (plan: ContentQueryPlan, context: ContentExecutionContext) => Promise<unknown>
 
-export type { ContentErrorCode } from '@klnap/cms-sdk/contracts'
+export type { ContentErrorCode } from '@aonida/sdk/contracts'
 export class ContentError extends Error {
   constructor(
     readonly status: number,
@@ -125,7 +125,7 @@ export class ContentError extends Error {
   }
 }
 
-export { CONTENT_QUERY_PATH } from '@klnap/cms-sdk/contracts'
+export { CONTENT_QUERY_PATH } from '@aonida/sdk/contracts'
 export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
 
 export const CONTENT_QUERY_LIMITS = Object.freeze({

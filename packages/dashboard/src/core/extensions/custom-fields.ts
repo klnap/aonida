@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
-import type { JsonValue } from '@klnap/cms-backend/browser'
-import type { DashboardField } from '@klnap/cms-backend/dashboard-contract'
+import type { JsonValue } from '@aonida/backend/browser'
+import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
 export interface CustomFieldEditorProps {
   readonly field: DashboardField

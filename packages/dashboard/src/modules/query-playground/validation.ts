@@ -1,7 +1,7 @@
 import type { en } from '../../i18n/translations/en.js'
-import { CONTENT_QUERY_LIMITS } from '@klnap/cms-backend/browser'
-import { isDocumentId } from '@klnap/cms-backend/browser'
-import type { PublicQueryField, PublicQuerySchema } from '@klnap/cms-backend/browser'
+import { CONTENT_QUERY_LIMITS } from '@aonida/backend/browser'
+import { isDocumentId } from '@aonida/backend/browser'
+import type { PublicQueryField, PublicQuerySchema } from '@aonida/backend/browser'
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 

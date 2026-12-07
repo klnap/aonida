@@ -1,0 +1,6 @@
+The aonida. outlined wordmark and favicon use glyph outlines from Chillax Medium (weight 500), designed by Manushi Parikh and distributed by Indian Type Foundry through Fontshare.
+
+Official source: https://www.fontshare.com/fonts/chillax
+License: ITF Free Font License (FFL), as identified on the official Fontshare family page.
+
+Only vector artwork created with the font is included. No font software is bundled or served to Dashboard users. Chillax is reserved for the aonida. visual identity; Dashboard interface text continues to use Inter.

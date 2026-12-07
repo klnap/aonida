@@ -1,22 +1,22 @@
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { attemptLimiter, ConsentError, ProvisioningError } from '@klnap/database-postgres/authentication'
-import type { AdminAuthentication } from '@klnap/database-postgres/authentication'
-import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@klnap/cms-backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@klnap/cms-backend'
-import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@klnap/cms-backend'
+import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
+import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
+import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
-import { mediaKinds, mediaSorts } from '@klnap/cms-backend/media'
-import type { MediaCatalogQuery, MediaKind, MediaSort } from '@klnap/cms-backend/media'
+import { mediaKinds, mediaSorts } from '@aonida/backend/media'
+import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/backend/media'
 import { Hono } from 'hono'
-import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@klnap/cms-backend'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@klnap/cms-backend'
-import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@klnap/cms-backend/dashboard-contract'
-import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@klnap/cms-backend/dashboard-contract'
-import type { LayoutPreference } from '@klnap/cms-backend/dashboard-contract'
-import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@klnap/cms-backend/database'
-import type { EditorialFeedGrant, ModelLocalePolicy } from '@klnap/cms-backend/database'
+import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@aonida/backend/dashboard-contract'
+import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
+import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
+import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
+import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/backend/database'
 
 import { collectionChanges } from './collection-changes.js'
 import { discussion } from './comments.js'
@@ -46,9 +46,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     context.header('X-Request-Id', requestId)
     await requests.run({ id: requestId, logger: runtime.logger }, next)
   })
-  const setupToken = process.env.DASHBOARD_SETUP_TOKEN
+  const setupToken = process.env.AONIDA_SETUP_TOKEN ?? process.env.DASHBOARD_SETUP_TOKEN
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
-    throw new Error('DASHBOARD_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
+    throw new Error('AONIDA_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
   }
   const authentication = options.authentication
   // The actor is always the authenticated principal. Reading it outside an authenticated request fails closed.
@@ -189,7 +189,6 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
     return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
-      setupAvailable: false,
       dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
       workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
@@ -203,6 +202,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if (!originPolicy && production) return errorResponse(context, 403, 'LOCAL_ONLY', 'This management adapter requires an explicit application origin in production.')
     await next()
   })
+
+  app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
 
   app.get('/api/admin/management/v1/project', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -1979,7 +1980,7 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<Runti
     ...(project.defaultLocale ? { defaultLocale: project.defaultLocale } : {}),
     project,
     projectInitialized: project.initialized,
-    setupAvailable: !project.initialized && process.env.DASHBOARD_SETUP_TOKEN !== undefined,
+    setupAvailable: false,
     models: schema.models.map(model => projectModel(model, project)),
   }
 }
@@ -2022,7 +2023,7 @@ function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime
   }
 }
 
-function projectDisplayText(text: { [K in keyof import('@klnap/cms-backend/dashboard-contract').DashboardDisplayText]?: import('@klnap/cms-backend').LocalizedDashboardText | undefined }) {
+function projectDisplayText(text: { [K in keyof import('@aonida/backend/dashboard-contract').DashboardDisplayText]?: import('@aonida/backend').LocalizedDashboardText | undefined }) {
   const { description } = text
   const fallback = resolveDashboardText(description, 'en')
   const localized = Object.fromEntries(Object.entries(text).filter(([, value]) => typeof value === 'object'))
@@ -2377,7 +2378,7 @@ function operationErrorBody(error: OperationError, database = false) {
 }
 
 function errorResponse(context: { json: (body: unknown, status?: number) => Response }, status: number, code: string, message: string,
-  details?: { readonly params?: import('@klnap/cms-backend').OperationParameters; readonly presentation?: import('@klnap/cms-backend').OperationMessage; readonly errorReason?: import('@klnap/cms-backend').OperationErrorReason }): Response {
+  details?: { readonly params?: import('@aonida/backend').OperationParameters; readonly presentation?: import('@aonida/backend').OperationMessage; readonly errorReason?: import('@aonida/backend').OperationErrorReason }): Response {
   return context.json({ error: { code, message, ...details } }, status)
 }
 
@@ -2437,7 +2438,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
   return { ...numbers, ...strings, ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
-function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@klnap/cms-backend').MediaAPI['stat']>>>) {
+function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@aonida/backend').MediaAPI['stat']>>>) {
   const { filename, size, contentType, createdAt, width, height, kind } = metadata
   return { filename, size, contentType, createdAt, width, height, kind }
 }

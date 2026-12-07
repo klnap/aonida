@@ -1,5 +1,5 @@
 import { Node } from '@tiptap/core'
-import type { RichTextFeatureDefinition } from '@klnap/cms'
+import type { RichTextFeatureDefinition } from '@aonida/cms'
 
 export const CalloutNode = Node.create({
   name: 'callout',

@@ -1,9 +1,9 @@
 {
-  "name": "@klnap/create-cms",
+  "name": "create-aonida",
   "version": "0.1.0",
   "type": "module",
   "bin": {
-    "create-cms": "./create.js"
+    "create-aonida": "./create.js"
   },
   "files": ["create.js", "dist/starter"],
   "scripts": {

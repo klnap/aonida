@@ -1,5 +1,5 @@
-import { createRuntime } from '@klnap/cms'
-import { postgres } from '@klnap/database-postgres'
+import { createRuntime } from '@aonida/cms'
+import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'
 import { seedMedia } from './seed-media.js'
 

@@ -3,10 +3,10 @@
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { compileApplicationSchema } from '@klnap/cms-backend'
-import { generateContentTypes } from '@klnap/cms-backend/sdk/typegen'
-import { compilePostgresSchema, createMigration, migrate, postgres } from '@klnap/database-postgres'
-import { runManagementCLI } from '@klnap/cms-cli'
+import { compileApplicationSchema } from '@aonida/backend'
+import { generateContentTypes } from '@aonida/backend/sdk/typegen'
+import { compilePostgresSchema, createMigration, migrate, postgres } from '@aonida/database-postgres'
+import { runManagementCLI } from '@aonida/cli'
 import { defineConfig } from './config.js'
 import { migrationOptions } from './config.js'
 
@@ -22,8 +22,8 @@ const commands = [
 ]
 
 const root = process.cwd()
-const source = resolve(root, 'cms.config.ts')
-const state = resolve(root, '.tbd')
+const source = resolve(root, 'aonida.config.ts')
+const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
 const watchWorker = argv[0] === '__dev-worker'
@@ -32,7 +32,7 @@ const [command, argument, ...extra] = args
 
 async function run(): Promise<number> {
   if (!command || command === '--help' || command === 'help') {
-    console.log(`TBD CMS\n\nUsage: tbd <command>\n\n${commands.join('\n')}\n\nUse tbd management --help for Management API and MCP commands.`)
+    console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
     return 0
   }
   if (command === 'management') return runManagementCLI(args.slice(1))
@@ -40,12 +40,12 @@ async function run(): Promise<number> {
 
   const localPreview = command === 'dev' && argument === '--built'
   const acceptsArgument = command === 'migration:create' || command === 'types:generate' || localPreview
-  if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run tbd --help.`)
-  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('tbd dev requires a development environment.')
+  if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run aonida --help.`)
+  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('aonida dev requires a development environment.')
   const useBuild = command === 'start' || localPreview
-  const filename = useBuild ? resolve(built, 'cms.config.js') : source
+  const filename = useBuild ? resolve(built, 'aonida.config.js') : source
   if (!await Bun.file(filename).exists()) {
-    throw new Error(useBuild ? 'Run tbd build before starting the application.' : 'Run this command from the project directory containing cms.config.ts.')
+    throw new Error(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing aonida.config.ts.')
   }
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
   const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
@@ -67,10 +67,10 @@ async function run(): Promise<number> {
       return status.state === 'incompatible' || status.state === 'unavailable' ? 1 : 0
     }
     if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
-      throw new Error('Apply or resolve existing migrations before generating a new one. Run tbd migration:status.')
+      throw new Error('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
     }
     const file = await createMigration({ ...migration, schema: compilePostgresSchema(schema), publicEntrypoint: true, ...(argument ? { name: argument } : {}) })
-    console.log(file ? `Created ${file}. Review it before running tbd migrate.` : 'The compiled schema matches the database. Nothing to generate.')
+    console.log(file ? `Created ${file}. Review it before running aonida migrate.` : 'The compiled schema matches the database. Nothing to generate.')
     return 0
   }
   if (command === 'outbox:process') {
@@ -103,7 +103,7 @@ async function run(): Promise<number> {
     const staging = await mkdtemp(join(state, 'build-'))
     try {
       const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'bun', packages: 'external' })
-      if (!result.success) throw new Error('Could not compile cms.config.ts and its server modules.')
+      if (!result.success) throw new Error('Could not compile aonida.config.ts and its server modules.')
       await buildDashboard(config, root, join(staging, 'dashboard'))
       const previous = `${staging}-previous`
       const hadBuild = await rename(built, previous).then(() => true, error => {
@@ -117,7 +117,7 @@ async function run(): Promise<number> {
       }
       if (hadBuild) await rm(previous, { recursive: true, force: true })
     } finally { await rm(staging, { recursive: true, force: true }) }
-    console.log('Built .tbd/build.')
+    console.log('Built .aonida/build.')
     return 0
   }
 
@@ -126,7 +126,7 @@ async function run(): Promise<number> {
   const { startApplication } = await import('./application.js')
   const production = command === 'start'
   const assets = resolve(built, 'dashboard')
-  if (useBuild && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run tbd build.')
+  if (useBuild && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run aonida build.')
   const application = await startApplication(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
   let dashboard: { close(): Promise<void> } | undefined
   try {
@@ -134,7 +134,7 @@ async function run(): Promise<number> {
       const { developDashboard } = await import('./dashboard-build.js')
       dashboard = await developDashboard(config, root, port, application.url)
     }
-    console.log(`TBD CMS listening on http://127.0.0.1:${port}/dashboard/`)
+    console.log(`aonida. listening on http://127.0.0.1:${port}/dashboard/`)
     await new Promise<void>(done => {
       process.once('SIGINT', done)
       process.once('SIGTERM', done)

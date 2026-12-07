@@ -1,4 +1,4 @@
-import { defineConfig } from '@klnap/cms'
+import { defineConfig } from '@aonida/cms'
 import { config } from './config.js'
 import migration from './migrations.config.js'
 
@@ -15,8 +15,8 @@ const remote = process.env.REMOTE_MCP_URL
 const trustedOrigins = process.env.AUTH_TRUSTED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean)
 if (process.env.DASHBOARD_PORT !== undefined) process.env.PORT ??= process.env.DASHBOARD_PORT
 for (const name of ['DASHBOARD_NAVIGATION', 'DASHBOARD_HOME']) {
-  const value = process.env[`VITE_${name}`]
-  if (value !== undefined) process.env[`TBD_PUBLIC_${name}`] ??= value
+  const value = process.env[`TBD_PUBLIC_${name}`] ?? process.env[`VITE_${name}`]
+  if (value !== undefined) process.env[`PUBLIC_${name}`] ??= value
 }
 
 export default defineConfig({

@@ -1,5 +1,5 @@
-import type { Config } from '@klnap/cms'
-import { Example } from '@klnap/cms-example-module'
+import type { Config } from '@aonida/cms'
+import { Example } from '@aonida/example-module'
 import { Articles } from './models/articles.js'
 import { Categories } from './models/categories.js'
 import { Settings } from './models/settings.js'

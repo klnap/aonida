@@ -1,5 +1,6 @@
 # Graphify scope: active framework source only. Generated output stays local and Git-ignored.
 node_modules/
+.aonida/
 .tbd/
 .git/
 graphify-out/

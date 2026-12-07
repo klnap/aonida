@@ -2,7 +2,7 @@ import { QueueList } from '@medusajs/icons'
 import { DropdownMenu, IconButton, Tooltip } from '@medusajs/ui'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { TableOfContentsItem } from '@klnap/cms-backend/browser'
+import type { TableOfContentsItem } from '@aonida/backend/browser'
 
 const indent = ['ps-2', 'ps-5', 'ps-8', 'ps-11', 'ps-14', 'ps-17']
 

@@ -1,1 +1,1 @@
-export * from '@klnap/cms-sdk'
+export * from '@aonida/sdk'

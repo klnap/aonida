@@ -1,6 +1,6 @@
-import { createRuntime } from '@klnap/cms'
-import { compilePostgresSchema, diffSchema, postgres } from '@klnap/database-postgres'
-import { config } from '../cms.config.js'
+import { createRuntime } from '@aonida/cms'
+import { compilePostgresSchema, diffSchema, postgres } from '@aonida/database-postgres'
+import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /**

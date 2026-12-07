@@ -1,5 +1,5 @@
-import type { TableOfContentsItem } from '@klnap/cms-sdk/contracts'
-export type { TableOfContentsItem } from '@klnap/cms-sdk/contracts'
+import type { TableOfContentsItem } from '@aonida/sdk/contracts'
+export type { TableOfContentsItem } from '@aonida/sdk/contracts'
 const anchorLimit = 80
 const headingTextLimit = 512
 export function headingLevel(value: unknown): number {

@@ -1,12 +1,12 @@
 {
-  "name": "@klnap/cms-web-example",
+  "name": "@aonida/web",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3100",
     "start": "next start --hostname 127.0.0.1 --port 3100",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "content:typegen": "bun --cwd ../playground run tbd types:generate ../web/src/cms/schema.generated.ts",
+    "content:typegen": "bun --cwd ../playground run aonida types:generate ../web/src/cms/schema.generated.ts",
     "typecheck:source": "tsc -p tsconfig.check.json --noEmit"
   },
   "dependencies": {
@@ -16,7 +16,7 @@
     "react-dom": "19.3.1",
     "server-only": "0.0.1",
     "valibot": "1.6.0",
-    "@klnap/cms-sdk": "workspace:*"
+    "@aonida/sdk": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

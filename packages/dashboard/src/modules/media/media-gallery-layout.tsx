@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { MediaCatalogEntry } from '@klnap/cms-backend/browser'
+import type { MediaCatalogEntry } from '@aonida/backend/browser'
 import { mediaKey } from '../../core/api/media-state.js'
 
 /** Lay out bounded catalog pages using known dimensions, without loading images to measure them. */

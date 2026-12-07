@@ -1,4 +1,4 @@
-import { CONTENT_QUERY_LIMITS, CONTENT_QUERY_PATH } from '@klnap/cms-backend/browser'
+import { CONTENT_QUERY_LIMITS, CONTENT_QUERY_PATH } from '@aonida/backend/browser'
 import { createWorkspace } from './workspace-state.js'
 import type { QueryWorkspaceSnapshot } from './workspace-state.js'
 import type { QueryExecution } from './result.js'

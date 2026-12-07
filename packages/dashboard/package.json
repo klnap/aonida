@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/dashboard",
+  "name": "@aonida/dashboard",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -14,7 +14,11 @@
       "types": "./dist/i18n/index.d.ts",
       "import": "./dist/i18n/index.js"
     },
-    "./styles.css": "./dist/styles.css"
+    "./styles.css": "./dist/styles.css",
+    "./favicon.svg": "./dist/favicon.svg",
+    "./wordmark/light.svg": "./dist/aonida-wordmark-light.svg",
+    "./wordmark/dark.svg": "./dist/aonida-wordmark-dark.svg",
+    "./CHILLAX-ATTRIBUTION.txt": "./dist/CHILLAX-ATTRIBUTION.txt"
   },
   "peerDependencies": {
     "@medusajs/icons": "^2.23.1",
@@ -25,7 +29,7 @@
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",
     "@tiptap/react": "^3.35.1",
-    "@klnap/cms-backend": "workspace:*"
+    "@aonida/backend": "workspace:*"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -71,7 +75,7 @@
     "react-hook-form": "7.92.0",
     "tailwindcss": "4.3.5",
     "vite": "8.4.1",
-    "@klnap/cms-backend": "workspace:*"
+    "@aonida/backend": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json && bun run build:styles",

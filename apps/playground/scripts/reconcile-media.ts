@@ -1,5 +1,5 @@
-import { createRuntime } from '@klnap/cms'
-import { postgres } from '@klnap/database-postgres'
+import { createRuntime } from '@aonida/cms'
+import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'
 
 const url = process.env.DATABASE_URL ?? 'postgres://tbdcms:tbdcms-local@127.0.0.1:55432/tbdcms'

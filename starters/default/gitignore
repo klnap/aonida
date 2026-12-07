@@ -1,5 +1,5 @@
 node_modules/
-.tbd/
+.aonida/
 .env
 .env.*
 !.env.example

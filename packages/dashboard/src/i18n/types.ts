@@ -1,7 +1,7 @@
 import type { en } from './translations/en.js'
-import type { TranslationMessages } from '@klnap/cms-backend/browser'
+import type { TranslationMessages } from '@aonida/backend/browser'
 
-export type { TranslationMessages, DashboardI18nConfig, DashboardI18nResources, LocalizedDashboardText } from '@klnap/cms-backend/browser'
+export type { TranslationMessages, DashboardI18nConfig, DashboardI18nResources, LocalizedDashboardText } from '@aonida/backend/browser'
 
 type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other'
 type PluralKey<T> = {

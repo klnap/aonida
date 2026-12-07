@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/cms-cli",
+  "name": "@aonida/cli",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -12,8 +12,8 @@
     }
   },
   "dependencies": {
-    "@klnap/cms-mcp": "workspace:*",
-    "@klnap/cms-backend": "workspace:*"
+    "@aonida/mcp": "workspace:*",
+    "@aonida/backend": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {

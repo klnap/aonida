@@ -1,1 +1,1 @@
-export * from '@klnap/cms-mcp'
+export * from '@aonida/mcp'

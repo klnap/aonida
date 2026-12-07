@@ -379,7 +379,7 @@ export async function backfillLegacyLocalization(database: DatabaseAdapter | und
   if (nonCanonical) throw new OperationError('DATABASE_MIGRATION_ERROR', `Legacy locale identity "${nonCanonical}" is not canonical. Preserve its existing identity and resolve it through an explicit migration before enabling the runtime registry.`)
   const defaultLocale = canonicalLocaleCode(input.defaultLocale)
   if (!locales.some(locale => locale.code === defaultLocale)) throw new OperationError('INVALID_LOCALIZATION', 'Legacy default locale is absent from the legacy locale list.')
-  await initializeProject(database, { projectName: input.projectName ?? 'TBD-CMS', defaultLocale, locales }, true)
+  await initializeProject(database, { projectName: input.projectName ?? 'aonida.', defaultLocale, locales }, true)
 }
 
 export function sameLocale(left: ContentLocale, right: ContentLocale): boolean {

@@ -7,7 +7,7 @@ import { IconButton, Text, Tooltip } from '@medusajs/ui'
 import { collectionOptions, collectionTranslation, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
-import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 import { useTranslation } from 'react-i18next'
 import { message } from '../../i18n/errors.js'
 

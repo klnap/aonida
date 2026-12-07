@@ -21,7 +21,7 @@ module.exports = {
     tsConfig: { fileName: 'tsconfig.architecture.json' },
     tsPreCompilationDeps: false,
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(node_modules|/dist/|/\\.tbd/|\\.generated/|apps/medusa-reference|/data/)' },
+    exclude: { path: '(node_modules|/dist/|/(?:\\.aonida|\\.tbd)/|\\.generated/|apps/medusa-reference|/data/)' },
     enhancedResolveOptions: { exportsFields: ['exports'], conditionNames: ['import', 'types', 'default'] },
   },
 }

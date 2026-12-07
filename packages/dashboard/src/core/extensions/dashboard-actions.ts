@@ -4,7 +4,7 @@ import { File, Images, SquaresPlus } from '@medusajs/icons'
 import type { CustomFieldEditor } from './custom-fields.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import type { DashboardInspectorExtension } from './inspector-extensions.js'
-import type { DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 
 export type DashboardActionSurface = 'dashboard' | 'collection' | 'document'
 

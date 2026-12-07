@@ -1,6 +1,6 @@
 import { en } from './translations/en.js'
 import type { DashboardTranslations } from './types.js'
-import type { TranslationMessages } from '@klnap/cms-backend/browser'
+import type { TranslationMessages } from '@aonida/backend/browser'
 
 export const builtInDashboardTranslations = { en } satisfies Readonly<Record<string, DashboardTranslations>>
 

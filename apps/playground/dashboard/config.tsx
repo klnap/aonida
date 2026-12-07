@@ -1,6 +1,6 @@
 import { lazy } from 'react'
 import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Images, Newspaper, SquaresPlus, Tag } from '@medusajs/icons'
-import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from '@klnap/cms/dashboard'
+import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from '@aonida/cms/dashboard'
 
 const modelIcons = {
   articles: Newspaper,
@@ -63,10 +63,10 @@ const sectionSidebar = {
 } satisfies DashboardNavigation
 
 const env = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env
-const layout = env.TBD_PUBLIC_DASHBOARD_NAVIGATION
+const layout = env.PUBLIC_DASHBOARD_NAVIGATION
 const custom = layout !== 'automatic'
 const navigation = layout === 'sections' ? sectionSidebar : custom ? singleSidebar : undefined
-const home = env.TBD_PUBLIC_DASHBOARD_HOME === 'example' ? ExampleHome : undefined
+const home = env.PUBLIC_DASHBOARD_HOME === 'example' ? ExampleHome : undefined
 
 export default {
   uiPlayground: true,
@@ -75,5 +75,5 @@ export default {
   extensions,
   ...(navigation ? { navigation } : {}),
   ...(home ? { home } : {}),
-  richTextFeatureLoader: () => import('@klnap/cms-example-module/rich-text').then(module => [module.CalloutFeature]),
+  richTextFeatureLoader: () => import('@aonida/example-module/rich-text').then(module => [module.CalloutFeature]),
 } satisfies DashboardConfig

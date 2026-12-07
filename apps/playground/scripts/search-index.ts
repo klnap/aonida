@@ -1,5 +1,5 @@
-import { createRuntime } from '@klnap/cms'
-import { backfillPostgresSearch, preparePostgresSearch } from '@klnap/database-postgres'
+import { createRuntime } from '@aonida/cms'
+import { backfillPostgresSearch, preparePostgresSearch } from '@aonida/database-postgres'
 import { config } from '../config.js'
 
 if (process.env.NODE_ENV === 'production') throw new Error('The Playground search command is restricted to local development.')

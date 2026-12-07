@@ -50,7 +50,7 @@ export const en = {
   },
 
   setup: {
-    title: 'Set up your TBD-CMS project',
+    title: 'Set up your aonida project',
     description: 'Choose a project name, its first content language and the first administrator. This runs once; settings are stored in the database.',
     administratorTitle: 'Create the first administrator',
     administratorDescription: 'This project has no administrator yet. Create one account. Locales and content are not changed.',
@@ -61,13 +61,12 @@ export const en = {
     credentialHelp: 'The credential is sent only in the authorization header and is not saved in the browser. It stops working once the first administrator exists.',
     initialize: 'Create project and administrator',
     createAdministrator: 'Create administrator',
-    unavailable: 'Protected setup is unavailable. An operator must configure the server-side DASHBOARD_SETUP_TOKEN.',
+    unavailable: 'Protected setup is unavailable. An operator must configure the server-side AONIDA_SETUP_TOKEN.',
     authNote: 'Public sign-up is disabled. The account you create here is the only one that can manage this CMS.',
     failed: 'Setup could not be completed. Check the server and database, then reload its current status.',
   },
 
   auth: {
-    brand: 'TBD',
     signInTitle: 'Welcome back',
     signInDescription: 'Sign in to manage your content.',
     email: 'Email',
@@ -136,7 +135,7 @@ export const en = {
       back: 'Back',
       createFailed: 'The token could not be created.',
       secretTitle: 'Copy your new token now',
-      secretDescription: 'It is shown only once and cannot be read again. Store it in a secret manager and expose it to tools as TBD_API_KEY.',
+      secretDescription: 'It is shown only once and cannot be read again. Store it in a secret manager and expose it to tools as AONIDA_API_KEY.',
       copy: 'Copy',
       stored: 'I have stored it',
       loadFailed: 'Tokens could not be loaded.',

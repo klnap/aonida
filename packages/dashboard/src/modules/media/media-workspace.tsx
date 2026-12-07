@@ -13,17 +13,17 @@ import { ChevronLeft, ChevronRight, EllipsisHorizontal, ListBullet, GridLayout, 
 import { Button, Checkbox, DataTable, DropdownMenu, IconButton, Input, Popover, Prompt, Select, Skeleton, Text, createDataTableColumnHelper, useDataTable } from '@medusajs/ui'
 import type { DataTableFilter } from '@medusajs/ui'
 import { SelectionCommandBar } from '../content/selection-command-bar.js'
-import { mediaKinds } from '@klnap/cms-backend/browser'
-import type { MediaCatalogEntry, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort } from '@klnap/cms-backend/browser'
+import { mediaKinds } from '@aonida/backend/browser'
+import type { MediaCatalogEntry, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardBootstrap } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
 import { MediaUploadAction } from './media-upload-queue.js'
 import { MediaInspector } from './media-inspector.js'
 import { MediaThumbnail } from './media-preview.js'
 import { mediaCatalogOptions, mediaKey, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from '../../core/api/media-state.js'
 import type { MediaViewState } from '../../core/api/media-state.js'
 import { dashboardErrorCode, dashboardErrorReason, isDashboardMessage, message, messageText, operationMessageText } from '../../i18n/errors.js'
-import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
 export type MediaSelection = ReadonlyMap<string, MediaIdentity & { readonly filename?: string }>
 type Props = {

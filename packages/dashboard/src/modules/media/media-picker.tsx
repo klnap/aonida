@@ -4,15 +4,15 @@ import { useTranslation } from 'react-i18next'
 import { Button, FocusModal, Heading, Text } from '@medusajs/ui'
 import { InlineError } from '../../components/dashboard-states.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
-import type { MediaIdentity, MediaKind } from '@klnap/cms-backend/browser'
+import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardDocument, DashboardMediaMetadata } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardDocument, DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
 import { MediaWorkspace } from './media-workspace.js'
 import type { MediaSelection } from './media-workspace.js'
 import { mediaKey, posterTarget } from '../../core/api/media-state.js'
 import type { MediaViewState } from '../../core/api/media-state.js'
 import { isDashboardMessage, message, messageText } from '../../i18n/errors.js'
-import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
 export interface AssetChoice {
   readonly model: string

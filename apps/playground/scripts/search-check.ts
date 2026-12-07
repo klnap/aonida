@@ -1,6 +1,6 @@
-import { createCMS, localStorage } from '@klnap/cms'
-import { backfillPostgresSearch, postgres, preparePostgresSearch } from '@klnap/database-postgres'
-import { config } from '../cms.config.js'
+import { createCMS, localStorage } from '@aonida/cms'
+import { backfillPostgresSearch, postgres, preparePostgresSearch } from '@aonida/database-postgres'
+import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /** Provisions content search on a disposable database, backfills it and finds a document. Run with `bun run search:check`. */

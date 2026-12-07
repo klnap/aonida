@@ -7,7 +7,7 @@ import { AccessTokens } from './access-tokens.js'
 import { PasswordField } from '../../layouts/auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
 import { bootstrapKey, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
-import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
 /** The signed-in administrator's own account: password change and their own sessions. Nothing here reaches other users. */
 export function AccountSettings() {

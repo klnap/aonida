@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/media'
+export * from '@aonida/backend/media'

@@ -1,1 +1,1 @@
-export * from '@klnap/cms-backend/rich-text'
+export * from '@aonida/backend/rich-text'

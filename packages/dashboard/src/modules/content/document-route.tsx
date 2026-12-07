@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { IntegrityDrawer, RemovalImpactDrawer, integrityFieldKey } from './integrity-drawer.js'
 import type { IntegrityView } from './integrity-drawer.js'
-import type { ImpactResult, IntegrityIssue } from '@klnap/cms-backend/browser'
+import type { ImpactResult, IntegrityIssue } from '@aonida/backend/browser'
 import { lazy, Suspense, useContext, useState, useRef, useCallback, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
@@ -16,21 +16,21 @@ import { Brackets, CheckCircle, EllipsisHorizontal, File, GlobeEurope, History, 
 import { Button, Container, Drawer, DropdownMenu, FocusModal, Heading, IconButton, Input, Select, Skeleton, Text, Tooltip } from '@medusajs/ui'
 import { RevisionChangeList, RevisionValue, revisionChanges, revisionValue } from './revision-review.js'
 import { recoveryField } from './draft-recovery.js'
-import { equalContent } from '@klnap/cms-backend/browser'
+import { equalContent } from '@aonida/backend/browser'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { AssetUsagePreview, asUsage } from '../media/media-preview.js'
-import { MediaPlayer } from '@klnap/cms-backend/media/react'
+import { MediaPlayer } from '@aonida/backend/media/react'
 import { CreateDocumentForm, DocumentEditor } from './editor.js'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { LocalizationWorkspace } from '@klnap/cms-backend/browser'
+import type { LocalizationWorkspace } from '@aonida/backend/browser'
 import { DocumentStatus, editorialMenuDensity, getDocumentTitle, SharedFieldIndicator } from './editorial-components.js'
 import { posterTarget } from '../../core/api/media-state.js'
 import { DocumentSkeleton } from '../../components/dashboard-states.js'
 import { documentOptions, refreshEditorialFeed, refreshMediaQueries, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
 import type { CollectionNavigation } from '../../core/api/dashboard-queries.js'
 import type { ReactNode } from 'react'
-import { DashboardRequestError } from '@klnap/cms-backend/dashboard-contract'
-import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardRevision } from '@klnap/cms-backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardRevision } from '@aonida/backend/dashboard-contract'
 import { allLocaleOption, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { displayValue, formatDate, formatFileSize, humanize, isRecord } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
@@ -73,7 +73,7 @@ export function DocumentRoute(): UI {
   if (!model) return <NotFound title={t('errors.missingModel')} detail={t('errors.unknownModel', { model: id })} />
   if (model.singleton || !modelInPerspective(model, stage)) return <NotFound title={t('errors.pageNotFound')} detail={t('errors.methodUnavailable')} />
   if (model.localization !== 'none' && !locale && !allLocales) return <Page><Text role="status" size="small" className="px-6 py-10 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text></Page>
-  return <DocumentWorkspace key={JSON.stringify([id, documentId, locale, allLocales, stage])} documentId={documentId} model={model} locale={locale} allLocales={allLocales} localeMetadata={bootstrap.data?.localeMetadata} stage={stage} data={isUnavailableResource(query.error) ? undefined : query.data} isLoading={query.isPending} isRefreshing={query.isFetching && !query.isPending} error={query.error} onRetry={() => void query.refetch()} missingLocale={!query.isPending && query.data?.document === null && model.localization !== 'none'} onDocument={document => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient, !!model.upload); queryClient.setQueryData(['dashboard', 'document', id, documentId, locale, 'draft'], (old: import('@klnap/cms-backend/dashboard-contract').DashboardDocumentResult | undefined) => ({ ...(old ?? { translations: [] }), document })); void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', id] }); void queryClient.invalidateQueries({ queryKey: ['dashboard', 'translations', id, documentId] }); if (model.localization !== 'none') void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', id, documentId] }) }} onRefresh={() => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient, !!model.upload); return queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', id, documentId] }) }} />
+  return <DocumentWorkspace key={JSON.stringify([id, documentId, locale, allLocales, stage])} documentId={documentId} model={model} locale={locale} allLocales={allLocales} localeMetadata={bootstrap.data?.localeMetadata} stage={stage} data={isUnavailableResource(query.error) ? undefined : query.data} isLoading={query.isPending} isRefreshing={query.isFetching && !query.isPending} error={query.error} onRetry={() => void query.refetch()} missingLocale={!query.isPending && query.data?.document === null && model.localization !== 'none'} onDocument={document => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient, !!model.upload); queryClient.setQueryData(['dashboard', 'document', id, documentId, locale, 'draft'], (old: import('@aonida/backend/dashboard-contract').DashboardDocumentResult | undefined) => ({ ...(old ?? { translations: [] }), document })); void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', id] }); void queryClient.invalidateQueries({ queryKey: ['dashboard', 'translations', id, documentId] }); if (model.localization !== 'none') void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', id, documentId] }) }} onRefresh={() => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient, !!model.upload); return queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', id, documentId] }) }} />
 }
 
 export function SingletonRoute(): UI {
@@ -92,10 +92,10 @@ export function SingletonRoute(): UI {
   if (!modelInPerspective(model, stage)) return <NotFound title={t('errors.publishingDisabled')} detail={t('errors.readOnly')} />
   if (!model.singleton) return <NotFound title={t('editor.document.isCollection')} detail={t('editor.document.openCollectionDocument')} />
   if (model.localization !== 'none' && !locale && !allLocales) return <Page><Text role="status" size="small" className="px-6 py-10 text-center text-ui-fg-subtle">{t('localization.chooseModelLocale')}</Text></Page>
-  return <DocumentWorkspace key={JSON.stringify([id, locale, allLocales, stage])} model={model} locale={locale} allLocales={allLocales} localeMetadata={bootstrap.data?.localeMetadata} stage={stage} data={isUnavailableResource(query.error) ? undefined : query.data} isLoading={query.isPending} isRefreshing={query.isFetching && !query.isPending} error={query.error} onRetry={() => void query.refetch()} missingLocale={!query.isPending && query.data?.document === null && Boolean(query.data?.workspace || query.data?.translations.length)} singleton onDocument={document => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient); queryClient.setQueryData(['dashboard', 'singleton', id, locale, 'draft'], (old: import('@klnap/cms-backend/dashboard-contract').DashboardDocumentResult | undefined) => ({ ...(old ?? { translations: [] }), document })); if (model.localization !== 'none') void queryClient.invalidateQueries({ queryKey: ['dashboard', 'singleton', id] }) }} onRefresh={() => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient); return queryClient.invalidateQueries({ queryKey: ['dashboard', 'singleton', id] }) }} />
+  return <DocumentWorkspace key={JSON.stringify([id, locale, allLocales, stage])} model={model} locale={locale} allLocales={allLocales} localeMetadata={bootstrap.data?.localeMetadata} stage={stage} data={isUnavailableResource(query.error) ? undefined : query.data} isLoading={query.isPending} isRefreshing={query.isFetching && !query.isPending} error={query.error} onRetry={() => void query.refetch()} missingLocale={!query.isPending && query.data?.document === null && Boolean(query.data?.workspace || query.data?.translations.length)} singleton onDocument={document => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient); queryClient.setQueryData(['dashboard', 'singleton', id, locale, 'draft'], (old: import('@aonida/backend/dashboard-contract').DashboardDocumentResult | undefined) => ({ ...(old ?? { translations: [] }), document })); if (model.localization !== 'none') void queryClient.invalidateQueries({ queryKey: ['dashboard', 'singleton', id] }) }} onRefresh={() => { void refreshEditorialFeed(queryClient); refreshMediaQueries(queryClient); return queryClient.invalidateQueries({ queryKey: ['dashboard', 'singleton', id] }) }} />
 }
 
-function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocales, stage, data, isLoading, isRefreshing = false, error, onRetry, missingLocale, singleton = false, onDocument, onRefresh, onCloseGuard, onContextLocale }: { documentId?: string; model: DashboardModel; locale?: string | undefined; localeMetadata?: DashboardBootstrap['localeMetadata']; allLocales: boolean; stage: 'draft' | 'published'; data?: import('@klnap/cms-backend/dashboard-contract').DashboardDocumentResult | undefined; isLoading: boolean; isRefreshing?: boolean; error: Error | null; onRetry(): void; missingLocale: boolean; singleton?: boolean; onDocument(document: DashboardDocument): void; onRefresh(): void | Promise<void>; onCloseGuard?: ((guard: () => Promise<boolean>) => void) | undefined; onContextLocale?: (locale: string) => void }): UI {
+function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocales, stage, data, isLoading, isRefreshing = false, error, onRetry, missingLocale, singleton = false, onDocument, onRefresh, onCloseGuard, onContextLocale }: { documentId?: string; model: DashboardModel; locale?: string | undefined; localeMetadata?: DashboardBootstrap['localeMetadata']; allLocales: boolean; stage: 'draft' | 'published'; data?: import('@aonida/backend/dashboard-contract').DashboardDocumentResult | undefined; isLoading: boolean; isRefreshing?: boolean; error: Error | null; onRetry(): void; missingLocale: boolean; singleton?: boolean; onDocument(document: DashboardDocument): void; onRefresh(): void | Promise<void>; onCloseGuard?: ((guard: () => Promise<boolean>) => void) | undefined; onContextLocale?: (locale: string) => void }): UI {
   const { t } = useTranslation('dashboard')
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
@@ -416,7 +416,7 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
               onDocument={next => {
                 if (requestedLocale === request.locale) request.updated?.(next)
                 queryClient.setQueryData(documentOptions(client, model.id, id, locale, stage, false).queryKey,
-                  (previous: import('@klnap/cms-backend/dashboard-contract').DashboardDocumentResult | undefined) => previous ? { ...previous, document: next } : previous)
+                  (previous: import('@aonida/backend/dashboard-contract').DashboardDocumentResult | undefined) => previous ? { ...previous, document: next } : previous)
                 void refresh(id)
               }}
               onRefresh={async () => {
@@ -895,7 +895,7 @@ function RevisionSnapshot({ client, model, document, revision }: {
   </div>
 }
 
-function ActivityChangeView({ value }: { value: import('@klnap/cms-backend/browser').JsonValue }): UI {
+function ActivityChangeView({ value }: { value: import('@aonida/backend/browser').JsonValue }): UI {
   const { t } = useTranslation('dashboard')
   if (!isRecord(value)) return <div className="grid gap-2 rounded-md bg-ui-bg-subtle p-2 txt-xsmall sm:grid-cols-[minmax(100px,180px)_75px_minmax(0,1fr)]">{t('editor.document.comparisonUnavailable')}</div>
   const path = Array.isArray(value.path) ? value.path.flatMap(part => isRecord(part) && typeof part.name === 'string' ? [part.name] : isRecord(part) && typeof part.nodeType === 'string' ? [`${humanize(part.nodeType)}${typeof part.id === 'string' ? ` · ${part.id.slice(0, 8)}` : ''}`] : isRecord(part) && typeof part.id === 'string' ? [`[${part.id}]`] : []).join(' / ') : t('editor.document.historyContent')

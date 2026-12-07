@@ -6,7 +6,7 @@
       "@/*": [
         "./src/*"
       ],
-      "@klnap/cms-sdk": [
+      "@aonida/sdk": [
         "../../packages/sdk/src/index.ts"
       ]
     }

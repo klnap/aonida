@@ -1,4 +1,4 @@
-import type { Collection } from '@klnap/cms'
+import type { Collection } from '@aonida/cms'
 
 export const Categories: Collection = {
   id: 'categories',

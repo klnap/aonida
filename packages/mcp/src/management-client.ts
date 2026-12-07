@@ -9,14 +9,18 @@ const translationTimeoutMs = 5 * 60_000
 export const transferTimeoutMs = 10 * 60_000
 
 /**
- * The machine credential comes only from the TBD_API_KEY environment variable: never an argument, never a URL, never
+ * The machine credential comes only from the AONIDA_API_KEY environment variable: never an argument, never a URL, never
  * printed. It is sent in the x-api-key header to the loopback target only (redirects are refused), and the server decides
  * what it may do.
  */
+export function managementCredential(): string | undefined {
+  return process.env.AONIDA_API_KEY ?? process.env.TBD_API_KEY
+}
+
 function credentialHeader(): Record<string, string> {
-  const key = process.env.TBD_API_KEY
+  const key = managementCredential()
   if (key === undefined || key === '') return {}
-  if (!/^[\x21-\x7e]{16,256}$/.test(key)) invalidArguments('TBD_API_KEY is not a valid credential.')
+  if (!/^[\x21-\x7e]{16,256}$/.test(key)) invalidArguments('AONIDA_API_KEY is not a valid credential.')
   return { 'x-api-key': key }
 }
 
@@ -27,15 +31,15 @@ export function invalidArguments(message: string): never {
   throw new ManagementClientError(message, 'INVALID_ARGUMENTS', 2, 'not_started')
 }
 
-/** Accepts only an explicit loopback Playground origin. Redirects are refused by the exchange. */
+/** Accepts only an explicit loopback application origin. Redirects are refused by the exchange. */
 export function resolveManagementTarget(option: string | undefined): URL {
-  const value = option ?? process.env.TBD_CMS_URL
-  if (!value) invalidArguments('Choose an explicit local target with --url http://127.0.0.1:4173 or set TBD_CMS_URL.')
+  const value = option ?? process.env.AONIDA_URL ?? process.env.TBD_CMS_URL
+  if (!value) invalidArguments('Choose an explicit local target with --url http://127.0.0.1:4173 or set AONIDA_URL.')
   let target: URL
   try { target = new URL(value!) } catch { invalidArguments('--url must be an absolute URL.') }
   if (target!.protocol !== 'http:' || target!.hostname !== '127.0.0.1' || target!.username || target!.password ||
       target!.pathname !== '/' || target!.search || target!.hash || !target!.port) {
-    invalidArguments('The development tools only accept an explicit http://127.0.0.1:<port> Playground origin without credentials or a path.')
+    invalidArguments('The development tools only accept an explicit http://127.0.0.1:<port> application origin without credentials or a path.')
   }
   const port = Number(target!.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) invalidArguments('--url must contain a valid TCP port.')
@@ -51,7 +55,7 @@ export function concat(chunks: readonly Uint8Array[], length: number): Uint8Arra
 
 export type Fetcher = (input: URL, init: RequestInit) => Promise<Response>
 
-/** `fetcher` replaces the network (Remote MCP calls the Management API in-process); a custom fetcher never receives TBD_API_KEY. */
+/** `fetcher` replaces the network (Remote MCP calls the Management API in-process); a custom fetcher never receives AONIDA_API_KEY. */
 export interface Transfer { readonly fetcher?: Fetcher; readonly signal?: AbortSignal; readonly body?: Blob; readonly contentType?: string; readonly timeoutMs?: number; readonly binary?: boolean }
 
 export async function request<T = unknown>(target: URL, method: string, path: string, body?: unknown, signal?: AbortSignal, fetcher?: Fetcher): Promise<T> {

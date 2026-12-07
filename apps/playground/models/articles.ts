@@ -1,5 +1,5 @@
-import type { Collection } from '@klnap/cms'
-import { Hero } from '@klnap/cms-example-module'
+import type { Collection } from '@aonida/cms'
+import { Hero } from '@aonida/example-module'
 
 export const Articles: Collection = {
   id: 'articles',

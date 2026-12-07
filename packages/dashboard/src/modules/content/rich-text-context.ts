@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { RichTextFeatureDefinition } from '@klnap/cms-backend/browser'
+import type { RichTextFeatureDefinition } from '@aonida/backend/browser'
 
 export const RichTextFeaturesContext = createContext<readonly RichTextFeatureDefinition[]>([])
 export const RichTextFeatureLoaderContext = createContext<(() => Promise<readonly RichTextFeatureDefinition[]>) | undefined>(undefined)

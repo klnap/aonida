@@ -3,12 +3,12 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const { chromium } = await import(pathToFileURL(process.env.TBD_DASHBOARD_PLAYWRIGHT_MODULE).href)
-const browser = await chromium.launch({ executablePath: process.env.TBD_DASHBOARD_CHROMIUM })
+const { chromium } = await import(pathToFileURL(process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE).href)
+const browser = await chromium.launch({ executablePath: process.env.AONIDA_DASHBOARD_CHROMIUM })
 const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
 page.setDefaultTimeout(7500)
-const origin = process.env.TBD_DASHBOARD_FIXTURE_ORIGIN
-const ids = JSON.parse(process.env.TBD_DASHBOARD_FIXTURE_IDS)
+const origin = process.env.AONIDA_DASHBOARD_FIXTURE_ORIGIN
+const ids = JSON.parse(process.env.AONIDA_DASHBOARD_FIXTURE_IDS)
 const endpoint = '/api/admin/models/articles/documents/' + ids.draft
 const route = endpoint.replace('/api/admin', '/dashboard')
 const title = page.locator('#field-title')
@@ -21,7 +21,7 @@ const request = (path, method = 'GET', body) => page.evaluate(async ({ path, met
 const read = async (locale = 'pl', stage = 'draft') => (await request(`${endpoint}?locale=${locale}&stage=${stage}`)).data.document
 const waitForTitle = value => page.waitForFunction(value => document.querySelector('#field-title')?.value === value, value)
 const open = (locale = 'pl', stage = 'draft') => page.goto(`${origin}${route}?locale=${locale}&stage=${stage}`)
-const screenshots = process.env.TBD_DASHBOARD_SCREENSHOTS
+const screenshots = process.env.AONIDA_DASHBOARD_SCREENSHOTS
 if (screenshots) await mkdir(screenshots, { recursive: true })
 const screenshot = async name => {
   if (screenshots) await page.screenshot({ path: join(screenshots, name + '.png'), animations: 'disabled' })

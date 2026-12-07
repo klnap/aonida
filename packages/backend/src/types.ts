@@ -1,11 +1,11 @@
-import type { ContentMediaField } from '@klnap/cms-sdk/contracts'
-import type { JsonValue } from '@klnap/cms-sdk/contracts'
+import type { ContentMediaField } from '@aonida/sdk/contracts'
+import type { JsonValue } from '@aonida/sdk/contracts'
 import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from './errors.js'
 
 export type LocalizationMode = 'none' | 'field' | 'document'
 
-export type { JsonValue } from '@klnap/cms-sdk/contracts'
+export type { JsonValue } from '@aonida/sdk/contracts'
 
 
 export interface FieldAdminConfig {
@@ -74,7 +74,7 @@ export interface FieldBase<TType extends string = string> {
 
 export type ContentFilterOperator = 'equals' | 'notEquals' | 'in' | 'contains' | 'startsWith' | 'endsWith' |
   'gt' | 'gte' | 'lt' | 'lte' | 'exists'
-export type { ContentMediaField } from '@klnap/cms-sdk/contracts'
+export type { ContentMediaField } from '@aonida/sdk/contracts'
 export interface ContentFieldAccess {
   readonly public: boolean
   readonly filter?: readonly ContentFilterOperator[]

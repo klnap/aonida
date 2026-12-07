@@ -3,13 +3,13 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
-import { diffContent, equalContent } from '@klnap/cms-backend/browser'
-import type { ContentChange, DiffPathSegment } from '@klnap/cms-backend/browser'
-import type { LocalizationWorkspace } from '@klnap/cms-backend/browser'
-import type { JsonValue } from '@klnap/cms-backend/browser'
+import { diffContent, equalContent } from '@aonida/backend/browser'
+import type { ContentChange, DiffPathSegment } from '@aonida/backend/browser'
+import type { LocalizationWorkspace } from '@aonida/backend/browser'
+import type { JsonValue } from '@aonida/backend/browser'
 import { messageText } from '../../i18n/errors.js'
 import { LocaleLabel } from '../../components/locale-label.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '@klnap/cms-backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 
 type Data = Readonly<Record<string, unknown>>
 export interface RevisionScope {

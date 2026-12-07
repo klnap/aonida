@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '../components/ui/button.js'
 import { Input } from '../components/ui/input.js'
 import { Label } from '../components/ui/label.js'
+import { useDashboardBranding } from './branding.js'
 
 export function AuthLayout({ title, description, children, footer }: {
   title: string
@@ -12,13 +13,13 @@ export function AuthLayout({ title, description, children, footer }: {
   children: ReactNode
   footer?: ReactNode
 }) {
-  const { t } = useTranslation('dashboard')
   const heading = useId()
+  const branding = useDashboardBranding()
   return <main className="rhea grid min-h-dvh bg-background px-6 py-10 text-foreground sm:place-items-center"
     aria-labelledby={heading}>
     <div className="mx-auto grid w-full max-w-[400px] gap-7">
       <header className="grid gap-3">
-        <p className="text-sm font-medium text-muted-foreground">{t('auth.brand')}</p>
+        <div className="mb-1 flex min-h-7 items-center text-foreground" role="img" aria-label={branding.name}>{branding.logo}</div>
         <h1 id={heading} className="text-3xl font-semibold tracking-tight">{title}</h1>
         {description && <p className="text-sm leading-6 text-muted-foreground">{description}</p>}
       </header>

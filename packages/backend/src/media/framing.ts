@@ -1,5 +1,5 @@
-import type { MediaCrop, MediaFocalPoint, MediaFraming } from '@klnap/cms-sdk/contracts'
-export type { MediaCrop, MediaFocalPoint, MediaFraming } from '@klnap/cms-sdk/contracts'
+import type { MediaCrop, MediaFocalPoint, MediaFraming } from '@aonida/sdk/contracts'
+export type { MediaCrop, MediaFocalPoint, MediaFraming } from '@aonida/sdk/contracts'
 
 
 /** Coordinates are normalized to the oriented source: origin is top-left, and values are in [0, 1]. */

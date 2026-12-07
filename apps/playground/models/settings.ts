@@ -1,4 +1,4 @@
-import type { Singleton } from '@klnap/cms'
+import type { Singleton } from '@aonida/cms'
 
 export const Settings: Singleton = {
   id: 'site-settings',

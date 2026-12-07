@@ -1,4 +1,4 @@
-import type { Block, Collection, LocalAPI, Module } from '@klnap/cms'
+import type { Block, Collection, LocalAPI, Module } from '@aonida/cms'
 import { CalloutFeature } from './rich-text.js'
 export { CalloutFeature, CalloutNode } from './rich-text.js'
 

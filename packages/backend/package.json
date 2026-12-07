@@ -1,5 +1,5 @@
 {
-  "name": "@klnap/cms-backend",
+  "name": "@aonida/backend",
   "version": "0.1.0",
   "type": "module",
   "files": [
@@ -108,7 +108,7 @@
     "media-chrome": "4.19.5",
     "mediabunny": "1.66.5",
     "typeid-js": "^1.2.0",
-    "@klnap/cms-sdk": "workspace:*"
+    "@aonida/sdk": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
