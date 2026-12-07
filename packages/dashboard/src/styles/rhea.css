@@ -1,5 +1,14 @@
 /* Neutral colors from the shadcn/ui Rhea preset b1au696eW. */
 @theme inline {
+  --radius-check: calc(var(--radius) * 0.7);
+  --radius-control: var(--radius);
+  --radius-popup: calc(var(--radius) + 2px);
+  --radius-panel: calc(var(--radius) + 3px);
+  --radius-overlay: calc(var(--radius) + 4px);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-information: var(--information);
+  --color-link: var(--link);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -18,12 +27,12 @@
   --color-background: var(--background);
 }
 
-.rhea {
+:root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --primary: oklch(0.49 0.19 258);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
@@ -33,19 +42,22 @@
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --radius: 0.45rem;
-  --rhea-radius: var(--radius);
+  --input: oklch(0.885 0 0);
+  --ring: oklch(0.54 0.18 255);
+  --link: oklch(0.46 0.18 255);
+  --success: oklch(0.45 0.12 154);
+  --warning: oklch(0.48 0.12 70);
+  --information: oklch(0.47 0.16 250);
+  --radius: 5px;
 }
 
-.dark .rhea {
+:root.dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
+  --primary: oklch(0.73 0.15 256);
+  --primary-foreground: oklch(0.17 0.04 258);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
@@ -54,6 +66,17 @@
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --input: oklch(0.39 0 0);
+  --ring: oklch(0.75 0.13 252);
+  --link: oklch(0.77 0.12 248);
+  --success: oklch(0.77 0.14 154);
+  --warning: oklch(0.81 0.14 77);
+  --information: oklch(0.76 0.13 248);
+}
+
+/* Border radius is set separately so older browsers retain the same bounds. */
+@utility corner-smooth {
+  @supports (corner-shape: squircle) {
+    corner-shape: squircle;
+  }
 }

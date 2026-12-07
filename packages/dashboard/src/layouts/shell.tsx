@@ -71,7 +71,7 @@ export function Shell({ sidebar, collapsedSidebar, rail, sidebarOpen, onSidebarO
         <Drawer.Backdrop className="fixed inset-0 z-30 bg-black/50 transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none" />
         <Drawer.Viewport className="rhea fixed inset-0 z-30">
           <Drawer.Popup finalFocus={mobileTrigger}
-            className="absolute inset-y-2 start-2 flex w-[calc(100%-1rem)] max-w-[304px] flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-lg outline-none
+            className="absolute inset-y-2 start-2 flex w-[calc(100%-1rem)] max-w-[304px] flex-col overflow-hidden rounded-overlay corner-smooth border border-border bg-background text-foreground shadow-lg outline-none
               [transform:translateX(var(--drawer-swipe-movement-x,0px))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none">
             <Drawer.Content className="flex min-h-0 flex-1 flex-col">
               <header className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2">
