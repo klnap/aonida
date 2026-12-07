@@ -1167,7 +1167,7 @@ export function DocumentEditor(props: {
     </div>
     </EditorialFields.Provider>
     {duplicateInitialValues && <CreateDocumentForm key={`${props.model.id}:${duplicateInitialValues.locale ?? ''}`} model={props.model} client={props.client} locale={duplicateInitialValues.locale}
-      initialValues={duplicateInitialValues.data} modal={{ title: t('editor.actions.duplicateDraft'), confirmUnsaved: true,
+      initialValues={duplicateInitialValues.data} modal={{ title: t('editor.document.duplicateDraft'), confirmUnsaved: true,
         discardDescription: t('editor.document.discardDuplicateValues'), dismiss: () => setDuplicateInitialValues(undefined), restoreFocus: () => undefined }}
       onCreated={document => props.onDuplicateDraft?.(document)} />}
     {copyMissingOpen && props.workspace && <FocusModal open onOpenChange={open => { if (!open && !copyMissingBusy) setCopyMissingOpen(false) }}>

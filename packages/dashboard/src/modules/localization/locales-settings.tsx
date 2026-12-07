@@ -1,3 +1,4 @@
+import { message, messageText } from '../../i18n/errors.js'
 import { Alert, Badge, Button, Checkbox, Container, Drawer, Heading, Input, Label, RadioGroup, Select, Skeleton, Text } from '@medusajs/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -27,8 +28,8 @@ export function LocalesSettings() {
   const [modelDialog, setModelDialog] = useState<DashboardModel>()
   const [modelPolicyStale, setModelPolicyStale] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
-  const [notice, setNotice] = useState<string>()
+  const [error, setError] = useState<unknown>()
+  const [notice, setNotice] = useState<ReturnType<typeof message>>()
 
   async function refresh() {
     await Promise.all([
@@ -39,7 +40,7 @@ export function LocalesSettings() {
     ])
   }
 
-  async function mutate(operation: () => Promise<unknown>, success: string) {
+  async function mutate(operation: () => Promise<unknown>, success: ReturnType<typeof message>) {
     setBusy(true)
     setError(undefined)
     setNotice(undefined)
@@ -53,7 +54,7 @@ export function LocalesSettings() {
         await refresh()
         if (modelDialog) setModelPolicyStale(true)
       }
-      setError(reason instanceof DashboardRequestError ? reason.message : t('settings.locales.saveFailed'))
+      setError(reason instanceof DashboardRequestError ? reason : message('settings.locales.saveFailed'))
     } finally {
       setBusy(false)
     }
@@ -66,7 +67,7 @@ export function LocalesSettings() {
       confirmText: t('settings.locales.setDefault'),
       cancelText: t('settings.locales.cancel'),
     }))) return
-    await mutate(() => client.setDefaultLocale(locale.code), t('settings.locales.defaultSuccess', { locale: locale.label }))
+    await mutate(() => client.setDefaultLocale(locale.code), message('settings.locales.defaultSuccess', { locale: locale.label }))
   }
 
   async function deleteLocale(locale: ContentLocale) {
@@ -77,7 +78,7 @@ export function LocalesSettings() {
       cancelText: t('settings.locales.cancel'),
       variant: 'danger',
     }))) return
-    await mutate(() => client.deleteRegisteredLocale(locale.code), t('settings.locales.deleteSuccess', { locale: locale.label }))
+    await mutate(() => client.deleteRegisteredLocale(locale.code), message('settings.locales.deleteSuccess', { locale: locale.label }))
   }
 
   const state = query.data
@@ -92,14 +93,14 @@ export function LocalesSettings() {
       </Button>
     </header>
     <div className="grid gap-3 px-4 pb-4">
-      {notice && <Text role="status" size="small" className="text-ui-fg-interactive">{notice}</Text>}
-      {error && <Alert variant="error"><Text role="alert" size="small">{error}</Text></Alert>}
+      {notice && <Text role="status" size="small" className="text-ui-fg-interactive">{messageText(t, notice)}</Text>}
+      {error !== undefined && <Alert variant="error"><Text role="alert" size="small">{messageText(t, error)}</Text></Alert>}
       {query.isPending
         ? <div className="grid gap-2">{[0, 1].map(item => <Skeleton className="h-16 w-full" key={item} />)}</div>
         : query.isError
           ? <Alert variant="error"><div className="flex flex-wrap items-center justify-between gap-2">
-            <Text role="alert" size="small">{query.error instanceof Error ? query.error.message : t('settings.locales.loadFailed')}</Text>
-            <Button size="small" variant="secondary" onClick={() => void query.refetch()}>{t('common.retry')}</Button>
+            <Text role="alert" size="small">{messageText(t, query.error instanceof DashboardRequestError ? query.error : message('settings.locales.loadFailed'))}</Text>
+            <Button size="small" variant="secondary" onClick={() => void query.refetch()}>{t('common.actions.retry')}</Button>
           </div></Alert>
           : !state?.initialized
             ? <Alert variant="error"><Text size="small">{t('settings.locales.initializeRequired')}</Text></Alert>
@@ -155,7 +156,7 @@ export function LocalesSettings() {
           onCancel={() => setDialog(undefined)}
           onSave={input => void mutate(
             () => dialog === 'add' ? client.registerLocale(input) : client.updateLocale(input),
-            dialog === 'add' ? t('settings.locales.registered') : t('settings.locales.updated'),
+            dialog === 'add' ? message('settings.locales.registered') : message('settings.locales.updated'),
           )}
         />}
       </Drawer.Content>
@@ -170,7 +171,7 @@ export function LocalesSettings() {
             () => policy.mode === 'all'
               ? client.resetModelLocalePolicy(modelDialog.id, modelDialog.localePolicy ?? { mode: 'all' })
               : client.setModelLocalePolicy(modelDialog.id, policy, modelDialog.localePolicy ?? { mode: 'all' }),
-            t('settings.modelLocales.saved', { model: modelDialog.label }),
+            message('settings.modelLocales.saved', { model: modelDialog.label }),
           )} />}
       </Drawer.Content>
     </Drawer>

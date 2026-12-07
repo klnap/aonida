@@ -1,3 +1,4 @@
+import { message, messageText } from '../../i18n/errors.js'
 import { Alert, Button, Checkbox, Container, Heading, Input, Label, Select, StatusBadge, Text } from '@medusajs/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -55,7 +56,7 @@ export function AccessTokens() {
   const [models, setModels] = useState<Scope>({ all: false, selected: new Set() })
   const [locales, setLocales] = useState<Scope>({ all: false, selected: new Set() })
   const [secret, setSecret] = useState<string>()
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const modelIds = bootstrap?.models.map(model => model.id) ?? []
   const localeCodes = bootstrap?.locales ?? []
@@ -75,7 +76,7 @@ export function AccessTokens() {
       setSecret(created.secret)
       reset()
       await refresh()
-    } catch (reason) { setError(reason instanceof DashboardRequestError ? reason.message : t('account.tokens.createFailed')); setReviewing(false) }
+    } catch (reason) { setError(reason instanceof DashboardRequestError ? reason : message('account.tokens.createFailed')); setReviewing(false) }
     finally { setBusy(false) }
   }
   async function revoke(id: string, label: string) {
@@ -130,7 +131,7 @@ export function AccessTokens() {
         <Text size="small">{t('account.tokens.locales')}: {summary(locales, t('account.tokens.allLocales'))}</Text>
         <Text size="xsmall" className="text-ui-fg-subtle">{t('account.tokens.reviewNote')}</Text>
       </div>}
-      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+      {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
       <div className="flex gap-2">
         <Button type="submit" isLoading={busy} disabled={busy || !complete}>{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
         <Button type="button" variant="secondary" onClick={() => reviewing ? setReviewing(false) : reset()}>{reviewing ? t('account.tokens.back') : t('common.actions.cancel')}</Button>

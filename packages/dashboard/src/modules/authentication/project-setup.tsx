@@ -1,3 +1,4 @@
+import { message, messageText } from '../../i18n/errors.js'
 import { Alert, Button, Input, Label, Text } from '@medusajs/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -25,13 +26,13 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [token, setToken] = useState('')
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    if (password !== confirmation) { setError(t('auth.passwordMismatch')); return }
+    if (password !== confirmation) { setError(message('auth.passwordMismatch')); return }
     setBusy(true)
     setError(undefined)
     const credential = token
@@ -43,7 +44,7 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
       setPassword(''); setConfirmation('')
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
-      setError(reason instanceof DashboardRequestError ? reason.message : t('setup.failed'))
+      setError(reason instanceof DashboardRequestError ? reason : message('setup.failed'))
       // The server may have committed part of the setup; the status decides which form comes next.
       void queryClient.invalidateQueries({ queryKey: bootstrapKey }).catch(() => undefined)
     } finally { setBusy(false) }
@@ -73,7 +74,7 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
         <Input id="setup-token" type="password" required autoComplete="off" value={token} disabled={busy} onChange={event => setToken(event.target.value)} />
         <Text size="xsmall" className="text-ui-fg-subtle">{t('setup.credentialHelp')}</Text>
       </div>
-      {error && <Text role="alert" size="small" className="text-ui-fg-error">{error}</Text>}
+      {error !== undefined && <Text role="alert" size="small" className="text-ui-fg-error">{messageText(t, error)}</Text>}
       <Button type="submit" isLoading={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</Button>
     </form>}
   </AuthLayout>
