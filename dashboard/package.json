@@ -74,6 +74,7 @@
     "typecheck": "bun run generate-icon-catalog && bun run generate-typography-catalog && tsc -p tsconfig.json --noEmit",
     "generate-typography-catalog": "bun scripts/generate-typography-catalog.ts",
     "generate-icon-catalog": "bun scripts/generate-icon-catalog.ts",
-    "build:styles": "bun scripts/build-styles.ts"
+    "build:styles": "bun scripts/build-styles.ts",
+    "test": "bun test src"
   }
 }
