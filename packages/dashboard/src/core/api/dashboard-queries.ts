@@ -24,7 +24,7 @@ export type SearchState = {
   filters?: Readonly<Record<string, string>> | undefined
 }
 export type CollectionNavigation = { model: string; search: SearchState; originIndex?: number; originPage: number; anchor?: string | undefined }
-export type DashboardRouteContext = { client: DashboardClient; queryClient: QueryClient }
+export type DashboardRouteContext = { client: DashboardClient; queryClient: QueryClient; consumeHistoryLocale(key: string | undefined): string | undefined }
 
 export const DashboardClientContext = createContext(new DashboardClient())
 export function useDashboardClient() { return useContext(DashboardClientContext) }

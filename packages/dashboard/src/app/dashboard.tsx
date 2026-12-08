@@ -19,7 +19,7 @@ import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useMemo
 import type { ComponentType, MouseEvent, ReactNode, RefObject } from 'react'
 import { QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFormatForAria } from '@tanstack/react-hotkeys'
-import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, retainSearchParams, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
+import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, redirect, retainSearchParams, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { IconCircleHalf2 as CircleHalfSolid } from '@tabler/icons-react'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { Toaster } from '../components/ui/sonner.js'
@@ -110,6 +110,16 @@ const rootRoute = createRootRouteWithContext<DashboardRouteContext>()({
     ...(search.stage === 'published' ? { stage: 'published' as const } : {}),
   }),
   search: { middlewares: [retainSearchParams(['locale', 'stage'])] },
+  beforeLoad: ({ context, location, preload }) => {
+    if (preload) return
+    const selection = context.consumeHistoryLocale(location.state.__TSR_key)
+    if (!selection || readLocaleSearch(location.search) === selection) return
+    const url = new URL(location.publicHref, window.location.origin)
+    url.searchParams.delete('localeMode')
+    url.searchParams.set('locale', selection)
+    // Keep the destination and its history position, using the current workspace locale.
+    throw redirect({ href: url.pathname + url.search + url.hash, state: true, replace: true, resetScroll: false })
+  },
   component: RootRoute,
   notFoundComponent: DashboardNotFound,
 })
@@ -446,7 +456,24 @@ function DashboardRouter() {
   const [router] = useState(createDashboardRouter)
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  return <RouterProvider router={router} context={{ client, queryClient }} />
+  const historyDestination = useRef<{ key: string; locale: string } | undefined>(undefined)
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const state: unknown = event.state
+      const current = router.state.resolvedLocation ?? router.state.location
+      const locale = readLocaleSearch(current.search)
+      historyDestination.current = locale && isRecord(state) && typeof state.__TSR_key === 'string'
+        ? { key: state.__TSR_key, locale } : undefined
+    }
+    window.addEventListener('popstate', onPopState, true)
+    return () => window.removeEventListener('popstate', onPopState, true)
+  }, [router])
+  const consumeHistoryLocale = (key: string | undefined) => {
+    const destination = historyDestination.current
+    historyDestination.current = undefined
+    return destination?.key === key ? destination?.locale : undefined
+  }
+  return <RouterProvider router={router} context={{ client, queryClient, consumeHistoryLocale }} />
 }
 
 function playgroundOriginHref(href: string): string {
