@@ -1,10 +1,39 @@
 import { describe, expect, test } from 'bun:test'
 import { migrate } from '../src/migrations.js'
 import { postgresAccessControl } from '../src/access-control.js'
+import { createAuthentication } from '../src/authentication.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from './support.js'
 
 describe('native access-control persistence', () => {
+  test('fresh first-administrator provisioning creates an active protected Owner identity', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async (url, sql) => {
+        await migrate({ url, folder: migrations.folder })
+        const authentication = createAuthentication({
+          databaseUrl: url,
+          baseURL: 'http://127.0.0.1:4173',
+          trustedOrigins: ['http://127.0.0.1:4173'],
+          secret: 'test-secret-'.repeat(4),
+          production: false,
+          logger: () => {},
+        })
+        try {
+          await authentication.provisionFirstAdministrator({
+            name: 'First Owner',
+            email: 'first-owner@example.test',
+            password: 'a-long-test-password-2026',
+          })
+          const [identity] = await sql`SELECT u.id, c.status,
+            EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+            FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.email = 'first-owner@example.test'`
+          expect(identity).toMatchObject({ status: 'active', owner: true })
+        } finally { await authentication.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
+
   test('migrates existing identities, composes role assignments and checks versions atomically', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {

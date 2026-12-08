@@ -349,7 +349,18 @@ export function createAuthentication(options: AuthenticationOptions) {
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM public.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
-        await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+        // The IAM migration backfills users that already exist. On a fresh installation this account is created later,
+        // so provisioning must create its active CMS identity alongside the protected Owner grant.
+        await client.query('BEGIN')
+        try {
+          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
+            VALUES ($1, $2, '') ON CONFLICT (user_id) DO UPDATE SET status = 'active', updated_at = clock_timestamp()`, [created.user.id, name])
+          await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          await client.query('COMMIT')
+        } catch (error) {
+          await client.query('ROLLBACK')
+          throw error
+        }
       } catch (error) {
         if (error instanceof ProvisioningError) throw error
         options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'PROVISIONING_FAILED' })
