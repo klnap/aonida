@@ -212,8 +212,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return { allowed: false, reason: 'Role-based reads do not accept locale or stage overrides for this model.' }
     }
     if (operationId === 'createDocument' || operationId === 'updateDocument') {
-      let body: unknown
-      try { body = JSON.parse(await context.req.raw.clone().text()) } catch { return { allowed: false, reason: 'A role-authorized content write requires a valid JSON body.' } }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
       if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized content write requires a data object.' }
       if (body.locale !== undefined || body.scope !== undefined || body.includeShared !== undefined) {
         return { allowed: false, reason: 'Role-authorized writes do not accept locale or shared-scope overrides for this model.' }
@@ -3014,6 +3013,35 @@ function readImpactToken(value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new OperationError('INVALID_OPERATION', 'The operation impact token is invalid.')
   return value
+}
+
+async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
+  const declaredLength = request.headers.get('content-length')
+  if (declaredLength && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) return undefined
+  const reader = request.clone().body?.getReader()
+  if (!reader) return undefined
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        return undefined
+      }
+      chunks.push(value)
+    }
+    const body = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength }
+    return JSON.parse(new TextDecoder().decode(body)) as unknown
+  } catch {
+    return undefined
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 function permissionSegment(value: string): string {
