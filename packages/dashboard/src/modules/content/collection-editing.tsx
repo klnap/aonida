@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react'
 import { Link, useBlocker } from '@tanstack/react-router'
 import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
+import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
@@ -61,6 +62,8 @@ function CollectionValueInput({ field, value, onChange }: {
       <Select.Content>{options.map(item => <Select.Item key={item.value} value={item.value}>{item.label}</Select.Item>)}</Select.Content>
     </Select>
   }
+  if (field.type === 'number' && field.admin?.currency) return <CurrencyInput code={field.admin.currency} aria-label={label}
+    value={value} min={field.min} max={field.max} onChange={event => onChange(event.currentTarget.value)} />
   const type = field.type === 'datetime' ? 'datetime-local' : field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'
   return <Input aria-label={label} type={type} value={value} onChange={event => onChange(event.target.value)} />
 }

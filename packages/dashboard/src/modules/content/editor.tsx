@@ -27,6 +27,7 @@ import { Badge } from '../../components/ui/badge.js'
 import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
+import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { SearchInput } from '../../components/ui/search-input.js'
 import { Label } from '../../components/ui/label.js'
@@ -1736,14 +1737,14 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
   const { control, setValue } = useFormContext<FieldValues>()
   const value = useWatch({ control, name })
   const unavailable = useUnavailableCondition(conditions, 'shared', anchor)
-  const { admin: _admin, ...controlField } = field
+  const { admin, ...controlField } = field
   const hasDefault = (value === undefined || value === null) && field.defaultValue !== undefined
   const Surface = contained ? Container : 'div'
   if (unavailable) return <Text size="xsmall" className="py-2 text-muted-foreground" data-translation-visible="true">
     {field.label ?? humanize(field.name)} · {unavailable.description ?? conditionExplanation(unavailable.condition, t)}
   </Text>
   return <Surface data-translation-visible="true" className={contained ? 'my-5 min-w-0' : undefined}>
-    <FieldRenderer field={{ ...controlField, name, path: name }} disabled={disabled}
+    <FieldRenderer field={{ ...controlField, name, path: name, ...(admin?.currency ? { admin: { currency: admin.currency } } : {}) }} disabled={disabled}
       modelId={model.id} client={client} locale={locale} localeMetadata={metadata} historyPath={path} onFieldHistory={onFieldHistory}
       comments={comments} actionOptions={{
         label: field.label ?? humanize(field.name),
@@ -1779,7 +1780,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
   const incomplete = variant.issues.some(issue => issue.field === path || issue.field.startsWith(`${path}.`))
   const unavailable = useUnavailableCondition(conditions, name.split('.').slice(0, 2).join('.'), 'shared')
   const active = !unavailable
-  const { admin: _admin, description: _description, ...controlField } = field
+  const { admin, description: _description, ...controlField } = field
   const visible = filter === 'all' || (filter === 'missing' && !meaningfulValue(field, storedValue)) || (filter === 'incomplete' && incomplete) || reviewState?.status === filter
   const reviewTrigger = useRef<HTMLButtonElement>(null)
   const language = localeName(variant.locale, metadata)
@@ -1890,7 +1891,8 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
         : !explicit && <Text as="span" size="xsmall" className="text-muted-foreground">{t('editor.document.unsavedShort')}</Text>}
       {reviewState && <Badge>{t(reviewLabels[reviewState.status])}</Badge>}
     </div>
-    {(!readOnly || variant.values !== null) && <FieldRenderer field={{ ...controlField, name, path: name, label: single ? label : language, ...(single && field.description ? { description: field.description } : {}) }}
+    {(!readOnly || variant.values !== null) && <FieldRenderer field={{ ...controlField, name, path: name, label: single ? label : language,
+      ...(admin?.currency ? { admin: { currency: admin.currency } } : {}), ...(single && field.description ? { description: field.description } : {}) }}
       modelId={model.id} client={client} locale={variant.locale} localeMetadata={metadata} disabled={readOnly || Boolean(disabled)} showOptional={Boolean(single)} historyPath={path} comments={comments} commentLabel={label} actionOptions={{
         label: `${label} — ${language}`, description: field.description, triggerRef: reviewTrigger,
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, field.localized, variant.locale, field.path.split('.')) : undefined,
@@ -2549,6 +2551,8 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         value={typeof input.value === 'string' ? toLocalDateTime(input.value) : ''}
         onChange={event => input.onChange(event.target.value ? new Date(event.target.value).toISOString() : null)} />}
     /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
+    : field.type === 'number' && field.admin?.currency ? <CurrencyInput {...a11y} code={field.admin.currency} disabled={disabled}
+      min={field.min} max={field.max} {...register(name, { setValueAs: value => value === '' ? null : Number(value) })} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
       type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
       disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}

@@ -637,7 +637,7 @@ function isDashboardField(value: unknown): boolean {
   return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
-    (value.admin === undefined || isDashboardFieldAdmin(value.admin)) &&
+    (value.admin === undefined || isDashboardFieldAdmin(value.admin, value.type)) &&
     (value.richTextFeatures === undefined || Array.isArray(value.richTextFeatures) && value.richTextFeatures.every(isString)) &&
     (value.excludedRichTextFeatures === undefined || Array.isArray(value.excludedRichTextFeatures) && value.excludedRichTextFeatures.every(item => item === 'table' || item === 'taskList')) &&
     (value.fields === undefined || Array.isArray(value.fields) && value.fields.every(isDashboardField)) &&
@@ -645,9 +645,10 @@ function isDashboardField(value: unknown): boolean {
       (block.icon === undefined || ['text', 'media', 'quote', 'code', 'link', 'document'].includes(String(block.icon))) &&
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
-function isDashboardFieldAdmin(value: unknown): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section'].includes(key)) ||
+function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency'].includes(key)) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
+    value.currency !== undefined && (fieldType !== 'number' || !isString(value.currency) || !/^[A-Za-z]{3}$/.test(value.currency)) ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
       !isString(value.section.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(value.section.id) || !isString(value.section.label) ||

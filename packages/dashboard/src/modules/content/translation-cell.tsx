@@ -5,10 +5,13 @@ import type { ReactNode, KeyboardEvent } from 'react'
 import { EditorialGridCell, type EditorialGridCellPosition } from '../../components/editorial-grid.js'
 import { Button } from '../../components/ui/button.js'
 import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
+import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { Textarea } from '../../components/ui/textarea.js'
 import { useFieldInformation } from './editorial-components.js'
 import { icons } from '../../components/icons.js'
+import { useDashboardToast } from '../../components/dashboard-toast.js'
+import { message } from '../../i18n/errors.js'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
 const cellInputClass = 'rounded-none bg-transparent p-0 shadow-none'
@@ -24,6 +27,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
   onCopySource?(): void
 }) {
   const { t } = useTranslation('dashboard')
+  const dashboardToast = useDashboardToast()
   const { getValues, setValue } = useFormContext()
   const value = useWatch({ name })
   const [editing, setEditing] = useState(false)
@@ -32,6 +36,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
   const focusEditor = useCallback((element: HTMLInputElement | HTMLTextAreaElement | null) => {
     element?.focus({ preventScroll: true })
   }, [])
+  const currency = field.type === 'number' ? field.admin?.currency : undefined
   const complex = ['richText', 'relationship', 'upload', 'array', 'blocks', 'group'].includes(field.type)
   const editingValue = editing && !readOnly
   if (readOnly && editing) setEditing(false)
@@ -39,7 +44,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
     if (complex) onFocus()
     else setEditing(true)
   }
-  const clear = () => setValue(name, field.type === 'checkbox' ? false : '', { shouldDirty: true, shouldValidate: true })
+  const clear = () => setValue(name, field.type === 'checkbox' ? false : currency ? null : '', { shouldDirty: true, shouldValidate: true })
   const keys = (event: KeyboardEvent<HTMLTableCellElement>) => {
     if (readOnly || event.nativeEvent.isComposing) return
     if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === 'F2')) {
@@ -53,7 +58,13 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
       setEditing(false)
     }
   }
-  const update = (next: string | boolean) => setValue(name, next, { shouldDirty: true, shouldValidate: true })
+  const update = (next: string | number | boolean | null) => setValue(name, next, { shouldDirty: true, shouldValidate: true })
+  const paste = () => void navigator.clipboard?.readText().then(text => {
+    if (!currency) return update(text)
+    const amount = text.trim() === '' ? null : Number(text)
+    if (amount === null || Number.isFinite(amount)) update(amount)
+    else dashboardToast.error(message('validation.expectedNumber'))
+  })
   const display = readOnly || (value != null && value !== '') ? preview : undefined
   return <EditorialGridCell position={position} editing={editingValue} onEdit={readOnly ? undefined : edit} onKeyDown={keys}
     onBlur={event => {
@@ -66,6 +77,12 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
             checked={Boolean(value)} onChange={event => update(event.target.checked)} />
           : field.type === 'textarea' ? <Textarea ref={focusEditor} aria-label={label} className={`min-h-5 overflow-hidden wrap-anywhere ${cellInputClass}`}
             value={value ?? ''} onChange={event => update(event.target.value)} />
+          : currency ? <CurrencyInput ref={focusEditor} aria-label={label} size="small"
+            code={currency} min={field.min} max={field.max} defaultValue={typeof value === 'number' ? value : undefined}
+            onChange={event => {
+              const input = event.currentTarget
+              if (!input.validity.badInput) update(input.value ? input.valueAsNumber : null)
+            }} />
           : <Input ref={focusEditor} aria-label={label} type={field.type === 'number' ? 'number' : 'text'} className={`h-5 ${cellInputClass}`}
             value={value ?? ''} onChange={event => update(event.target.value)} />}
       </div>
@@ -77,7 +94,7 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
           <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
           {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
           <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={()=>void navigator.clipboard?.readText().then(text=>setValue(name,text,{shouldDirty:true,shouldValidate:true}))}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={paste}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
           <DropdownMenu.Item onSelect={clear}><icons.action.delete />{t('localization.grid.clearValue')}</DropdownMenu.Item>
         </>}
       </DropdownMenu.Content></DropdownMenu>}

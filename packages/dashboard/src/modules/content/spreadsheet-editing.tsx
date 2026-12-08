@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
+import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
@@ -368,6 +369,9 @@ function CellInput({ draft, sheet, describedBy, onCommit, onCancel }: {
       </Select.Content>
     </Select>
   }
+  if (field.type === 'number' && field.admin?.currency) return <CurrencyInput ref={node => { control.current = node }}
+    aria-label={label} aria-describedby={describedBy} aria-invalid={Boolean(describedBy)} code={field.admin.currency} size="small"
+    min={field.min} max={field.max} value={value} onChange={event => update(event.currentTarget.value, event.currentTarget.validity.badInput)} onKeyDown={keys} />
   const type = field.type === 'datetime' ? 'datetime-local' : field.type === 'date' ? 'date' : 'text'
   return <Input ref={node => { control.current = node }} aria-label={label} aria-describedby={describedBy} aria-invalid={Boolean(describedBy)} type={type} inputMode={field.type === 'number' ? 'decimal' : undefined} step={type === 'datetime-local' ? '0.001' : undefined}
     className="min-w-0 flex-1" value={value} onChange={event => update(event.target.value, event.target.validity.badInput)} onKeyDown={keys} />

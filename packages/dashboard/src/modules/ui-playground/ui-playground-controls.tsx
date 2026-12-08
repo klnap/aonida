@@ -11,6 +11,7 @@ import { Badge } from '../../components/ui/badge.js'
 import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
+import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { SearchInput } from '../../components/ui/search-input.js'
 import { Label } from '../../components/ui/label.js'
@@ -140,6 +141,7 @@ export function PlaygroundForms() {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-2"><Label htmlFor="playground-date">{label('date')}</Label><Input id="playground-date" type="date" /></div>
+        <div className="grid gap-2"><Label htmlFor="playground-price">{label('currency')}</Label><CurrencyInput id="playground-price" code="USD" defaultValue={19.95} /></div>
       </div>
     </Container>
     <Container className="grid gap-5 p-4 sm:p-6">

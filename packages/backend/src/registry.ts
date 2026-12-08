@@ -344,7 +344,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   for (const key of Object.keys(field)) if (!allowed.has(key) && !definition.allowedProperties?.includes(key)) fail('INVALID_FIELD', `Property "${key}" is not valid for field type "${field.type}" at "${path}.${field.name}".`)
   if (field.label !== undefined) validateDashboardText(field.label, `${path}.${field.name}.label`)
   if (field.description !== undefined) validateDashboardText(field.description, `${path}.${field.name}.description`)
-  if (field.admin !== undefined) validateFieldAdmin(field.admin, `${path}.${field.name}.admin`)
+  if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)
   for (const key of ['required', 'localized', 'unique'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
   if (field.trackChanges !== undefined && typeof field.trackChanges !== 'boolean') fail('INVALID_FIELD', `trackChanges at "${path}.${field.name}" must be a boolean.`)
@@ -397,10 +397,13 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   }
 }
 
-function validateFieldAdmin(value: Field['admin'], path: string): void {
+function validateFieldAdmin(value: Field['admin'], fieldType: string, path: string): void {
   if (!isObject(value)) fail('INVALID_FIELD', `Admin presentation metadata at "${path}" must be an object.`)
-  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription'].includes(key)) {
+  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription', 'currency'].includes(key)) {
     fail('INVALID_FIELD', `Admin presentation option "${key}" is not supported at "${path}".`)
+  }
+  if (value.currency !== undefined && (fieldType !== 'number' || typeof value.currency !== 'string' || !/^[A-Za-z]{3}$/.test(value.currency))) {
+    fail('INVALID_FIELD', `Admin currency at "${path}.currency" requires a number field and a three-letter currency code.`)
   }
   if (value.order !== undefined && (typeof value.order !== 'number' || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000)) {
     fail('INVALID_FIELD', `Admin presentation order at "${path}.order" must be an integer from -10000 to 10000.`)
