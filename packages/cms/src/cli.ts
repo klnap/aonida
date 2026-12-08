@@ -134,7 +134,7 @@ async function run(): Promise<number> {
       const { developDashboard } = await import('./dashboard-build.js')
       dashboard = await developDashboard(config, root, port, application.url)
     }
-    console.log(`aonida. listening on http://127.0.0.1:${port}/dashboard/`)
+    console.log(`aonida. listening on http://127.0.0.1:${port}/dashboard`)
     await new Promise<void>(done => {
       process.once('SIGINT', done)
       process.once('SIGTERM', done)

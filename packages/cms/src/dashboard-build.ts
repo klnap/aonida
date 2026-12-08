@@ -4,6 +4,7 @@ import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
 import type { InlineConfig, PluginOption } from 'vite'
+import { dashboardRedirect } from './dashboard-redirect.js'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -144,9 +145,13 @@ export async function developDashboard(project: ApplicationConfig, root: string,
     },
   })
   http.on('request', (request, response) => {
-    if (request.url === '/') {
-      response.writeHead(302, { Location: '/dashboard/' }).end()
-      return
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      const match = /^(\/[^?]*)(\?.*)?$/.exec(request.url ?? '')
+      const redirect = match?.[1] && dashboardRedirect(match[1], match[2] ?? '')
+      if (redirect) {
+        response.writeHead(redirect.status, { Location: redirect.location }).end()
+        return
+      }
     }
     server.middlewares(request, response, () => response.writeHead(404).end())
   })

@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { createHealthHandler, jsonLogger } from '@aonida/backend'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@aonida/http'
 import { createAuthentication } from '@aonida/database-postgres/authentication'
+import { dashboardRedirect } from './dashboard-redirect.js'
 import { migrationOptions } from './config.js'
 import { createApplicationRuntime } from './runtime.js'
 import type { ApplicationConfig } from './config.js'
@@ -95,7 +96,11 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(cms))
     if (options.assets) {
       const assets = options.assets
-      app.get('/dashboard', context => context.redirect(`/dashboard/${new URL(context.req.url).search}`))
+      app.on(['GET', 'HEAD'], ['/', '/dashboard', '/dashboard/*'], (context, next) => {
+        const { pathname, search } = new URL(context.req.url)
+        const redirect = dashboardRedirect(pathname, search)
+        return redirect ? context.redirect(redirect.location, redirect.status) : next()
+      })
       app.use('/dashboard/_assets/*', compress())
       app.get('/dashboard/_assets/*', serveStatic({
         root: assets,
@@ -104,11 +109,10 @@ export async function startApplication(config: ApplicationConfig, options: Appli
           if (/-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/i.test(path)) context.header('Cache-Control', 'public, max-age=31536000, immutable')
         },
       }), context => context.notFound())
-      app.get('/dashboard/*', async context => {
+      app.on(['GET', 'HEAD'], ['/dashboard', '/dashboard/*'], async context => {
         context.header('Cache-Control', 'no-cache')
         return context.html(await Bun.file(resolve(assets, 'index.html')).text())
       })
-      app.get('/', context => context.redirect('/dashboard/'))
     }
     server = Bun.serve({
       hostname: '127.0.0.1',
