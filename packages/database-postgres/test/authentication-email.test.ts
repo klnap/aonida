@@ -18,6 +18,7 @@ describe('Better Auth Email Service integration', () => {
     })
     try {
       expect(auth.recoveryEnabled).toBe(false)
+      expect(auth.otpEnabled).toBe(false)
       expect((await auth.handle(request('/request-password-reset'), '127.0.0.1')).status).toBe(404)
       expect((await auth.handle(request('/email-otp/send-verification-otp'), '127.0.0.1')).status).toBe(404)
     } finally { await auth.close() }
@@ -56,6 +57,7 @@ describe('Better Auth Email Service integration', () => {
         production: false, logger: entry => events.push(entry), email, emailOtp: true,
       })
       try {
+        expect(auth.otpEnabled).toBe(true)
         const address = `email-failure-${crypto.randomUUID()}@example.test`
         await auth.provisionFirstAdministrator({ name: 'Failure Fixture', email: address, password: 'Unique Test Password 2026!' })
         const headers = { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }

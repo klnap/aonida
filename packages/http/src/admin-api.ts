@@ -220,7 +220,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const authenticationState = {
       status: status.schema !== 'available' ? 'unavailable' : status.administrator === 'unprovisioned' ? 'setup-required'
         : resolved.status === 'ok' ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
-      recovery: authentication.recoveryEnabled, minPasswordLength: authentication.minPasswordLength,
+      recovery: authentication.recoveryEnabled, emailOtp: authentication.otpEnabled, minPasswordLength: authentication.minPasswordLength,
       ...(resolved.status === 'ok' ? { account: { name: resolved.principal.name, email: resolved.principal.email } } : {}),
     }
     if (resolved.status !== 'ok') {

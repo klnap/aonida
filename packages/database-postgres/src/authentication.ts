@@ -308,6 +308,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, administrator: async userId => Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount) }) : undefined
   return {
     recoveryEnabled,
+    otpEnabled,
     minPasswordLength,
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
@@ -465,7 +466,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

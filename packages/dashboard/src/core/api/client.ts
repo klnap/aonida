@@ -191,6 +191,8 @@ export class DashboardClient {
 
   /** With `oauthQuery` (the signed query of a pending connection request) sign-in resumes that request; the result then carries the next URL. */
   signIn(email: string, password: string, oauthQuery?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) }) }
+  sendSignInCode(email: string): Promise<unknown> { return this.#auth('/email-otp/send-verification-otp', 'POST', { email, type: 'sign-in' }) }
+  signInWithCode(email: string, otp: string): Promise<unknown> { return this.#auth('/sign-in/email-otp', 'POST', { email, otp }) }
   signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
   requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
   resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }
@@ -734,7 +736,8 @@ function isCheckpointResponse(value: unknown): value is CheckpointResponse {
 
 function isAuthenticationEnvelope(value: unknown): value is { authentication: AuthenticationState; projectInitialized: boolean; setupAvailable: boolean } {
   return isRecord(value) && !('models' in value) && isRecord(value.authentication) && isString(value.authentication.status) &&
-    typeof value.authentication.recovery === 'boolean' && typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
+    typeof value.authentication.recovery === 'boolean' && typeof value.authentication.emailOtp === 'boolean' &&
+    typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
 }
 
 function isBootstrap(value: unknown): value is DashboardBootstrap {

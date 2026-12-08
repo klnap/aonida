@@ -242,6 +242,8 @@ export interface AuthenticationState {
   readonly status: 'authenticated' | 'signed-out' | 'setup-required' | 'forbidden' | 'unavailable'
   /** Password recovery by email is configured. Without it no recovery controls are shown. */
   readonly recovery: boolean
+  /** Sign-in email codes are configured with a delivering adapter. */
+  readonly emailOtp: boolean
   readonly minPasswordLength: number
   readonly account?: { readonly name: string; readonly email: string }
 }
