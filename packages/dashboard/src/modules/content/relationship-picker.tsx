@@ -93,10 +93,11 @@ export const RelatedDocuments = createContext<{
   open(request: RelatedDocumentRequest): void
 } | null>(null)
 
-export function RelationshipPicker({ client, model, label, locale, multiple, disabled, value, onChange, onCreate, inputId, describedBy, invalid, linkOnly, ordered, getCurrent, renderSurface, fieldName, transferScope, canWrite, assignment }: {
+export function RelationshipPicker({ client, model, label, locale, stage: perspective, multiple, disabled, value, onChange, onCreate, inputId, describedBy, invalid, linkOnly, ordered, getCurrent, renderSurface, fieldName, transferScope, canWrite, assignment }: {
   client: DashboardClient
   model: string
   label: string
+  stage?: 'draft' | 'published'
   locale?: string | undefined
   multiple?: boolean | undefined
   disabled?: boolean | undefined
@@ -134,20 +135,21 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
   const [mediaPicker, setMediaPicker] = useState<{ epoch: number; files?: readonly File[] }>()
   type ReferenceEdit = { before: string[]; after: string[]; partner?: { path: string; before: string[]; after: string[] } }
   const history = useListHistory<ReferenceEdit>(epoch)
+  const stage = perspective === 'published' && target?.publishing ? 'published' : 'draft'
   const targetLocale = target ? resolveLocaleScope(bootstrap, target, locale).activeLocale : locale
   const [query, setQuery] = useState({ search: '', page: 1 })
   const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
   const results = useQuery({
-    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query],
+    queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query, ...(stage === 'published' ? [stage] : [])],
     enabled: !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
     staleTime: 20_000,
-    queryFn: ({ signal }) => client.listDocuments(model, { locale: targetLocale, limit: 20, view: 'relationship', ...query }, signal),
+    queryFn: ({ signal }) => client.listDocuments(model, { locale: targetLocale, stage, limit: 20, view: 'relationship', ...query }, signal),
   })
   const hierarchy = useQuery({
-    queryKey: ['dashboard', 'hierarchy', model, targetLocale, 'draft'],
+    queryKey: ['dashboard', 'hierarchy', model, targetLocale, stage],
     enabled: !disabled && target?.hierarchy === true,
     staleTime: 20_000,
-    queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage: 'draft' }, signal),
+    queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage }, signal),
   })
   const selected = multiple
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []

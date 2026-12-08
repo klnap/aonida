@@ -355,7 +355,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
         </DropdownMenu>} actions={<Button type="button" size="sm" onClick={() => {
           setDisplay('ready'); setAddedRows(count => count + 1)
         }}>{t('common.actions.create')}</Button>} />}
-        toolbar={<CollectionToolbar instance={instance} views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
+        toolbar={<CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
           translationAvailable={false} selected={selectedView}
           value={{ q: query, filters: savedFilters, publication: status, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
             columnVisibility, columnOrder }}

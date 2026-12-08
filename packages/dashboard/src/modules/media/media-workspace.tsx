@@ -14,10 +14,8 @@ import { icons } from '../../components/icons.js'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
-import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
 import { Text } from '../../components/ui/typography.js'
 import { DataTable } from '../../components/data-table.js'
@@ -35,7 +33,7 @@ import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
 import { MediaUploadAction } from './media-upload-queue.js'
 import { MediaInspector } from './media-inspector.js'
 import { MediaThumbnail } from './media-preview.js'
-import { mediaCatalogOptions, mediaKey, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from '../../core/api/media-state.js'
+import { invalidMediaFilterRange, mediaCatalogOptions, mediaKey, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from '../../core/api/media-state.js'
 import type { MediaViewState } from '../../core/api/media-state.js'
 import { dashboardErrorCode, dashboardErrorReason, isDashboardMessage, message, messageText, operationMessageText } from '../../i18n/errors.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
@@ -79,7 +77,6 @@ export function MediaWorkspace(props: Props) {
     const kind = major === 'image' || major === 'video' || major === 'audio' ? major : 'file'
     return allowedKinds.includes(kind)
   }))
-  const [pendingFilters, setPendingFilters] = useState<readonly string[]>([])
   const [uploadOpen, setUploadOpen] = useState(Boolean(props.droppedFiles?.length))
   const [nestedModal, setNestedModal] = useState(false)
   const [inspection, setInspection] = useState<{ asset: MediaCatalogEntry; placement: 'drawer' | 'panel' }>()
@@ -194,28 +191,28 @@ export function MediaWorkspace(props: Props) {
   const eligible = docs.filter(selectable)
   const allSelected = eligible.length > 0 && eligible.every(asset => selection.has(mediaKey(asset)))
   const table = state.view === 'list'
-  const definitions: readonly MediaFilterDefinition[] = [
-    ...(models.length > 1 ? [{ id: 'collection', label: t('media.collection'), options: models.map(model => ({ value: model.id, label: model.label })) } satisfies MediaFilterDefinition] : []),
-    ...(kinds.length > 1 ? [{ id: 'kind', label: t('media.mediaType'), options: kinds.map(kind => ({ value: kind, label: t(`media.kindNames.${kind}`) })) } satisfies MediaFilterDefinition] : []),
-    { id: 'from', label: t('media.fromDate'), input: 'date' },
-    { id: 'to', label: t('media.toDate'), input: 'date' },
-    { id: 'minBytes', label: t('media.minBytes'), input: 'number' },
-    { id: 'maxBytes', label: t('media.maxBytes'), input: 'number' },
+  const bytes = { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1,
+    validate: (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 }
+  const definitions: DataTableFilter[] = [
+    ...(models.length > 1 || collection ? [{ id: 'collection', label: t('media.collection'), type: 'select',
+      options: models.map(model => ({ value: model.id, label: model.label })) } satisfies DataTableFilter] : []),
+    ...(kinds.length > 1 || selectedKind ? [{ id: 'kind', label: t('media.mediaType'), type: 'select',
+      options: kinds.map(kind => ({ value: kind, label: t(`media.kindNames.${kind}`) })) } satisfies DataTableFilter] : []),
+    { id: 'from', label: t('media.fromDate'), type: 'date', operator: 'onOrAfter' },
+    { id: 'to', label: t('media.toDate'), type: 'date', operator: 'onOrBefore' },
+    { id: 'minBytes', label: t('media.minBytes'), type: 'number', operator: 'gte', ...bytes },
+    { id: 'maxBytes', label: t('media.maxBytes'), type: 'number', operator: 'lte', ...bytes },
   ]
-  const filterValues: Record<string, string | number | null> = {}
-  for (const { id } of definitions) {
-    const value = id === 'collection' ? collection : id === 'kind' ? selectedKind : state[id]
-    if (value !== undefined) filterValues[id] = value
-    else if (pendingFilters.includes(id)) filterValues[id] = null
-  }
-  const hasFilters = Object.values(filterValues).some(value => value != null)
+  const { from, to, minBytes, maxBytes } = state
+  const filterValues = Object.fromEntries(Object.entries({ collection, kind: selectedKind, from, to, minBytes, maxBytes })
+    .filter(([, value]) => value !== undefined))
+  const hasFilters = Object.keys(filterValues).length > 0
   const instance = useMediaTable({
     docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, definitions, filterValues,
     onDelete: writable ? asset => setPendingDeletion([asset]) : undefined,
     onSort: sort => update('sort', sort),
     onSearch: value => update('q', value.trim() || undefined),
     onFilters: next => {
-      setPendingFilters(Object.keys(next).filter(key => next[key] === null))
       const { collection, kind, from, to, minBytes, maxBytes, page: _page, ...rest } = state
       const model = models.find(candidate => candidate.id === next.collection)?.id
       const mediaKind = kinds.find(candidate => candidate === next.kind)
@@ -292,14 +289,7 @@ export function MediaWorkspace(props: Props) {
   const inspector = activeResolved && inspectorPlacement && <MediaInspector key={mediaKey(activeResolved)} asset={activeResolved} client={client} bootstrap={bootstrap} placement={inspectorPlacement}
         onClose={() => setInspection(undefined)} registerModal={open => { setNestedModal(open); props.onNestedModal?.(open) }}
         showRecord={library} onDelete={library && writable ? () => setPendingDeletion([activeResolved]) : undefined} />
-  const toolbar = <CollectionToolbar instance={instance} searchLabel={t('media.search')} tableMode={table}
-    filterRow={<div role="region" tabIndex={0} aria-label={t('media.activeFilters')}
-      className="mt-2 flex max-w-full flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 focus-visible:ring-3 focus-visible:ring-ring/30">
-      {definitions.map(definition => Object.hasOwn(filterValues, definition.id) && <MediaFilter key={definition.id}
-        definition={definition} value={filterValues[definition.id]}
-        onChange={value => instance.addFilter({ id: definition.id, value })}
-        onRemove={() => instance.removeFilter(definition.id)} />)}
-    </div>}
+  const toolbar = <CollectionToolbar searchLabel={t('media.search')} tableMode={table}
     views={<>
       {!table && <Select size="small" value={state.sort ?? '-createdAt'}
         items={Object.fromEntries(sorts.map(([value, name]) => [value, t(`media.sortOptions.${name}`)]))}
@@ -406,7 +396,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
   onDelete?: ((asset: MediaCatalogEntry) => void) | undefined
   onSort(sort: MediaViewState['sort']): void
   onSearch(value: string): void
-  definitions: readonly MediaFilterDefinition[]
+  definitions: DataTableFilter[]
   filterValues: Record<string, unknown>
   onFilters(value: Record<string, unknown>): void
 }) {
@@ -431,68 +421,9 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     data: [...docs], columns, getRowId: mediaKey,
     isRowSelected: asset => selection.has(mediaKey(asset)),
     search: { state: state.q ?? '', onSearchChange: onSearch, debounce: 260 },
-    filtering: { state: filterValues, onFilteringChange: onFilters },
-    filters: definitions.map((filter): DataTableFilter => {
-      if ('options' in filter) return { id: filter.id, label: filter.label, type: 'radio', options: filter.options }
-      if (filter.input === 'date') return { id: filter.id, label: filter.label, type: 'date', options: [] }
-      return { id: filter.id, label: filter.label, type: 'number', includeOperators: false }
-    }),
+    filtering: { state: filterValues, onFilteringChange: onFilters, validate: next => invalidMediaFilterRange(next) ? t('media.invalidRange') : undefined },
+    filters: definitions,
     sorting: { state: { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') },
       onSortingChange: next => onSort(next ? `${next.desc ? '-' : ''}${next.id}` as MediaSort : undefined) },
   })
-}
-
-
-type MediaFilterDefinition =
-  | { id: 'collection' | 'kind'; label: string; options: { label: string; value: string }[] }
-  | { id: 'from' | 'to'; label: string; input: 'date' }
-  | { id: 'minBytes' | 'maxBytes'; label: string; input: 'number' }
-
-function MediaFilter({ definition, value, onChange, onRemove }: {
-  definition: MediaFilterDefinition
-  value: unknown
-  onChange(value: string | number): void
-  onRemove(): void
-}) {
-  const { t, i18n } = useTranslation('dashboard')
-  const [open, setOpen] = useState(value == null)
-  const label = definition.label
-  const input = 'input' in definition ? definition.input : undefined
-  const options = 'options' in definition ? definition.options : undefined
-  const display = options?.find(option => option.value === value)?.label ??
-    (typeof value === 'number' ? formatFileSize(value, i18n.language)
-      : typeof value === 'string' && input === 'date'
-        ? new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'))
-        : t('media.filterValue'))
-  return <div className="flex shrink-0 items-stretch overflow-hidden rounded-md bg-background shadow-xs">
-    <Popover open={open} onOpenChange={next => {
-      setOpen(next)
-      if (!next && value == null) onRemove()
-    }}>
-      <Popover.Trigger asChild><Button type="button" size="sm" variant="ghost" className="h-7 rounded-none focus-visible:z-10">
-        <span className="text-muted-foreground">{label}</span>{display}
-      </Button></Popover.Trigger>
-      <Popover.Content align="start" className="w-56">
-        {options ? <Select size="small" value={typeof value === 'string' ? value : ''} onValueChange={next => { onChange(next); setOpen(false) }}>
-          <Select.Trigger aria-label={label}><Select.Value placeholder={t('media.filterValue')} /></Select.Trigger>
-          <Select.Content>{options.map(option => <Select.Item key={option.value} value={option.value}>{option.label}</Select.Item>)}</Select.Content>
-        </Select> : <form className="grid gap-2" onSubmit={event => {
-          event.preventDefault()
-          const field = event.currentTarget.elements.namedItem('value')
-          if (!(field instanceof HTMLInputElement) || !field.value) return
-          if (input === 'date') onChange(field.value)
-          else if (Number.isSafeInteger(field.valueAsNumber) && field.valueAsNumber >= 0) onChange(field.valueAsNumber)
-          else return
-          setOpen(false)
-        }}>
-          <Input name="value" aria-label={label} type={input ?? 'text'} min={input === 'number' ? 0 : undefined}
-            max={input === 'number' ? Number.MAX_SAFE_INTEGER : '9999-12-31'} step={input === 'number' ? 1 : undefined}
-            defaultValue={typeof value === 'string' || typeof value === 'number' ? value : ''} required />
-          <Button type="submit" size="sm" variant="secondary">{t('common.actions.apply')}</Button>
-        </form>}
-      </Popover.Content>
-    </Popover>
-    <IconButton type="button" size="icon-sm" variant="ghost" className="size-7 rounded-none border-s border-border focus-visible:z-10"
-      aria-label={t('media.removeFilter', { label })} onClick={onRemove}><icons.control.close aria-hidden /></IconButton>
-  </div>
 }

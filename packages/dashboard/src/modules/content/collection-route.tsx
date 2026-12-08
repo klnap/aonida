@@ -51,9 +51,44 @@ import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { Page } from '../../layouts/page.js'
 import { useTranslation } from 'react-i18next'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
+import type { DashboardClient } from '../../core/api/client.js'
+import { RelationshipPicker } from './relationship-picker.js'
 import { asUsage } from '../media/media-preview.js'
 type UI = ReactNode
 const rowActionsColumnId = '$actions'
+
+function encodeCollectionFilter(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number') return String(value)
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const entry = Object.entries(value)[0]
+    if (entry?.[0].startsWith('$') && typeof entry[1] === 'number') {
+      return entry[0] === '$eq' ? String(entry[1]) : `${entry[0].slice(1)}:${entry[1]}`
+    }
+  }
+}
+
+function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, label, value, onChange }: {
+  client: DashboardClient; model: string; stage: 'draft' | 'published'; locale: string | undefined
+  fieldLabel: string; label: string; value: string; onChange(value: string): void
+}) {
+  const [open, setOpen] = useState(false)
+  const { t } = useTranslation('dashboard')
+  return <Popover open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild><Button type="button" variant="outline" aria-label={value ? `${label}: ${value}` : label}
+      className="w-full min-w-0 justify-between gap-1.5 px-2 text-[13px] leading-5 font-normal">
+      <span className={value ? 'truncate' : 'truncate text-field-placeholder'}>{value || t('collections.filterBuilder.chooseDocument')}</span>
+      <icons.control.selector aria-hidden className="text-field-placeholder" />
+    </Button></Popover.Trigger>
+    <Popover.Content align="end" className="w-[min(22rem,var(--available-width))] max-h-(--available-height) overflow-y-auto">
+      <RelationshipPicker client={client} model={model} locale={locale} stage={stage} label={fieldLabel} value={value || null} linkOnly
+        onChange={next => {
+          onChange(typeof next === 'string' ? next : '')
+          if (typeof next === 'string') setOpen(false)
+        }} />
+    </Popover.Content>
+  </Popover>
+}
 
 const collectionToolbarLayout = {
   id: 'content.collection.toolbar',
@@ -531,7 +566,6 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       cell: ({ row }) => <RowActionsCell document={row.original} title={getDocumentTitle(model, row.original) ?? row.original.id} /> })
     return [...(writable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated, actions]
   }, [allLocales, configuredColumns, fields, model, titleField, writable, canOrder, t, i18n.language])
-  const [unappliedFilters, setUnappliedFilters] = useState<DataTableFilteringState>({})
   const sorting = { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') }
   const publicationId = '$publication'
   const translationId = '$translation'
@@ -547,24 +581,37 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   for (const field of model.fields) {
     if (!canFilterCollectionField(field)) continue
     const label = field.label ?? humanize(field.name)
-    if (field.type === 'checkbox') filterable.push(radio(field.name, label, [{ value: 'true', label: t('collections.filters.yes') }, { value: 'false', label: t('collections.filters.no') }]))
-    else if (field.type === 'select' && field.options?.length) filterable.push(radio(field.name, label, [...field.options]))
-    else if (field.type === 'number') filterable.push({ id: field.name, label, type: 'number', placeholder: t('collections.filters.enterNumber') })
-    else {
-      const placeholder = field.type === 'date' ? t('collections.filters.enterDate')
-        : field.type === 'datetime' ? t('collections.filters.enterDateTime') : t('collections.filters.enterText')
-      filterable.push({ id: field.name, label, type: 'string', placeholder })
+    const validate = (value: unknown) => {
+      const encoded = encodeCollectionFilter(value)
+      return encoded !== undefined && isCollectionFilterValue(field, encoded)
     }
+    const definition = { id: field.name, label, validate }
+    if (field.type === 'checkbox') filterable.push({ ...definition, type: 'radio', options: [
+      { value: 'true', label: t('collections.filters.yes') }, { value: 'false', label: t('collections.filters.no') },
+    ] })
+    else if (field.type === 'select' && field.options?.length) filterable.push({ ...definition, type: 'select', options: [...field.options] })
+    else if (field.type === 'number') filterable.push({ ...definition, type: 'number', includeOperators: true, placeholder: t('collections.filters.enterNumber') })
+    else if (field.type === 'date') filterable.push({ ...definition, type: 'date' })
+    else if (field.type === 'datetime') filterable.push({ ...definition, type: 'string', operator: 'eq', placeholder: t('collections.filters.enterDateTime') })
+    else if (field.type === 'relationship' && field.relationTo) {
+      const target = field.relationTo
+      filterable.push({ ...definition, type: 'relationship', renderValue: props => <RelationshipFilterValue
+        {...props} client={client} model={target} stage={stage} locale={locale} fieldLabel={label} /> })
+    } else filterable.push({ ...definition, type: 'string', placeholder: t('collections.filters.enterText') })
   }
   // Existing deep links can contain a field filter whose editor is no longer available.
   for (const id of Object.keys(filters)) {
-    if (!filterable.some(filter => filter.id === id)) filterable.push({ id, label: humanize(id), type: 'string' })
+    if (!filterable.some(filter => filter.id === id)) {
+      const field = model.fields.find(item => item.name === id)
+      filterable.push({ id, label: field?.label ?? humanize(id), type: 'string', appliedOnly: true,
+        operator: field?.type === 'text' || field?.type === 'textarea' ? 'contains' : 'eq' })
+    }
   }
   const appliedFilters: Record<string, string> = { ...filters, ...(searchState.publication ? { [publicationId]: searchState.publication } : {}),
     ...(searchState.translation ? { [translationId]: searchState.translation } : {}) }
   const nativeFilters: DataTableFilteringState = { ...appliedFilters }
   for (const field of model.fields) {
-    if (field.type !== 'number' || appliedFilters[field.name] === undefined) continue
+    if (field.type !== 'number' || !canFilterCollectionField(field) || appliedFilters[field.name] === undefined) continue
     const filter = readNumericCollectionFilter(appliedFilters[field.name]!, field)
     if (filter) nativeFilters[field.name] = { [`$${filter.operator}`]: filter.value }
   }
@@ -635,19 +682,10 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     ...(model.titleField ? { search: { state: query, onSearchChange: onSearch, debounce: 300 } } : {}),
     sorting: { state: sorting, onSortingChange: next => onSort(next ? next.desc ? `-${next.id}` : next.id : '-updatedAt') },
     pagination: { state: { pageIndex: page - 1, pageSize: result.limit }, onPaginationChange: next => onPage(next.pageIndex + 1) },
-    filtering: { state: { ...unappliedFilters, ...nativeFilters }, onFilteringChange: next => {
-      // The native filter bar keeps a new picker open while its value is empty.
-      setUnappliedFilters(Object.fromEntries(Object.entries(next).filter(([, value]) => value === '' || value === null)))
+    filtering: { state: nativeFilters, onFilteringChange: next => {
       const applied: Record<string, string> = Object.create(null)
       for (const [id, value] of Object.entries(next)) {
-        if (value === '' || value === null || value === undefined) continue
-        let encoded = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : undefined
-        if (typeof value === 'object' && !Array.isArray(value)) {
-          const entry = Object.entries(value)[0]
-          if (entry?.[0].startsWith('$') && typeof entry[1] === 'number') {
-            encoded = entry[0] === '$eq' ? String(entry[1]) : `${entry[0].slice(1)}:${entry[1]}`
-          }
-        }
+        const encoded = encodeCollectionFilter(value)
         const field = model.fields.find(item => item.name === id)
         if (encoded === undefined || field && !isCollectionFilterValue(field, encoded)) {
           setNotice(message('collections.filters.invalidValue', { field: field?.label ?? filterable.find(item => item.id === id)?.label ?? id }))
@@ -789,7 +827,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         tableToolbar={!hierarchyView}
         heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions}
           actions={hierarchyScope || organizeAction || createAction ? <>{hierarchyScope}{organizeAction}{createAction}</> : undefined} />}
-        toolbar={<CollectionToolbar instance={instance}
+        toolbar={<CollectionToolbar
           views={hierarchyView ? viewSwitcher : <>{viewSwitcher}{orderedToolbarControls}</>}
           search={hierarchyView && !needsHierarchyLocale ? <SearchInput aria-label={t('hierarchy.search')} value={treeSearch} onChange={event => setTreeSearch(event.target.value)} /> : undefined}
           searchLabel={!hierarchyView && model.titleField ? t('collections.table.searchDocuments') : undefined}

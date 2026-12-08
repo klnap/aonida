@@ -1,3 +1,4 @@
+import { isDocumentId } from '../identity.js'
 import type { ErrorCode, FieldIssue, FieldValidation, OperationErrorReason, OperationMessage, OperationParameters } from '../errors.js'
 import type { JsonValue } from '../types.js'
 import type { DashboardField, DashboardModel } from './types.js'
@@ -20,7 +21,8 @@ export function readNumericCollectionFilter(raw: string, field: DashboardField) 
 export function canFilterCollectionField(field: DashboardField): boolean {
   return !field.admin?.condition && !field.hasMany && field.trackChanges !== false &&
     (['text', 'textarea', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
-      field.type === 'select' && Boolean(field.options?.length))
+      field.type === 'select' && Boolean(field.options?.length) ||
+      field.type === 'relationship' && Boolean(field.relationTo))
 }
 
 export function canSortCollectionField(field: DashboardField): boolean {
@@ -41,6 +43,7 @@ export function isCollectionFilterValue(field: DashboardField, value: string): b
   if (field.type === 'number') return Boolean(readNumericCollectionFilter(value, field))
   if (field.type === 'select') return Boolean(field.options?.some(option => option.value === value))
   if (field.type === 'checkbox') return value === 'true' || value === 'false'
+  if (field.type === 'relationship') return isDocumentId(value)
   if (field.type === 'date') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
     const date = new Date(`${value}T00:00:00Z`)

@@ -20,11 +20,16 @@ export interface MediaViewState {
 }
 export const mediaPageSize = 24
 
+export function invalidMediaFilterRange({ from, to, minBytes, maxBytes }: Record<string, unknown> | MediaViewState): boolean {
+  return typeof from === 'string' && typeof to === 'string' && from > to ||
+    typeof minBytes === 'number' && typeof maxBytes === 'number' && minBytes > maxBytes
+}
+
 export function mediaCatalogOptions(client: DashboardClient, state: MediaViewState, models: readonly string[], allowedKinds?: readonly MediaKind[]) {
   const collection = state.collection && models.includes(state.collection) ? state.collection : undefined
   const kind = state.kind && (!allowedKinds || allowedKinds.includes(state.kind)) ? state.kind : undefined
   const { from, to, minBytes, maxBytes } = state
-  const invalidRange = !!(from && to && from > to) || (minBytes !== undefined && maxBytes !== undefined && minBytes > maxBytes)
+  const invalidRange = invalidMediaFilterRange(state)
   const input = {
     models: collection ? [collection] : models,
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
