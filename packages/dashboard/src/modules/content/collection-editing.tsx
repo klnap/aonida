@@ -9,10 +9,8 @@ import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { Select } from "../../components/ui/select.js"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
-import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import { FocusModal } from '../../components/ui/focus-modal.js'
 import { Drawer } from '../../components/ui/drawer.js'
 import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -99,6 +97,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
   const available = review?.preview.records.some(row => row.status === 'ready')
   const sharedImpact = review?.preview.records.some(row => row.status === 'ready' && row.sharedImpact)
   const overLimit = mode === 'bulk' && (kind === 'trash' || kind === 'unpublish') && ids.length > 10
+  const onOpenChange = (open: boolean) => { if (!open && !pending.current) onClose() }
   const onCloseAutoFocus = (event: Event) => { event.preventDefault(); restoreFocus() }
   const run = async (execute: boolean) => {
     if (pending.current || overLimit || execute && (!available || sharedImpact && !confirmShared)) return
@@ -139,7 +138,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
     } catch (cause) { setError(cause instanceof Error ? cause : message('collections.bulk.previewUnavailable')) }
     finally { pending.current = false; setBusy(false) }
   }
-  if (results) return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
+  if (results) return <Drawer open onOpenChange={onOpenChange}>
     <Drawer.Content onCloseAutoFocus={onCloseAutoFocus}><Drawer.Header><Drawer.Title>{t('collections.bulk.resultsTitle', { operation: review ? operationLabel(review.change) : title })}</Drawer.Title></Drawer.Header>
       <Drawer.Body>
         <Drawer.Description className="mb-4">{t(scope === 'selection' ? 'collections.bulk.selectedResults' : 'collections.bulk.matchingResults', { count: results.length, collection: model.label })}</Drawer.Description>
@@ -176,11 +175,11 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       )}
     </Drawer.Content>
   </Drawer>
-  return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
-    <FocusModal.Content onCloseAutoFocus={onCloseAutoFocus}>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{review ? t('collections.bulk.reviewTitle', { operation: operationLabel(review.change) }) : title}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0"><div className="mx-auto grid min-w-0 max-w-2xl gap-4 p-6">
-        <FocusModal.Description>{t(scope === 'selection' ? 'collections.bulk.selectedDescription' : 'collections.bulk.matchingDescription', { collection: model.label, count: ids.length })}</FocusModal.Description>
+  return <Drawer open onOpenChange={onOpenChange}>
+    <Drawer.Content onCloseAutoFocus={onCloseAutoFocus}>
+      <Drawer.Header><Drawer.Title className="wrap-anywhere">{review ? t('collections.bulk.reviewTitle', { operation: operationLabel(review.change) }) : title}</Drawer.Title></Drawer.Header>
+      <Drawer.Body className="grid grid-cols-1 content-start gap-4">
+        <Drawer.Description>{t(scope === 'selection' ? 'collections.bulk.selectedDescription' : 'collections.bulk.matchingDescription', { collection: model.label, count: ids.length })}</Drawer.Description>
         {error !== undefined && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
         {review ? <>
           <Text size="small">{'field' in review.change && `${field?.label ?? review.change.field} · `}{review.change.locale ? localeName(review.change.locale, localeMetadata)
@@ -260,15 +259,15 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
             {!clear && <CollectionValueInput field={field} value={value} onChange={setValue} />}
           </>}
         </>}
-      </div></FocusModal.Body>
-      <FocusModal.Footer className="flex-wrap">
+      </Drawer.Body>
+      <Drawer.Footer>
         {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}>{t('collections.bulk.back')}</Button>}
         <Button variant={review?.change.kind === 'trash' ? 'destructive' : 'default'} loading={busy} disabled={busy || overLimit || (!review && (editable && !field || requiresLocale && !locale || mode === 'replace' && !find))
           || Boolean(review && (!available || sharedImpact && !confirmShared))}
           onClick={() => void run(Boolean(review))}>{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
-      </FocusModal.Footer>
-    </FocusModal.Content>
-  </FocusModal>
+      </Drawer.Footer>
+    </Drawer.Content>
+  </Drawer>
 }
 
 const operationLabelFor = (t: TFunction<'dashboard'>, kind: CollectionChange['kind']) => ({
