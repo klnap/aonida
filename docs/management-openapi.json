@@ -72,6 +72,473 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/access/permissions": {
+      "get": {
+        "operationId": "listAccessPermissions",
+        "summary": "Registered Core, model, field and module permission metadata.",
+        "description": "Credential or grant permission: schema:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "schema:read",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPermissionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/access/roles": {
+      "get": {
+        "operationId": "listAccessRoles",
+        "summary": "Roles and registered permission grants.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "createAccessRole",
+        "summary": "Create a role. Only the protected Owner may change roles.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/access/roles/{id}": {
+      "put": {
+        "operationId": "updateAccessRole",
+        "summary": "Replace a role using optimistic concurrency.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      },
+      "delete": {
+        "operationId": "deleteAccessRole",
+        "summary": "Delete an unassigned role.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/access/roles/{id}/members": {
+      "get": {
+        "operationId": "listAccessRoleMembers",
+        "summary": "List users assigned to a role.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleMembersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/access/users/{userId}/roles": {
+      "put": {
+        "operationId": "replaceUserRoles",
+        "summary": "Replace a user’s role assignments.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleAssignmentsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessUserRolesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/diagnostics": {
       "get": {
         "operationId": "getDiagnostics",
@@ -5542,6 +6009,226 @@
         ],
         "additionalProperties": false
       },
+      "AccessPermission": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "label": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "group": {
+            "type": "string"
+          },
+          "protected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "resource",
+          "action",
+          "label",
+          "group"
+        ],
+        "additionalProperties": false
+      },
+      "AccessPermissionListResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessPermission"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "permissions"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRole": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "permissions",
+          "version",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRoleListResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessRole"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRoleResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "role": {
+            "$ref": "#/components/schemas/AccessRole"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRoleDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "deleted": {
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "deleted",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "AccessRoleMembersResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "email"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "members"
+        ],
+        "additionalProperties": false
+      },
+      "AccessUserRolesResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "userId": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessRole"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "userId",
+          "roles",
+          "permissions"
+        ],
+        "additionalProperties": false
+      },
       "DiagnosticsResponse": {
         "type": "object",
         "properties": {
@@ -8525,6 +9212,88 @@
           "permissions",
           "models",
           "locales"
+        ],
+        "additionalProperties": false
+      },
+      "RoleCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "permissions": {
+            "type": "array",
+            "maxItems": 2000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "additionalProperties": false
+      },
+      "RoleUpdateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "permissions": {
+            "type": "array",
+            "maxItems": 2000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "name",
+          "permissions",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "RoleAssignmentsInput": {
+        "type": "object",
+        "properties": {
+          "roleIds": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": [
+          "roleIds"
         ],
         "additionalProperties": false
       },

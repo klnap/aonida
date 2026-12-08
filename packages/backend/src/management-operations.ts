@@ -38,6 +38,13 @@ export const idParam = { name: 'id', description: 'Logical document ID (singleto
 
 export const managementOperations: readonly ManagementOperation[] = [
   { id: 'getProject', access: { permission: 'schema:read' }, method: 'get', path: '/project', summary: 'Project state, locale registry and supported operation names.', response: 'ProjectResponse' },
+  { id: 'listAccessPermissions', access: { permission: 'schema:read' }, method: 'get', path: '/access/permissions', summary: 'Registered Core, model, field and module permission metadata.', response: 'AccessPermissionListResponse' },
+  { id: 'listAccessRoles', access: { permission: 'human' }, method: 'get', path: '/access/roles', summary: 'Roles and registered permission grants.', response: 'AccessRoleListResponse' },
+  { id: 'createAccessRole', access: { permission: 'human' }, method: 'post', path: '/access/roles', summary: 'Create a role. Only the protected Owner may change roles.', input: 'roleCreate', response: 'AccessRoleResponse', status: 201 },
+  { id: 'updateAccessRole', access: { permission: 'human' }, method: 'put', path: '/access/roles/{id}', summary: 'Replace a role using optimistic concurrency.', input: 'roleUpdate', response: 'AccessRoleResponse' },
+  { id: 'deleteAccessRole', access: { permission: 'human' }, method: 'delete', path: '/access/roles/{id}', summary: 'Delete an unassigned role.', response: 'AccessRoleDeleteResponse' },
+  { id: 'listAccessRoleMembers', access: { permission: 'human' }, method: 'get', path: '/access/roles/{id}/members', summary: 'List users assigned to a role.', response: 'AccessRoleMembersResponse' },
+  { id: 'replaceUserRoles', access: { permission: 'human' }, method: 'put', path: '/access/users/{userId}/roles', summary: 'Replace a user’s role assignments.', input: 'roleAssignments', response: 'AccessUserRolesResponse' },
   { id: 'getDiagnostics', access: { permission: 'human' }, method: 'get', path: '/diagnostics', summary: 'Bounded, read-only operational evidence: database, schema, project, migrations, storage and translation wiring, Outbox queue. configured/unconfigured describe wiring only.', response: 'DiagnosticsResponse' },
   { id: 'getOpenApi', access: { permission: 'schema:read' }, method: 'get', path: '/openapi.json', summary: 'This document.', response: 'OpenApiDocument' },
   { id: 'listModels', access: { permission: 'schema:read' }, method: 'get', path: '/models', summary: 'Compiled models with effective locales and capabilities.', response: 'ModelListResponse' },

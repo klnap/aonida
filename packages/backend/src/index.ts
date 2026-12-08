@@ -9,6 +9,8 @@ import { createLocalAPI } from './operations/local-api.js'
 import type { LocalAPI, LocalDocument } from './operations/types.js'
 import { RichTextFeatureRegistry } from './rich-text/features.js'
 import { PermissionRegistry } from './permissions.js'
+import { createAccessManagementAPI } from './access-management.js'
+import type { AccessManagementAPI } from './access-management.js'
 import { createMediaAPI } from './media/api.js'
 import { localStorage } from './storage/local.js'
 import type { StorageAdapter } from './storage/types.js'
@@ -31,6 +33,9 @@ export type { DelegatedPrincipal, HumanPrincipal, MachinePrincipal, RestrictedPr
 export { authorizeAccess, isPermission, permissions } from './authorization.js'
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission } from './authorization.js'
 export { PermissionRegistry, corePermissions } from './permissions.js'
+export { createAccessManagementAPI } from './access-management.js'
+export type { AccessManagementAPI, EffectiveUserAccess } from './access-management.js'
+export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessUserRolesResponse } from './management.js'
 export { managementOperations, matchManagementOperation } from './management-operations.js'
 export type { ManagementOperation } from './management-operations.js'
 export { createHealthHandler } from './health.js'
@@ -89,6 +94,7 @@ export interface Runtime {
   readonly modules: ModuleRegistry
   /** Canonical capability metadata contributed by Core and registered modules. */
   readonly permissions: PermissionRegistry
+  readonly accessManagement: AccessManagementAPI
   readonly blocks: BlockRegistry
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
@@ -228,6 +234,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     models,
     modules: new ModuleRegistry(orderedModules),
     permissions,
+    accessManagement: createAccessManagementAPI(database, permissions),
     blocks,
     schema,
     richText,

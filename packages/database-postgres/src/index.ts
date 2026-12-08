@@ -6,6 +6,7 @@ export type { PostgresOutboxOptions } from './outbox.js'
 import type { PresetLibrary } from '@aonida/backend'
 import { postgresComments } from './comments.js'
 import { postgresMedia } from './media.js'
+import { postgresAccessControl } from './access-control.js'
 import { postgresSearch } from './search.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
@@ -99,6 +100,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
   return {
     id: 'postgres',
     capabilities,
+    accessControl: postgresAccessControl(db),
     documents,
     hierarchy,
     localization,

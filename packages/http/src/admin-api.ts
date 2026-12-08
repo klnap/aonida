@@ -247,6 +247,47 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
 
   app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
 
+  app.get('/api/admin/management/v1/access/permissions', context => context.json({ contractVersion: 1, permissions: runtime.permissions.all() }))
+  app.get('/api/admin/management/v1/access/roles', async context => {
+    try { return context.json({ contractVersion: 1, roles: await runtime.accessManagement.listRoles() }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/roles', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'roleCreate')
+      const role = await runtime.accessManagement.createRole({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, role }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/roles/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'roleUpdate')
+      const role = await runtime.accessManagement.updateRole({ ...input, id: context.req.param('id'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, role })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/roles/:id', async context => {
+    try {
+      const id = context.req.param('id')
+      await runtime.accessManagement.deleteRole({ id, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, deleted: true, id })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/roles/:id/members', async context => {
+    try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/roles', async context => {
+    try {
+      const userId = context.req.param('userId')
+      const { roleIds } = await managementBody(context.req.raw, 'roleAssignments')
+      await runtime.accessManagement.assignRoles({ userId, roleIds, actorId: humanIssuer() })
+      const access = await runtime.accessManagement.resolveUser(userId)
+      if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
+      return context.json({ contractVersion: 1, userId, roles: access.roles, permissions: access.permissions })
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/management/v1/project', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {

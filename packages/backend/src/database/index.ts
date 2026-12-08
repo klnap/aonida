@@ -1,5 +1,9 @@
 export type {
   DatabaseAdapter,
+  AccessControlDatabaseOperations,
+  AccessRoleRecord,
+  AccessRoleMember,
+  AccessUserState,
   DatabaseAdapterConfig,
   BoundedCount,
   MigrationStatus,
