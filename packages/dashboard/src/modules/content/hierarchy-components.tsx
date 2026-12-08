@@ -203,7 +203,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
       }} {...(allowDrag ? { dragAndDropHooks: drag.dragAndDropHooks } : {})}
         onAction={key => (onSelect ?? onOpen)?.(String(key))} onSelectionChange={keys => onSelectionChange?.(keys === 'all' ? new Set(nodes.map(node => node.id)) : new Set(Array.from(keys, String)))}
         className={`min-h-0 min-w-0 flex-1 overflow-auto outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${organizer
-          ? '[&::-webkit-scrollbar-track:vertical]:mt-0 [&::-webkit-scrollbar-thumb:vertical]:border-t-0'
+          ? 'not-forced-colors:[scrollbar-width:thin] not-forced-colors:[scrollbar-color:var(--scrollbar-thumb)_transparent]'
           : 'max-h-[60vh]'}`}>
         {renderItem}
       </Tree>
