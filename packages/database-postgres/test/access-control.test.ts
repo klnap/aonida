@@ -43,6 +43,17 @@ describe('native access-control persistence', () => {
           expect(await access.setUserStatus({ userId: 'owner-user', expectedVersion: 1, status: 'inactive', actorId: 'owner-user' })).toBe('protected-owner')
           expect(await access.replaceUserRoles({ userId: 'owner-user', roleIds: [], actorId: 'owner-user' })).toBe('protected-owner')
           expect(await access.replaceUserRoles({ userId: 'editor-user', roleIds: [], actorId: 'owner-user' })).toBe('updated')
+          const firstDigest = new Uint8Array(32).fill(11)
+          const secondDigest = new Uint8Array(32).fill(22)
+          const expiry = new Date(Date.now() + 86_400_000).toISOString()
+          expect(await access.createInvitation({ id: 'invite-old', email: 'invitee@example.test', roleIds: [editor.id], tokenDigest: firstDigest, expiresAt: expiry, actorId: 'owner-user' })).toMatchObject({ status: 'pending', roleIds: [editor.id] })
+          expect(await access.createInvitation({ id: 'invite-new', email: 'invitee@example.test', roleIds: [editor.id], tokenDigest: secondDigest, expiresAt: expiry, actorId: 'owner-user' })).toMatchObject({ status: 'pending' })
+          expect((await access.inspectInvitation(firstDigest))?.status).toBe('revoked')
+          await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('invitee-user', 'Invitee', 'invitee@example.test', false)`
+          expect(await access.acceptInvitation({ tokenDigest: secondDigest, userId: 'invitee-user', firstName: 'Invited', lastName: 'Writer' })).toMatchObject({ status: 'accepted', acceptedAt: expect.any(String) })
+          expect((await access.getUserAuthorization('invitee-user'))?.roles.map(role => role.id)).toEqual([editor.id])
+          expect(await access.acceptInvitation({ tokenDigest: secondDigest, userId: 'invitee-user', firstName: 'Invited', lastName: 'Writer' })).toBe('already-accepted')
+          expect((await access.listInvitations({ page: 1, limit: 10, status: 'revoked' })).invitations.map(invite => invite.id)).toEqual(['invite-old'])
           expect(await access.deleteRole(publisher.id)).toBe('deleted')
         } finally { await orm.close() }
       })

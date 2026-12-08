@@ -1,4 +1,4 @@
-import type { AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
+import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
@@ -20,6 +20,11 @@ export interface AccessManagementAPI {
   /** Bounded active-recipient directory. Exposes only identity fields and rechecks status on every call. */
   lookupActiveUsers(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly ActiveAccessUser[]>
   isEligibleRecipient(userId: string): Promise<boolean>
+  listInvitations(query: { readonly page?: number; readonly limit?: number; readonly status?: AccessInvitationStatus }): Promise<{ readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }>
+  createInvitation(input: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number; readonly actorId: string }): Promise<{ readonly invitation: AccessInvitationRecord; readonly token: string }>
+  inspectInvitation(token: string): Promise<AccessInvitationRecord | null>
+  revokeInvitation(input: { readonly id: string; readonly actorId: string }): Promise<void>
+  acceptInvitation(input: { readonly token: string; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
@@ -120,6 +125,49 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       const user = await requireStore().getUserAuthorization(userId)
       return user?.status === 'active'
     },
+    async listInvitations(query) {
+      const { page = 1, limit = 20 } = query
+      if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || query.status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(query.status)) throw new OperationError('INVALID_OPERATION', 'Invitation pagination or status filter is invalid.')
+      return requireStore().listInvitations({ page, limit, ...(query.status === undefined ? {} : { status: query.status }) })
+    },
+    async createInvitation(input) {
+      await requireOwner(input.actorId)
+      const email = input.email.trim().toLowerCase()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new OperationError('INVALID_OPERATION', 'Enter a valid invitation email address.')
+      if (!Number.isSafeInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 30) throw new OperationError('INVALID_OPERATION', 'Invitations expire in 1 to 30 days.')
+      if (!Array.isArray(input.roleIds) || input.roleIds.length < 1 || input.roleIds.length > 64 || new Set(input.roleIds).size !== input.roleIds.length || input.roleIds.some(id => typeof id !== 'string' || id.length > 128)) throw new OperationError('INVALID_OPERATION', 'Choose from 1 to 64 unique roles.')
+      const tokenBytes = crypto.getRandomValues(new Uint8Array(32))
+      const token = [...tokenBytes].map(value => value.toString(16).padStart(2, '0')).join('')
+      const tokenDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(tokenBytes).buffer as ArrayBuffer))
+      const result = await requireStore().createInvitation({
+        id: crypto.randomUUID(), email, roleIds: input.roleIds, tokenDigest,
+        expiresAt: new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString(), actorId: input.actorId,
+      })
+      if (result === 'user-exists') throw new OperationError('INVALID_OPERATION', 'An account already exists for this email. Assign its roles from Users.')
+      if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
+      return { invitation: result, token }
+    },
+    async inspectInvitation(token) {
+      if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null
+      const tokenDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', invitationTokenBytes(token).buffer as ArrayBuffer))
+      const invitation = await requireStore().inspectInvitation(tokenDigest)
+      return invitation?.status === 'pending' ? invitation : null
+    },
+    async revokeInvitation(input) {
+      await requireOwner(input.actorId)
+      const result = await requireStore().revokeInvitation(input.id)
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such invitation.')
+      if (result === 'not-pending') throw new OperationError('INVALID_OPERATION', 'This invitation is no longer pending.')
+    },
+    async acceptInvitation(input) {
+      if (!/^[a-f0-9]{64}$/.test(input.token) || !validPersonName(input.firstName) || !validPersonName(input.lastName)) throw new OperationError('INVALID_OPERATION', 'The invitation or account name is invalid.')
+      const tokenDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', invitationTokenBytes(input.token).buffer as ArrayBuffer))
+      const result = await requireStore().acceptInvitation({ tokenDigest, userId: input.userId, firstName: input.firstName.trim(), lastName: input.lastName.trim() })
+      if (result === 'invalid') throw new OperationError('INVALID_OPERATION', 'This invitation is invalid or has expired.')
+      if (result === 'already-accepted') throw new OperationError('INVALID_OPERATION', 'This invitation has already been accepted.')
+      if (result === 'role-not-found') throw new OperationError('CONCURRENCY_CONFLICT', 'One or more invited roles changed. Ask the administrator to send a new invitation.')
+      return result
+    },
     async updateUser(input) {
       await requireOwner(input.actorId)
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
@@ -155,4 +203,5 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
 }
 
 function validPersonName(value: string): boolean { return typeof value === 'string' && value.trim().length <= 120 && !/[\r\n]/.test(value) }
+function invitationTokenBytes(token: string): Uint8Array { return Uint8Array.from(token.match(/.{2}/g)!, pair => Number.parseInt(pair, 16)) }
 function isJsonObject(value: unknown): value is Readonly<Record<string, JsonValue>> { return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype }

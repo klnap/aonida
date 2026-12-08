@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessRoleMember, AccessRoleRecord, AccessUserRecord } from '@aonida/backend/database'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessUserRecord } from '@aonida/backend/database'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 
@@ -19,6 +19,13 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     profile: parseProfile(row.profile), status: row.status === 'active' ? 'active' : 'inactive',
     owner: row.owner === true, roles, version: Number(row.version),
     createdAt: asIso(row.created_at), updatedAt: asIso(row.updated_at),
+  })
+  const invitation = (row: Record<string, unknown>): AccessInvitationRecord => ({
+    id: String(row.id), email: String(row.email),
+    status: row.status === 'accepted' ? 'accepted' : row.status === 'revoked' ? 'revoked' : row.status === 'expired' || new Date(String(row.expires_at)).getTime() <= Date.now() ? 'expired' : 'pending',
+    roleIds: parsePermissionIds(row.role_ids), expiresAt: asIso(row.expires_at), createdAt: asIso(row.created_at),
+    createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
+    acceptedAt: row.accepted_at === null || row.accepted_at === undefined ? null : asIso(row.accepted_at),
   })
   const rolesFor = async (tx: Database, userIds: readonly string[]) => {
     if (!userIds.length) return new Map<string, AccessRoleRecord[]>()
@@ -123,6 +130,80 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         AND (${search ?? null}::text IS NULL OR u.email ILIKE ${search ? `%${search}%` : null} OR u.name ILIKE ${search ? `%${search}%` : null})
         ORDER BY lower(u.name), u.id LIMIT ${query.limit}`)
       return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
+    },
+    async listInvitations(query) {
+      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid invitation list bounds.')
+      const state = query.status === 'pending' ? sql`status = 'pending' AND expires_at > clock_timestamp()`
+        : query.status === 'expired' ? sql`status = 'expired' OR (status = 'pending' AND expires_at <= clock_timestamp())`
+        : query.status === undefined ? sql`true` : sql`status = ${query.status}`
+      return db.transaction(async tx => {
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM public.cms_invitations WHERE ${state}`)
+        const rows = await tx.execute(sql`SELECT id, email, role_ids, status, expires_at, created_at, created_by, accepted_at
+          FROM public.cms_invitations WHERE ${state}
+          ORDER BY created_at DESC, id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        return { invitations: rows.map(invitation), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async createInvitation(input) {
+      return db.transaction(async tx => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${input.email}, 7193841))`)
+        const [existingUser] = await tx.execute(sql`SELECT 1 FROM auth."user" WHERE lower(email) = ${input.email} LIMIT 1`)
+        if (existingUser) return 'user-exists'
+        const roleIds = [...new Set(input.roleIds)]
+        const roles = roleIds.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(roleIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
+        if (roles.length !== roleIds.length) return 'role-not-found'
+        await tx.execute(sql`UPDATE public.cms_invitations SET status = 'expired'
+          WHERE email = ${input.email} AND status = 'pending' AND expires_at <= clock_timestamp()`)
+        await tx.execute(sql`UPDATE public.cms_invitations SET status = 'revoked', revoked_at = clock_timestamp()
+          WHERE email = ${input.email} AND status = 'pending'`)
+        const [row] = await tx.execute(sql`INSERT INTO public.cms_invitations (id, email, role_ids, token_digest, expires_at, created_by)
+          VALUES (${input.id}, ${input.email}, ${JSON.stringify(roleIds)}::jsonb, ${Buffer.from(input.tokenDigest)}, ${input.expiresAt}, ${input.actorId})
+          RETURNING id, email, role_ids, status, expires_at, created_at, created_by, accepted_at`)
+        return invitation(row!)
+      })
+    },
+    async inspectInvitation(tokenDigest) {
+      const [row] = await db.execute(sql`SELECT id, email, role_ids, status, expires_at, created_at, created_by, accepted_at
+        FROM public.cms_invitations WHERE token_digest = ${Buffer.from(tokenDigest)}`)
+      return row ? invitation(row) : null
+    },
+    async revokeInvitation(id) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`UPDATE public.cms_invitations SET status = 'revoked', revoked_at = clock_timestamp()
+          WHERE id = ${id} AND status = 'pending' AND expires_at > clock_timestamp() RETURNING id`)
+        if (row) return 'revoked'
+        const [existing] = await tx.execute(sql`UPDATE public.cms_invitations SET status = 'expired'
+          WHERE id = ${id} AND status = 'pending' AND expires_at <= clock_timestamp() RETURNING id`)
+        if (existing) return 'not-pending'
+        const [found] = await tx.execute(sql`SELECT 1 FROM public.cms_invitations WHERE id = ${id}`)
+        return found ? 'not-pending' : 'not-found'
+      })
+    },
+    async acceptInvitation(input) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`SELECT id, email, role_ids, status, expires_at, created_at, created_by, accepted_at
+          FROM public.cms_invitations WHERE token_digest = ${Buffer.from(input.tokenDigest)} FOR UPDATE`)
+        if (!row) return 'invalid'
+        if (row.status !== 'pending') return row.status === 'accepted' ? 'already-accepted' : 'invalid'
+        if (new Date(String(row.expires_at)).getTime() <= Date.now()) {
+          await tx.execute(sql`UPDATE public.cms_invitations SET status = 'expired' WHERE id = ${String(row.id)} AND status = 'pending'`)
+          return 'invalid'
+        }
+        const [identity] = await tx.execute(sql`SELECT email FROM auth."user" WHERE id = ${input.userId} FOR KEY SHARE`)
+        if (!identity || String(identity.email).toLowerCase() !== String(row.email)) return 'invalid'
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_users WHERE user_id = ${input.userId}`)
+        if (existing) return 'invalid'
+        const roleIds = parsePermissionIds(row.role_ids)
+        const roles = roleIds.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(roleIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
+        if (roles.length !== roleIds.length) return 'role-not-found'
+        await tx.execute(sql`INSERT INTO public.cms_users (user_id, first_name, last_name)
+          VALUES (${input.userId}, ${input.firstName.trim()}, ${input.lastName.trim()})`)
+        for (const roleId of roleIds) await tx.execute(sql`INSERT INTO public.cms_user_roles (user_id, role_id, granted_by)
+          VALUES (${input.userId}, ${roleId}, ${row.created_by})`)
+        const [accepted] = await tx.execute(sql`UPDATE public.cms_invitations SET status = 'accepted', accepted_at = clock_timestamp(), accepted_user_id = ${input.userId}
+          WHERE id = ${String(row.id)} AND status = 'pending' RETURNING id, email, role_ids, status, expires_at, created_at, created_by, accepted_at`)
+        return accepted ? invitation(accepted) : 'invalid'
+      })
     },
     async updateUser(input) {
       return db.transaction(async tx => {

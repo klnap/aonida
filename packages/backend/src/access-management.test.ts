@@ -16,6 +16,11 @@ const store = {
   async listRoleMembers() { return [] },
   async listUsers() { return { users: [], total: 0 } },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
+  async listInvitations() { return { invitations: [], total: 0 } },
+  async createInvitation() { throw new Error('not used') },
+  async inspectInvitation() { return null },
+  async revokeInvitation() { return 'not-found' as const },
+  async acceptInvitation() { return 'invalid' as const },
   async updateUser() { throw new Error('not used') },
   async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
