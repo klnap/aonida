@@ -17,7 +17,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
   try {
     const png = fixturePng()
-    const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
+    const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([new Uint8Array(png)]).stream() })
     const uploaded = await upload('reference-check.png')
     const target = { model: 'assets', id: uploaded.document.id }
     assert.equal((await cms.media.usage(target)).ready, false)
@@ -55,7 +55,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
 
     // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
     const fixtureAuthentication = {
-      recoveryEnabled: false, minPasswordLength: 15,
+      recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
       principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
       humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') }, revokeCredential: async () => false,
@@ -63,6 +63,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       handle: async () => new Response(null, { status: 404 }),
       status: async () => ({ schema: 'available' as const, administrator: 'provisioned' as const }),
       provisionFirstAdministrator: async () => { throw new Error('Not available in the fixture.') },
+      establishInvitedAccount: async () => { throw new Error('Not available in the fixture.') },
+      revokeUserSessions: async () => undefined,
+      listUserSessions: async () => [],
+      revokeUserSession: async () => false,
+      resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
       layouts: {
         get: async () => ({}),
         savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
