@@ -181,15 +181,14 @@ export function CollectionRoute(): UI {
 }
 
 const selectionStorageKey = 'tbd-collection-selection'
-function readSelection(identity: string): { ids: Record<string, boolean>; all: boolean } {
+function readSelection(identity: string): Record<string, boolean> {
   try {
     const record = JSON.parse(sessionStorage.getItem(selectionStorageKey) ?? '{}')[identity]
     if (record && typeof record.at === 'number' && Date.now() - record.at < 30 * 60_000 && Array.isArray(record.ids)) {
-      const ids = Object.fromEntries(record.ids.slice(0, collectionBatchLimit).filter((id: unknown) => typeof id === 'string' && /^doc_[0-9a-hjkmnp-tv-z]{26}$/.test(id)).map((id: string) => [id, true]))
-      return { ids, all: record.all === true && Object.keys(ids).length > 0 }
+      return Object.fromEntries(record.ids.slice(0, collectionBatchLimit).filter((id: unknown) => typeof id === 'string' && /^doc_[0-9a-hjkmnp-tv-z]{26}$/.test(id)).map((id: string) => [id, true]))
     }
   } catch { /* The browser may have disabled session storage. */ }
-  return { ids: {}, all: false }
+  return {}
 }
 
 const CollectionCells = createContext<{
@@ -319,12 +318,12 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       {!allLocales && locale && <LocaleLabel locale={locale} metadata={localeMetadata} />}
     </>}
   </span>
-  const remembered = useMemo<ReturnType<typeof readSelection>>(() => persistSelection ? readSelection(selectionKey) : { ids: {}, all: false }, [selectionKey, persistSelection])
-  const [selectionState, setSelectionState] = useState(() => ({ key: selectionKey, ...remembered }))
-  const { ids: selection, all: allMatching } = selectionState.key === selectionKey ? selectionState : remembered
-  const setSelection = (update: Record<string, boolean> | ((ids: Record<string, boolean>) => Record<string, boolean>), all = false) => {
+  const remembered = useMemo(() => persistSelection ? readSelection(selectionKey) : {}, [selectionKey, persistSelection])
+  const [selectionState, setSelectionState] = useState(() => ({ key: selectionKey, ids: remembered }))
+  const selection = selectionState.key === selectionKey ? selectionState.ids : remembered
+  const setSelection = (update: Record<string, boolean> | ((ids: Record<string, boolean>) => Record<string, boolean>)) => {
     setSelectionState(previous => ({ key: selectionKey,
-      ids: typeof update === 'function' ? update(previous.key === selectionKey ? previous.ids : remembered.ids) : update, all }))
+      ids: typeof update === 'function' ? update(previous.key === selectionKey ? previous.ids : remembered) : update }))
   }
   const [requestPending, setRequestPending] = useState(false)
   const matchingRequest = useRef<AbortController | null>(null)
@@ -345,18 +344,18 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     if (!persistSelection) return
     try {
       const now = Date.now()
-      const current = JSON.parse(sessionStorage.getItem(selectionStorageKey) ?? '{}') as Record<string, { at: number; ids: string[]; all?: boolean }>
+      const current = JSON.parse(sessionStorage.getItem(selectionStorageKey) ?? '{}') as Record<string, { at: number; ids: string[] }>
       const recent = Object.entries(current).filter(([identity, value]) => identity !== selectionKey && value && now - value.at < 30 * 60_000)
         .sort(([, a], [, b]) => b.at - a.at).slice(0, 9)
-      sessionStorage.setItem(selectionStorageKey, JSON.stringify(Object.fromEntries([...recent, [selectionKey, { at: now, ids: Object.keys(selection).filter(id => selection[id]), all: allMatching }]])))
+      sessionStorage.setItem(selectionStorageKey, JSON.stringify(Object.fromEntries([...recent, [selectionKey, { at: now, ids: Object.keys(selection).filter(id => selection[id]) }]])))
     } catch { /* Selection remains available in the active table. */ }
-  }, [selectionKey, selection, allMatching, persistSelection])
+  }, [selectionKey, selection, persistSelection])
   const changeSelection = (next: Record<string, boolean>) => {
     if (Object.values(next).filter(Boolean).length > collectionBatchLimit) { setNotice(message('collections.unavailable.selectionLimit', { limit: collectionBatchLimit })); return }
     if (refreshing || staleRows || listError || matchingRequest.current || creating || editing || operation) return
     setNotice(undefined); setSelection(Object.fromEntries(Object.keys(next).filter(id => next[id]).map(id => [id, true])))
   }
-  const openMatching = async (mode: 'select' | 'replace') => {
+  const openMatchingReplace = async () => {
     if (matchingRequest.current || requestPending || refreshing) return
     const request = new AbortController()
     matchingRequest.current = request
@@ -365,13 +364,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       const ids = await resolveMatching(request.signal)
       if (request.signal.aborted) return
       if (!ids.length) { setNotice(message('collections.unavailable.noMatches')); return }
-      if (mode === 'select' && (ids.length !== result.totalDocs || result.docs.some(row => !ids.includes(row.id)))) {
-        setNotice(message('collections.unavailable.matchCountChanged'))
-        void refresh([])
-        return
-      }
-      if (mode === 'replace') setOperation({ mode, ids, scope: 'matching' })
-      else setSelection(Object.fromEntries(ids.map(id => [id, true])), true)
+      setOperation({ mode: 'replace', ids, scope: 'matching' })
     } catch (error) {
       if (!request.signal.aborted) setNotice(error instanceof Error ? error : message('collections.unavailable.resolveFailed'))
     } finally { matchingRequest.current = null; setRequestPending(false) }
@@ -566,7 +559,6 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const canEditCells = writable && editableFields.length > 0
   const canReplace = writable && model.fields.some(field => field.name !== model.manualOrderField && replaceableText(field))
   const showTrash = stage === 'draft' && supportsTrash(model)
-  const pageSelected = result.docs.length > 0 && result.docs.every(document => selection[document.id])
   const pageBusy = refreshing || staleRows || Boolean(listError) || requestPending || creating || editing || Boolean(operation)
   const actionBlocked = hierarchyView || pageBusy
   const contextRow = rowData.find(row => row.id === contextRowId)
@@ -595,7 +587,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     { id: 'collection-edit-cells', label: 'collections.actions.editCells', icon: icons.action.edit,
       enabled: canEditCells && !actionBlocked && result.docs.length > 0, requires: 'write', run: () => setEditing(true) },
     { id: 'collection-replace-matching', label: 'collections.actions.findReplace', icon: icons.navigation.search,
-      enabled: canReplace && !actionBlocked && result.totalDocs > 0, requires: 'write', run: () => openMatching('replace') },
+      enabled: canReplace && !actionBlocked && result.totalDocs > 0, requires: 'write', run: openMatchingReplace },
     { id: 'collection-bulk-edit', commandBarShortcut: 'B', label: 'collections.bulk.title', icon: icons.action.edit,
       enabled: writable && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'bulk', ids: selectedIds, scope: 'selection' }) },
@@ -772,17 +764,6 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         : model.localization !== 'none' && !allLocales ? 'collections.ordering.unavailableAllLocales' : 'collections.ordering.unavailable')}
     </Text>}
     {notice !== undefined && <Text size="small" role="status" className="text-muted-foreground">{messageText(t, notice)}</Text>}
-    {writable && !staleRows && !refreshing && !listError && (allMatching || pageSelected && result.totalDocs > result.docs.length) && <div className="flex flex-wrap items-center gap-x-2">
-      <Text size="small" className="text-muted-foreground" role="status">{allMatching
-        ? t('collections.selection.fromMatching', { count: selectedIds.length })
-        : t('collections.selection.page', { count: result.docs.length })}</Text>
-      {!allMatching && result.totalDocs > selectedIds.length && result.totalDocs <= collectionBatchLimit &&
-        <Button size="sm" variant="ghost" loading={requestPending} disabled={actionBlocked}
-          onClick={() => void openMatching('select')}>{t('collections.selection.selectMatching', { count: result.totalDocs })}</Button>}
-      {!allMatching && result.totalDocs > collectionBatchLimit && <Text size="small" className="text-muted-foreground">
-        {t('collections.unavailable.retryQueryLimit', { limit: collectionBatchLimit })}
-      </Text>}
-    </div>}
   </>
   return <>
     <DataTable instance={instance} className="min-w-0">
