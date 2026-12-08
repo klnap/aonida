@@ -450,7 +450,7 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   const { t } = useTranslation('dashboard')
   return <DataTable.Surface aria-busy={instance.options.isLoading}>
     <DataTable instance={instance}>
-      <div className="flex justify-end px-6 py-4">
+      <div className="flex px-6 py-4">
         <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div>
       </div>
       <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />

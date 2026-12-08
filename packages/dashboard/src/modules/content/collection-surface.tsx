@@ -75,8 +75,8 @@ export function CollectionToolbar({ instance, views, search, searchLabel, refres
   </>
   return <div className="min-w-0">
     {tableMode ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">{filterControls}{progress}</div>
-      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-2">{searchControl}{views}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">{searchControl}{filterControls}{progress}</div>
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-2">{views}</div>
     </div> : <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
       <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">{searchControl}{progress}</div>
       <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-3">{filterControls}{views}</div>
