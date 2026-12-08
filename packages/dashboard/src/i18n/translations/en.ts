@@ -1023,6 +1023,8 @@ export const en = {
       booleanYes: 'Yes',
       booleanNo: 'No',
       minimumLength: 'Minimum: {{count, number}}',
+      belowMinimumLength: 'Below the minimum length.',
+      aboveMaximumLength: 'Above the maximum length.',
       emptyText: 'Empty text',
     },
     document: {

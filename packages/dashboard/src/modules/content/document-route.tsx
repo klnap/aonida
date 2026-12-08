@@ -1142,6 +1142,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     finally { if (mounted.current) setBusy(false) }
   }
   const copyDocumentLink = async () => {
+    if (!savedDocument) return
     const href = router.buildLocation({ to: dashboardRoutes.document, params: { model: model.id, id: document.id },
       search: { ...(allLocales ? { locale: allLocaleOption } : locale ? { locale } : {}), stage } }).publicHref
     const url = new URL(href, window.location.origin).href
@@ -1156,6 +1157,21 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       toast.error(message('editor.document.documentLinkCopyFailed'), { contextAction: {
         label: message('common.actions.retry'), run: copy, success: message('editor.document.documentLinkCopied'),
         error: message('editor.document.documentLinkCopyFailed'),
+      } })
+    }
+  }
+  const copyIdentifier = async (value: string) => {
+    const copy = async () => {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(value)
+    }
+    try {
+      await copy()
+      toast.success(message('developer.inspector.copied'))
+    } catch {
+      toast.error(message('developer.inspector.copyFailed'), { contextAction: {
+        label: message('common.actions.retry'), run: copy,
+        success: message('developer.inspector.copied'), error: message('developer.inspector.copyFailed'),
       } })
     }
   }
@@ -1280,7 +1296,11 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
             {!model.singleton && editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndReturn()}>{t('editor.document.saveReturn')}</DropdownMenu.Item>}
             {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}>{t('editor.document.saveCreateAnother')}</DropdownMenu.Item>}
             {duplicateDraft && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}>{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
-            <DropdownMenu.Item onSelect={() => void copyDocumentLink()}>{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
+            {savedDocument && <>
+              <DropdownMenu.Item onSelect={() => void copyIdentifier(savedDocument.id)}>{t('editor.document.copyId')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void copyDocumentLink()}>{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
+            </>}
+            <DropdownMenu.Item onSelect={() => void copyIdentifier(model.id)}>{t('developer.inspector.copyIdentifier', { kind: t('developer.inspector.modelId') })}</DropdownMenu.Item>
           </DropdownMenu.Group>
           {onCopyMissing && <>
             <DropdownMenu.Separator />

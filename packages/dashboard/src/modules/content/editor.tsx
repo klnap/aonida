@@ -2591,11 +2591,16 @@ function FieldMetadata({ field }: { field: DashboardField }) {
   const count = field.minLength !== undefined || field.maxLength !== undefined
   const preview = field.defaultValue !== undefined && (!editorial || editorial.stored(field.name) === undefined)
   const value = useWatch({ control, name: field.name, exact: true, disabled: !count && !preview })
+  const characters = typeof value === 'string' ? value.length : 0
+  const belowMinimum = typeof value === 'string' && field.minLength !== undefined && characters < field.minLength
+  const aboveMaximum = typeof value === 'string' && field.maxLength !== undefined && characters > field.maxLength
   return <>
-    {count && <Text size="xsmall" className="text-muted-foreground">
-      {field.maxLength === undefined ? t('editor.fields.characters', { count: typeof value === 'string' ? value.length : 0 })
-        : t('editor.fields.characterLimit', { count: typeof value === 'string' ? value.length : 0, limit: field.maxLength })}
+    {count && <Text size="xsmall" role="status" aria-live="polite" className={belowMinimum || aboveMaximum ? 'text-destructive' : 'text-muted-foreground'}>
+      {field.maxLength === undefined ? t('editor.fields.characters', { count: characters })
+        : t('editor.fields.characterLimit', { count: characters, limit: field.maxLength })}
       {field.minLength !== undefined && <span className="ms-2">{t('editor.fields.minimumLength', { count: field.minLength })}</span>}
+      {belowMinimum && <span className="ms-2">{t('editor.fields.belowMinimumLength', { count: field.minLength })}</span>}
+      {aboveMaximum && <span className="ms-2">{t('editor.fields.aboveMaximumLength', { count: field.maxLength })}</span>}
     </Text>}
     {preview && (value === undefined || (value !== null && stable(value) === stable(field.defaultValue))) && <Text size="xsmall" className="wrap-anywhere text-muted-foreground">
       {t('editor.fields.defaultValue', { value: typeof field.defaultValue === 'string' ? field.defaultValue || t('editor.fields.emptyText') : JSON.stringify(field.defaultValue) })}
