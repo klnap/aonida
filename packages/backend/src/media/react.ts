@@ -12,7 +12,7 @@ import type { MediaPlayerLabels } from './player.js'
 export { MediaPlayer } from './player.js'
 
 export type AssetImageProps = Omit<ComponentProps<'img'>, 'src' | 'alt'> & { readonly asset: ContentMedia; readonly alt?: string }
-export type AssetVideoProps = Omit<ComponentProps<'video'>, 'src' | 'poster'> & { readonly asset: ContentMedia; readonly labels?: MediaPlayerLabels }
+export type AssetVideoProps = Omit<ComponentProps<'video'>, 'src' | 'poster'> & { readonly asset: ContentMedia; readonly labels?: MediaPlayerLabels; readonly ambient?: boolean }
 export type AssetAudioProps = Omit<ComponentProps<'audio'>, 'src'> & { readonly asset: ContentMedia; readonly labels?: MediaPlayerLabels }
 
 /** Render a provider-independent image descriptor from the Content API. */
@@ -22,11 +22,11 @@ export function AssetImage({ asset, alt = asset.alt ?? '', style, ...props }: As
 }
 
 /** Render provider-independent video delivery using the shared accessible player. */
-export function AssetVideo({ asset, labels, style, ...props }: AssetVideoProps): ReactNode {
+export function AssetVideo({ asset, labels, ambient, style, ...props }: AssetVideoProps): ReactNode {
   const geometry = mediaGeometry(asset.width ?? 16, asset.height ?? 9, asset.framing ?? (asset.crop ? { crop: asset.crop } : undefined))
   const video = createElement('video', { ...props, src: asset.url, poster: asset.poster?.url ?? undefined, playsInline: props.playsInline ?? true,
     preload: props.preload ?? 'metadata', style: { display: 'block', width: '100%', aspectRatio: geometry.aspectRatio, objectFit: 'cover', objectPosition: geometry.objectPosition, ...style } })
-  return createElement(MediaPlayer, { media: video, ...(labels ? { labels } : {}) })
+  return createElement(MediaPlayer, { media: video, ...(labels ? { labels } : {}), ...(ambient === undefined ? {} : { ambient }) })
 }
 
 /** Render provider-independent audio delivery using the shared accessible player. */

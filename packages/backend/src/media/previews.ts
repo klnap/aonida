@@ -36,33 +36,44 @@ export async function extractMediaWaveform(url: string, duration: number, bins =
   if (typeof location !== 'undefined' && parsed.origin !== location.origin) throw new Error('Media preview extraction is restricted to this Dashboard origin.')
   const response = await fetch(parsed, { ...(signal ? { signal } : {}), credentials: 'same-origin' })
   if (!response.ok || response.body === null) throw new Error('The audio preview source could not be read.')
+  const declaredLength = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declaredLength) && declaredLength > 8 * 1024 * 1024) {
+    await response.body.cancel()
+    throw new Error('Waveform preview is limited to audio files smaller than 8 MB.')
+  }
   const reader = response.body.getReader(), chunks: Uint8Array[] = []
   let length = 0
-  while (true) {
-    throwIfAborted(signal)
-    const { done, value } = await reader.read()
-    if (done) break
-    length += value.byteLength
-    if (length > 8 * 1024 * 1024) { await reader.cancel(); throw new Error('Waveform preview is limited to audio files smaller than 8 MB.') }
-    chunks.push(value)
-  }
-  const data = new Uint8Array(length)
-  let cursor = 0
-  for (const chunk of chunks) { data.set(chunk, cursor); cursor += chunk.byteLength }
-  const bytes = data.buffer
-  return waveformFromWave(bytes, bins, signal)
+  try {
+    while (true) {
+      throwIfAborted(signal)
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > 8 * 1024 * 1024) throw new Error('Waveform preview is limited to audio files smaller than 8 MB.')
+      chunks.push(value)
+    }
+    const data = new Uint8Array(length)
+    let cursor = 0
+    for (const chunk of chunks) { data.set(chunk, cursor); cursor += chunk.byteLength }
+    return waveformFromWave(data.buffer, bins, signal)
+  } catch (error) {
+    await reader.cancel(error).catch(() => undefined)
+    throw error
+  } finally { reader.releaseLock() }
 }
 
 function waveformFromWave(bytes: ArrayBuffer, bins: number, signal?: AbortSignal): readonly number[] {
   const view = new DataView(bytes)
+  if (bytes.byteLength < 12) throw new Error('Waveform preview currently supports PCM and float WAV files.')
   const text = (offset: number) => String.fromCharCode(view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3))
   if (bytes.byteLength < 44 || text(0) !== 'RIFF' || text(8) !== 'WAVE') throw new Error('Waveform preview currently supports PCM and float WAV files.')
   let format = 0, channels = 0, bits = 0, blockAlign = 0, dataOffset = -1, dataSize = 0
-  for (let offset = 12; offset + 8 <= view.byteLength;) {
+  const riffEnd = Math.min(view.byteLength, view.getUint32(4, true) + 8)
+  for (let offset = 12; offset + 8 <= riffEnd;) {
     const id = text(offset)
     const size = view.getUint32(offset + 4, true)
     const body = offset + 8
-    if (body + size > view.byteLength) return []
+    if (body + size > riffEnd) throw new Error('The WAV waveform source is truncated.')
     if (id === 'fmt ' && size >= 16) {
       format = view.getUint16(body, true); channels = view.getUint16(body + 2, true)
       blockAlign = view.getUint16(body + 12, true); bits = view.getUint16(body + 14, true)

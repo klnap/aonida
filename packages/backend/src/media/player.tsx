@@ -1,4 +1,4 @@
-import { Suspense, cloneElement, createElement, lazy } from 'react'
+import { Suspense, cloneElement, createElement, lazy, useEffect, useRef } from 'react'
 import type { ReactElement } from 'react'
 import { defaultMediaPlayerLabels } from './player-labels.js'
 
@@ -55,15 +55,100 @@ const MediaChromePlayer = lazy(async () => {
 })
 
 /** Shared controls around native media; Media Chrome and its controls load only when a player is rendered. */
-export function MediaPlayer({ media, className, controls = true, labels = defaultMediaPlayerLabels }: {
+export function MediaPlayer({ media, className, controls = true, labels = defaultMediaPlayerLabels, ambient = false }: {
   readonly media: ReactElement<any>
   readonly className?: string
   readonly controls?: boolean
   readonly labels?: MediaPlayerLabels
+  readonly ambient?: boolean
 }) {
-  const fallback = cloneElement(media, { controls: true, className: `block w-full max-w-full ${media.props.className ?? ''}` })
+  const container = useRef<HTMLDivElement>(null)
+  const renderedMedia = ambient && media.type === 'video'
+    ? cloneElement(media, { className: `${media.props.className ?? ''} transition-transform motion-reduce:transition-none`, style: { ...media.props.style, transform: 'scale(.88)' } })
+    : media
+  const fallback = cloneElement(renderedMedia, { controls: true, className: `block w-full max-w-full ${renderedMedia.props.className ?? ''}` })
+  const mediaSource = typeof media.props.src === 'string' ? media.props.src : undefined
+  const poster = typeof media.props.poster === 'string' ? media.props.poster : undefined
+  useEffect(() => {
+    if (!ambient || !container.current) return
+    let sourceVideo: HTMLVideoElement | undefined
+    let glow: HTMLVideoElement | undefined
+    let detach: (() => void) | undefined
+    const attach = () => {
+      const video = [...container.current!.querySelectorAll('video')].find(element => !element.hasAttribute('data-ambient-layer'))
+      if (!video || video === sourceVideo) return
+      detach?.()
+      sourceVideo = video
+      glow = video.cloneNode(true) as HTMLVideoElement
+      glow.dataset.ambientLayer = ''
+      glow.controls = false
+      glow.muted = true
+      glow.loop = true
+      glow.playsInline = true
+      glow.tabIndex = -1
+      glow.setAttribute('aria-hidden', 'true')
+      glow.className = 'pointer-events-none absolute inset-[8%] z-0 h-[84%] w-[84%] scale-[1.04] rounded-2xl object-cover opacity-55 blur-[28px] saturate-[1.35]'
+      container.current!.prepend(glow)
+      const syncPosition = () => {
+        if (glow && Number.isFinite(video.currentTime) && Math.abs(glow.currentTime - video.currentTime) > .12) {
+          try { glow.currentTime = video.currentTime } catch { /* Wait for the clone metadata before seeking. */ }
+        }
+      }
+      const onReady = () => { syncPosition(); if (!video.paused) void glow?.play().catch(() => undefined) }
+      const onPlay = () => { syncPosition(); void glow?.play().catch(() => undefined) }
+      const onPause = () => glow?.pause()
+      const onSeeked = () => syncPosition()
+      video.addEventListener('loadedmetadata', onReady)
+      video.addEventListener('play', onPlay)
+      video.addEventListener('pause', onPause)
+      video.addEventListener('ended', onPause)
+      video.addEventListener('seeked', onSeeked)
+      glow.addEventListener('loadedmetadata', onReady)
+      glow.load()
+      if (video.readyState >= HTMLMediaElement.HAVE_METADATA) onReady()
+      detach = () => {
+        glow?.pause()
+        video.removeEventListener('loadedmetadata', onReady)
+        video.removeEventListener('play', onPlay)
+        video.removeEventListener('pause', onPause)
+        video.removeEventListener('ended', onPause)
+        video.removeEventListener('seeked', onSeeked)
+        glow?.removeEventListener('loadedmetadata', onReady)
+        if (glow) {
+          glow.removeAttribute('src')
+          glow.querySelectorAll('source').forEach(source => source.removeAttribute('src'))
+          glow.load()
+          glow.remove()
+        }
+        glow = undefined
+        sourceVideo = undefined
+      }
+    }
+    const onVisibility = () => {
+      if (!sourceVideo || !glow) return
+      if (document.visibilityState === 'hidden') glow.pause()
+      else if (!sourceVideo.paused) {
+        try { glow.currentTime = sourceVideo.currentTime } catch { /* Wait for the clone metadata before seeking. */ }
+        void glow.play().catch(() => undefined)
+      }
+    }
+    const observer = new MutationObserver(attach)
+    observer.observe(container.current, { childList: true, subtree: true })
+    attach()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      observer.disconnect()
+      detach?.()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [ambient, mediaSource, poster])
   // Keep the public renderer usable with renderToString and on non-hydrated HTML pages.
   // On the client, the same native element is the Suspense fallback while Media Chrome loads.
   if (typeof window === 'undefined') return fallback
-  return createElement(Suspense, { fallback }, createElement(MediaChromePlayer, { media, controls, labels, ...(className ? { className } : {}) }))
+  const player = createElement(Suspense, { fallback }, createElement(MediaChromePlayer, { media: renderedMedia, controls, labels, ...(className ? { className } : {}) }))
+  return ambient
+    ? createElement('div', { ref: container, className: `relative isolate overflow-hidden ${className ?? ''}` },
+      createElement('div', { className: 'relative z-10' }, player),
+    )
+    : player
 }

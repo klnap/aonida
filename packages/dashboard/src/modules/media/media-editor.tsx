@@ -75,6 +75,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const [currentTime, setCurrentTime] = useState(0)
   const [trim, setTrim] = useState({ start: 0, end: 0 })
   const [gain, setGain] = useState(1)
+  const [ambient, setAmbient] = useState(false)
   const [timelineFrames, setTimelineFrames] = useState<readonly { time: number; url: string }[]>([])
   const [waveform, setWaveform] = useState<readonly number[]>([])
   const [posterEditor, setPosterEditor] = useState<{ document: DashboardDocument; metadata: DashboardMediaMetadata }>()
@@ -356,7 +357,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       <FocusModal.Body scrollArea={false} className="grid min-h-0 flex-1 grid-rows-[minmax(240px,45dvh)_auto] overflow-auto overscroll-contain md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:grid-rows-[minmax(0,1fr)]">
         <FocusModal.Description id={descriptionId} className="sr-only">{t('media.framingDescription')}</FocusModal.Description>
         <section className="flex min-h-0 min-w-0 flex-col p-3 md:px-6 md:pt-4 md:pb-6" aria-label={t('media.framingWorkspace', { kind: kindLabel })}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}><Icon icon={icons.editor.divider} /></Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}><Icon icon={icons.action.create} /></Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}><Icon icon={icons.control.expand} />{t('media.fit')}</Button></div></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}{isVideo && <Button type="button" size="sm" variant={ambient ? 'secondary' : 'ghost'} aria-pressed={ambient} onClick={() => setAmbient(value => !value)}>{t('media.ambientMode')}</Button>}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}><Icon icon={icons.editor.divider} /></Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}><Icon icon={icons.action.create} /></Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}><Icon icon={icons.control.expand} />{t('media.fit')}</Button></div></div>
           <div className="grid min-h-0 flex-1 place-items-center-safe overflow-auto rounded-md bg-muted [container-type:size]"><div className="relative" style={{ aspectRatio: mode === 'preview' ? ratio : width / height,
             width: `calc(min(94cqw, ${(mode === 'preview' ? ratio : width / height) * 94}cqh, 1100px) * ${zoom})`,
           }}>
@@ -365,7 +366,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                 drag.current = undefined
                 event.currentTarget.removeAttribute('data-drag-cursor')
               }}>
-              {isVideo ? <MediaPlayer labels={playerLabels} className="absolute! inset-0 h-full w-full overflow-hidden" controls={mode === 'preview'} media={<video ref={videoRef} className="absolute inset-0 h-full w-full max-w-none object-cover" src={mediaURL} preload="metadata" playsInline poster={poster ? client.assetDeliveryURL(posterModel, poster) : undefined} onLoadedMetadata={event => {
+              {isVideo ? <MediaPlayer labels={playerLabels} ambient={ambient && mode === 'preview'} className="absolute! inset-0 h-full w-full overflow-hidden" controls={mode === 'preview'} media={<video ref={videoRef} className="absolute inset-0 h-full w-full max-w-none object-cover" src={mediaURL} preload="metadata" playsInline poster={poster ? client.assetDeliveryURL(posterModel, poster) : undefined} onLoadedMetadata={event => {
                 const { videoWidth, videoHeight, duration } = event.currentTarget
                 if (videoWidth && videoHeight) setSource({ width: videoWidth, height: videoHeight })
                 setDuration(Number.isFinite(duration) ? duration : 0)

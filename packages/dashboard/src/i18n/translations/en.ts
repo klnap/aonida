@@ -1728,6 +1728,7 @@ export const en = {
     description: 'Browse and manage uploaded files.',
     unavailable: 'Media unavailable',
     workspace: 'Media workspace',
+    ambientMode: 'Ambient mode',
     shared: 'Shared',
     selectAction: 'Select',
     loading: 'Loading media…',
