@@ -68,10 +68,7 @@ function ShellFrame({ sidebar, rail, breadcrumbs, published, children }: PropsWi
     {sidebar(launch, onMobileOpenChangeComplete, mobileTrigger)}
     <SidebarInset id={mainId} ref={main} tabIndex={-1}
       className="min-h-0 min-w-0 overflow-clip outline-none">
-      <ScrollArea className="w-full flex-1 rounded-[inherit] bg-background [--workspace-header-height:--spacing(16)]
-        [&>[data-orientation=vertical][data-slot=scroll-area-scrollbar]]:[--scrollbar-edge-inset:5px]
-        [&>[data-orientation=vertical][data-slot=scroll-area-scrollbar]]:[--scrollbar-end-inset:12px]
-        [&>[data-orientation=vertical][data-slot=scroll-area-scrollbar]]:mt-[max(var(--workspace-header-height),var(--workspace-scrollbar-top,0px))]"
+      <ScrollArea className="w-full flex-1 rounded-[inherit] bg-background [--workspace-header-height:--spacing(16)]"
         viewportProps={{ render: <div data-scroll-restoration-id="dashboard-main" />,
           className: '@container overscroll-contain scroll-pt-(--workspace-header-height)' }}
         contentClassName="flex min-h-full w-full flex-col items-center">

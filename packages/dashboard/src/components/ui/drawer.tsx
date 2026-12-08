@@ -244,7 +244,7 @@ function DrawerBody({ children, className, ...props }: React.ComponentProps<"div
   return (
     <ScrollArea {...props} data-slot="drawer-body" className="flex-1"
       viewportProps={{ className: "overscroll-contain" }}
-      contentClassName={cn("min-h-full p-6 pe-[calc(--spacing(6)-var(--scroll-area-gutter))]", className)}
+      contentClassName={cn("min-h-full p-6", className)}
     >
       {children}
     </ScrollArea>

@@ -116,7 +116,7 @@ function DialogBody({
   return <ScrollArea {...props} data-slot="dialog-body" className={cn("group/dialog-body flex-auto", className)}
     viewportProps={{ ...viewportProps, className: cn("overscroll-contain", viewportProps?.className) }}
     contentClassName={cn(
-      padding && "py-3 ps-6 pe-[calc(--spacing(6)-var(--scroll-area-gutter))] group-first/dialog-body:pt-6 group-last/dialog-body:pb-6",
+      padding && "px-6 py-3 group-first/dialog-body:pt-6 group-last/dialog-body:pb-6",
       contentClassName,
     )} />
 }

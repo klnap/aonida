@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { useLayoutEffect, useRef } from 'react'
+import { useRef } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { icons } from '../../components/icons.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
@@ -110,36 +110,10 @@ export function DocumentToolbar({ status, saveState, tools, primaryAction, overf
   className?: string
 }) {
   const { t } = useTranslation('dashboard')
-  const toolbarRef = useRef<HTMLElement>(null)
-  useLayoutEffect(() => {
-    const toolbar = toolbarRef.current
-    const viewport = toolbar?.closest<HTMLElement>('[data-scroll-restoration-id="dashboard-main"]')
-    const scrollArea = viewport?.closest<HTMLElement>('[data-slot="scroll-area"]')
-    const heading = toolbar?.previousElementSibling
-    const layout = toolbar?.parentElement
-    if (!fullWidthDivider || !toolbar || !viewport || !scrollArea || !heading || !layout) return
-    const sync = () => {
-      const gap = Number.parseFloat(getComputedStyle(layout).rowGap) || 0
-      // Measure the divider in layout coordinates before the sticky toolbar moves.
-      const headingEnd = heading.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top + viewport.scrollTop
-      const divider = Math.ceil(headingEnd + gap + toolbar.getBoundingClientRect().height)
-      scrollArea.style.setProperty('--workspace-scrollbar-top', `${divider}px`)
-    }
-    const observer = new ResizeObserver(sync)
-    observer.observe(toolbar, { box: 'border-box' })
-    observer.observe(viewport)
-    observer.observe(heading, { box: 'border-box' })
-    observer.observe(layout)
-    sync()
-    return () => {
-      observer.disconnect()
-      scrollArea.style.removeProperty('--workspace-scrollbar-top')
-    }
-  }, [fullWidthDivider])
-  return <section ref={toolbarRef} aria-label={t('editor.document.toolbar')} className={clx(
+  return <section aria-label={t('editor.document.toolbar')} className={clx(
     'sticky top-[var(--workspace-header-height,0px)] z-10 min-w-0 border-b py-2',
     fullWidthDivider
-      ? 'border-b-transparent bg-background after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border'
+      ? 'border-b-transparent bg-background after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[100cqw] after:border-b after:border-border'
       : 'border-border bg-muted',
     className,
   )}>

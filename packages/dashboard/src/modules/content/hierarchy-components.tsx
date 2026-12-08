@@ -202,9 +202,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
         setExpanded(next)
       }} {...(allowDrag ? { dragAndDropHooks: drag.dragAndDropHooks } : {})}
         onAction={key => (onSelect ?? onOpen)?.(String(key))} onSelectionChange={keys => onSelectionChange?.(keys === 'all' ? new Set(nodes.map(node => node.id)) : new Set(Array.from(keys, String)))}
-        className={`min-h-0 min-w-0 flex-1 overflow-auto outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${organizer
-          ? 'not-forced-colors:[scrollbar-width:thin] not-forced-colors:[scrollbar-color:var(--scrollbar-thumb)_transparent]'
-          : 'max-h-[60vh]'}`}>
+        className={`min-h-0 min-w-0 flex-1 overflow-auto outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${organizer ? '' : 'max-h-[60vh]'}`}>
         {renderItem}
       </Tree>
     </Virtualizer>

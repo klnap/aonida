@@ -272,7 +272,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       requestAnimationFrame(restoreFieldFocus)
     }}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{focusLabel}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="ps-(--scroll-area-gutter)">
+      <FocusModal.Body>
         <FocusModal.Description className="sr-only">{field.description ?? t('editor.richText.editorDescription')}</FocusModal.Description>
         <div className="px-8 py-8 sm:px-12">
           <div className="mx-auto w-full min-w-0 max-w-[70ch] text-sm">{surface}</div>

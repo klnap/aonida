@@ -141,7 +141,7 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
   }, [tableToolbar])
 
   const toolbarElement = toolbar && <div className={clx('min-w-0 bg-background',
-    !tableToolbar && 'sticky top-[var(--workspace-header-height,0px)] z-20 border-b border-b-transparent py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border')}>{toolbar}</div>
+    !tableToolbar && 'sticky top-[var(--workspace-header-height,0px)] z-20 border-b border-b-transparent py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[100cqw] after:border-b after:border-border')}>{toolbar}</div>
 
   return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-4 sm:gap-y-5">
     {heading}
