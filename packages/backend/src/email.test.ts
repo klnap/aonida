@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
 import { consoleEmailAdapter, createEmailService } from './email.js'
 import { createRuntime } from './index.js'
 import type { LogEntry } from './logging.js'
@@ -13,6 +14,16 @@ describe('native Email Service', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ event: 'delivery.skipped', to: 'user@example.test', subject: 'Reset your password' })
     expect(JSON.stringify(entries)).not.toContain('SECRET_RESET_TOKEN')
+  })
+
+  test('console adapter never logs transactional secrets or message bodies', async () => {
+    const entries: LogEntry[] = []
+    const email = createEmailService({ adapter: consoleEmailAdapter(entry => entries.push(entry)), from: 'cms@example.test' })
+    const result = await email.sendTemplate({ kind: 'email-otp', to: 'user@example.test', data: { otp: '739164', expiresInMinutes: 5 } })
+    expect(result.accepted).toBe(false)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ event: 'delivery.skipped', to: 'user@example.test', subject: 'Your sign-in code' })
+    expect(JSON.stringify(entries)).not.toContain('739164')
   })
 
   test('the default adapter can safely accept a message without sender setup while reporting no delivery', async () => {
@@ -49,21 +60,22 @@ describe('native Email Service', () => {
       translations: { pl: { 'password-recovery': { title: 'Zresetuj hasło', action: 'Resetuj' } } },
       adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
     })
-    await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: 'https://example.test/reset?token=secret', expiresAt: 'tomorrow' } })
+    await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: 'https://example.test/reset?token=secret', expiresAt: '2026-12-15T12:00:00.000Z' } })
     expect(captured?.subject).toBe('Reset your password')
-    expect(captured?.text).toContain('Zresetuj hasło')
+    expect(captured?.text).toContain('ZRESETUJ HASŁO')
     expect(captured?.html).toContain('Example &lt;CMS&gt;')
     expect(captured?.html).toContain('lang="pl"')
     expect(captured?.html).toContain('alt="Example &lt;CMS&gt;"')
 
     const overridden = createEmailService({
       from: 'cms@example.test',
-      templates: { invitation: ({ locale, data }) => ({ subject: `Custom ${locale}`, html: '<main>custom</main>', text: String(data.url) }) },
+      templates: { invitation: ({ locale, data }) => createElement('main', null, `Custom ${locale}: ${data.url}`) },
       adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
     })
     await overridden.sendTemplate({ kind: 'invitation', to: 'user@example.test', data: { url: 'https://example.test/invite' } })
-    expect(captured?.subject).toBe('Custom en')
-    expect(captured?.html).toBe('<main>custom</main>')
+    expect(captured?.subject).toBe('You are invited to aonida.')
+    expect(captured?.html).toContain('<main>Custom en: https://example.test/invite</main>')
+    expect(captured?.text).toContain('Custom en: https://example.test/invite')
   })
 
   test('exposes an independent consumer adapter through the public runtime', async () => {

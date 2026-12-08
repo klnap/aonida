@@ -88,6 +88,7 @@
     }
   },
   "dependencies": {
+    "@aonida/sdk": "workspace:*",
     "@jimp/core": "2.2.2",
     "@jimp/js-jpeg": "2.2.2",
     "@jimp/js-png": "2.2.2",
@@ -107,8 +108,8 @@
     "image-meta": "0.3.1",
     "media-chrome": "4.19.5",
     "mediabunny": "1.66.5",
-    "typeid-js": "^1.2.0",
-    "@aonida/sdk": "workspace:*"
+    "react-email": "6.11.19",
+    "typeid-js": "^1.2.0"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
