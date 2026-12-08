@@ -412,7 +412,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!found) throw new Error('No such user.')
       await context.internalAdapter.updatePassword(found.user.id, await context.password.hash(password))
       const sessions = await context.internalAdapter.listSessions(found.user.id)
-      await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
     },
     async close(): Promise<void> { await pool.end() },
   }
