@@ -573,7 +573,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
           <div className="ms-auto flex shrink-0 items-center gap-2">
             <DropdownMenu>
               <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={!starters.length}>
-                {t('developer.queryPlayground.examples')}<icons.control.down aria-hidden />
+                {t('developer.queryPlayground.examples')}<icons.control.caretDown aria-hidden />
               </Button></DropdownMenu.Trigger>
               <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">{(['basic', 'refine', 'pagination', 'composition'] as const).map(group => {
                 const items = starters.filter(item => item.group === group)
@@ -644,7 +644,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                             className={clx(libraryRow, 'flex-1')} onClick={() => {
                               if (filter) setCollapsedMatches(value => expanded ? [...value, group.id] : value.filter(id => id !== group.id))
                               else setLayout(value => ({ ...value, expandedGroups: expanded ? (value.expandedGroups ?? []).filter(id => id !== group.id) : [...(value.expandedGroups ?? []), group.id] }))
-                            }}><icons.control.right aria-hidden className={clx('shrink-0 text-muted-foreground', expanded && 'rotate-90')} /><icons.content.folderOutline aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
+                            }}><icons.control.caretDown aria-hidden className={clx('shrink-0 text-muted-foreground', !expanded && '-rotate-90')} /><icons.content.folderOutline aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
                         </ContextActions>
                         <DropdownMenu>
                           <Tooltip content={t('developer.queryPlayground.presets.groupActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" disabled={busy} variant="ghost"
@@ -702,7 +702,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 'h-[clamp(80px,var(--query-variables-height),min(420px,55%))]' : 'border-t border-border')}>
                 <header className={clx(queryPanelHeader, !layout.variablesOpen && 'min-h-9 border-b-0 py-1')}>
                   <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />} className="-ms-2 gap-2 px-2">
-                    <icons.control.right aria-hidden className={clx('text-muted-foreground', layout.variablesOpen ? 'rotate-90' : 'rtl:rotate-180')} />{t('developer.queryPlayground.variables')}
+                    <icons.control.caretDown aria-hidden className={clx('text-muted-foreground', !layout.variablesOpen && '-rotate-90 rtl:rotate-90')} />{t('developer.queryPlayground.variables')}
                   </CollapsibleTrigger>
                   {layout.variablesOpen && <div className="flex items-center gap-1">
                     <WordWrap wrapped={layout.variablesWrap} onChange={variablesWrap => setLayout(value => ({ ...value, variablesWrap }))} />

@@ -184,7 +184,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     return <li key={node.key} className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
         {hasChildren && !keywords.length ? <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
-          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <icons.control.down aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
+          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <icons.control.caretDown aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
         <Button type="button" size="sm" variant="ghost" aria-current={node.key === active ? 'location' : undefined}
           className="h-auto min-w-0 flex-1 justify-start whitespace-normal" onClick={() => onReveal(node.key, desktop)}>
           <span className="min-w-0 text-start wrap-anywhere">{node.label}</span>

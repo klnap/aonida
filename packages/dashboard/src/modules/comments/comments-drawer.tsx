@@ -476,7 +476,7 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
           setJump(undefined)
           setExpanded(value => !value)
         }}>
-        {expanded ? <icons.control.down aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}
+        {expanded ? <icons.control.caretDown aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}
         {t('comments.threads.reply', { count: thread.replies })}
       </Button>}
       {thread.resolvedAt && <div className="flex flex-wrap items-center gap-1 text-muted-foreground">

@@ -149,7 +149,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
             <Collapsible>
               <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
                 className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
-                <icons.control.right aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+                <icons.control.caretDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle">
                   <span className="truncate">{record.title}</span><OutcomeBadge status={record.status} />
                 </span>
@@ -202,7 +202,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
             {review.preview.records.map(record => <li key={record.id} className="py-2"><Collapsible>
               <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
                 className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
-                <icons.control.right aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+                <icons.control.caretDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle"><span className="truncate">{record.title}</span><OutcomeBadge status={record.status} /></span>
               </CollapsibleTrigger>
               <CollapsibleContent keepMounted><div className="grid gap-2 py-2">

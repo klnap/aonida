@@ -119,7 +119,7 @@ export function RevisionValue({ value, field }: { value: unknown; field?: Dashbo
     <Collapsible>
       <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
         className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
-        <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+        <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
         {t('history.values.richTextStructure')}
       </CollapsibleTrigger>
       <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
@@ -130,7 +130,7 @@ export function RevisionValue({ value, field }: { value: unknown; field?: Dashbo
   return <Collapsible>
     <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
       className="group w-fit justify-start gap-1 px-1 text-sm">
-      <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+      <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
       {Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}
     </CollapsibleTrigger>
     <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
@@ -215,7 +215,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
       {change.details.some(item => item.path.length > change.path.length) && <Collapsible>
         <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
           className="group w-fit justify-start gap-1 px-1 text-sm text-muted-foreground">
-          <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+          <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
           {t('history.values.structuredChanges')}
         </CollapsibleTrigger>
         <CollapsibleContent keepMounted><ul className="mt-1 grid gap-1 text-xs text-muted-foreground">{change.details.map((item, i) =>
@@ -264,7 +264,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
           {remoteOnly.length > 0 && <Collapsible className="mt-3">
             <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
               className="group w-fit justify-start gap-1 px-1 text-sm">
-              <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+              <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
               {t('conflicts.serverOnlyFields', { count: remoteOnly.length })}
             </CollapsibleTrigger>
             <CollapsibleContent keepMounted><RevisionChangeList changes={remoteOnly} metadata={metadata} before={t('history.values.earlierSaved')} after={t('history.values.latestSaved')} /></CollapsibleContent>
@@ -280,7 +280,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
                 {remoteChanged && !change.redacted && <Collapsible>
                   <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
                     className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
-                    <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+                    <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                     {t('history.values.earlierSaved')}
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></CollapsibleContent>

@@ -426,7 +426,7 @@ function CreatePicker({ models, destinations, onSelect }: {
   }
 
   return <Popover open={open} onOpenChange={changeOpen}>
-    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<dashboardIcons.control.down aria-hidden="true" /></Button></Popover.Trigger>
+    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<dashboardIcons.control.caretDown aria-hidden="true" /></Button></Popover.Trigger>
     <Popover.Content align="end" aria-label={t('navigation.home.createCollection')}
       className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
       initialFocus={() => input.current}>

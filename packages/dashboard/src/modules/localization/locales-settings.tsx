@@ -658,7 +658,7 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
         </LocalePicker>}
         {initial && <Collapsible>
           <CollapsibleTrigger render={<Button type="button" variant="ghost" className="group -ms-2 gap-2 px-2 text-muted-foreground" />}>
-            <dashboardIcons.control.down className="group-data-panel-open:rotate-180" aria-hidden="true" />
+            <dashboardIcons.control.caretDown className="group-data-panel-open:rotate-180" aria-hidden="true" />
             {t('settings.locales.advanced')}
           </CollapsibleTrigger>
           <CollapsibleContent>

@@ -129,7 +129,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
                 if (rows.length <= 1 && page > 0) changePage(page - 1)
                 render(value => value + 1)
               }}>
-              <icons.control.right aria-hidden="true" className={clx('mt-1 size-4 shrink-0 text-muted-foreground', open && 'rotate-90')} />
+              <icons.control.caretDown aria-hidden="true" className={clx('mt-1 size-4 shrink-0 text-muted-foreground', !open && '-rotate-90')} />
               <span className="min-w-0">{key}
                 {brackets[0]}{open ? ' ' : '…'}{brackets[1]} <span className="text-muted-foreground">· {summary}</span>
               </span>

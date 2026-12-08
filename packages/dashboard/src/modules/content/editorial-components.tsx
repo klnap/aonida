@@ -179,7 +179,7 @@ export function PublicationAction({ scope, locales, localeMetadata, publishing, 
       <DropdownMenu.Trigger asChild>
         <Button type="button" size="sm" aria-label={t('publishing.moreActions')} disabled={publishing || !mayPublish}
           className="shrink-0 rounded-s-none border-s border-border px-1.5 shadow-none focus-visible:z-10 disabled:shadow-none">
-          <icons.control.down aria-hidden="true" />
+          <icons.control.caretDown aria-hidden="true" />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-(--available-height) max-w-(--available-width)`}>

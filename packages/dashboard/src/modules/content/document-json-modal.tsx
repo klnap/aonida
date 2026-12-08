@@ -74,7 +74,7 @@ function JsonValue({ value, name, expanded = false }: { value: unknown; name?: s
       {expanded ? <span className="w-[18px] shrink-0" aria-hidden /> : <CopyJson value={value} name={name} />}
       {entries.length ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
         className="relative cursor-pointer rounded-sm ps-3 text-start focus-visible:outline-2 focus-visible:outline-ring">
-        <icons.control.down aria-hidden className={`absolute start-0 top-1/2 size-3 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
+        <icons.control.caretDown aria-hidden className={`absolute start-0 top-1/2 size-3 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
         {summary}
       </button> : <span className="ps-3">{summary}</span>}
     </div>

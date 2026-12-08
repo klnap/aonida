@@ -83,7 +83,7 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   const click = (event: MouseEvent<HTMLAnchorElement>) => navigateOnPlainClick(event, row.onNavigate)
   const toggle = () => onToggle(row.id, !isExpanded)
   const expandableButton = <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
-    {label}<icons.control.right aria-hidden={true} className={cn('ms-auto transition-transform', isExpanded && 'rotate-90')} />
+    {label}<icons.control.caretDown aria-hidden={true} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
   </button>
   const linkedButton = row.href
     ? <a href={row.href} aria-current={row.current ? 'page' : undefined} onClick={click}>{label}</a>
@@ -102,7 +102,7 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
     {content}
     {canCollapse && (row.href || row.onNavigate) && <SidebarMenuAction type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
       aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
-      {isExpanded ? <icons.control.down aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
+      {isExpanded ? <icons.control.caretDown aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
     </SidebarMenuAction>}
     {children}
   </SidebarMenuItem>
@@ -129,13 +129,13 @@ function NavigationTreeChild({ row, depth, expanded, onToggle }: {
     : row.onNavigate
       ? <button type="button" aria-current={row.current ? 'page' : undefined} onClick={row.onNavigate}>{label}</button>
       : canCollapse ? <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)}>
-        {label}<icons.control.right aria-hidden={true} className={cn('ms-auto transition-transform', isExpanded && 'rotate-90')} />
+        {label}<icons.control.caretDown aria-hidden={true} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
       </button> : <div>{label}</div>
   return <>
     <SidebarMenuSubButton render={linked} isActive={Boolean(row.current)} />
     {canCollapse && (row.href || row.onNavigate) && <button type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
       aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)} className="absolute end-1 top-1 flex size-5 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-accent">
-      {isExpanded ? <icons.control.down aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
+      {isExpanded ? <icons.control.caretDown aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
     </button>}
     {hasChildren && <SidebarMenuSub id={childrenId} hidden={!isExpanded} className={isExpanded ? undefined : "hidden"}>
       {row.children.map(child => <SidebarMenuSubItem key={child.id}><NavigationTreeChild row={child} depth={depth + 1} expanded={expanded} onToggle={onToggle} /></SidebarMenuSubItem>)}
