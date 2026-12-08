@@ -20,7 +20,6 @@ import { CommentsDrawer, commentQueryKey, documentCommentTarget, parseCommentLin
 import type { CommentTarget } from '../comments/comments-drawer.js'
 import { commentAnchorKey } from '@aonida/backend/browser'
 import type { CommentAnchor } from '@aonida/backend/browser'
-import { IconTypography as TextIcon } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Badge } from '../../components/ui/badge.js'
@@ -108,13 +107,13 @@ type EditorTab = { id: string; label: string; description?: string; fields: read
 const ActiveEditorTab = createContext(true)
 
 const blockIconComponents = {
-  text: TextIcon,
+  text: icons.content.heading,
   media: icons.content.image,
   quote: icons.content.comments,
   code: icons.editor.code,
   link: icons.editor.link,
   document: icons.content.document,
-} satisfies Record<BlockIcon, typeof TextIcon>
+} satisfies Record<BlockIcon, typeof icons.content.heading>
 
 function BlockTypeIcon({ icon }: { icon?: BlockIcon | undefined }) {
   if (!icon) return null
@@ -913,7 +912,7 @@ export function DocumentEditor(props: {
   const revertReviewedField = async (change: RevisionChange) => {
     if (!canRevertReviewedField(change) || !equalContent(form.getValues(change.name), change.after)) return
     const complex = (change.before !== null && typeof change.before === 'object') || (change.after !== null && typeof change.after === 'object')
-    if (complex && !await prompt(t => ({ title: t('editor.document.revertFieldTitle'), description: t('editor.document.revertFieldDescription'), confirmText: t('editor.document.revertFieldAction'), cancelText: t('editor.document.keepCurrent') }))) return
+    if (complex && !await prompt(t => ({ title: t('editor.document.revertFieldTitle'), description: t('editor.document.revertFieldDescription'), confirmText: t('editor.document.revertFieldAction'), confirmIcon: icons.action.restore, cancelText: t('editor.document.keepCurrent') }))) return
     if (!canRevertReviewedField(change) || !equalContent(form.getValues(change.name), change.after)) return
     form.setValue(change.name, structuredClone(change.before ?? null), { shouldDirty: true })
   }
@@ -960,7 +959,7 @@ export function DocumentEditor(props: {
     if (props.model.publishing || activeSave.current) {
       try { await flush(); return true } catch { /* Offer an explicit choice after a failed save. */ }
     }
-    if (!await prompt(t => ({ title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'), confirmText: t('editor.document.discardAndLeave'), cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) return false
+    if (!await prompt(t => ({ title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'), confirmText: t('editor.document.discardAndLeave'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) return false
     if (activeSave.current || lifecycleInFlight.current) return false
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = undefined
@@ -1116,7 +1115,7 @@ export function DocumentEditor(props: {
     return hasPublication ? undefined : t('publishing.nothingToPublish')
   }
   const primaryAction = editingDisabled ? undefined : !props.model.publishing
-    ? <Button type="button" size="sm" loading={state === 'saving'} onClick={() => void flush().catch(() => undefined)}>{t('common.actions.save')}</Button>
+    ? <Button type="button" size="sm" loading={state === 'saving'} onClick={() => void flush().catch(() => undefined)}><icons.action.save aria-hidden />{t('common.actions.save')}</Button>
     : <PublicationAction scope={publishScope} locales={props.workspace && (!reviewOpen || props.allLocales) ? props.workspace.locales.map(variant => variant.locale) : undefined}
         localeMetadata={props.localeMetadata} publishing={publishing} mayPublish={mayPublish} blockReason={publicationBlockReason}
         onPublish={scope => void submit('publish', scope)} />
@@ -1131,8 +1130,8 @@ export function DocumentEditor(props: {
         <Text as="span" size="xsmall" role="status" data-state={saveStatus}
           className="text-muted-foreground data-[state=conflict]:text-destructive data-[state=failed]:text-destructive data-[state=saving]:text-link">{statusText}</Text>
         {state === 'failed' && <Button type="button" size="sm" variant="ghost" disabled={unparsed || publishing}
-          onClick={() => void flush().catch(() => undefined)}>{t('common.actions.retry')}</Button>}
-        {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}>{t('editor.document.resolveConflict')}</Button>}
+          onClick={() => void flush().catch(() => undefined)}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>}
+        {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}><icons.action.configure aria-hidden />{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
         {props.workspace && <TranslationsModal workspace={props.workspace} metadata={props.localeMetadata} preferenceScope={preferenceScope}
@@ -1221,8 +1220,8 @@ export function DocumentEditor(props: {
         {issues.map((issue, index) => <li key={index} className="flex flex-wrap items-center gap-2">
           <Text size="small"><strong>{issue.locale ? localeName(issue.locale, props.localeMetadata) : t('common.status.shared')}</strong> · {fieldIssueMessage(t, issue)}</Text>
           {!props.allLocales && issue.locale && issue.locale !== props.locale
-            ? <Button variant="secondary" size="sm" onClick={() => props.onOpenLocale?.(issue.locale!)}>{t('editor.document.openLocale')}</Button>
-            : integrityFieldKey(issue) && <Button variant="secondary" size="sm" onClick={() => openField(integrityFieldKey(issue)!)}>{t('editor.document.outline.jump')}</Button>}
+            ? <Button variant="secondary" size="sm" onClick={() => props.onOpenLocale?.(issue.locale!)}><icons.action.openExternal aria-hidden />{t('editor.document.openLocale')}</Button>
+            : integrityFieldKey(issue) && <Button variant="secondary" size="sm" onClick={() => openField(integrityFieldKey(issue)!)}><icons.action.move aria-hidden />{t('editor.document.outline.jump')}</Button>}
         </li>)}
       </ul>
     </Container>}
@@ -1295,7 +1294,7 @@ export function DocumentEditor(props: {
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary" disabled={copyMissingBusy}>{t('common.actions.cancel')}</Button></FocusModal.Close>
           <Button type="button" disabled={copyMissingBusy || !copyMissingSource || !copyMissingTarget || copyMissingSource === copyMissingTarget}
-            loading={copyMissingBusy} onClick={() => void copyMissingLocalizedValues()}>{t('localization.copyMissingAction')}</Button>
+            loading={copyMissingBusy} onClick={() => void copyMissingLocalizedValues()}><icons.action.copy aria-hidden />{t('localization.copyMissingAction')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -1307,12 +1306,12 @@ export function DocumentEditor(props: {
         <Button size="sm" variant="secondary" disabled={hasPendingEdits()} onClick={() => {
           setConflictRound(round => round + 1)
           setRecoveryRecord(record)
-        }}>{t('editor.document.reviewRecovery')}</Button>
+        }}><icons.action.preview aria-hidden />{t('editor.document.reviewRecovery')}</Button>
         <Button size="sm" variant="ghost" onClick={async () => {
-          if (!await prompt(t => ({ title: t('editor.document.recoveryDiscardTitle'), description: t('editor.document.recoveryDiscardDescription'), confirmText: t('common.actions.discard'), cancelText: t('common.actions.keep') }))) return
+          if (!await prompt(t => ({ title: t('editor.document.recoveryDiscardTitle'), description: t('editor.document.recoveryDiscardDescription'), confirmText: t('common.actions.discard'), confirmIcon: icons.action.discard, variant: 'danger', cancelText: t('common.actions.keep') }))) return
           try { await discardRecovery(record.id); setRecoveryRecords(records => records.filter(item => item.id !== record.id)) }
           catch { dashboardToast.error(uiMessage('editor.document.recoveryDiscardFailed')) }
-        }}>{t('common.actions.discard')}</Button>
+        }}><icons.action.discard aria-hidden />{t('common.actions.discard')}</Button>
       </div>)}
     </div>}
     {reviewOpen && <ReviewChanges model={props.model} title={title} control={form.control} baseline={publishedValues}
@@ -1413,7 +1412,7 @@ function ReviewChanges({ model, title, control, baseline, savedValues, storedVal
           <Heading level="h2">{title}</Heading>
           <FocusModal.Description className="text-muted-foreground">{t('editor.document.compareDraftDescription')}</FocusModal.Description>
           {actionError && <Text role="alert" size="small" className="mt-2 text-destructive">{actionError}</Text>}
-          {pending ? <Text size="small" role="status">{t('editor.document.loadingPublished')}</Text> : error ? <div className="mt-4 flex items-center gap-2"><Text role="alert" size="small">{t('editor.document.publishedLoadFailed')}</Text><Button size="sm" variant="secondary" onClick={onRetry}>{t('common.actions.retry')}</Button></div> : <>
+          {pending ? <Text size="small" role="status">{t('editor.document.loadingPublished')}</Text> : error ? <div className="mt-4 flex items-center gap-2"><Text role="alert" size="small">{t('editor.document.publishedLoadFailed')}</Text><Button size="sm" variant="secondary" onClick={onRetry}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button></div> : <>
             {!published?.document && !publishedLocales.length && <Text size="small" className="mt-3">{t('editor.document.noPublishedVersion')}</Text>}
             <Text size="small" className="mt-3">{t('editor.document.changeSummary', { changed: changes.length, shared: changes.filter(change => change.scope.shared).length, unsaved: unsaved.size })}</Text>
             {published?.workspace && <div className="mt-3 grid gap-1">{scopes.flatMap(scope => {
@@ -1430,8 +1429,8 @@ function ReviewChanges({ model, title, control, baseline, savedValues, storedVal
               <Text size="xsmall" className="me-auto text-muted-foreground">{unsaved.has(change.key) ? t('editor.fields.unsavedLocalValue')
                 : change.field.defaultValue !== undefined && revisionValue(storedValues, change.name.split('.')) === undefined && equalContent(change.after, change.field.defaultValue)
                   ? t('editor.fields.schemaDefault') : t('editor.fields.savedDraftValue')}</Text>
-              <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate(change)}>{t('editor.document.outline.jump')}</Button>
-              {canRevert(change) && <Button type="button" size="sm" variant="secondary" onClick={() => onRevert(change)}>{t('editor.document.revertChange')}</Button>}
+              <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate(change)}><icons.action.move aria-hidden />{t('editor.document.outline.jump')}</Button>
+              {canRevert(change) && <Button type="button" size="sm" variant="secondary" onClick={() => onRevert(change)}><icons.action.restore aria-hidden />{t('editor.document.revertChange')}</Button>}
             </div>} />
           </>}
         </div>
@@ -1530,7 +1529,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const dirty = Boolean(changed.length || hasUnparsedField(form.formState.errors))
   const mayLeave = async () => !locked.current && (!dirty || await prompt(t => ({
     title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'),
-    confirmText: t('common.actions.discard'), cancelText: t('editor.document.keepEditing'), variant: 'danger',
+    confirmText: t('common.actions.discard'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger',
   })))
   useBlocker({ shouldBlockFn: async () => !(await mayLeave()), enableBeforeUnload: () => dirty || locked.current })
   const close = async () => { if (await mayLeave()) dismiss() }
@@ -1585,12 +1584,12 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
             : <TranslationCell position={position} field={row.field} name={name} label={row.label + ' — ' + localeName(code, metadata)}
             readOnly={readOnly || busy} preview={Array.isArray(value) ? t('localization.grid.items', { count: value.length }) : displayValue(value, t)}
             onFocus={() => setDetail({ row: id, code })} {...(!source || src == null || readOnly || busy ? {} : { onCopySource: async () => {
-              if (value != null && !await prompt(t => ({ title: t('localization.copyOverwriteTitle', { field: row.label }), description: t('localization.copyOverwriteDescription', { source: localeName(source, metadata), target: localeName(code, metadata) }), confirmText: t('localization.copyValue'), cancelText: t('common.actions.cancel') }))) return
+              if (value != null && !await prompt(t => ({ title: t('localization.copyOverwriteTitle', { field: row.label }), description: t('localization.copyOverwriteDescription', { source: localeName(source, metadata), target: localeName(code, metadata) }), confirmText: t('localization.copyValue'), confirmIcon: icons.action.copy, cancelText: t('common.actions.cancel') }))) return
               try { form.setValue(name, await prepareValue(row.field, src), { shouldDirty: true }) } catch(error) { setFailure(dashboardErrorMessage(t,error)) }
             } })} />
         }} />
       {!readOnly && <FocusModal.Footer>
-        <Button type="button" disabled={!dirty} loading={busy} onClick={() => void commit()}>{t('common.actions.saveChanges')}</Button>
+        <Button type="button" disabled={!dirty} loading={busy} onClick={() => void commit()}><icons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button>
       </FocusModal.Footer>}
     </FocusModal.Content>
     {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || busy}
@@ -1805,7 +1804,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
     if (targetSnapshot !== undefined && !await prompt(t => ({
       title: t('localization.copyOverwriteTitle', { field: label }),
       description: t('localization.copyOverwriteDescription', { source: localeName(sourceLocale, metadata), target: language }),
-      confirmText: t('localization.copyValue'), cancelText: t('common.actions.cancel'),
+      confirmText: t('localization.copyValue'), confirmIcon: icons.action.copy, cancelText: t('common.actions.cancel'),
     }))) return
     if (!copyMounted.current || copyDisabled.current || stable(form.getValues(sourceName)) !== stable(sourceSnapshot) || stable(form.getValues(name)) !== stable(targetSnapshot)) {
       toast.info(uiMessage('localization.copyTargetChanged'))
@@ -1842,7 +1841,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
     if (replace && !await prompt(t => ({
       title: t('localization.translateOverwriteTitle', { field: label }),
       description: t('localization.translateOverwriteDescription', { source: localeName(sourceLocale, metadata), target: language }),
-      confirmText: t('localization.translateFromLocale'), cancelText: t('common.actions.cancel'),
+      confirmText: t('localization.translateFromLocale'), confirmIcon: icons.localization.translation, cancelText: t('common.actions.cancel'),
     }))) return
     translateInFlight.current = true
     try {
@@ -1865,7 +1864,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
   }
   const translateFromLocales = translationAvailable && !readOnly && !disabled && field.localized && !path.includes('.') && variant.values !== null
     ? workspace.locales.flatMap(source => source.locale !== variant.locale && source.values !== null && valueAt(source.values, path) !== undefined
-      ? [{ locale: source.locale, label: localeName(source.locale, metadata), onSelect: () => { void translateFromLocale(source.locale) } }] : [])
+      ? [{ locale: source.locale, label: localeName(source.locale, metadata), flag: metadata?.[source.locale]?.flag, onSelect: () => { void translateFromLocale(source.locale) } }] : [])
     : undefined
   const copyFromLocales = !readOnly && !disabled && field.localized
     ? workspace.locales.flatMap((source, sourceIndex) => {
@@ -1874,7 +1873,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       const available = form.getValues(sourceName) !== undefined &&
         (valueAt(source.values, path) !== undefined || form.getFieldState(sourceName as Path<FieldValues>).isDirty) &&
         !hasUnparsedField({ field: form.getFieldState(sourceName as Path<FieldValues>).error })
-      return available ? [{ locale: source.locale, label: localeName(source.locale, metadata), onSelect: () => { void copyFromLocale(source.locale) } }] : []
+      return available ? [{ locale: source.locale, label: localeName(source.locale, metadata), flag: metadata?.[source.locale]?.flag, onSelect: () => { void copyFromLocale(source.locale) } }] : []
     })
     : undefined
 
@@ -1972,7 +1971,7 @@ function TranslationReview({ field, path, variant, workspace, state, model, clie
         </div>
       </FocusModal.Body>
       {flush && <FocusModal.Footer>
-        <Button type="button" loading={busy} disabled={busy} onClick={() => void submit()}>{t('editor.document.markTranslationReviewed')}</Button>
+        <Button type="button" loading={busy} disabled={busy} onClick={() => void submit()}><icons.control.selected aria-hidden />{t('editor.document.markTranslationReviewed')}</Button>
       </FocusModal.Footer>}
     </FocusModal.Content>
   </FocusModal>
@@ -2167,7 +2166,7 @@ export function CreateDocumentForm(props: {
       if (!hasUnsavedValues()) return false
       confirmingLeave.current = true
       try {
-        return !(await prompt(t => ({ title: t('editor.document.leaveCreationTitle'), description: t('editor.document.leaveCreationDescription'), confirmText: t('editor.document.discardValues'), cancelText: t('editor.document.keepEditing'), variant: 'danger' })))
+        return !(await prompt(t => ({ title: t('editor.document.leaveCreationTitle'), description: t('editor.document.leaveCreationDescription'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' })))
       } finally {
         confirmingLeave.current = false
       }
@@ -2175,8 +2174,8 @@ export function CreateDocumentForm(props: {
     enableBeforeUnload: () => inFlight.current || hasUnsavedValues(),
   })
 
-  const action = created ? <Button type="button" onClick={() => void openCreated(created)}>{t('editor.document.openCreated')}</Button> :
-    <Button type="submit" form={formId} loading={saving} disabled={saving || created === null || Boolean(upload && !file)}>{submitLabel}</Button>
+  const action = created ? <Button type="button" onClick={() => void openCreated(created)}><icons.action.openExternal aria-hidden />{t('editor.document.openCreated')}</Button> :
+    <Button type="submit" form={formId} loading={saving} disabled={saving || created === null || Boolean(upload && !file)}><icons.action.create aria-hidden />{submitLabel}</Button>
   const formContent = <form ref={formElement} id={formId} className={props.modal ? 'mx-auto grid w-full max-w-3xl gap-4 px-4 py-6 sm:px-8 sm:py-10' : 'mx-auto w-full max-w-[920px] pb-16'} onSubmit={event => void submit(event)}>
     {!props.modal && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border py-4">
       <div>
@@ -2208,7 +2207,7 @@ export function CreateDocumentForm(props: {
     if ((!modal.contextual && !modal.confirmUnsaved) || !hasUnsavedValues()) { modal.dismiss(); return }
     confirmingLeave.current = true
     try {
-      if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
+      if (await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: modal.discardDescription ?? t('editor.document.noRelatedCreate'), confirmText: t('editor.document.discardValues'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))) modal.dismiss()
     } finally { confirmingLeave.current = false }
   }
   return <FormProvider {...form}><FieldFailures.Provider value={fieldFailures}>
@@ -2428,7 +2427,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       const value = withTemporaryStructureIds(field, pasted)
       if (meaningfulValue(field, previous) && !await prompt(t => ({
         title: t('editor.fields.pasteReplaceTitle'), description: t('editor.fields.pasteReplaceDescription'),
-        confirmText: t('editor.fields.replaceValue'), cancelText: t('common.actions.cancel'),
+        confirmText: t('editor.fields.replaceValue'), confirmIcon: icons.action.replace, cancelText: t('common.actions.cancel'),
       }))) return
       if (!mounted.current || !actionEnabled.current || (editorial?.historyEpoch() ?? 0) !== epoch || stable(getValues(name)) !== stable(previous)) {
         dashboardToast.error(uiMessage('editor.fields.pasteTargetChanged'))
@@ -2854,7 +2853,8 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
           title: attachment ? t('media.gallery.removeSelected') : t('editor.fields.array.deleteTitle', { count: indexes.length }),
           description: t(attachment ? 'media.gallery.removeDescription' : 'editor.fields.array.deleteDescription'),
           confirmText: t(attachment ? 'media.gallery.removeSelected' : 'editor.fields.array.deleteAction'),
-          cancelText: t('common.actions.cancel'), variant: 'danger',
+          confirmIcon: attachment ? icons.action.remove : icons.action.delete,
+          cancelText: t('common.actions.cancel'), variant: attachment ? 'confirmation' : 'danger',
         }))) return
         if (!mounted.current || latest.current.disabled || latest.current.epoch !== epoch || stable(remap(before)) !== stable(currentRows())) return
         remember(currentRows(), currentRows().filter((_, index) => !indexes.includes(index)))
@@ -2938,13 +2938,13 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
           ...(history.canRedo ? { redo: () => travel('redo') } : {}),
         }} />
         {!disabled && (attachment ? <Button ref={addMediaTrigger} type="button" variant="secondary" size="sm"
-          disabled={busy || !canInsert(1)} onClick={() => setMediaPicker({ epoch })}>{t('media.gallery.add')}</Button>
+          disabled={busy || !canInsert(1)} onClick={() => setMediaPicker({ epoch })}><icons.action.create aria-hidden />{t('media.gallery.add')}</Button>
           : field.type === 'blocks' ? <Popover open={inserting} onOpenChange={open => { setInserting(open); if (open) setSearch(''); else setInsertionIndex(undefined) }}>
           <Popover.Trigger asChild><Button ref={addMediaTrigger} type="button" variant="secondary" size="sm" disabled={busy || !canInsert(1)}
             onClick={() => setInsertionIndex(undefined)}
             onKeyDown={event => {
               if (event.key === '/' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); setInserting(true) }
-            }}>{t('editor.fields.blocks.add')}</Button></Popover.Trigger>
+            }}><icons.action.create aria-hidden />{t('editor.fields.blocks.add')}</Button></Popover.Trigger>
           <Popover.Content>
             <SearchInput autoFocus aria-label={t('editor.fields.blocks.find')} value={search}
               onChange={event => setSearch(event.target.value)} onKeyDown={event => {
@@ -2968,19 +2968,19 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
               {!insertionChoices.length && <Text size="small">{t('editor.fields.blocks.emptySearch')}</Text>}
             </div>
           </Popover.Content>
-        </Popover> : <Button ref={addMediaTrigger} type="button" variant="secondary" size="sm" disabled={busy || !canInsert(1)} onClick={() => add()}>{t('editor.fields.array.add')}</Button>)}
+        </Popover> : <Button ref={addMediaTrigger} type="button" variant="secondary" size="sm" disabled={busy || !canInsert(1)} onClick={() => add()}><icons.action.create aria-hidden />{t('editor.fields.array.add')}</Button>)}
       </div>
     </div>
     {field.description && <Text size="xsmall" id={`${sectionId}-description`} className="text-muted-foreground">{field.description}</Text>}
     {error && <Text size="xsmall" id={`${sectionId}-error`} role="alert" className="text-destructive">{error}</Text>}
     {!disabled && selected.length > 0 && <div role="group" aria-label={t('editor.fields.array.selectedActions')} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
       <Text size="small">{t('editor.fields.array.selected', { count: selected.length })}</Text>
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => copy(selected)}>{t('common.actions.copy')}</Button>
-      <Button type="button" size="sm" variant="ghost" loading={listAction === 'duplicate'} disabled={busy || !canInsert(selected.length)} onClick={() => void changeItems('duplicate', selected)}>{t('common.actions.duplicate')}</Button>
-      <Button type="button" size="sm" variant="ghost" loading={listAction === 'remove'} disabled={busy || !canRemove(selected.length)} onClick={() => void changeItems('remove', selected)}>{t(attachment ? 'media.gallery.removeSelected' : 'common.actions.delete')}</Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index > 0 && !selection.has(ids[index - 1]!))} onClick={() => moveSelection(-1)}>{t('editor.fields.array.moveUp')}</Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index + 1 < ids.length && !selection.has(ids[index + 1]!))} onClick={() => moveSelection(1)}>{t('editor.fields.array.moveDown')}</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>{t('editor.fields.array.clearSelection')}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => copy(selected)}><icons.action.copy aria-hidden />{t('common.actions.copy')}</Button>
+      <Button type="button" size="sm" variant="ghost" loading={listAction === 'duplicate'} disabled={busy || !canInsert(selected.length)} onClick={() => void changeItems('duplicate', selected)}><icons.action.duplicate aria-hidden />{t('common.actions.duplicate')}</Button>
+      <Button type="button" size="sm" variant={attachment ? 'ghost' : 'destructive'} loading={listAction === 'remove'} disabled={busy || !canRemove(selected.length)} onClick={() => void changeItems('remove', selected)}>{attachment ? <icons.action.remove aria-hidden /> : <icons.action.delete aria-hidden />}{t(attachment ? 'media.gallery.removeSelected' : 'common.actions.delete')}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index > 0 && !selection.has(ids[index - 1]!))} onClick={() => moveSelection(-1)}><icons.control.moveUp aria-hidden />{t('editor.fields.array.moveUp')}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index + 1 < ids.length && !selection.has(ids[index + 1]!))} onClick={() => moveSelection(1)}><icons.control.moveDown aria-hidden />{t('editor.fields.array.moveDown')}</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={clearSelection}><icons.action.remove aria-hidden />{t('editor.fields.array.clearSelection')}</Button>
     </div>}
     {ids.length ? <ReorderableList grid={Boolean(attachment)} label={t('editor.fields.array.reorderList', { field: label })} showHandles={!disabled && !busy && ids.length > 1}
       items={ids.map((id, index) => ({ id, label: labelItem(displayedRows[index], index) }))} onReorder={reorder} renderItem={(id, index, grip) => {
@@ -3045,18 +3045,18 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
               {!insideFieldFocus && <DropdownMenu.Item onSelect={() => {
                 focusReturn.current = itemActionButtons.current.get(id) ?? null
                 setFocusedItem(id)
-              }}><icons.control.expand className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.focusItem')}</DropdownMenu.Item>}
+              }}><icons.control.expand aria-hidden="true" />{t('editor.fields.array.focusItem')}</DropdownMenu.Item>}
               {!attachment && <>
-                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex)}>{t('editor.fields.array.insertBefore')}</DropdownMenu.Item>
-                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex + 1)}>{t('editor.fields.array.insertAfter')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex)}><icons.action.insertBefore aria-hidden />{t('editor.fields.array.insertBefore')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex + 1)}><icons.action.insertAfter aria-hidden />{t('editor.fields.array.insertAfter')}</DropdownMenu.Item>
               </>}
               {editorial && key && path.every(part => part && !part.startsWith('@new:')) && <DropdownMenu.Item onSelect={() => {
                 void editorial.link(key).catch(() => dashboardToast.error(uiMessage('editor.fields.array.copyLinkFailed')))
               }}><icons.action.copyLink aria-hidden="true" />{t('editor.fields.array.copyLink')}</DropdownMenu.Item>}
               <DropdownMenu.Item onSelect={() => copy([fieldIndex])}><icons.action.copy aria-hidden="true" />{t('editor.fields.array.copy')}</DropdownMenu.Item>
-              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'before')}>{t('editor.fields.array.pasteBefore')}</DropdownMenu.Item>
-              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'after')}>{t('editor.fields.array.pasteAfter')}</DropdownMenu.Item>
-              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('duplicate', [fieldIndex])}>{t('editor.fields.array.duplicate')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'before')}><icons.action.paste aria-hidden />{t('editor.fields.array.pasteBefore')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'after')}><icons.action.paste aria-hidden />{t('editor.fields.array.pasteAfter')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('duplicate', [fieldIndex])}><icons.action.duplicate aria-hidden />{t('editor.fields.array.duplicate')}</DropdownMenu.Item>
               <DropdownMenu.Separator />
               {ids.length > 1 && <>
                 <DropdownMenu.Group>
@@ -3067,7 +3067,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
               </>}
               <DropdownMenu.Group>
                 <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
-                <DropdownMenu.Item className="text-destructive" disabled={busy || !canRemove(1)} onSelect={() => void changeItems('remove', [fieldIndex])}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.remove')}</DropdownMenu.Item>
+                <DropdownMenu.Item variant={attachment ? "default" : "destructive"} disabled={busy || !canRemove(1)} onSelect={() => void changeItems('remove', [fieldIndex])}>{attachment ? <icons.action.remove aria-hidden /> : <icons.action.delete aria-hidden />}{t('editor.fields.array.remove')}</DropdownMenu.Item>
               </DropdownMenu.Group>
             </DropdownMenu.Content>
           </DropdownMenu>

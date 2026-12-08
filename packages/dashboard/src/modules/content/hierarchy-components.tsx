@@ -282,7 +282,7 @@ export function TreePicker({ nodes, value, multiple = false, nonOverlapping = fa
           setSelected(multiple ? allowed : new Set([...allowed].slice(-1)))
         }} searchable /></div>
       </div></Drawer.Body>
-      <Drawer.Footer><Button type="button" variant="secondary" onClick={cancel}>{t('common.actions.cancel')}</Button><Button type="button" onClick={confirm}>{t('common.actions.confirm')}</Button></Drawer.Footer>
+      <Drawer.Footer><Button type="button" variant="secondary" onClick={cancel}>{t('common.actions.cancel')}</Button><Button type="button" onClick={confirm}><icons.control.selected aria-hidden />{t('common.actions.confirm')}</Button></Drawer.Footer>
     </Drawer.Content>
   </Drawer>
 }

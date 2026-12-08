@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../../core/navigation/dashboard-routes.js'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -69,10 +70,10 @@ export function MediaDetailRoute() {
   return <Page>
     <PageHeading title={filename} actions={<>
       {previous && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(previous.model, previous.id) }} search={search} state={{ mediaOrigin: true }} />} size="sm" variant="secondary">
-        {t('collections.navigator.previous')}
+        <icons.control.left aria-hidden />{t('collections.navigator.previous')}
       </Button>}
       {next && <Button nativeButton={false} render={<Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(next.model, next.id) }} search={search} state={{ mediaOrigin: true }} />} size="sm" variant="secondary">
-        {t('collections.navigator.next')}
+        <icons.control.right aria-hidden />{t('collections.navigator.next')}
       </Button>}
     </>} />
     <MediaInspector key={mediaKey(asset)} asset={entry ?? { ...asset, filename, createdAt: document.createdAt, kind: null, file: null }}

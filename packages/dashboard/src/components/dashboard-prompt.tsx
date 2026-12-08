@@ -13,11 +13,13 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "./ui/alert-dialog.js";
+import type { DashboardActionIcon } from "../core/extensions/dashboard-actions.js";
 
 interface PromptCopy {
   readonly title: string;
   readonly description: string;
   readonly confirmText: string;
+  readonly confirmIcon?: DashboardActionIcon;
   readonly cancelText: string;
   readonly variant?: "danger" | "confirmation";
 }
@@ -150,6 +152,7 @@ function ActivePrompt({
             variant={copy.variant === "danger" ? "destructive" : "default"}
             onClick={() => close(true)}
           >
+            {copy.confirmIcon && <copy.confirmIcon aria-hidden />}
             {copy.confirmText}
           </AlertDialogAction>
         </AlertDialogFooter>

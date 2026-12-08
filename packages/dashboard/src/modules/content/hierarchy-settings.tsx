@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { useEffect, useState } from 'react'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { Button } from '../../components/ui/button.js'
@@ -54,7 +55,7 @@ export function HierarchySettings({ open, onOpenChange, snapshot, locales, local
         </Select>}
         {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
       </div></FocusModal.Body>
-      <FocusModal.Footer><Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void save()} loading={busy}>{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
+      <FocusModal.Footer><Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void save()} loading={busy}><icons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal>
 }

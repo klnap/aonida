@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
@@ -67,8 +68,8 @@ export function LinkPicker({ client, locale, value, newTab, apply, remove }: {
     </>}
     {newTab !== undefined && <Label className="flex items-center gap-2"><Checkbox checked={blank} onCheckedChange={value => setBlank(value === true)} />{t('editor.relationships.link.newTab')}</Label>}
     <div className="flex justify-end gap-2">
-      {value && <Button type="button" variant="secondary" size="sm" onClick={remove}>{t('common.actions.remove')}</Button>}
-      <Button type="button" size="sm" disabled={!valid} onClick={() => apply(href, blank)}>{t('common.actions.apply')}</Button>
+      {value && <Button type="button" variant="secondary" size="sm" onClick={remove}><icons.action.unlink aria-hidden />{t('common.actions.remove')}</Button>}
+      <Button type="button" size="sm" disabled={!valid} onClick={() => apply(href, blank)}><icons.control.selected aria-hidden />{t('common.actions.apply')}</Button>
     </div>
   </div>
 }

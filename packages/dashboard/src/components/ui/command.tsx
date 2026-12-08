@@ -6,6 +6,7 @@ import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { icons } from '../icons.js'
 import { cn } from "cn"
+import { menuItemLayout, menuItemColors } from "./menu-item-styles.js"
 import { InputGroupInput } from './input-group.js'
 import { SearchField } from './search-input.js'
 
@@ -94,13 +95,17 @@ function CommandSeparator({
 function CommandItem({
   className,
   children,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Item>) {
+}: React.ComponentProps<typeof CommandPrimitive.Item> & { variant?: keyof typeof menuItemColors }) {
   return (
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex min-h-7 items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground",
+        "group/command-item relative min-h-7 px-2 py-1.5 data-[disabled=true]:opacity-50",
+        menuItemLayout,
+        menuItemColors[variant],
+        variant === "destructive" ? "data-selected:bg-danger-surface" : "data-selected:bg-muted",
         className
       )}
       {...props}

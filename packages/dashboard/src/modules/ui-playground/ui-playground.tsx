@@ -353,7 +353,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
               setDisplay('ready'); setQuery(''); reset()
               setExpression([{ field: '$publication', operator: 'eq', value: campaign.status },
                 ...textFields.map(({ id }) => ({ field: id, operator: 'contains' as const, value: campaign[id] }))])
-            }}>{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
+            }}><dashboardIcons.action.filter aria-hidden />{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
             <DropdownMenu.Separator />
             <DropdownMenu.RadioGroup value={display} onValueChange={value => {
               setDisplay(value)
@@ -366,7 +366,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
           </DropdownMenu.Content>
         </DropdownMenu>} actions={<Button type="button" size="sm" onClick={() => {
           setDisplay('ready'); setAddedRows(count => count + 1)
-        }}>{t('common.actions.create')}</Button>} />}
+        }}><dashboardIcons.action.create aria-hidden />{t('common.actions.create')}</Button>} />}
         toolbar={<CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
           translationAvailable={false} selected={selectedView}
           value={{ q: query, filterExpression: expression, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
@@ -569,7 +569,7 @@ function FocusModalPatterns() {
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close>
-          <Button type="submit" form="pattern-key-form">{t('common.actions.saveChanges')}</Button>
+          <Button type="submit" form="pattern-key-form"><dashboardIcons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -584,7 +584,7 @@ function FocusModalPatterns() {
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close>
-          <Button type="button" onClick={() => setExample(null)}>{t('common.actions.apply')}</Button>
+          <Button type="button" onClick={() => setExample(null)}><dashboardIcons.control.selected aria-hidden />{t('common.actions.apply')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -598,7 +598,7 @@ function FocusModalPatterns() {
           </div>
         </FocusModal.Body>
         <FocusModal.Footer>
-          <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.close')}</Button></FocusModal.Close>
+          <FocusModal.Close asChild><Button type="button" variant="secondary"><dashboardIcons.control.close aria-hidden />{t('common.actions.close')}</Button></FocusModal.Close>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -608,7 +608,7 @@ function FocusModalPatterns() {
         <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="text-sm">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
         </FocusModal.Body>
-        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}>{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
+        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}><dashboardIcons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
       </FocusModal.Content>
       {nestedOpen && <FocusModal open onOpenChange={open => { if (!open) setNestedOpen(false) }}>
         <FocusModal.Content aria-describedby="pattern-nested-description" onCloseAutoFocus={event => {

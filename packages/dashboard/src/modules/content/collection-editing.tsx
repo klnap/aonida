@@ -162,8 +162,8 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
                 </Text>
                 <RecordMessage record={record} />
                   {review?.change.kind === 'trash' && record.status === 'completed'
-                  ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary">{t('collections.bulk.viewInTrash')}</Button>
-                  : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}>{t('collections.bulk.openDocument')}</Button>}
+                  ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary"><icons.navigation.trash aria-hidden />{t('collections.bulk.viewInTrash')}</Button>
+                  : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}><icons.action.openExternal aria-hidden />{t('collections.bulk.openDocument')}</Button>}
               </div></CollapsibleContent>
             </Collapsible>
           </li>)}
@@ -172,7 +172,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       {results.some(record => record.status === 'not-processed') && results.every(record => record.status !== 'unknown' && record.status !== 'completed') && (
         <Drawer.Footer>
           <Button size="sm" onClick={() => { setResults(undefined); setReview(undefined) }}>
-            {t('collections.bulk.reviewCurrent')}
+            <icons.action.preview aria-hidden />{t('collections.bulk.reviewCurrent')}
           </Button>
         </Drawer.Footer>
       )}
@@ -264,10 +264,10 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
         </>}
       </Drawer.Body>
       <Drawer.Footer>
-        {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}>{t('collections.bulk.back')}</Button>}
+        {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}><icons.navigation.back aria-hidden />{t('collections.bulk.back')}</Button>}
         <Button variant={review?.change.kind === 'trash' ? 'destructive' : 'default'} loading={busy} disabled={busy || overLimit || (!review && (editable && !field || requiresLocale && !locale || mode === 'replace' && !find))
           || Boolean(review && (!available || sharedImpact && !confirmShared))}
-          onClick={() => void run(Boolean(review))}>{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
+          onClick={() => void run(Boolean(review))}>{review?.change.kind === "trash" ? <icons.action.delete aria-hidden /> : <icons.action.preview aria-hidden />}{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
       </Drawer.Footer>
     </Drawer.Content>
   </Drawer>

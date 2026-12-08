@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { message, messageText } from '../../i18n/errors.js'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
@@ -63,7 +64,7 @@ function SignIn({ recovery, onForgot }: { recovery: boolean; onForgot(): void })
       </Field>
       <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="current-password" disabled={busy} />
       {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
-      <AuthSubmit busy={busy} disabled={busy || !email || !password}>{t('auth.signIn')}</AuthSubmit>
+      <AuthSubmit busy={busy} disabled={busy || !email || !password}><icons.navigation.account aria-hidden />{t('auth.signIn')}</AuthSubmit>
     </FieldGroup></form>
     {recovery && <Button type="button" variant="ghost" onClick={onForgot}>{t('auth.forgotPassword')}</Button>}
   </AuthLayout>
@@ -89,9 +90,9 @@ function ForgotPassword({ onBack }: { onBack(): void }) {
       <Field><FieldLabel htmlFor="auth-forgot-email">{t('auth.email')}</FieldLabel>
         <Input id="auth-forgot-email" type="email" required autoComplete="username" autoFocus value={email} disabled={busy} maxLength={254} pattern={emailPattern} onChange={event => setEmail(event.target.value)} />
       </Field>
-      <AuthSubmit busy={busy} disabled={busy || !email}>{t('auth.sendLink')}</AuthSubmit>
+      <AuthSubmit busy={busy} disabled={busy || !email}><icons.action.submit aria-hidden />{t('auth.sendLink')}</AuthSubmit>
     </FieldGroup></form>}
-    <Button type="button" variant="ghost" onClick={onBack}>{t('auth.backToSignIn')}</Button>
+    <Button type="button" variant="ghost" onClick={onBack}><icons.navigation.back aria-hidden />{t('auth.backToSignIn')}</Button>
   </AuthLayout>
 }
 
@@ -120,11 +121,11 @@ function ResetPassword({ token, minPasswordLength }: { token: string; minPasswor
     } finally { setBusy(false) }
   }
   return <AuthLayout title={t('auth.resetTitle')} description={done ? undefined : t('auth.resetDescription', { count: minPasswordLength })}>
-    {done ? <><Alert role="status">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}>{t('auth.signIn')}</Button></> : <form onSubmit={event => void submit(event)}><FieldGroup>
+    {done ? <><Alert role="status">{t('auth.resetDone')}</Alert><Button type="button" onClick={leave}><icons.navigation.account aria-hidden />{t('auth.signIn')}</Button></> : <form onSubmit={event => void submit(event)}><FieldGroup>
       <PasswordField label={t('auth.newPassword')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
       {error && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
-      <AuthSubmit busy={busy} disabled={busy || !password || !confirmation}>{t('auth.resetPassword')}</AuthSubmit>
+      <AuthSubmit busy={busy} disabled={busy || !password || !confirmation}><icons.action.restore aria-hidden />{t('auth.resetPassword')}</AuthSubmit>
     </FieldGroup></form>}
   </AuthLayout>
 }
@@ -143,6 +144,6 @@ function Forbidden() {
     } finally { setSigningOut(false) }
   }
   return <AuthLayout title={t('auth.forbiddenTitle')} description={t('auth.forbidden')}>
-    <Button type="button" variant="secondary" loading={signingOut} onClick={() => void signOut()}>{t('auth.signOut')}</Button>
+    <Button type="button" variant="secondary" loading={signingOut} onClick={() => void signOut()}><icons.action.logout aria-hidden />{t('auth.signOut')}</Button>
   </AuthLayout>
 }

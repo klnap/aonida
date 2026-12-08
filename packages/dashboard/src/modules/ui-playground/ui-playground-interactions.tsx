@@ -154,7 +154,7 @@ export function PlaygroundOverlays() {
     const accepted = await ask(translate => ({
       title: translate('developer.uiPlayground.interactions.deletePromptTitle'),
       description: translate('developer.uiPlayground.interactions.deletePromptDescription'),
-      confirmText: translate('developer.uiPlayground.interactions.deleteQuery'),
+      confirmText: translate('developer.uiPlayground.interactions.deleteQuery'), confirmIcon: icons.action.delete,
       cancelText: translate('developer.uiPlayground.interactions.cancel'),
       variant: 'danger',
     }))
@@ -170,7 +170,7 @@ export function PlaygroundOverlays() {
       <Text size="small">{queryName} · {t('developer.uiPlayground.interactions.fixtureCount', { count: copies })}</Text>
       <div className="flex flex-wrap items-center gap-2">
         <DropdownMenu>
-          <DropdownMenu.Trigger asChild><Button ref={menuOpener} variant="secondary">{t('developer.uiPlayground.interactions.actions')}</Button></DropdownMenu.Trigger>
+          <DropdownMenu.Trigger asChild><Button ref={menuOpener} variant="secondary"><icons.control.menu aria-hidden />{t('developer.uiPlayground.interactions.actions')}</Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => {
             if (!openPromptFromMenu.current) return
             event.preventDefault()
@@ -184,11 +184,11 @@ export function PlaygroundOverlays() {
                 void navigator.clipboard.writeText(sampleQuery)
                   .then(() => dashboardToast.success(message('developer.uiPlayground.interactions.queryCopied')))
                   .catch(() => dashboardToast.error(message('developer.uiPlayground.interactions.copyFailed')))
-              }}>{t('developer.uiPlayground.interactions.copyQuery')}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => setCopies(previous => previous + 1)}>{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
+              }}><icons.action.copy aria-hidden />{t('developer.uiPlayground.interactions.copyQuery')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => setCopies(previous => previous + 1)}><icons.action.duplicate aria-hidden />{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
               {copies > 0 && <>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item className="text-destructive" onSelect={() => { openPromptFromMenu.current = true }}>{t('developer.uiPlayground.interactions.deleteQuery')}</DropdownMenu.Item>
+                <DropdownMenu.Item variant="destructive" onSelect={() => { openPromptFromMenu.current = true }}><icons.action.delete aria-hidden />{t('developer.uiPlayground.interactions.deleteQuery')}</DropdownMenu.Item>
               </>}
             </DropdownMenu.Group>
           </DropdownMenu.Content>
@@ -227,7 +227,7 @@ export function PlaygroundOverlays() {
                 </Dialog>
               </div>
             </Drawer.Body>
-            <Drawer.Footer><Drawer.Close render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.close')}</Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}>{t('common.actions.saveChanges')}</Button></Drawer.Footer>
+            <Drawer.Footer><Drawer.Close render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.close')}</Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}><icons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button></Drawer.Footer>
           </Drawer.Content>
         </Drawer>
         <Button variant="secondary" onClick={() => toast.success(t('developer.uiPlayground.interactions.toastSuccess'))}>{t('developer.uiPlayground.interactions.showToast')}</Button>

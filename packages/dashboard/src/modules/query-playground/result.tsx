@@ -1,4 +1,3 @@
-import { IconListTree as ListTree } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Button } from '../../components/ui/button.js'
@@ -97,7 +96,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
           <Tooltip content={rawLabel}><IconButton type="button" size="icon-sm" variant="ghost"
             className={raw ? 'bg-foreground/5 text-foreground' : undefined}
             aria-label={t('developer.queryPlayground.results.raw')} aria-pressed={raw}
-            onClick={() => { execution.view = { page, raw: !raw }; setRaw(!raw) }}>{raw ? <ListTree aria-hidden /> : <icons.content.json aria-hidden />}</IconButton></Tooltip>
+            onClick={() => { execution.view = { page, raw: !raw }; setRaw(!raw) }}>{raw ? <icons.content.tree aria-hidden /> : <icons.content.json aria-hidden />}</IconButton></Tooltip>
           <CopyValue value={execution.response} all />
         </>}
       </div>
@@ -141,8 +140,8 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
           </div>
         })}
         <div className="mt-2 flex gap-2">
-          {page > 0 && <Button size="sm" variant="secondary" onClick={() => changePage(page - 1)}>{t('developer.queryPlayground.results.previousRows')}</Button>}
-          {rows.length > 250 && <Button size="sm" variant="secondary" onClick={() => changePage(page + 1)}>{t('developer.queryPlayground.results.moreRows')}</Button>}
+          {page > 0 && <Button size="sm" variant="secondary" onClick={() => changePage(page - 1)}><icons.control.left aria-hidden />{t('developer.queryPlayground.results.previousRows')}</Button>}
+          {rows.length > 250 && <Button size="sm" variant="secondary" onClick={() => changePage(page + 1)}><icons.control.right aria-hidden />{t('developer.queryPlayground.results.moreRows')}</Button>}
         </div>
       </div>}
     </div>}

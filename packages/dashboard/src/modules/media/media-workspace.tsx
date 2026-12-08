@@ -10,7 +10,6 @@ import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { IconLayoutGrid as GridLayout } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../components/ui/alert-dialog.js'
 import { Button } from '../../components/ui/button.js'
@@ -154,10 +153,10 @@ export function MediaWorkspace(props: Props) {
   }
   const inspectorOwnsKeyboard = uploadOpen || nestedModal || inspectorPlacement === 'drawer'
   const [deleteSelection, clearSelection] = usePageActions([
-    { id: 'media-delete-selection', label: 'media.delete', icon: icons.action.delete, commandBarShortcut: 'D', requires: 'write',
+    { id: 'media-delete-selection', label: 'media.delete', icon: icons.action.delete, destructive: true, commandBarShortcut: 'D', requires: 'write',
       enabled: library && writable && rowsCurrent && selection.size > 0 && !pendingDeletion.length && !deleting && !inspectorOwnsKeyboard,
       run: () => setPendingDeletion([...selection.values()]) },
-    { id: 'media-clear-selection', label: 'media.clearSelection', commandBarShortcut: 'Escape',
+    { id: 'media-clear-selection', label: 'media.clearSelection', icon: icons.action.remove, commandBarShortcut: 'Escape',
       enabled: library && selection.size > 0 && !pendingDeletion.length && !deleting && !inspectorOwnsKeyboard,
       run: () => onSelectionChange(new Map()) },
   ], library)
@@ -294,7 +293,7 @@ export function MediaWorkspace(props: Props) {
       </Select>}
       <div className="flex items-center gap-1" role="group" aria-label={t('media.view')}>
         <IconButton type="button" size="icon-sm" variant={!state.view || state.view === 'justified' ? 'default' : 'ghost'} aria-label={t('media.justifiedView')} aria-pressed={!state.view || state.view === 'justified'} onClick={() => update('view', undefined)}><icons.control.justifiedView /></IconButton>
-        <IconButton type="button" size="icon-sm" variant={state.view === 'grid' ? 'default' : 'ghost'} aria-label={t('media.gridView')} aria-pressed={state.view === 'grid'} onClick={() => update('view', 'grid')}><GridLayout /></IconButton>
+        <IconButton type="button" size="icon-sm" variant={state.view === 'grid' ? 'default' : 'ghost'} aria-label={t('media.gridView')} aria-pressed={state.view === 'grid'} onClick={() => update('view', 'grid')}><icons.control.gridView aria-hidden /></IconButton>
         <IconButton type="button" size="icon-sm" variant={table ? 'default' : 'ghost'} aria-label={t('media.listView')} aria-pressed={table} onClick={() => update('view', 'list')}><icons.control.listView /></IconButton>
       </div>
       <MediaUploadAction client={client} models={uploadModels} enabled={writable}
@@ -314,9 +313,9 @@ export function MediaWorkspace(props: Props) {
           const selected = selection.get(mediaKey(item))
           if (entry) inspect(entry)
           else if (selected) inspect({ ...selected, filename: selected.filename ?? selected.id, file: null, kind: null, createdAt: '' })
-        }}>{t('media.viewUsage')}</Button>}
+        }}><icons.action.preview aria-hidden />{t('media.viewUsage')}</Button>}
       </li>)}</ul>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setResults([])}>{t('media.dismiss')}</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setResults([])}><icons.control.close aria-hidden />{t('media.dismiss')}</Button>
     </div>}
   </>
   return <section className="grid min-w-0 content-start gap-3" aria-label={t('media.workspace')}>
@@ -337,10 +336,10 @@ export function MediaWorkspace(props: Props) {
     <SelectionCommandBar open={library && !!selection.size && !pendingDeletion.length && !registry?.paletteOpen && !inspectorOwnsKeyboard}
       selectedLabel={outside ? t('media.selectedOffPage', { count: selection.size, offPage: outside }) : t('media.selected', { count: selection.size })}
       commands={(writable ? [deleteSelection!, clearSelection!] : [clearSelection!]).map(command => ({
-        label: command.label, shortcut: command.commandBarShortcut, disabled: command.disabled, action: command.run,
+        label: command.label, icon: command.icon, destructive: command.destructive, shortcut: command.commandBarShortcut, disabled: command.disabled, action: command.run,
       }))} />
     {mode === 'multiple' && !!selection.size && <p role="status">{outside ? t('media.selectedOffPage', { count: selection.size, offPage: outside }) : t('media.selected', { count: selection.size })}{' '}
-      <Button type="button" size="sm" variant="ghost" onClick={() => onSelectionChange(new Map())}>{t('media.clearSelection')}</Button></p>}
+      <Button type="button" size="sm" variant="ghost" onClick={() => onSelectionChange(new Map())}><icons.action.remove aria-hidden />{t('media.clearSelection')}</Button></p>}
     <AlertDialog open={pendingDeletion.length > 0} onOpenChange={open => { if (!open && !deleting) setPendingDeletion([]) }}>
       <AlertDialogContent onKeyDown={event => {
         if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
@@ -353,9 +352,9 @@ export function MediaWorkspace(props: Props) {
           <AlertDialogDescription>{t('media.deleteDescription')}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel type="button" disabled={deleting}>{t('media.cancel')}</AlertDialogCancel>
+          <AlertDialogCancel type="button" disabled={deleting}><icons.control.close aria-hidden />{t('media.cancel')}</AlertDialogCancel>
           <AlertDialogAction type="button" variant="destructive" loading={deleting} disabled={!rowsCurrent} onClick={() => void remove()}>
-            {t('media.deleteAvailable')}
+            <icons.action.delete aria-hidden />{t('media.deleteAvailable')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -368,10 +367,10 @@ function MediaRowActions({ asset, activate, onDelete }: { asset: MediaCatalogEnt
   return <DropdownMenu>
     <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('media.actionsFor', { filename: asset.filename })}><icons.control.menu aria-hidden="true" /></IconButton></DropdownMenu.Trigger>
     <DropdownMenu.Content className={editorialMenuDensity}>
-      <DropdownMenu.Item onSelect={() => activate(asset)}><icons.action.openExternal className="me-2 shrink-0" aria-hidden="true" />{t('media.openRecord')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => activate(asset)}><icons.action.openExternal aria-hidden="true" />{t('media.openRecord')}</DropdownMenu.Item>
       {onDelete && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item className="text-destructive" onSelect={onDelete}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('media.deleteAsset')}</DropdownMenu.Item>
+        <DropdownMenu.Item variant="destructive" onSelect={onDelete}><icons.action.delete aria-hidden="true" />{t('media.deleteAsset')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

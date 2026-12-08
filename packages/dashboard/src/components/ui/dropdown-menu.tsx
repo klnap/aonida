@@ -3,6 +3,7 @@ import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { icons } from '../icons.js'
 import { cn } from "cn";
+import { menuItemLayout, menuItemVariants } from "./menu-item-styles.js";
 import { SelectionDot } from "./selection-dot.js";
 
 const DropdownMenuPortal = Menu.Portal;
@@ -161,7 +162,9 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        'group/dropdown-menu-item relative flex min-h-9 items-center gap-2.5 rounded-md px-3 py-2 text-sm wrap-anywhere outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:ps-9 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-danger-surface data-[variant=destructive]:focus:text-destructive data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive',
+        "group/dropdown-menu-item relative min-h-9 px-3 py-2 wrap-anywhere data-inset:ps-9",
+        menuItemLayout,
+        menuItemVariants[variant],
         className,
       )}
       {...props}
@@ -197,13 +200,15 @@ function DropdownMenuSubMenuTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        'flex min-h-9 items-center gap-2.5 rounded-md px-3 py-2 text-sm wrap-anywhere outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:ps-9 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+        "min-h-9 px-3 py-2 wrap-anywhere data-inset:ps-9 data-popup-open:bg-accent",
+        menuItemLayout,
+        menuItemVariants.default,
         className,
       )}
       {...props}
     >
       {children}
-      <icons.control.right aria-hidden="true" className="ms-auto" />
+      <icons.control.right aria-hidden="true" className="ms-auto rtl:rotate-180" />
     </Menu.SubmenuTrigger>
   );
 }
@@ -219,7 +224,9 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        'relative flex min-h-9 items-center gap-2.5 rounded-md py-2 pe-9 ps-3 text-sm wrap-anywhere outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:ps-9 data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+        "relative min-h-9 py-2 pe-9 ps-3 wrap-anywhere data-inset:ps-9",
+        menuItemLayout,
+        menuItemVariants.default,
         className,
       )}
       {...props}
@@ -256,7 +263,9 @@ function DropdownMenuRadioItem({
       data-inset={inset}
       label={props.label ?? textValue}
       className={cn(
-        'relative flex min-h-9 items-center gap-2.5 rounded-md py-2 pe-9 ps-3 text-sm wrap-anywhere outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:ps-9 data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+        "relative min-h-9 py-2 pe-9 ps-3 wrap-anywhere data-inset:ps-9",
+        menuItemLayout,
+        menuItemVariants.default,
         className,
       )}
       {...props}
@@ -299,7 +308,7 @@ function DropdownMenuShortcut({
     <span
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "ms-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
+        "ms-auto text-xs tracking-widest text-muted-foreground group-data-[variant=destructive]/dropdown-menu-item:text-current",
         className,
       )}
       {...props}
@@ -323,7 +332,7 @@ function DropdownMenuSubMenuContent({
       className={className}
       align="start"
       alignOffset={alignOffset}
-      side="right"
+      side="inline-end"
       sideOffset={sideOffset}
       positionerClassName="isolate z-[73] outline-none"
       {...props}

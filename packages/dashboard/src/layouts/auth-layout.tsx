@@ -1,4 +1,4 @@
-import { IconEye, IconEyeOff } from '@tabler/icons-react'
+import { icons } from '../components/icons.js'
 import { useId, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -42,7 +42,7 @@ export function PasswordField({ label, value, onChange, autoComplete, disabled, 
   const { t } = useTranslation('dashboard')
   const id = useId()
   const [visible, setVisible] = useState(false)
-  const Icon = visible ? IconEyeOff : IconEye
+  const Icon = visible ? icons.control.hide : icons.action.preview
   return <Field>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>
     <InputGroup>

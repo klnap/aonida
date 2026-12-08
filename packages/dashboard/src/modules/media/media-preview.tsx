@@ -87,7 +87,7 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
     <Button type="button" size="sm" variant="ghost" onClick={() => {
       setFailedSource(undefined)
       if (!knownMetadata && metadata.isError) void metadata.refetch()
-    }}>{t('media.retry')}</Button>
+    }}><icons.action.refresh aria-hidden />{t('media.retry')}</Button>
   </div>
   if (!file) return <Text size="small" role="status" className="text-muted-foreground">{t('media.loading')}</Text>
   const dimensions = natural?.key === key ? natural : file

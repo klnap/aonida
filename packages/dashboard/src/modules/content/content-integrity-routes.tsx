@@ -151,7 +151,7 @@ export function ContentHealthRoute() {
           <Drawer.Description className="mb-4">{t('integrity.health.findings')}</Drawer.Description>
           {shown.unavailable ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status">{t('integrity.health.refresh')}</Text>
-            <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}>{t('common.actions.retry')}</Button>
+            <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>
           </div> : <IntegrityIssues issues={shown.issues} renderAction={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return null
@@ -164,7 +164,7 @@ export function ContentHealthRoute() {
           }} />}
         </Drawer.Body>
         {!shown.unavailable && <Drawer.Footer><Button nativeButton={false} render={model.singleton ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale: scope.selection, stage }} /> : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={{ locale: scope.selection, stage }} />} size="sm" variant="secondary">
-          {t('common.actions.openDocument')}
+          <icons.action.openExternal aria-hidden />{t('common.actions.openDocument')}
         </Button></Drawer.Footer>}
       </Drawer.Content>
     </Drawer>}
@@ -224,7 +224,7 @@ export function TrashRoute() {
       if (!await prompt(t => ({
         title: t('trash.restoreTitle'),
         description: t(selectedModel?.publishing ? 'trash.confirmRestoreDraft' : 'trash.confirmRestore', { document: selected.title }),
-        confirmText: t(restoreAction), cancelText: t('common.actions.cancel'),
+        confirmText: t(restoreAction), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel'),
       }))) return
       const { model, id, trashedAt, version } = selected
       if (!await client.restoreTrash({ model, id, trashedAt, ...(version !== undefined ? { expectedVersion: version } : {}), impactToken: review.token })) throw new DashboardMessageError('trash.unavailable')
@@ -263,7 +263,7 @@ export function TrashRoute() {
     try {
       if (!await prompt(t => ({ title: t('trash.confirmDelete'),
         description: t('trash.confirmPurgeDocument', { document: selected.title }),
-        confirmText: t('trash.deletePermanently'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
+        confirmText: t('trash.deletePermanently'), confirmIcon: icons.action.delete, cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
       await client.purgeTrash({ model, id, trashedAt, impactToken: review.token, ...(version !== undefined ? { expectedVersion: version } : {}) })
       setSelection(undefined)
       dashboardToast.success(message('trash.deleted'))
@@ -382,7 +382,7 @@ export function TrashRoute() {
                           <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{source.label} · {entry.path} · {entry.locale ? localeName(entry.locale, bootstrap?.localeMetadata) : t('common.status.shared')} · {t(entry.sourceTrashed ? 'trash.inTrash' : entry.stage === 'published' ? 'common.status.published' : 'integrity.workingScope')}</Text>
                         </> : <Text size="small">{t('integrity.unavailable')}</Text>}
                         {canOpen && <Button nativeButton={false} render={source.singleton ? <Link to={dashboardRoutes.model} params={{ model: source.id }} search={{ locale: entry.locale, stage: entry.stage }} /> : <Link to={dashboardRoutes.document} params={{ model: source.id, id: entry.sourceId }} search={{ locale: entry.locale, stage: entry.stage }} />} size="sm" variant="ghost" className="justify-self-start">
-                          {t('common.actions.openDocument')}
+                          <icons.action.openExternal aria-hidden />{t('common.actions.openDocument')}
                         </Button>}
                       </li>
                     })}
@@ -396,9 +396,9 @@ export function TrashRoute() {
         </Drawer.Body>
         <Drawer.Footer>{purging
           ? <Button type="button" variant="destructive" loading={busy} disabled={!canPurge(selected) || !canApply}
-            onClick={() => void performPurge()}>{t('trash.deletePermanently')}</Button>
+            onClick={() => void performPurge()}><icons.action.delete aria-hidden />{t('trash.deletePermanently')}</Button>
           : <Button type="button" loading={busy} disabled={!bootstrap?.mutationsAllowed || !canApply}
-            onClick={() => void performRestore()}>{t(restoreAction)}</Button>}
+            onClick={() => void performRestore()}><icons.action.restore aria-hidden />{t(restoreAction)}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer>}
@@ -427,10 +427,10 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
         openingDrawer.current = false
         event.preventDefault()
       }}>
-      <DropdownMenu.Item onSelect={() => inspect('restore')}><icons.action.preview className="me-2 shrink-0" aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => inspect('restore')}><icons.action.preview aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
       {purgeAllowed && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item className="text-destructive" onSelect={() => inspect('purge')}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
+        <DropdownMenu.Item variant="destructive" onSelect={() => inspect('purge')}><icons.action.delete aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

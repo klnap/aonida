@@ -20,7 +20,6 @@ import type { ComponentType, MouseEvent, ReactNode, RefObject } from 'react'
 import { QueryClientProvider, skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useFormatForAria } from '@tanstack/react-hotkeys'
 import { Link, Outlet, RouterProvider, createRootRouteWithContext, createRoute, createRouter, redirect, retainSearchParams, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
-import { IconCircleHalf2 as CircleHalfSolid } from '@tabler/icons-react'
 import { icons as dashboardIcons } from '../components/icons.js'
 import { Toaster } from '../components/ui/sonner.js'
 import { Avatar } from '../components/ui/avatar.js'
@@ -256,7 +255,7 @@ declare module '@tanstack/react-router' {
 const noExtensions: readonly DashboardExtension[] = []
 const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const noPages: readonly DashboardPage[] = []
-const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', component: AccountSettings }
+const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', icon: dashboardIcons.navigation.account, component: AccountSettings }
 const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
   icon: dashboardIcons.localization.language, component: LocalesSettings, settings: { group: 'general' },
@@ -1064,45 +1063,46 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         </div>
       </div>
       <DropdownMenu.Separator />
-      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}>{t('account.title')}</Link></DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}>{t('auth.signOut')}</DropdownMenu.Item>
+      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}><dashboardIcons.navigation.account aria-hidden />{t('account.title')}</Link></DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}><dashboardIcons.action.logout aria-hidden />{t('auth.signOut')}</DropdownMenu.Item>
       <DropdownMenu.Separator />
       {openLayout && <DropdownMenu.Item onSelect={() => { pending.current = 'layout' }}>
-        <dashboardIcons.control.sidebar aria-hidden="true" className="me-2 shrink-0 text-muted-foreground" />
+        <dashboardIcons.control.sidebar aria-hidden="true" />
         {t('navigation.layout.customizeSidebar')}
       </DropdownMenu.Item>}
       <DropdownMenu.Item onSelect={() => { pending.current = 'shortcuts' }}>
-        {shortcuts.icon && <shortcuts.icon className="me-2 shrink-0 text-muted-foreground" aria-hidden={true} />}{shortcuts.label}
+        {shortcuts.icon && <shortcuts.icon aria-hidden={true} />}{shortcuts.label}
       </DropdownMenu.Item>
       {(developerUI || openQueries) && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><dashboardIcons.navigation.developer className="me-2 shrink-0" aria-hidden={true} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><dashboardIcons.navigation.developer aria-hidden={true} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
-          {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}>{t('navigation.playground')}</Link></DropdownMenu.Item>}
-          {openQueries && <DropdownMenu.Item onSelect={() => { pending.current = 'query' }}>{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
+          {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}><dashboardIcons.navigation.playground aria-hidden />{t('navigation.playground')}</Link></DropdownMenu.Item>}
+          {openQueries && <DropdownMenu.Item onSelect={() => { pending.current = 'query' }}><dashboardIcons.navigation.query aria-hidden />{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>}
       <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger>
-          <CircleHalfSolid className="me-2 shrink-0 text-muted-foreground" aria-hidden={true} />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
+          <dashboardIcons.navigation.theme aria-hidden />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
           <DropdownMenu.RadioGroup value={theme}>
-            {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => (
-              <DropdownMenu.RadioItem key={value} value={value} onSelect={event => {
+            {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => {
+              const ThemeIcon = dashboardIcons.navigation[value]
+              return <DropdownMenu.RadioItem key={value} value={value} onSelect={event => {
                 event.preventDefault()
                 onThemeChange(value)
-              }}>{label}</DropdownMenu.RadioItem>
-            ))}
+              }}><ThemeIcon aria-hidden />{label}</DropdownMenu.RadioItem>
+            })}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>
       {Object.keys(languages).length > 1 && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger>{t('preferences.language')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><dashboardIcons.localization.language aria-hidden />{t('preferences.language')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
           <DropdownMenu.RadioGroup value={i18n.language} onValueChange={language => {
             if (Object.hasOwn(languages, language)) saveDashboardLanguage(i18n, client.recoveryEndpoint, language)
           }}>
             {Object.entries(languages).map(([language, metadata]) =>
-              <DropdownMenu.RadioItem key={language} value={language} lang={language}>{dashboardLanguageLabel(language, metadata)}</DropdownMenu.RadioItem>)}
+              <DropdownMenu.RadioItem key={language} value={language} lang={language}><dashboardIcons.localization.language aria-hidden />{dashboardLanguageLabel(language, metadata)}</DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>}

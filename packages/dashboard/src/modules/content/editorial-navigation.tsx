@@ -220,9 +220,9 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
         <Select.Content>{editorialFilters.filter(([id]) => id === 'modified' ? !inspector.readOnly && inspector.model.publishing
           : id === 'unsaved' ? !inspector.readOnly : true).map(([id, title]) => <Select.Item key={id} value={id}>{t(title)}</Select.Item>)}</Select.Content>
       </Select>
-      {filter !== 'all' && <Button type="button" size="sm" variant="ghost" onClick={() => onFilter('all')}>{t('editor.document.outline.reset')}</Button>}
-      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}>{t('editor.document.outline.expand')}</Button>
-      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}>{t('editor.document.outline.collapse')}</Button>
+      {filter !== 'all' && <Button type="button" size="sm" variant="ghost" onClick={() => onFilter('all')}><icons.action.restore aria-hidden />{t('editor.document.outline.reset')}</Button>}
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}><icons.control.expand aria-hidden />{t('editor.document.outline.expand')}</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}><icons.control.collapse aria-hidden />{t('editor.document.outline.collapse')}</Button>
     </div>
     {desktop
       ? <ScrollArea viewportProps={{ render: <nav ref={resultsList} aria-label={outlineLabel} /> }}>{outlineResults}</ScrollArea>
@@ -330,7 +330,7 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     {uiPlayground && <div>
       <dt>{t('developer.inspector.title')}</dt>
       <dd className="grid gap-2"><Button type="button" size="sm" variant="ghost" className="w-fit" aria-expanded={showDeveloperDetails}
-        onClick={() => setShowDeveloperDetails(value => !value)}>{t(showDeveloperDetails ? 'developer.inspector.hide' : 'developer.inspector.show')}</Button>
+        onClick={() => setShowDeveloperDetails(value => !value)}>{showDeveloperDetails ? <icons.control.hide aria-hidden /> : <icons.action.preview aria-hidden />}{t(showDeveloperDetails ? 'developer.inspector.hide' : 'developer.inspector.show')}</Button>
         {showDeveloperDetails && <dl className="grid gap-2">
           <div><dt>{t('developer.inspector.modelId')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{model.id}</code>{copyTechnical(model.id, t('developer.inspector.modelId'))}</dd></div>
           <div><dt>{t('developer.inspector.localeScope')}</dt><dd>{model.localization === 'none' ? t('developer.inspector.sharedScope') : locale ?? t('localization.allLocales')}</dd></div>

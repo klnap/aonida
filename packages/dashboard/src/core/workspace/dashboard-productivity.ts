@@ -156,9 +156,9 @@ export function useDashboardProductivity(options: {
   const contributed = extensions.flatMap(extension => (extension.actions ?? []).map(action => ({
     ...action, id: `${extension.id}:${action.id}`,
   })))
-  const navigationActions = options.destinations.flatMap(({ id, value }): Action[] => {
+  const navigationActions = options.destinations.flatMap(({ id, value, icon }): Action[] => {
     const binding = navigationShortcuts.find(item => item.kind === value.kind)
-    return binding ? [{ id, label: binding.label, shortcut: binding.shortcut, run: () => options.navigate(value) }] : []
+    return binding ? [{ id, label: binding.label, ...(icon ? { icon } : {}), shortcut: binding.shortcut, run: () => options.navigate(value) }] : []
   })
   const allActions = [palette, shortcuts, favorite, ...contributed, ...(page?.scope === currentScope ? page.actions : []), ...navigationActions]
   const available = allActions.filter(action => isActionAvailable(action, context))
@@ -188,7 +188,7 @@ export function useDashboardProductivity(options: {
   })
   function asEntry(action: Action, dismiss = true): CommandEntry {
     return {
-      id: action.id, label: label(action.label), icon: action.icon, shortcut: action.shortcut, contexts: action.contexts, commandBarShortcut: action.commandBarShortcut,
+      id: action.id, label: label(action.label), icon: action.icon, shortcut: action.shortcut, contexts: action.contexts, destructive: action.destructive, commandBarShortcut: action.commandBarShortcut,
       run: () => {
         if (!isActionAvailable(action, context)) return
         if (dismiss && mode) afterClose(action.id)

@@ -256,7 +256,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
         <div className="mx-auto max-w-[920px] px-6 py-5">
           <FocusModal.Description className="text-muted-foreground">{t('conflicts.description')}</FocusModal.Description>
           {blocked && <div className="mt-3 flex items-center gap-2"><Text role="alert" size="small" className="text-destructive">{blocked}</Text>
-            {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}>{t('conflicts.retry')}</Button>}</div>}
+            {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}><icons.action.refresh aria-hidden />{t('conflicts.retry')}</Button>}</div>}
           {recoveryVersion !== undefined && latestVersion !== undefined && <Text size="small" className="mt-3 text-muted-foreground">
             {recoveryVersion === latestVersion ? t('conflicts.recoveryMatchesVersion', { version: latestVersion }) : t('conflicts.recoveryStartedAtVersion', { recoveryVersion, latestVersion })}
           </Text>}
@@ -291,7 +291,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
                 <Select.Content><Select.Item value="latest">{t('conflicts.useLatest')}</Select.Item>
                   <Select.Item value="keep" disabled={!authorize(change)}>{t('conflicts.keepMine')}</Select.Item></Select.Content>
               </Select>
-              {onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onManual(change)}>{t('conflicts.editManually')}</Button>}
+              {onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onManual(change)}><icons.action.edit aria-hidden />{t('conflicts.editManually')}</Button>}
             </div>
           }} />
           {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
@@ -304,7 +304,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
             try { await onResolve(new Set(visible.filter(change => choiceFor(change) === 'keep').map(change => change.key))) }
             catch (cause) { setError(cause) }
             finally { setBusy(false) }
-          }}>{recoveryVersion !== undefined ? t('conflicts.restoreDraft') : t('conflicts.applyResolution')}</Button>
+          }}>{recoveryVersion !== undefined ? <icons.action.restore aria-hidden /> : <icons.control.selected aria-hidden />}{recoveryVersion !== undefined ? t('conflicts.restoreDraft') : t('conflicts.applyResolution')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal>

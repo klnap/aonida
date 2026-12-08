@@ -35,6 +35,7 @@ export function RichTextContentsMenu({ items, onNavigate, onOpenChange }: {
         {items.map(item => <DropdownMenu.Item key={item.id} textValue={item.text}
           aria-label={t('editor.richText.contentsHeading', { level: item.level, text: item.text })}
           className={indent[item.level - shallowest]} onSelect={() => { picked.current = item.id }}>
+          <icons.content.heading aria-hidden />
           <span className="min-w-0 wrap-anywhere">{item.text}</span>
         </DropdownMenu.Item>)}
       </DropdownMenu.Group>

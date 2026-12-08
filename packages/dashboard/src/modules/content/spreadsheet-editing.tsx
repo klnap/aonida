@@ -75,7 +75,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
       }
       if (hasWork() && !await prompt(t => ({ title: t('collections.editCells.discardTitle'),
         description: t('collections.editCells.discardDescription'),
-        confirmText: t('collections.editCells.discard'), cancelText: t('collections.editCells.keepEditing'), variant: 'danger' }))) return false
+        confirmText: t('collections.editCells.discard'), confirmIcon: icons.action.discard, cancelText: t('collections.editCells.keepEditing'), variant: 'danger' }))) return false
       end()
       edits.current = new Map()
       setChanges(edits.current)
@@ -224,7 +224,7 @@ export function useSpreadsheet({ model, client, open, onClose, refresh }: {
 
       if (!await prompt(t => ({ title: t('collections.editCells.retryTitle', { field: cell.field.label ?? cell.field.name }),
         description: t('collections.editCells.retryDescription', { latest: displayValue(base[cell.field.name], t) || t('collections.editCells.emptyValue'), edit: displayValue(entry.value, t) || t('collections.editCells.emptyValue') }),
-        confirmText: t('collections.editCells.retry'), cancelText: t('collections.editCells.keepEditing') }))) return
+        confirmText: t('collections.editCells.retry'), confirmIcon: icons.action.refresh, cancelText: t('collections.editCells.keepEditing') }))) return
       queue.version = base.version
       queue.versions = new Set([base.version])
       queue.review = false

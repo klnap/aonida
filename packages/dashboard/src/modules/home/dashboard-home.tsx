@@ -240,7 +240,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
       <Button type="button" size="sm" variant="secondary" disabled={!canEdit} onClick={() => {
         setError(undefined)
         setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
-      }}>{t('navigation.home.customizeLayout')}</Button>
+      }}><dashboardIcons.action.configure aria-hidden />{t('navigation.home.customizeLayout')}</Button>
     </div>}
     {layouts.isError && <InlineError error={message('navigation.home.layoutUnavailable')} retry={() => void layouts.refetch()} />}
     {error !== undefined && <InlineError error={error} />}
@@ -262,12 +262,12 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
                 <Text className="truncate">{name}</Text></div>
               <div className="flex flex-wrap items-center gap-1">
                 <Button size="sm" variant="secondary" disabled={saving || index === 0}
-                  onClick={() => moveEntryWithinZone(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}>↑</Button>
+                  onClick={() => moveEntryWithinZone(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}><dashboardIcons.control.moveUp aria-hidden /></Button>
                 <Button size="sm" variant="secondary" disabled={saving || index === (resolved.zones[zone]?.length ?? 0) - 1}
-                  onClick={() => moveEntryWithinZone(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}>↓</Button>
+                  onClick={() => moveEntryWithinZone(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}><dashboardIcons.control.moveDown aria-hidden /></Button>
                 {targets.map(target => <Button key={target} size="sm" variant="secondary" disabled={saving}
                   onClick={() => moveEntry(entry, target)} aria-label={t('navigation.home.moveToZone', { name, zone: zoneLabel(target) })}>
-                  {t('navigation.home.moveToZoneShort', { zone: zoneLabel(target) })}</Button>)}
+                  <dashboardIcons.action.move aria-hidden />{t('navigation.home.moveToZoneShort', { zone: zoneLabel(target) })}</Button>)}
                 <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
                   onClick={() => changeEntry(entry)} aria-label={t('navigation.home.hideWidgetName', { name })}>
                   {t('navigation.home.hideWidget')}
@@ -292,14 +292,14 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" loading={layoutAction === 'savePersonal'} disabled={!canEdit || saving}
           onClick={() => void persist('savePersonal', () => client.savePersonalLayout(homeLayout.id, draft.preference))}>
-          {t('navigation.home.savePersonal')}
+          <dashboardIcons.action.save aria-hidden />{t('navigation.home.savePersonal')}
         </Button>
         <Button size="sm" variant="secondary" loading={layoutAction === 'saveProject'} disabled={!canEdit || saving}
-          onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
+          onClick={() => void updateProject(draft)}><dashboardIcons.action.save aria-hidden />{t('navigation.home.saveProject')}</Button>
         {state?.personal && <Button size="sm" variant="ghost" loading={layoutAction === 'resetPersonal'} disabled={!canEdit || saving}
-          onClick={() => void persist('resetPersonal', () => client.resetPersonalLayout(homeLayout.id))}>{t('navigation.home.resetPersonal')}</Button>}
+          onClick={() => void persist('resetPersonal', () => client.resetPersonalLayout(homeLayout.id))}><dashboardIcons.action.restore aria-hidden />{t('navigation.home.resetPersonal')}</Button>}
         {state?.project && <Button size="sm" variant="ghost" loading={layoutAction === 'resetProject'} disabled={!canEdit || saving}
-          onClick={() => void updateProject(draft, true)}>{t('navigation.home.resetProject')}</Button>}
+          onClick={() => void updateProject(draft, true)}><dashboardIcons.action.restore aria-hidden />{t('navigation.home.resetProject')}</Button>}
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
       </div>
     </Container>}
@@ -588,6 +588,6 @@ function RecoveryNotice({ bootstrap, recents, actor, locale }: {
       <Text size="small" className="mt-1 truncate text-muted-foreground">{entry.label}</Text>
     </div>
     <StatusBadge color="orange">{t('navigation.home.recoveryAvailable')}</StatusBadge>
-    <Button size="sm" variant="secondary" onClick={entry.run}>{t('navigation.home.resumeEditing')}</Button>
+    <Button size="sm" variant="secondary" onClick={entry.run}><dashboardIcons.action.edit aria-hidden />{t('navigation.home.resumeEditing')}</Button>
   </Container>
 }

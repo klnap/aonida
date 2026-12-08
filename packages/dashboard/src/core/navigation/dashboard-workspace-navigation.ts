@@ -41,7 +41,7 @@ export function resolveWorkspaceNavigation(
   if (bootstrap.models.some(model => model.upload)) register({ system: 'media' }, { label: t('navigation.media'), icon: dashboardIcons.navigation.media, value: { kind: 'media' } })
   if (available.health) register({ system: 'health' }, { label: t('navigation.contentHealth'), icon: dashboardIcons.navigation.contentHealth, value: { kind: 'health' } })
   if (available.trash) register({ system: 'trash' }, { label: t('navigation.trash'), icon: dashboardIcons.navigation.trash, value: { kind: 'trash' } })
-  if (playground) register({ system: 'playground' }, { label: t('navigation.playground'), icon: dashboardIcons.navigation.developer, value: { kind: 'playground' } })
+  if (playground) register({ system: 'playground' }, { label: t('navigation.playground'), icon: dashboardIcons.navigation.playground, value: { kind: 'playground' } })
   for (const model of available.models) register({ model: model.id }, {
     label: model.labels?.plural ?? model.label,
     icon: dashboardModelIcon(model, icons),

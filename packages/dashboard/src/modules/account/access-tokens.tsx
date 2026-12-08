@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { message, messageText } from '../../i18n/errors.js'
 import { Alert } from '../../components/ui/alert.js'
 import { StatusBadge } from '../../components/status-badge.js'
@@ -91,7 +92,7 @@ export function AccessTokens() {
     finally { setBusy(false) }
   }
   async function revoke(id: string, label: string) {
-    if (!await prompt(t => ({ title: t('account.tokens.revokeTitle', { name: label }), description: t('account.tokens.revokeDescription'), confirmText: t('account.tokens.revoke'), cancelText: t('common.actions.cancel') }))) return
+    if (!await prompt(t => ({ title: t('account.tokens.revokeTitle', { name: label }), description: t('account.tokens.revokeDescription'), confirmText: t('account.tokens.revoke'), confirmIcon: icons.action.revoke, cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
     setRevokingId(id)
     try {
       await client.revokeCredential(id).catch(() => undefined)
@@ -104,7 +105,7 @@ export function AccessTokens() {
     <div className="flex items-center justify-between gap-3">
       <div><Heading level="h2">{t('account.tokens.title')}</Heading>
         <Text size="small" className="text-muted-foreground">{t('account.tokens.description')}</Text></div>
-      {!open && <Button type="button" size="sm" onClick={() => { setSecret(undefined); setOpen(true) }}>{t('account.tokens.create')}</Button>}
+      {!open && <Button type="button" size="sm" onClick={() => { setSecret(undefined); setOpen(true) }}><icons.action.create aria-hidden />{t('account.tokens.create')}</Button>}
     </div>
     {secret && <Alert variant="warning">
       <div className="grid gap-2">
@@ -112,8 +113,8 @@ export function AccessTokens() {
         <Text size="small">{t('account.tokens.secretDescription')}</Text>
         <code className="block break-all rounded-md bg-background p-2 text-xs">{secret}</code>
         <div className="flex gap-2">
-          <Button type="button" size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(secret)}>{t('account.tokens.copy')}</Button>
-          <Button type="button" size="sm" variant="secondary" onClick={() => setSecret(undefined)}>{t('account.tokens.stored')}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => void navigator.clipboard.writeText(secret)}><icons.action.copy aria-hidden />{t('account.tokens.copy')}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={() => setSecret(undefined)}><icons.control.selected aria-hidden />{t('account.tokens.stored')}</Button>
         </div>
       </div>
     </Alert>}
@@ -147,7 +148,7 @@ export function AccessTokens() {
       </div>}
       {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
       <div className="flex gap-2">
-        <Button type="submit" loading={busy} disabled={busy || !complete}>{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
+        <Button type="submit" loading={busy} disabled={busy || !complete}>{reviewing ? <icons.action.create aria-hidden /> : <icons.action.preview aria-hidden />}{reviewing ? t('account.tokens.confirmCreate') : t('account.tokens.reviewAccess')}</Button>
         <Button type="button" variant="secondary" onClick={() => reviewing ? setReviewing(false) : reset()}>{reviewing ? t('account.tokens.back') : t('common.actions.cancel')}</Button>
       </div>
     </form>}
@@ -159,7 +160,7 @@ export function AccessTokens() {
           <Text size="xsmall" className="text-muted-foreground">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
           <Text size="xsmall" className="text-muted-foreground">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>
         </div>
-        {credential.status === 'active' && <Button type="button" size="sm" variant="secondary" loading={revokingId === credential.id} disabled={revokingId !== undefined} onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
+        {credential.status === 'active' && <Button type="button" size="sm" variant="destructive" loading={revokingId === credential.id} disabled={revokingId !== undefined} onClick={() => void revoke(credential.id, credential.name)}><icons.action.revoke aria-hidden />{t('account.tokens.revoke')}</Button>}
       </li>)}
     </ul>}
   </Container>

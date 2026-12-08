@@ -40,7 +40,7 @@ export function PlaygroundControls() {
         <Button size="lg" onClick={() => setLastAction('primary')}>{label('primary')}</Button>
         <Button variant="secondary" onClick={() => setLastAction('secondary')}>{label('secondary')}</Button>
         <Button size="sm" variant="ghost" onClick={() => setLastAction('transparent')}>{label('transparent')}</Button>
-        <Button variant="destructive" onClick={() => setLastAction('danger')}>{label('danger')}</Button>
+        <Button variant="destructive" onClick={() => setLastAction('danger')}><icons.action.delete aria-hidden />{label('danger')}</Button>
         <Button loading>{label('loading')}</Button><Button disabled>{label('disabled')}</Button>
         <Tooltip content={label('add')}><IconButton size="icon" aria-label={label('add')} onClick={() => setLastAction('add')}><icons.action.create aria-hidden /></IconButton></Tooltip>
         <Tooltip content={label('dismiss')}><IconButton size="icon" aria-label={label('dismiss')} variant="ghost" onClick={() => setLastAction(undefined)}><icons.control.close aria-hidden /></IconButton></Tooltip>
@@ -90,7 +90,7 @@ export function PlaygroundControls() {
             },
           })}>{label('retryToast')}</Button>
           <Button size="sm" variant="ghost" aria-pressed={pending} onClick={() => setPending(value => !value)}>{label('showPending')}</Button>
-          <Button size="sm" loading={pending} onClick={() => setPending(true)}>{t('common.actions.save')}</Button>
+          <Button size="sm" loading={pending} onClick={() => setPending(true)}><icons.action.save aria-hidden />{t('common.actions.save')}</Button>
         </div>
       </div>
     </Container>

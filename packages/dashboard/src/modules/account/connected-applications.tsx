@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { Field, FieldDescription, FieldLabel } from '../../components/ui/field.js'
@@ -44,7 +45,7 @@ export function ConnectedApplications() {
     finally { setBusy(false) }
   }
   async function remove(id: string, label: string) {
-    if (!await prompt(t => ({ title: t('account.apps.removeTitle', { name: label }), description: t('account.apps.removeDescription'), confirmText: t('account.apps.remove'), cancelText: t('common.actions.cancel') }))) return
+    if (!await prompt(t => ({ title: t('account.apps.removeTitle', { name: label }), description: t('account.apps.removeDescription'), confirmText: t('account.apps.remove'), confirmIcon: icons.action.delete, cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
     setRemovingId(id)
     try {
       await client.removeApplication(id).catch(() => undefined)
@@ -57,7 +58,7 @@ export function ConnectedApplications() {
     <div className="flex items-center justify-between gap-3">
       <div><Heading level="h2">{t('account.apps.title')}</Heading>
         <Text size="small" className="text-muted-foreground">{t('account.apps.description')}</Text></div>
-      {remote?.enabled && !open && <Button type="button" size="sm" onClick={() => setOpen(true)}>{t('account.apps.register')}</Button>}
+      {remote?.enabled && !open && <Button type="button" size="sm" onClick={() => setOpen(true)}><icons.action.create aria-hidden />{t('account.apps.register')}</Button>}
     </div>
     {applications.isError ? <Text size="small" className="text-destructive">{t('account.apps.loadFailed')}</Text> : remote && !remote.enabled ? <Text size="small" className="text-muted-foreground">{t('account.apps.disabled')}</Text> : <>
       {remote?.resource && <Text size="xsmall" className="text-muted-foreground">{t('account.apps.endpoint')}: <code>{remote.resource}</code></Text>}
@@ -69,7 +70,7 @@ export function ConnectedApplications() {
           <FieldDescription id="app-uris-help">{t('account.apps.redirectUrisHelp')}</FieldDescription></Field>
         {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
         <div className="flex gap-2">
-          <Button type="submit" loading={busy} disabled={busy || !name.trim() || redirectUris.length === 0 || redirectUris.length > 5}>{t('account.apps.registerAction')}</Button>
+          <Button type="submit" loading={busy} disabled={busy || !name.trim() || redirectUris.length === 0 || redirectUris.length > 5}><icons.action.create aria-hidden />{t('account.apps.registerAction')}</Button>
           <Button type="button" variant="secondary" onClick={() => { setOpen(false); setError(undefined) }}>{t('common.actions.cancel')}</Button>
         </div>
       </form>}
@@ -86,7 +87,7 @@ export function ConnectedApplications() {
               <Text size="xsmall" className="text-muted-foreground">{grant.models === '*' ? t('account.tokens.allModels') : grant.models.join(', ')} · {grant.locales === '*' ? t('account.tokens.allLocales') : grant.locales.join(', ')}</Text>
             </div>)}
           </div>
-          <Button type="button" size="sm" variant="secondary" loading={removingId === application.id} disabled={removingId !== undefined} onClick={() => void remove(application.id, application.name)}>{t('account.apps.remove')}</Button>
+          <Button type="button" size="sm" variant="destructive" loading={removingId === application.id} disabled={removingId !== undefined} onClick={() => void remove(application.id, application.name)}><icons.action.delete aria-hidden />{t('account.apps.remove')}</Button>
         </li>)}
       </ul>
     </>}

@@ -138,7 +138,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
               <Label htmlFor="translate-replace">{t('localization.translateReplace')}</Label>
             </div>
             {!targetStarted && effectiveTarget && <Text size="small" className="text-muted-foreground">{t('localization.translateTargetMissing')}</Text>}
-            <div><Button type="button" onClick={() => { void run() }} loading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}>{t('localization.translateRequest')}</Button></div>
+            <div><Button type="button" onClick={() => { void run() }} loading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}><icons.localization.translation aria-hidden />{t('localization.translateRequest')}</Button></div>
             <div aria-live="polite" className="grid gap-4">
               {suggestion && proposed.length === 0 && <Text size="small">{t('localization.translateNoProposals')}</Text>}
               {proposed.map(item => {
@@ -162,7 +162,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
         </FocusModal.Body>
         <FocusModal.Footer>
           <Button type="button" variant="secondary" onClick={close}>{t('common.actions.cancel')}</Button>
-          <Button type="button" onClick={() => { void apply() }} disabled={!selected.size}>{t('localization.translateApply')}</Button>
+          <Button type="button" onClick={() => { void apply() }} disabled={!selected.size}><icons.control.selected aria-hidden />{t('localization.translateApply')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>

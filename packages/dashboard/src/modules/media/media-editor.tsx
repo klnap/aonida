@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { formatDuration, formatFileSize } from '../../components/dashboard-format.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { equalContent } from '@aonida/backend/browser'
@@ -250,7 +251,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     confirmingClose.current = true
     try {
       return await prompt(t => ({ title: t('editor.document.discardValuesTitle'), description: t('media.discardEditsDescription'),
-        confirmText: t('common.actions.discard'), cancelText: t('editor.document.keepEditing'), variant: 'danger' }))
+        confirmText: t('common.actions.discard'), confirmIcon: icons.action.discard, cancelText: t('editor.document.keepEditing'), variant: 'danger' }))
     } finally { confirmingClose.current = false }
   }
   useBlocker({
@@ -267,7 +268,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       <FocusModal.Body scrollArea={false} className="grid min-h-0 flex-1 grid-rows-[minmax(240px,45dvh)_auto] overflow-auto overscroll-contain md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:grid-rows-[minmax(0,1fr)]">
         <FocusModal.Description id={descriptionId} className="sr-only">{t('media.framingDescription')}</FocusModal.Description>
         <section className="flex min-h-0 min-w-0 flex-col p-3 md:px-6 md:pt-4 md:pb-6" aria-label={t('media.framingWorkspace', { kind: kindLabel })}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}>−</Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}>+</Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}>{t('media.fit')}</Button></div></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}><icons.editor.divider aria-hidden /></Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}><icons.action.create aria-hidden /></Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}><icons.control.expand aria-hidden />{t('media.fit')}</Button></div></div>
           <div className="grid min-h-0 flex-1 place-items-center-safe overflow-auto rounded-md bg-muted [container-type:size]"><div className="relative" style={{ aspectRatio: mode === 'preview' ? ratio : width / height,
             width: `calc(min(94cqw, ${(mode === 'preview' ? ratio : width / height) * 94}cqh, 1100px) * ${zoom})`,
           }}>
@@ -317,8 +318,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
             })}</div>
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y', 'width', 'height'] as const).map(key => <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : t(key === 'width' ? 'media.cropSize.width' : 'media.cropSize.height')}<Input type="number" min="0" max="100" step="1" value={Math.round(crop[key] * 100)} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const unit = clamp(value / 100); const next = { ...crop, [key]: unit }; if (key === 'x') next.width = Math.min(next.width, 1 - unit); if (key === 'y') next.height = Math.min(next.height, 1 - unit); if (key === 'width') next.x = Math.min(next.x, 1 - unit); if (key === 'height') next.y = Math.min(next.y, 1 - unit); updateCrop(next) }} /></label>)}</div>
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y'] as const).map(axis => <label key={axis}>{t('media.focalAxis', { axis: axis.toUpperCase() })}<Input aria-label={t('media.focalPercent', { axis: axis.toUpperCase() })} type="number" min="0" max="100" value={Math.round(focal[axis] * 100)} onChange={event => { const unit = clamp(Number(event.target.value) / 100); const point = focal; setFraming(current => ({ ...current, focalPoint: { ...point, [axis]: clamp(unit, focalBounds[axis], focalBounds[axis] + focalBounds[axis === 'x' ? 'width' : 'height']) } })) }} /></label>)}</div>
-            <Button variant="ghost" size="sm" onClick={() => { setFraming({}); setZoom(1) }}>{t('media.resetFraming')}</Button>
-            {!isVideo && <Button variant="secondary" size="sm" loading={operation === 'export'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}>{t('media.downloadCrop')}</Button>}
+            <Button variant="ghost" size="sm" onClick={() => { setFraming({}); setZoom(1) }}><icons.action.restore aria-hidden />{t('media.resetFraming')}</Button>
+            {!isVideo && <Button variant="secondary" size="sm" loading={operation === 'export'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}><icons.action.download aria-hidden />{t('media.downloadCrop')}</Button>}
           </section>
           {isVideo && (initialUsage || target) && <section>
             <h3>{t('media.poster')}</h3>
@@ -332,12 +333,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
               </Select>
             </div>}
             <div className="flex flex-wrap gap-1">
-              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setPickingPoster(true)}>{t('media.chooseImage')}</Button>
-              <Button type="button" variant="secondary" size="sm" loading={operation === 'poster-upload'} disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
-              <Button type="button" variant="ghost" size="sm" loading={operation === 'capture-frame'} disabled={busy || !destination} onClick={() => void captureFrame()}>{t('media.captureFrame')}</Button>
+              <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setPickingPoster(true)}><icons.navigation.media aria-hidden />{t('media.chooseImage')}</Button>
+              <Button type="button" variant="secondary" size="sm" loading={operation === 'poster-upload'} disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? <icons.action.replace aria-hidden /> : <icons.action.upload aria-hidden />}{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
+              <Button type="button" variant="ghost" size="sm" loading={operation === 'capture-frame'} disabled={busy || !destination} onClick={() => void captureFrame()}><icons.action.capture aria-hidden />{t('media.captureFrame')}</Button>
               {poster && <>
-                <Button type="button" variant="ghost" size="sm" loading={operation === 'poster-edit'} disabled={busy} onClick={() => void editPoster()}>{t('media.editPosterFraming')}</Button>
-                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setPoster(''); setPosterFrame({}) }}>{t('media.removePoster')}</Button>
+                <Button type="button" variant="ghost" size="sm" loading={operation === 'poster-edit'} disabled={busy} onClick={() => void editPoster()}><icons.action.edit aria-hidden />{t('media.editPosterFraming')}</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setPoster(''); setPosterFrame({}) }}><icons.action.remove aria-hidden />{t('media.removePoster')}</Button>
               </>}
             </div>
             <small>{t('media.cancelledAssetsRemain')}</small>
@@ -347,8 +348,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         </aside>
       </FocusModal.Body>
       <FocusModal.Footer>
-        <FocusModal.Close asChild><Button type="button" variant="secondary" size="sm" disabled={busy}>{t('media.cancel')}</Button></FocusModal.Close>
-        <Button type="button" size="sm" loading={operation === 'save'} disabled={busy} onClick={() => void save()}>{t('common.actions.saveChanges')}</Button>
+        <FocusModal.Close asChild><Button type="button" variant="secondary" size="sm" disabled={busy}><icons.control.close aria-hidden />{t('media.cancel')}</Button></FocusModal.Close>
+        <Button type="button" size="sm" loading={operation === 'save'} disabled={busy} onClick={() => void save()}><icons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
     {pickingPoster && <ChooseAssetModal client={client} model={initialUsage ? undefined : target} kind="image" initialSelection={poster ? [{ model: posterModel, id: poster }] : undefined} onClose={() => setPickingPoster(false)} onSelect={choice => {

@@ -30,7 +30,7 @@ export function usePageActions(actions: readonly PageAction[], exposeInPalette =
   useLayoutEffect(() => { latest.current = actions }, [actions])
   const active = exposeInPalette ? actions.filter(action => action.enabled && (!context || isActionAvailable(action, context))) : []
   // Register metadata only when the exposed set changes. Execution reads the latest committed handlers.
-  const signature = JSON.stringify(active.map(action => [action.id, action.label]))
+  const signature = JSON.stringify(active.map(action => [action.id, action.label, action.destructive]))
   useLayoutEffect(() => {
     if (!register || !scope || !active.length) return
     return register(scope, active.map(action => ({
@@ -48,7 +48,7 @@ export function usePageActions(actions: readonly PageAction[], exposeInPalette =
   return actions.map(action => ({
     id: action.id, icon: action.icon, label: t(action.label),
     disabled: !action.enabled || Boolean(context && !isActionAvailable(action, context)),
-    commandBarShortcut: action.commandBarShortcut,
+    commandBarShortcut: action.commandBarShortcut, destructive: action.destructive,
     run: () => {
       const current = latest.current.find(item => item.id === action.id)
       if (current?.enabled && (!context || isActionAvailable(current, context))) void current.run()
@@ -58,8 +58,8 @@ export function usePageActions(actions: readonly PageAction[], exposeInPalette =
 
 /** Adds registered actions to an existing native overflow menu. */
 export function WorkspaceMenuItems({ actions, disabled }: { actions: readonly CommandEntry[]; disabled?: boolean }) {
-  return actions.map(action => <DropdownMenu.Item key={action.id} className="gap-x-2" disabled={disabled || action.disabled || false} onSelect={action.run}>
-    {action.icon && <action.icon className="shrink-0" aria-hidden={true} />}
+  return actions.map(action => <DropdownMenu.Item key={action.id} variant={action.destructive ? "destructive" : "default"} disabled={disabled || action.disabled || false} onSelect={action.run}>
+    {action.icon && <action.icon aria-hidden />}
     <span className="min-w-0 flex-1 truncate">{action.label}</span>
     {action.shortcut && <Shortcut shortcut={action.shortcut} />}
   </DropdownMenu.Item>)

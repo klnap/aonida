@@ -2,7 +2,6 @@ import { perspectiveFilterExpression } from '../../core/api/dashboard-queries.js
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { IconBookmarks as Bookmarks } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -102,7 +101,7 @@ export function prepareSavedView(view: SavedView, fields: readonly DashboardFiel
 export function confirmSavedViewCriteria(prompt: ReturnType<typeof useDashboardPrompt>, view: SavedView) {
   return prompt(t => ({ title: t('collections.views.unavailableCriteriaTitle', { view: view.name }),
     description: t('collections.views.unavailableCriteriaDescription'),
-    confirmText: t('common.actions.apply'), cancelText: t('common.actions.cancel') }))
+    confirmText: t('common.actions.apply'), confirmIcon: icons.control.selected, cancelText: t('common.actions.cancel') }))
 }
 
 export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, publicationAvailable = true, translationAvailable = true, publicationTranslationAvailable = true, value, selected, onApply }: Props) {
@@ -160,7 +159,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
   }
   const remove = async (): Promise<void> => {
     const current = views.find(view => view.id === selected)
-    if (!current || !await prompt(t => ({ title: t('collections.views.deleteTitle', { view: current.name }), description: t('collections.views.deleteDescription'), variant: 'danger', confirmText: t('collections.views.delete'), cancelText: t('common.actions.cancel') }))) return
+    if (!current || !await prompt(t => ({ title: t('collections.views.deleteTitle', { view: current.name }), description: t('collections.views.deleteDescription'), variant: 'danger', confirmText: t('collections.views.delete'), confirmIcon: icons.action.delete, cancelText: t('common.actions.cancel') }))) return
     if (persist(views.filter(view => view.id !== current.id))) onApply(value)
   }
 
@@ -192,7 +191,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
           <Tooltip content={viewsLabel}>
             <DropdownMenu.Trigger asChild>
               <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" className={`relative ${active ? 'bg-muted text-foreground' : ''}`} aria-label={viewsLabel}>
-                <Bookmarks aria-hidden="true" />
+                <icons.content.savedViews aria-hidden="true" />
                 {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-interactive" />}
               </IconButton>
             </DropdownMenu.Trigger>
@@ -200,20 +199,20 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
           <DropdownMenu.Content align="end" className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--available-height)]`}
             onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
             <DropdownMenu.RadioGroup value={active ? `view:${active.id}` : 'default'}>
-              <DropdownMenu.RadioItem value="default" onSelect={() => onApply({})}>{t('collections.views.default')}</DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="default" onSelect={() => onApply({})}><icons.content.savedViews aria-hidden />{t('collections.views.default')}</DropdownMenu.RadioItem>
               {views.map(view => <DropdownMenu.RadioItem key={view.id} value={`view:${view.id}`} onSelect={() => void apply(view)}>
-                <span className="max-w-56 truncate">{view.name}</span>
+                <icons.content.savedViews aria-hidden /><span className="max-w-56 truncate">{view.name}</span>
               </DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => edit('save')}><icons.action.create className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.saveAs')}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => edit('save')}><icons.action.create aria-hidden="true" /> {t('collections.views.saveAs')}</DropdownMenu.Item>
             {active && <>
               {changed && <DropdownMenu.Item onSelect={() => updateView(active)}>
-                <icons.action.update className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.update')}
+                <icons.action.update aria-hidden="true" /> {t('collections.views.update')}
               </DropdownMenu.Item>}
-              <DropdownMenu.Item onSelect={() => edit('rename')}><icons.action.edit className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><icons.action.duplicate className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
-              <DropdownMenu.Item className="text-destructive" onSelect={() => { setError(undefined); void remove() }}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => edit('rename')}><icons.action.edit aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><icons.action.duplicate aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
+              <DropdownMenu.Item variant="destructive" onSelect={() => { setError(undefined); void remove() }}><icons.action.delete aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
             </>}
           </DropdownMenu.Content>
         </DropdownMenu>
@@ -230,7 +229,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
           {error && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
           <div className="flex flex-wrap justify-end gap-2">
             <Popover.Close asChild><Button type="button" size="sm" variant="secondary">{t('collections.views.cancel')}</Button></Popover.Close>
-            <Button type="submit" size="sm" disabled={!name.trim()}>{t('collections.views.save')}</Button>
+            <Button type="submit" size="sm" disabled={!name.trim()}><icons.action.save aria-hidden />{t('collections.views.save')}</Button>
           </div>
         </form>
       </Popover.Content>

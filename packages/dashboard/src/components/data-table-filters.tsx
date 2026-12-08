@@ -253,9 +253,9 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
             onClick={() => {
               const key = nextKey.current++
               setConditions(current => [...current, { key, ...missing }])
-            }}>{t('collections.filterBuilder.add')}</Button>
+            }}><icons.action.create aria-hidden />{t('collections.filterBuilder.add')}</Button>
           <Button type="button" variant="ghost" className="text-muted-foreground" disabled={!conditions.length}
-            onClick={() => setConditions([])}>{t('collections.filterBuilder.clear')}</Button>
+            onClick={() => setConditions([])}><icons.action.remove aria-hidden />{t('collections.filterBuilder.clear')}</Button>
         </div>
       </Drawer.Body>
       <Drawer.Footer>
@@ -263,7 +263,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
         <Button type="button" disabled={incomplete || Boolean(error)} onClick={() => {
           if (!equalContent(applied, pending) || !equalContent(expression ?? [], nextExpression)) onApply(pending, nextExpression)
           setOpen(false)
-        }}>{t('collections.filterBuilder.apply')}</Button>
+        }}><icons.control.selected aria-hidden />{t('collections.filterBuilder.apply')}</Button>
       </Drawer.Footer>
     </Drawer.Content>
   </Drawer>

@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { StatusBadge } from '../../components/status-badge.js'
@@ -45,7 +46,7 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
 
   return <>
     {available && <Button ref={trigger} type="button" size="sm" variant={variant ?? 'default'} aria-haspopup="dialog"
-      onClick={() => changeOpen(true)}>{label ?? t('media.uploadFiles')}</Button>}
+      onClick={() => changeOpen(true)}><icons.action.upload aria-hidden />{label ?? t('media.uploadFiles')}</Button>}
     <FocusModal open={open && (available || busy)} onOpenChange={changeOpen}>
       <FocusModal.Content onCloseAutoFocus={event => {
         if (!trigger.current?.isConnected) return
@@ -197,7 +198,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
       </div>}
       <Input ref={fileInput} type="file" multiple hidden aria-label={t('media.chooseFiles')} accept={accept}
         onChange={event => { if (event.currentTarget.files) add(event.currentTarget.files); event.currentTarget.value = '' }} />
-      <Button type="button" size="sm" disabled={!model || busy} onClick={() => fileInput.current?.click()}>{t('media.uploadFiles')}</Button>
+      <Button type="button" size="sm" disabled={!model || busy} onClick={() => fileInput.current?.click()}><icons.action.upload aria-hidden />{t('media.uploadFiles')}</Button>
       <span className="text-sm text-muted-foreground">{t('media.dropFiles')}</span>
       {statusMessage !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, statusMessage)}</Text>}
     </div>
@@ -207,15 +208,15 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
         <div className="ms-auto flex flex-wrap items-center gap-2">
           {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping}
             onClick={() => { stop.current = true; setStopping(true) }}>
-            {t('media.stopUploads')}
+            <icons.control.close aria-hidden />{t('media.stopUploads')}
           </Button> :
             <>
               {!!retryable.length && <Button type="button" size="sm" variant="secondary" onClick={() => {
                 const keys = new Set(retryable.map(item => item.id))
                 setUploads(current => current.map(item => keys.has(item.id) ? { ...item, status: 'waiting' } : item))
                 void run(retryable)
-              }}>{t('media.retryFailed')}</Button>}
-              <Button type="button" size="sm" variant="ghost" onClick={() => setUploads([])}>{t('media.closeQueue')}</Button>
+              }}><icons.action.refresh aria-hidden />{t('media.retryFailed')}</Button>}
+              <Button type="button" size="sm" variant="ghost" onClick={() => setUploads([])}><icons.control.close aria-hidden />{t('media.closeQueue')}</Button>
             </>}
         </div>
       </div>

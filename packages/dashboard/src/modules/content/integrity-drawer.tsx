@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { fieldIssueMessage } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
@@ -41,7 +42,7 @@ export function IntegrityIssues({ issues, goToField, renderAction }: {
       </div>
       <Text size="small">{fieldIssueMessage(t, issue)}</Text>
       {renderAction?.(issue)}
-      {goToField && integrityFieldKey(issue) && <Button type="button" className="justify-self-start" size="sm" variant="ghost" onClick={() => goToField(issue)}>{t('editor.document.outline.jump')}</Button>}
+      {goToField && integrityFieldKey(issue) && <Button type="button" className="justify-self-start" size="sm" variant="ghost" onClick={() => goToField(issue)}><icons.action.move aria-hidden />{t('editor.document.outline.jump')}</Button>}
     </li>)}
   </ul>
 }
@@ -186,12 +187,12 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
                 </div>}
                 {direction === 'outgoing' && dependencyStage === stage && <Button type="button" className="justify-self-start" variant="ghost" size="sm"
                   onClick={() => goToField({ documentId: id, severity: 'warning', code: 'REFERENCE_UNAVAILABLE', message: '', field: entry.path, scope: entry.scope,
-                    ...(entry.locale && entry.scope === 'localized' ? { locale: entry.locale } : {}) })}>{t('editor.document.outline.jump')}</Button>}
+                    ...(entry.locale && entry.scope === 'localized' ? { locale: entry.locale } : {}) })}><icons.action.move aria-hidden />{t('editor.document.outline.jump')}</Button>}
                 {onRelated && dependencyStage === stage && relatedModel && !relatedModel.singleton && !relatedModel.upload &&
                   (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (stage !== 'published' || relatedModel.publishing) && (relatedModel.id !== model.id || relatedId !== id) && <div className="flex items-center gap-1">
-                    <Button type="button" size="sm" variant="ghost" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? selected)}>{t('common.actions.peek')}</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => onRelated('peek', relatedModel.id, relatedId, entry.locale ?? selected)}><icons.action.preview aria-hidden />{t('common.actions.peek')}</Button>
                     {writable && stage === 'draft' && <Button type="button" size="sm" variant="ghost"
-                      onClick={() => onRelated('edit', relatedModel.id, relatedId, entry.locale ?? selected)}>{t('common.actions.edit')}</Button>}
+                      onClick={() => onRelated('edit', relatedModel.id, relatedId, entry.locale ?? selected)}><icons.action.edit aria-hidden />{t('common.actions.edit')}</Button>}
                   </div>}
                 {relatedModel && !relatedModel.upload && (direction !== 'incoming' || !entry.sourceTrashed) && entry.available !== false && (dependencyStage !== 'published' || relatedModel.publishing) && (relatedModel.singleton
                   ? <Link to={dashboardRoutes.model} params={{ model: relatedModel.id }} search={{ stage: perspective, locale: entry.locale ?? selected }} onClick={onClose} className="text-sm text-link">{t('common.actions.openDocument')}</Link>
@@ -203,9 +204,9 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
               <Text size="small" className="text-muted-foreground">{t('integrity.incompleteAnalysis')}</Text>
             </div> : !visibleDependencies.length && <Text size="small">{t('integrity.noDependencies')}</Text>}
             {(page > 1 || dependencies.data.hasMore) && <div className="flex items-center justify-between">
-              <Button type="button" size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}>{t('common.actions.previous')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}><icons.control.left aria-hidden />{t('common.actions.previous')}</Button>
               <Text size="small">{t('collections.table.pagination.current', { page })}</Text>
-              <Button type="button" size="sm" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => setPage(current => current + 1)}>{t('common.actions.next')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={!dependencies.data.hasMore} onClick={() => setPage(current => current + 1)}><icons.control.right aria-hidden />{t('common.actions.next')}</Button>
             </div>}
           </>}
         </div>}

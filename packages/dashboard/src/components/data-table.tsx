@@ -1,3 +1,4 @@
+import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react'
@@ -38,7 +39,13 @@ const defaultColumn = {
 export type DataTableRowData = RowData
 export type DataTableRowSelectionState = Record<string, boolean>
 export type { DataTableFilter, DataTableFilteringState } from './data-table-filters.js'
-export type DataTableCommand = { label: string; shortcut: string; action(selection: DataTableRowSelectionState): void | Promise<void> }
+export type DataTableCommand = {
+  label: string
+  shortcut: string
+  icon?: DashboardActionIcon | undefined
+  destructive?: boolean | undefined
+  action(selection: DataTableRowSelectionState): void | Promise<void>
+}
 
 export function createDataTableColumnHelper<T extends RowData>() {
   const helper = createColumnHelper<Features, T>()
@@ -235,8 +242,8 @@ function PaginationFooter({ results, pages, prev, next, canPrevious, canNext, on
     <PaginationNav className="mx-0 w-auto justify-end"><PaginationContent className="flex-wrap gap-x-2 gap-y-1">
       <PaginationItem><span className="inline-block px-3 py-[5px]">{pages}</span></PaginationItem>
       <PaginationItem className="flex items-center gap-x-2">
-        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}>{prev}</Button>
-        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}>{next}</Button>
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}><icons.control.left aria-hidden />{prev}</Button>
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}><icons.control.right aria-hidden />{next}</Button>
       </PaginationItem>
     </PaginationContent></PaginationNav>
   </div>
@@ -256,8 +263,8 @@ function Pagination({ translations, appearance = 'table' }: { translations: { of
       <PaginationContent className="gap-3">
         <PaginationItem><span>{pages}</span></PaginationItem>
         <PaginationItem><ButtonGroup>
-          <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>{translations.prev}</Button>
-          <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>{translations.next}</Button>
+          <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}><icons.control.left aria-hidden />{translations.prev}</Button>
+          <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}><icons.control.right aria-hidden />{translations.next}</Button>
         </ButtonGroup></PaginationItem>
       </PaginationContent>
     </PaginationNav>

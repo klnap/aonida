@@ -1,4 +1,3 @@
-import { IconPlayerPlay } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Shortcut } from '../../components/shortcut.js'
@@ -116,7 +115,7 @@ export default function QueryPlayground({ scope, holder, client, onClose, restor
       await session?.waitForPresetWrites()
       session?.cancel()
       if (session && !await session.flush() && !await ask(t => ({ title: t('developer.queryPlayground.recoveryFailed'), description: t('developer.queryPlayground.closeInMemory'),
-        confirmText: t('developer.queryPlayground.close'), cancelText: t('common.actions.cancel') }))) return
+        confirmText: t('developer.queryPlayground.close'), confirmIcon: icons.control.close, cancelText: t('common.actions.cancel') }))) return
       dismissed = true
       onClose()
     } finally {
@@ -137,7 +136,7 @@ export default function QueryPlayground({ scope, holder, client, onClose, restor
         </FocusModal.Header>
         <FocusModal.Body className="grid place-items-center" aria-busy={!loadError}>
           {loadError ? <div role="alert" className="grid justify-items-center gap-2"><Text>{t('developer.queryPlayground.unavailable')}</Text>
-            <Button onClick={() => setRetry(value => value + 1)}>{t('developer.queryPlayground.retry')}</Button></div> : <Text role="status">{t('developer.queryPlayground.loading')}</Text>}
+            <Button onClick={() => setRetry(value => value + 1)}><icons.action.refresh aria-hidden />{t('developer.queryPlayground.retry')}</Button></div> : <Text role="status">{t('developer.queryPlayground.loading')}</Text>}
         </FocusModal.Body></>}
     </FocusModal.Content>
   </FocusModal>
@@ -450,11 +449,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
   }
   async function remove(action: 'deletePreset' | 'deleteGroup', item: Preset | PresetGroup) {
     if (!await ask(t => ({ title: t(`developer.queryPlayground.presets.${action}`), description: t(action === 'deleteGroup' ? 'developer.queryPlayground.presets.ungroupOnDelete' : 'developer.queryPlayground.presets.deleteDescription'),
-      confirmText: t('developer.queryPlayground.presets.delete'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
+      confirmText: t('developer.queryPlayground.presets.delete'), confirmIcon: icons.action.delete, cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
     void mutation({ action, id: item.id, version: item.version })
   }
   async function discard(id = active) {
-    if (!await ask(t => ({ title: t('developer.queryPlayground.discard'), description: t('developer.queryPlayground.discardDescription'), confirmText: t('developer.queryPlayground.discard'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
+    if (!await ask(t => ({ title: t('developer.queryPlayground.discard'), description: t('developer.queryPlayground.discardDescription'), confirmText: t('developer.queryPlayground.discard'), confirmIcon: icons.action.discard, cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
     drop(id)
     if (!data.presets.some(item => item.id === id)) {
       session.results.delete(id)
@@ -486,25 +485,25 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
     }
     const actionsLabel = t('developer.queryPlayground.presets.actionsFor', { name: item.name })
     return <li key={item.id} className="flex min-w-0 items-center gap-1">
-      <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.delete'), danger: true, run: () => void remove('deletePreset', item) }]}>
+      <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.delete'), icon: icons.action.delete, danger: true, run: () => void remove('deletePreset', item) }]}>
         <Button variant="ghost" size="sm" aria-pressed={active === item.id} title={item.name}
           className={clx(libraryRow, 'flex-1')} onClick={() => { if (active !== item.id) select(item.id) }}><span className="truncate">{item.name}</span></Button>
       </ContextActions>
       <DropdownMenu>
         <Tooltip content={actionsLabel}><DropdownMenu.Trigger asChild><IconButton disabled={busy} size="icon-sm" variant="ghost" aria-label={actionsLabel}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
         <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-          <DropdownMenu.Item onSelect={() => enterName({ action: 'renamePreset', id: item.id, version: item.version, initial: item.name })}>{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => enterName({ action: 'duplicatePreset', id: item.id, version: item.version, initial: item.name })}>{t('developer.queryPlayground.presets.duplicate')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => changeProperty('favoritePreset', { isFavorite: !item.isFavorite })}>{t(item.isFavorite ? 'developer.queryPlayground.presets.unfavorite' : 'developer.queryPlayground.presets.favorite')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => enterName({ action: 'renamePreset', id: item.id, version: item.version, initial: item.name })}><icons.action.edit aria-hidden />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => enterName({ action: 'duplicatePreset', id: item.id, version: item.version, initial: item.name })}><icons.action.duplicate aria-hidden />{t('developer.queryPlayground.presets.duplicate')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => changeProperty('favoritePreset', { isFavorite: !item.isFavorite })}>{item.isFavorite ? <icons.action.starred aria-hidden /> : <icons.action.favorite aria-hidden />}{t(item.isFavorite ? 'developer.queryPlayground.presets.unfavorite' : 'developer.queryPlayground.presets.favorite')}</DropdownMenu.Item>
           {(data.groups.length > 0 || item.groupId) && <DropdownMenu.SubMenu>
-            <DropdownMenu.SubMenuTrigger>{t('developer.queryPlayground.presets.move')}</DropdownMenu.SubMenuTrigger>
+            <DropdownMenu.SubMenuTrigger><icons.action.move aria-hidden />{t('developer.queryPlayground.presets.move')}</DropdownMenu.SubMenuTrigger>
             <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-              {item.groupId && <DropdownMenu.Item onSelect={() => changeProperty('movePreset', { groupId: null })}>{t('developer.queryPlayground.presets.ungrouped')}</DropdownMenu.Item>}
-              {data.groups.filter(group => group.id !== item.groupId).map(group => <DropdownMenu.Item key={group.id} onSelect={() => changeProperty('movePreset', { groupId: group.id })}>{group.name}</DropdownMenu.Item>)}
+              {item.groupId && <DropdownMenu.Item onSelect={() => changeProperty('movePreset', { groupId: null })}><icons.action.unlink aria-hidden />{t('developer.queryPlayground.presets.ungrouped')}</DropdownMenu.Item>}
+              {data.groups.filter(group => group.id !== item.groupId).map(group => <DropdownMenu.Item key={group.id} onSelect={() => changeProperty('movePreset', { groupId: group.id })}><icons.content.folder aria-hidden />{group.name}</DropdownMenu.Item>)}
             </DropdownMenu.SubMenuContent>
           </DropdownMenu.SubMenu>}
           <DropdownMenu.Separator />
-          <DropdownMenu.Item className="text-destructive" onSelect={() => void remove('deletePreset', item)}>{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
+          <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deletePreset', item)}><icons.action.delete aria-hidden />{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu>
     </li>
@@ -562,11 +561,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
               <Tooltip content={t('developer.queryPlayground.presets.presetActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" className="shrink-0" variant="ghost"
                 aria-label={t('developer.queryPlayground.presets.presetActions')}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
               <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                {!layout.sidebarOpen && <DropdownMenu.Item onSelect={() => start()}>{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>}
-                <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createPreset', initial: preset?.name ?? copy.name })}>{t('developer.queryPlayground.presets.saveAs')}</DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void copySource(copy.querySource)}>{t('developer.queryPlayground.copyQuery')}</DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void copySource(copy.variablesSource)}>{t('developer.queryPlayground.copyVariables')}</DropdownMenu.Item>
-                {dirty && <DropdownMenu.Item onSelect={() => void discard()}>{t(conflict && preset ? 'developer.queryPlayground.presets.loadLatest' : 'developer.queryPlayground.discard')}</DropdownMenu.Item>}
+                {!layout.sidebarOpen && <DropdownMenu.Item onSelect={() => start()}><icons.action.create aria-hidden />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>}
+                <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createPreset', initial: preset?.name ?? copy.name })}><icons.action.save aria-hidden />{t('developer.queryPlayground.presets.saveAs')}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void copySource(copy.querySource)}><icons.action.copy aria-hidden />{t('developer.queryPlayground.copyQuery')}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void copySource(copy.variablesSource)}><icons.action.copy aria-hidden />{t('developer.queryPlayground.copyVariables')}</DropdownMenu.Item>
+                {dirty && <DropdownMenu.Item variant="destructive" onSelect={() => void discard()}>{conflict && preset ? <icons.action.refresh aria-hidden /> : <icons.action.discard aria-hidden />}{t(conflict && preset ? 'developer.queryPlayground.presets.loadLatest' : 'developer.queryPlayground.discard')}</DropdownMenu.Item>}
               </DropdownMenu.Content>
             </DropdownMenu>
           </div>
@@ -580,7 +579,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 if (!items.length) return null
                 return <DropdownMenu.Group key={group}>
                   <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t(`developer.queryPlayground.exampleGroup.${group}`)}</DropdownMenu.Label>
-                  {items.map(item => <DropdownMenu.Item key={item.name} onSelect={() => start(item.source, item.variables)}>{t(`developer.queryPlayground.example.${item.name}`)}</DropdownMenu.Item>)}
+                  {items.map(item => <DropdownMenu.Item key={item.name} onSelect={() => start(item.source, item.variables)}><icons.navigation.query aria-hidden />{t(`developer.queryPlayground.example.${item.name}`)}</DropdownMenu.Item>)}
                 </DropdownMenu.Group>
               })}</DropdownMenu.Content>
             </DropdownMenu>
@@ -594,7 +593,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-popover px-4 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
           <label className="text-sm" htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label>
           <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} />
-          <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}>{t('common.actions.apply')}</Button>
+          <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}><icons.control.selected aria-hidden />{t('common.actions.apply')}</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
         </form>}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:flex-row lg:overflow-visible"
@@ -608,8 +607,8 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                   <DropdownMenu>
                     <Tooltip content={t('developer.queryPlayground.presets.createActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('developer.queryPlayground.presets.createActions')}><icons.action.create aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
                     <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                      <DropdownMenu.Item onSelect={() => start()}>{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>
-                      <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createGroup', initial: '' })}>{t('developer.queryPlayground.presets.createGroup')}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => start()}><icons.action.create aria-hidden />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>
+                      <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createGroup', initial: '' })}><icons.action.folderCreate aria-hidden />{t('developer.queryPlayground.presets.createGroup')}</DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu>
                 </div>
@@ -622,7 +621,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 {drafts.length > 0 && <section>
                   <Text as="h4" weight="plus" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.drafts')}</Text>
                   <ul>{drafts.map(([id, value]) => <li key={id}>
-                    <ContextActions actions={[{ label: t('developer.queryPlayground.discard'), danger: true, run: () => void discard(id) }]}>
+                    <ContextActions actions={[{ label: t('developer.queryPlayground.discard'), icon: icons.action.discard, danger: true, run: () => void discard(id) }]}>
                       <Button type="button" size="sm" variant="ghost" aria-pressed={id === active}
                         title={value.name} className={clx(libraryRow, 'w-full')} onClick={() => { if (id !== active) select(id) }}><span className="truncate">{value.name}</span></Button>
                     </ContextActions>
@@ -639,7 +638,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                     const groupPresets = matchingPresets.filter(item => item.groupId === group.id)
                     return <section key={group.id}>
                       <div className="flex items-center gap-1">
-                        <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.deleteGroup'), danger: true, run: () => void remove('deleteGroup', group) }]}>
+                        <ContextActions actions={busy ? [] : [{ label: t('developer.queryPlayground.presets.deleteGroup'), icon: icons.action.delete, danger: true, run: () => void remove('deleteGroup', group) }]}>
                           <Button type="button" size="sm" variant="ghost" title={group.name} aria-expanded={expanded}
                             className={clx(libraryRow, 'flex-1')} onClick={() => {
                               if (filter) setCollapsedMatches(value => expanded ? [...value, group.id] : value.filter(id => id !== group.id))
@@ -650,8 +649,8 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                           <Tooltip content={t('developer.queryPlayground.presets.groupActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" disabled={busy} variant="ghost"
                             aria-label={t('developer.queryPlayground.presets.groupActions')}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
                           <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                            <DropdownMenu.Item onSelect={() => enterName({ action: 'renameGroup', id: group.id, version: group.version, initial: group.name })}>{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
-                            <DropdownMenu.Item className="text-destructive" onSelect={() => void remove('deleteGroup', group)}>{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
+                            <DropdownMenu.Item onSelect={() => enterName({ action: 'renameGroup', id: group.id, version: group.version, initial: group.name })}><icons.action.edit aria-hidden />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
+                            <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deleteGroup', group)}><icons.action.delete aria-hidden />{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
                           </DropdownMenu.Content>
                         </DropdownMenu>
                       </div>
@@ -749,11 +748,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
       </div>
       <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         <Button type="button" size="sm" variant="secondary" loading={pendingMutation === 'updatePreset'}
-          disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}>{t('developer.queryPlayground.presets.save')}</Button>
+          disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}><icons.action.save aria-hidden />{t('developer.queryPlayground.presets.save')}</Button>
         <Button type="button" size="sm" variant="secondary" className={status === 'running' ? undefined : 'invisible'}
-          disabled={status !== 'running'} onClick={cancel}>{t('developer.queryPlayground.execution.cancelQuery')}</Button>
+          disabled={status !== 'running'} onClick={cancel}><icons.control.close aria-hidden />{t('developer.queryPlayground.execution.cancelQuery')}</Button>
         <Button type="button" size="sm" loading={status === 'running'} onClick={() => void run()}>
-          <IconPlayerPlay data-icon="inline-start" aria-hidden="true" />
+          <icons.action.run data-icon="inline-start" aria-hidden="true" />
           {t('developer.queryPlayground.execution.run')}
           <Shortcut shortcut={runShortcut} className="ms-1 hidden shrink-0 items-center gap-0.5 sm:inline-flex [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:border [&_kbd]:border-current/30 [&_kbd]:bg-transparent [&_kbd]:text-primary-foreground" />
         </Button>

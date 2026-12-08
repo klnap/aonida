@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { dashboardMediaId, dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { Suspense, useState } from 'react'
@@ -96,7 +97,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
         }} />} /> : <MediaThumbnail asset={{ ...asset, file, kind: file.kind }} client={client} />
     ) : <div className="grid justify-items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground" role="status">
       {metadata.error && 'status' in metadata.error && metadata.error.status === 404 ? t('media.unavailableStorage') : t('media.previewFailed')}
-      <Button type="button" size="sm" variant="ghost" loading={metadata.isFetching} onClick={() => void metadata.refetch()}>{t('media.retry')}</Button>
+      <Button type="button" size="sm" variant="ghost" loading={metadata.isFetching} onClick={() => void metadata.refetch()}><icons.action.refresh aria-hidden />{t('media.retry')}</Button>
     </div>
   const metadataSection = <>
     <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere"><Heading level="h3">{file?.filename ?? asset.filename}</Heading>{kindLabel && <Badge>{kindLabel}</Badge>}</div>
@@ -114,10 +115,10 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
       })}
     </dl>
     <div className="flex flex-wrap items-center justify-between gap-2 [&>a]:text-sm [&>a]:text-link [&>a]:underline">
-      {editable && <Button type="button" size="sm" variant="secondary" disabled={!document} onClick={() => setEditor(true)}>{t('media.edit', { kind: kindLabel })}</Button>}
-      {showRecord && placement !== 'page' && <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(model, id) }}>{t('media.openRecord')}</Link>}
-      {file && <a href={`${url}?download=1`} download={file.filename}>{t('media.downloadOriginal')}</a>}
-      {onDelete && <Button type="button" size="sm" variant="ghost" onClick={onDelete}>{t('media.delete')}</Button>}
+      {editable && <Button type="button" size="sm" variant="secondary" disabled={!document} onClick={() => setEditor(true)}><icons.action.edit aria-hidden />{t('media.edit', { kind: kindLabel })}</Button>}
+      {showRecord && placement !== 'page' && <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(model, id) }} className="inline-flex items-center gap-2"><icons.action.openExternal className="size-4 shrink-0" stroke={1.5} aria-hidden />{t('media.openRecord')}</Link>}
+      {file && <a href={`${url}?download=1`} download={file.filename} className="inline-flex items-center gap-2"><icons.action.download className="size-4 shrink-0" stroke={1.5} aria-hidden />{t('media.downloadOriginal')}</a>}
+      {onDelete && <Button type="button" size="sm" variant="destructive" onClick={onDelete}><icons.action.delete aria-hidden />{t('media.delete')}</Button>}
     </div>
   </>
   const sectionContent: Record<string, ReactNode> = {
@@ -156,7 +157,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   return <aside className="sticky top-[calc(var(--workspace-header-height,0px)+0.75rem)] grid max-h-[min(76vh,960px)] min-w-0 gap-3 overflow-y-auto rounded-lg border border-border bg-background p-3.5" aria-label={t('media.inspector')}>
     <header className="flex items-center justify-between gap-2">
       <Heading level="h2">{t('media.inspector')}</Heading>
-      <Button type="button" variant="ghost" size="sm" onClick={onClose}>{t('media.close')}</Button>
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}><icons.control.close aria-hidden />{t('media.close')}</Button>
     </header>
     {content}
   </aside>
@@ -173,7 +174,7 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
     {query.isPending && <Skeleton className="h-10 w-full" />}
     {query.isError && <div className="flex flex-wrap items-center gap-2">
       <Text size="small" role="alert" className="text-destructive">{t('media.usageUnavailable')}</Text>
-        <Button type="button" size="sm" variant="ghost" loading={query.isFetching} onClick={() => void query.refetch()}>{t('media.retry')}</Button>
+        <Button type="button" size="sm" variant="ghost" loading={query.isFetching} onClick={() => void query.refetch()}><icons.action.refresh aria-hidden />{t('media.retry')}</Button>
     </div>}
     {data && <>
       {!data.ready ? <p role="status">{t('media.usageBlocked')}</p> : <>
@@ -200,8 +201,8 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
         </li>
       })}</ul>
       {data.total > 10 && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-muted-foreground [&>div]:flex [&>div]:items-center [&>div]:gap-2">
-        <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage(page - 1)}>{t('media.previous')}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}>{t('media.next')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={page === 1} onClick={() => setPage(page - 1)}><icons.control.left aria-hidden />{t('media.previous')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={page * 10 >= data.total} onClick={() => setPage(page + 1)}><icons.control.right aria-hidden />{t('media.next')}</Button>
       </div>}
       </>}
     </>}

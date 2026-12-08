@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -103,7 +104,7 @@ export function AssetPicker({ client, mode = 'single', collections, kinds, initi
           selection={selection} onSelectionChange={setSelection} onNestedModal={setNested} />}
       </FocusModal.Body>
       <FocusModal.Footer>
-        <Button type="button" loading={busy} disabled={!canConfirm} onClick={() => void confirm()}>{mode === 'multiple' && selection.size ? t('media.selectCount', { count: selection.size }) : t('media.selectAction')}</Button>
+        <Button type="button" loading={busy} disabled={!canConfirm} onClick={() => void confirm()}><icons.control.selected aria-hidden />{mode === 'multiple' && selection.size ? t('media.selectCount', { count: selection.size }) : t('media.selectAction')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal>

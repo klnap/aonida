@@ -7,7 +7,6 @@ import type { TFunction } from 'i18next'
 import type { FormEvent, KeyboardEvent, RefObject } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { useInfiniteQuery, useQueryClient, useQuery } from '@tanstack/react-query'
-import { IconAt as AtSymbol, IconTag as Tag } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
 import { Avatar } from '../../components/ui/avatar.js'
 import { Button } from '../../components/ui/button.js'
@@ -130,7 +129,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
       return await prompt(t => ({
         title: target?.kind === 'edit' ? t('comments.composer.discardChangesTitle') : t('comments.composer.discardDraftTitle'),
         description: t('comments.composer.unsentChanges'),
-        confirmText: t('comments.composer.discard'), cancelText: t('comments.composer.keepWriting'), variant: 'danger',
+        confirmText: t('comments.composer.discard'), confirmIcon: icons.action.discard, cancelText: t('comments.composer.keepWriting'), variant: 'danger',
       }))
     } finally { confirming.current = false }
   }
@@ -270,7 +269,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
         </Drawer.Description>}
         <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
           {fieldContext
-            ? <Button type="button" size="sm" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}>{t('comments.showAll')}</Button>
+            ? <Button type="button" size="sm" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}><icons.control.expand aria-hidden />{t('comments.showAll')}</Button>
             : <Select size="small" value={scope} disabled={pending !== undefined} onValueChange={value => {
               if (value === 'all' || value === 'document' || value === 'fields') void changeFilter(() => setScope(value))
             }}>
@@ -317,7 +316,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
           </EmptyHeader>
         </Empty>}
         {query.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="mt-4"
-          loading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}>{t('comments.threads.loadNewerThreads')}</Button>}
+          loading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}><icons.control.up aria-hidden />{t('comments.threads.loadNewerThreads')}</Button>}
         <div className="grid gap-4 pt-4">
           {visibleThreads.map(thread => <CommentDiscussion key={thread.id}
             identity={identity} thread={thread} actorId={actorId} writable={writable && thread.writable !== false} busy={pending !== undefined}
@@ -336,7 +335,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
                 }
               })} />)}
         </div>
-        {query.hasNextPage && <Button type="button" size="sm" variant="secondary" className="mt-5" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{t('comments.threads.loadMoreThreads')}</Button>}
+        {query.hasNextPage && <Button type="button" size="sm" variant="secondary" className="mt-5" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}><icons.control.down aria-hidden />{t('comments.threads.loadMoreThreads')}</Button>}
         {!writable && !query.isPending && <Text size="xsmall" className="pt-4 text-muted-foreground">
           {t(stage === 'draft' && allowWrite && !access ? 'comments.writeAccessUnavailable' : 'comments.readOnly')}
         </Text>}
@@ -455,7 +454,7 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
         {fieldAnchor && !thread.unavailable && onRevealField
           ? <button type="button" disabled={busy} onClick={() => onRevealField(fieldAnchor)}
             className="flex min-w-0 items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-            <Tag className="shrink-0" aria-hidden="true" />
+            <icons.editor.tag className="shrink-0" aria-hidden="true" />
             <span className="wrap-anywhere">{label}</span>
           </button>
           : <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{label}</Text>}
@@ -491,16 +490,16 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
         {replies.isError && (inaccessible(replies.error)
           ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status" className="text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>
-            {around && <Button type="button" variant="secondary" size="sm" onClick={() => { setAround(undefined); setJump(undefined) }}>{t('comments.threads.showReplies')}</Button>}
+            {around && <Button type="button" variant="secondary" size="sm" onClick={() => { setAround(undefined); setJump(undefined) }}><icons.control.down aria-hidden />{t('comments.threads.showReplies')}</Button>}
           </div>
           : <InlineError error={replies.error} retrying={replies.isFetching} retry={() => void replies.refetch()} />)}
         {replies.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
-          loading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}>{t('comments.threads.loadEarlierReplies')}</Button>}
+          loading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}><icons.control.up aria-hidden />{t('comments.threads.loadEarlierReplies')}</Button>}
         <ol className="grid min-w-0 gap-4" aria-label={t('comments.threads.repliesLabel')}>
           {loadedReplies.map(entry => <li key={entry.id} className="min-w-0">{message(entry)}</li>)}
         </ol>
         {replies.hasNextPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
-          loading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}>{t('comments.threads.loadMoreReplies')}</Button>}
+          loading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}><icons.control.down aria-hidden />{t('comments.threads.loadMoreReplies')}</Button>}
       </div>}
     </div>
   </article>
@@ -532,7 +531,7 @@ function CommentMessage({ entry, active, disabled, onReply, onEdit, onCopy, onRe
         </div>
         {(onReply || onEdit || onCopy) && <div className="flex shrink-0 items-center gap-1">
           {onReply && <Button type="button" size="sm" variant="ghost" aria-label={t('comments.threads.replyToAuthor', { name: entry.author.name })}
-            className="-my-1" disabled={disabled} onClick={event => onReply(event.currentTarget)}>{t('comments.threads.replyAction')}</Button>}
+            className="-my-1" disabled={disabled} onClick={event => onReply(event.currentTarget)}><icons.content.comments aria-hidden />{t('comments.threads.replyAction')}</Button>}
           {(onEdit || onCopy) && <DropdownMenu>
             <Tooltip content={t('comments.actions')}>
               <DropdownMenu.Trigger asChild>
@@ -542,8 +541,8 @@ function CommentMessage({ entry, active, disabled, onReply, onEdit, onCopy, onRe
               </DropdownMenu.Trigger>
             </Tooltip>
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-              {onEdit && <DropdownMenu.Item onSelect={() => { if (actions.current) onEdit(actions.current) }}><icons.action.edit className="me-2 shrink-0" aria-hidden="true" />{t('comments.composer.editComment')}</DropdownMenu.Item>}
-              {onCopy && <DropdownMenu.Item onSelect={onCopy}>{t('comments.copyLink')}</DropdownMenu.Item>}
+              {onEdit && <DropdownMenu.Item onSelect={() => { if (actions.current) onEdit(actions.current) }}><icons.action.edit aria-hidden="true" />{t('comments.composer.editComment')}</DropdownMenu.Item>}
+              {onCopy && <DropdownMenu.Item onSelect={onCopy}><icons.action.copyLink aria-hidden />{t('comments.copyLink')}</DropdownMenu.Item>}
             </DropdownMenu.Content>
           </DropdownMenu>}
         </div>}
@@ -781,7 +780,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
           <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
             <Tooltip content={t('comments.mentions.mentionSomeone')}>
               <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('comments.mentions.mentionSomeone')} disabled={busy || !writable || text.length >= 4000}
-                onMouseDown={event => event.preventDefault()} onClick={insertMentionTrigger}><AtSymbol aria-hidden="true" /></IconButton>
+                onMouseDown={event => event.preventDefault()} onClick={insertMentionTrigger}><icons.editor.mention aria-hidden="true" /></IconButton>
             </Tooltip>
             <div className="ms-auto flex items-center gap-2">
               {onCancel && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onCancel()}>{t(mode === 'reply' ? 'comments.composer.cancelReply' : 'common.actions.cancel')}</Button>}

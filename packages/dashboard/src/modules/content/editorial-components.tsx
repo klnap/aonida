@@ -41,6 +41,8 @@ export function useFieldInformation(label: string, value: string | undefined, tr
   }
 }
 
+type FieldLocaleAction = { locale: string; label: string; flag?: string | null | undefined; onSelect(): void }
+
 export function FieldActions({ label, description, onHistory, onReview, onUseDefault, triggerRef, onComments, unresolvedComments, onCopyLink, onCopyValue, onPasteValue, onFocus, onUndo, onRedo, copyFromLocales, translateFromLocales, listActions }: {
   label: string
   description?: string | undefined
@@ -57,8 +59,8 @@ export function FieldActions({ label, description, onHistory, onReview, onUseDef
   onUndo?: (() => void) | undefined
   onRedo?: (() => void) | undefined
   listActions?: { paste?: () => void; undo?: () => void; redo?: () => void } | undefined
-  copyFromLocales?: readonly { locale: string; label: string; onSelect(): void }[] | undefined
-  translateFromLocales?: readonly { locale: string; label: string; onSelect(): void }[] | undefined
+  copyFromLocales?: readonly FieldLocaleAction[] | undefined
+  translateFromLocales?: readonly FieldLocaleAction[] | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const fallbackTrigger = useRef<HTMLButtonElement>(null)
@@ -99,15 +101,15 @@ export function FieldActions({ label, description, onHistory, onReview, onUseDef
         {onCopyValue && <DropdownMenu.Item onSelect={onCopyValue}><icons.action.copy aria-hidden="true" />{t('editor.fields.copyValue')}</DropdownMenu.Item>}
         {paste && <DropdownMenu.Item onSelect={paste}><icons.action.paste aria-hidden="true" />{t(listActions?.paste ? 'editor.fields.array.pasteNew' : 'editor.fields.pasteValue')}</DropdownMenu.Item>}
         {Boolean(copyFromLocales?.length) && <DropdownMenu.SubMenu>
-          <DropdownMenu.SubMenuTrigger><icons.localization.language aria-hidden="true" />{t('localization.copyFromLocale')}</DropdownMenu.SubMenuTrigger>
+          <DropdownMenu.SubMenuTrigger><icons.action.copy aria-hidden />{t('localization.copyFromLocale')}</DropdownMenu.SubMenuTrigger>
           <DropdownMenu.SubMenuContent>
-            {copyFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}>{source.label}</DropdownMenu.Item>)}
+            {copyFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}><LocaleFlag flag={source.flag} />{source.label}</DropdownMenu.Item>)}
           </DropdownMenu.SubMenuContent>
         </DropdownMenu.SubMenu>}
         {Boolean(translateFromLocales?.length) && <DropdownMenu.SubMenu>
           <DropdownMenu.SubMenuTrigger><icons.localization.translation aria-hidden="true" />{t('localization.translateFromLocale')}</DropdownMenu.SubMenuTrigger>
           <DropdownMenu.SubMenuContent>
-            {translateFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}>{source.label}</DropdownMenu.Item>)}
+            {translateFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}><LocaleFlag flag={source.flag} />{source.label}</DropdownMenu.Item>)}
           </DropdownMenu.SubMenuContent>
         </DropdownMenu.SubMenu>}
         {undo && <DropdownMenu.Item onSelect={undo}><icons.editor.undo aria-hidden="true" />{t(listActions?.undo ? 'editor.fields.array.undo' : 'editor.fields.undoPaste')}</DropdownMenu.Item>}
@@ -170,7 +172,7 @@ export function PublicationAction({ scope, locales, localeMetadata, publishing, 
   const reason = blockReason(scope)
   const primary = <Button type="button" size="sm" loading={publishing} disabled={Boolean(reason)}
     className={clx('min-w-0', locales && 'rounded-e-none shadow-none focus-visible:z-10 disabled:shadow-none')}
-    aria-label={accessibleName} aria-description={reason} onClick={() => onPublish(scope)}><span className="truncate">{label}</span></Button>
+    aria-label={accessibleName} aria-description={reason} onClick={() => onPublish(scope)}><icons.action.publish aria-hidden /><span className="truncate">{label}</span></Button>
   if (!locales) return primary
 
   return <ButtonGroup aria-label={t('editor.document.publication')} className="isolate inline-flex min-w-0 max-w-full rounded-md shadow-xs">

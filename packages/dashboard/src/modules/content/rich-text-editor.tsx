@@ -1,5 +1,6 @@
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import type { Path } from 'react-hook-form'
@@ -10,8 +11,9 @@ import type { NodeViewProps } from '@tiptap/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEditor, EditorContent, useEditorState, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react'
 import Suggestion from '@tiptap/suggestion'
-import { IconInfoCircle as InformationCircle, IconMinus as Minus } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
+import { menuItemLayout, menuItemColors } from '../../components/ui/menu-item-styles.js'
+import type { DashboardActionIcon } from '../../core/extensions/dashboard-actions.js'
 import { cn as clx } from 'cn'
 import { Button } from '../../components/ui/button.js'
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group.js'
@@ -46,7 +48,14 @@ import type { DashboardMessage } from '../../i18n/errors.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
 const emptyDocument: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
-type Command = { id: string; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }
+type Command = { id: string; icon: DashboardActionIcon; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }
+
+type SlashMenu = {
+  container: HTMLDivElement
+  items: readonly Command[]
+  active: number
+  select(item: Command): void
+}
 
 export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, onCloseFocus, restoreFieldFocus }: {
   field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
@@ -57,6 +66,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const { t, i18n } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
   const queryClient = useQueryClient()
+  const [slashMenu, setSlashMenu] = useState<SlashMenu>()
   const [clipboardImage, setClipboardImage] = useState<File>()
   const imageUploadInFlight = useRef(false)
   const [uploadingImage, setUploadingImage] = useState(false)
@@ -120,7 +130,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
         },
       })
     }),
-    createSlashExtension(commands, i18n),
+    createSlashExtension(commands, i18n, setSlashMenu),
   ], [extensions, commands, client, i18n])
   const editor = useEditor({
     extensions: editorExtensions,
@@ -278,7 +288,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
           <div className="mx-auto w-full min-w-0 max-w-[70ch] text-sm">{surface}</div>
         </div>
       </FocusModal.Body>
-      <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('editor.richText.done')}</Button></FocusModal.Close></FocusModal.Footer>
+      <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary"><icons.control.selected aria-hidden />{t('editor.richText.done')}</Button></FocusModal.Close></FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal> : surface
 
@@ -334,39 +344,39 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const showMarks = toolbarWidth >= 350
   const showHistory = toolbarWidth >= 520
   const marks = availableToggles(editor.schema.marks, [
-    { id: 'bold', label: t('editor.richText.bold'), icon: <icons.editor.bold />, active: state?.bold, disabled: !editor.schema.marks.bold || !editor.can().toggleBold(), shortcut: 'Mod+B', run: () => editor.chain().focus().toggleBold().run() },
-    { id: 'italic', label: t('editor.richText.italic'), icon: <icons.editor.italic />, active: state?.italic, disabled: !editor.schema.marks.italic || !editor.can().toggleItalic(), shortcut: 'Mod+I', run: () => editor.chain().focus().toggleItalic().run() },
-    { id: 'underline', label: t('editor.richText.underline'), icon: <icons.editor.underline />, active: state?.underline, disabled: !editor.schema.marks.underline || !editor.can().toggleUnderline(), shortcut: 'Mod+U', run: () => editor.chain().focus().toggleUnderline().run() },
+    { id: 'bold', label: t('editor.richText.bold'), icon: <icons.editor.bold aria-hidden />, active: state?.bold, disabled: !editor.schema.marks.bold || !editor.can().toggleBold(), shortcut: 'Mod+B', run: () => editor.chain().focus().toggleBold().run() },
+    { id: 'italic', label: t('editor.richText.italic'), icon: <icons.editor.italic aria-hidden />, active: state?.italic, disabled: !editor.schema.marks.italic || !editor.can().toggleItalic(), shortcut: 'Mod+I', run: () => editor.chain().focus().toggleItalic().run() },
+    { id: 'underline', label: t('editor.richText.underline'), icon: <icons.editor.underline aria-hidden />, active: state?.underline, disabled: !editor.schema.marks.underline || !editor.can().toggleUnderline(), shortcut: 'Mod+U', run: () => editor.chain().focus().toggleUnderline().run() },
   ])
   const advanced = availableToggles(editor.schema.marks, [
-    { id: 'strike', label: t('editor.richText.strikethrough'), icon: <icons.editor.strikethrough />, active: state?.strike, disabled: !editor.schema.marks.strike || !editor.can().toggleStrike(), run: () => editor.chain().focus().toggleStrike().run() },
-    { id: 'code', label: t('editor.richText.inlineCode'), icon: <icons.editor.code />, active: state?.code, disabled: !editor.schema.marks.code || !editor.can().toggleCode(), run: () => editor.chain().focus().toggleCode().run() },
+    { id: 'strike', label: t('editor.richText.strikethrough'), icon: <icons.editor.strikethrough aria-hidden />, active: state?.strike, disabled: !editor.schema.marks.strike || !editor.can().toggleStrike(), run: () => editor.chain().focus().toggleStrike().run() },
+    { id: 'code', label: t('editor.richText.inlineCode'), icon: <icons.editor.code aria-hidden />, active: state?.code, disabled: !editor.schema.marks.code || !editor.can().toggleCode(), run: () => editor.chain().focus().toggleCode().run() },
   ])
   const listActions = availableToggles(editor.schema.nodes, [
-    { id: 'bulletList', label: t('editor.richText.bulletList'), icon: <icons.editor.bulletList />, active: state?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
-    { id: 'orderedList', label: t('editor.richText.orderedList'), icon: <icons.editor.orderedList />, active: state?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
-    { id: 'taskList', label: t('editor.richText.taskList'), icon: <icons.editor.checklist />, active: state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
+    { id: 'bulletList', label: t('editor.richText.bulletList'), icon: <icons.editor.bulletList aria-hidden />, active: state?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
+    { id: 'orderedList', label: t('editor.richText.orderedList'), icon: <icons.editor.orderedList aria-hidden />, active: state?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
+    { id: 'taskList', label: t('editor.richText.taskList'), icon: <icons.editor.checklist aria-hidden />, active: state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
   ])
   const history: EditorAction[] = [
-    { label: t('editor.richText.undo'), icon: <icons.editor.undo />, disabled: !state?.canUndo, shortcut: 'Mod+Z', run: () => editor.chain().focus().undo().run() },
-    { label: t('editor.richText.redo'), icon: <icons.editor.redo />, disabled: !state?.canRedo, shortcut: 'Mod+Shift+Z', run: () => editor.chain().focus().redo().run() },
+    { label: t('editor.richText.undo'), icon: <icons.editor.undo aria-hidden />, disabled: !state?.canUndo, shortcut: 'Mod+Z', run: () => editor.chain().focus().undo().run() },
+    { label: t('editor.richText.redo'), icon: <icons.editor.redo aria-hidden />, disabled: !state?.canRedo, shortcut: 'Mod+Shift+Z', run: () => editor.chain().focus().redo().run() },
   ]
   const insertActions: EditorAction[] = [
     ...(supportsMedia && uploads.length > 0 ? [
-      { label: t('editor.richText.insertImage'), icon: <icons.content.image />, run: () => setMediaKind('image') },
-      { label: t('editor.richText.insertVideo'), icon: <icons.content.video />, run: () => setMediaKind('video') },
+      { label: t('editor.richText.insertImage'), icon: <icons.content.image aria-hidden />, run: () => setMediaKind('image') },
+      { label: t('editor.richText.insertVideo'), icon: <icons.content.video aria-hidden />, run: () => setMediaKind('video') },
     ] : []),
-    ...(editor.schema.nodes.table ? [{ label: t('editor.richText.insertTable'), icon: <icons.editor.table />, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }] : []),
-    ...(editor.schema.nodes.codeBlock ? [{ label: t('editor.richText.codeBlock'), icon: <icons.editor.code />, run: () => editor.chain().focus().toggleCodeBlock().run() }] : []),
-    ...(field.richTextFeatures?.includes('example.callout') && editor.schema.nodes.callout ? [{ label: t('editor.richText.insertCallout'), icon: <InformationCircle />, run: () => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run() }] : []),
-    ...(editor.schema.nodes.horizontalRule ? [{ label: t('editor.richText.divider'), icon: <Minus />, run: () => editor.chain().focus().setHorizontalRule().run() }] : []),
+    ...(editor.schema.nodes.table ? [{ label: t('editor.richText.insertTable'), icon: <icons.editor.table aria-hidden />, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }] : []),
+    ...(editor.schema.nodes.codeBlock ? [{ label: t('editor.richText.codeBlock'), icon: <icons.editor.code aria-hidden />, run: () => editor.chain().focus().toggleCodeBlock().run() }] : []),
+    ...(field.richTextFeatures?.includes('example.callout') && editor.schema.nodes.callout ? [{ label: t('editor.richText.insertCallout'), icon: <icons.editor.callout aria-hidden />, run: () => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run() }] : []),
+    ...(editor.schema.nodes.horizontalRule ? [{ label: t('editor.richText.divider'), icon: <icons.editor.divider aria-hidden />, run: () => editor.chain().focus().setHorizontalRule().run() }] : []),
   ]
   const tableActions: EditorAction[] = [
-    { label: t('editor.richText.addRow'), run: () => editor.chain().focus().addRowAfter().run() },
-    { label: t('editor.richText.deleteRow'), run: () => editor.chain().focus().deleteRow().run() },
-    { label: t('editor.richText.addColumn'), run: () => editor.chain().focus().addColumnAfter().run() },
-    { label: t('editor.richText.deleteColumn'), run: () => editor.chain().focus().deleteColumn().run() },
-    { label: t('editor.richText.deleteTable'), run: () => editor.chain().focus().deleteTable().run() },
+    { label: t('editor.richText.addRow'), icon: <icons.action.insertAfter aria-hidden />, run: () => editor.chain().focus().addRowAfter().run() },
+    { label: t('editor.richText.deleteRow'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteRow().run() },
+    { label: t('editor.richText.addColumn'), icon: <icons.editor.insertColumn aria-hidden />, run: () => editor.chain().focus().addColumnAfter().run() },
+    { label: t('editor.richText.deleteColumn'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteColumn().run() },
+    { label: t('editor.richText.deleteTable'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteTable().run() },
   ]
   const pressedMarks = marks.filter(mark => mark.active).map(mark => mark.id)
   const editorSurface = <section className={clx('min-w-0', focused ? 'bg-background' : 'rounded-md')}
@@ -427,24 +437,24 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
             <EditorMenuActions actions={showMarks ? advanced : [...marks, ...advanced]} commit={commit} />
           </DropdownMenu.Group>}
           {!showMarks && listActions.length > 0 && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.editor.bulletList />{t('editor.richText.commandGroups.lists')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><icons.editor.bulletList aria-hidden />{t('editor.richText.commandGroups.lists')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={listActions} commit={commit} /></DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.action.paste />{t('editor.richText.pasteAs')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><icons.action.paste aria-hidden />{t('editor.richText.pasteAs')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max">
-              <DropdownMenu.Item onSelect={() => commit(() => void pasteText('markdown'))}>{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
-              {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => commit(() => void pasteText('table'))}>{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
+              <DropdownMenu.Item onSelect={() => commit(() => void pasteText('markdown'))}><icons.editor.markdown aria-hidden />{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
+              {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => commit(() => void pasteText('table'))}><icons.editor.table aria-hidden />{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>
           {state?.block !== undefined && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger>{t('editor.richText.selectedBlockControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><icons.action.configure aria-hidden />{t('editor.richText.selectedBlockControls')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max">
               <RichTextBlockActions editor={editor} position={state.block} onAction={commit} />
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           {state?.table && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.editor.table />{t('editor.richText.tableControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><icons.editor.table aria-hidden />{t('editor.richText.tableControls')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={tableActions} commit={commit} /></DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           {!showHistory && <><DropdownMenu.Separator /><EditorMenuActions actions={history} commit={commit} /></>}
@@ -472,8 +482,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     }} />}
     {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
       <Text size="small" className="me-auto">{uploadingImage ? t('editor.richText.uploadImage') : t('editor.richText.clipboardImage')}</Text>
-      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}>{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
-      {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}>{t('editor.richText.discard')}</Button>
+      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}><icons.action.upload aria-hidden />{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
+      {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}><icons.action.discard aria-hidden />{t('editor.richText.discard')}</Button>
         {!imageTargets.length && <Text size="small" className="text-muted-foreground">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
     </div>}
     <div ref={setContentSurface} data-focused={focused} className={clx(
@@ -486,6 +496,19 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
         : undefined} />
       {!disabled && <RichTextBlockMenu editor={editor} surface={contentSurface} selected={state?.block} />}
     </div>
+    {slashMenu && createPortal(slashMenu.items.length === 0
+      ? <span>{t('editor.richText.noMatchingBlocks')}</span>
+      : slashMenu.items.map((item, index) => <Fragment key={item.id}>
+        {item.group() !== slashMenu.items[index - 1]?.group() && <small className="px-2 py-1 text-xs uppercase text-muted-foreground">{item.group()}</small>}
+        <button type="button" role="option" aria-selected={index === slashMenu.active}
+          className={clx(menuItemLayout, menuItemColors.default, 'w-full rounded-sm px-2 py-1.5 text-start hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-selected:bg-muted')}
+          onPointerDown={event => {
+            event.preventDefault()
+            slashMenu.select(item)
+          }}>
+          <item.icon aria-hidden />{item.title()}
+        </button>
+      </Fragment>), slashMenu.container)}
     <footer className={clx('flex min-h-9 items-center gap-2 border-t border-border px-2 text-xs text-muted-foreground',
       focused && 'sticky bottom-0 bg-background')}>
       <EditorContentsMenu editor={editor} />
@@ -532,7 +555,7 @@ function clipboardTextNodes(editor: Editor, text: string, mode: 'markdown' | 'ta
 }
 
 type EditorShortcut = 'Mod+B' | 'Mod+I' | 'Mod+U' | 'Mod+Z' | 'Mod+Shift+Z'
-type EditorAction = { label: string; icon?: ReactNode; disabled?: boolean; shortcut?: EditorShortcut; run(): void }
+type EditorAction = { label: string; icon?: ReactNode; destructive?: boolean; disabled?: boolean; shortcut?: EditorShortcut; run(): void }
 type ToggleAction = EditorAction & { id: string; active: boolean | undefined }
 type CommitAction = (run?: () => void) => void
 
@@ -554,7 +577,7 @@ function EditorMenuActions({ actions, commit }: {
   return actions.map(action => 'active' in action
     ? <DropdownMenu.CheckboxItem key={action.id} checked={Boolean(action.active)} disabled={action.disabled} closeOnClick
         onCheckedChange={() => commit(action.run)}>{action.icon}<EditorActionHint action={action} /></DropdownMenu.CheckboxItem>
-    : <DropdownMenu.Item key={action.label} disabled={action.disabled}
+    : <DropdownMenu.Item key={action.label} variant={action.destructive ? "destructive" : "default"} disabled={action.disabled}
         onSelect={() => commit(action.run)}>{action.icon}<EditorActionHint action={action} /></DropdownMenu.Item>)
 }
 
@@ -582,20 +605,21 @@ function EditorMenu({ label, icon, showLabel = false, align = 'start', children 
 function createCommands(extensions: Extensions, moduleCommands: readonly NonNullable<RichTextFeatureDefinition['slashCommands']>[number][], openImage: () => void, t: (key: string, options?: { level?: number; defaultValue?: string }) => string): Command[] {
   const available = new Set(extensions.map(extension => extension.name))
   const output: Command[] = [
-    { id: 'paragraph', title: () => t('editor.richText.paragraph'), group: () => t('editor.richText.commandGroups.text'), keywords: ['text'], run: editor => editor.chain().focus().setParagraph().run() },
-    { id: 'heading2', title: () => t('editor.richText.heading', { level: 2 }), group: () => t('editor.richText.commandGroups.text'), keywords: ['title'], run: editor => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { id: 'heading3', title: () => t('editor.richText.heading', { level: 3 }), group: () => t('editor.richText.commandGroups.text'), keywords: ['subtitle'], run: editor => editor.chain().focus().toggleHeading({ level: 3 }).run() },
-    { id: 'bulletList', title: () => t('editor.richText.bulletList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['unordered'], run: editor => editor.chain().focus().toggleBulletList().run() },
-    { id: 'orderedList', title: () => t('editor.richText.orderedList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['numbered'], run: editor => editor.chain().focus().toggleOrderedList().run() },
-    { id: 'blockquote', title: () => t('editor.richText.quote'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['citation'], run: editor => editor.chain().focus().toggleBlockquote().run() },
-    { id: 'horizontalRule', title: () => t('editor.richText.divider'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['rule'], run: editor => editor.chain().focus().setHorizontalRule().run() },
-    { id: 'codeBlock', title: () => t('editor.richText.codeBlock'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['code'], run: editor => editor.chain().focus().toggleCodeBlock().run() },
+    { id: 'paragraph', icon: icons.editor.paragraph, title: () => t('editor.richText.paragraph'), group: () => t('editor.richText.commandGroups.text'), keywords: ['text'], run: editor => editor.chain().focus().setParagraph().run() },
+    { id: 'heading2', icon: icons.content.heading, title: () => t('editor.richText.heading', { level: 2 }), group: () => t('editor.richText.commandGroups.text'), keywords: ['title'], run: editor => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+    { id: 'heading3', icon: icons.content.heading, title: () => t('editor.richText.heading', { level: 3 }), group: () => t('editor.richText.commandGroups.text'), keywords: ['subtitle'], run: editor => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { id: 'bulletList', icon: icons.editor.bulletList, title: () => t('editor.richText.bulletList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['unordered'], run: editor => editor.chain().focus().toggleBulletList().run() },
+    { id: 'orderedList', icon: icons.editor.orderedList, title: () => t('editor.richText.orderedList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['numbered'], run: editor => editor.chain().focus().toggleOrderedList().run() },
+    { id: 'blockquote', icon: icons.editor.quote, title: () => t('editor.richText.quote'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['citation'], run: editor => editor.chain().focus().toggleBlockquote().run() },
+    { id: 'horizontalRule', icon: icons.editor.divider, title: () => t('editor.richText.divider'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['rule'], run: editor => editor.chain().focus().setHorizontalRule().run() },
+    { id: 'codeBlock', icon: icons.editor.code, title: () => t('editor.richText.codeBlock'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['code'], run: editor => editor.chain().focus().toggleCodeBlock().run() },
   ]
-  if (available.has('taskList')) output.push({ id: 'taskList', title: () => t('editor.richText.taskList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['checklist'], run: editor => editor.chain().focus().toggleTaskList().run() })
-  if (available.has(MEDIA_IMAGE_NODE)) output.push({ id: 'mediaImage', title: () => t('editor.richText.slashCommands.image'), group: () => t('editor.richText.commandGroups.media'), keywords: ['asset', 'photo'], run: openImage })
-  if (available.has('table')) output.push({ id: 'table', title: () => t('editor.richText.slashCommands.table'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['grid'], run: editor => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() })
+  if (available.has('taskList')) output.push({ id: 'taskList', icon: icons.editor.checklist, title: () => t('editor.richText.taskList'), group: () => t('editor.richText.commandGroups.lists'), keywords: ['checklist'], run: editor => editor.chain().focus().toggleTaskList().run() })
+  if (available.has(MEDIA_IMAGE_NODE)) output.push({ id: 'mediaImage', icon: icons.content.image, title: () => t('editor.richText.slashCommands.image'), group: () => t('editor.richText.commandGroups.media'), keywords: ['asset', 'photo'], run: openImage })
+  if (available.has('table')) output.push({ id: 'table', icon: icons.editor.table, title: () => t('editor.richText.slashCommands.table'), group: () => t('editor.richText.commandGroups.structure'), keywords: ['grid'], run: editor => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() })
   for (const command of moduleCommands) output.push({
     id: command.messages?.title ?? command.title,
+    icon: icons.content.document,
     title: () => command.messages ? t(command.messages.title, { defaultValue: command.title }) : command.title,
     group: () => command.messages?.group ? t(command.messages.group, { defaultValue: command.group }) : command.group,
     keywords: command.keywords ?? [],
@@ -604,7 +628,7 @@ function createCommands(extensions: Extensions, moduleCommands: readonly NonNull
   return output
 }
 
-function createSlashExtension(commands: readonly Command[], language: import('i18next').i18n): Extension {
+function createSlashExtension(commands: readonly Command[], language: import('i18next').i18n, setMenu: (menu: SlashMenu | undefined) => void): Extension {
   return Extension.create({
     name: 'slashCommands',
     addProseMirrorPlugins() {
@@ -623,20 +647,13 @@ function createSlashExtension(commands: readonly Command[], language: import('i1
         unmount = undefined
         popup = undefined
         current = undefined
+        setMenu(undefined)
       }
       const render = (): void => {
         if (!popup || !current) return
         const items = matches(popup.dataset.query ?? '')
         active = Math.min(active, Math.max(items.length - 1, 0))
-        popup.replaceChildren()
-        if (!items.length) { const empty = document.createElement('span'); empty.textContent = language.t('editor.richText.noMatchingBlocks', { ns: 'dashboard' }); popup.append(empty); return }
-        let previousGroup = ''
-        items.forEach((item, index) => {
-          if (item.group() !== previousGroup) { const group = document.createElement('small'); group.className = 'px-2 py-1 text-xs uppercase text-muted-foreground'; group.textContent = item.group(); popup!.append(group); previousGroup = item.group() }
-          const button = document.createElement('button'); button.type = 'button'; button.className = 'w-full rounded-sm px-2 py-1.5 text-start text-sm text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-selected:bg-muted'; button.setAttribute('role', 'option'); button.setAttribute('aria-selected', String(index === active)); button.textContent = item.title()
-          button.addEventListener('pointerdown', event => { event.preventDefault(); current?.(item) })
-          popup!.append(button)
-        })
+        setMenu({ container: popup, items, active, select: current })
       }
       return [Suggestion<Command, Command>({
         editor, char: '/', startOfLine: false, allowedPrefixes: [' ', '\n'],

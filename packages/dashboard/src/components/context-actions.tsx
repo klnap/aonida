@@ -1,17 +1,19 @@
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu.js'
 import { useState } from 'react'
 import type { ReactElement } from 'react'
+import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
 
 export function ContextActions({ children, actions }: {
-  children(open: boolean): ReactElement
-  actions: readonly { label: string; run: () => void; danger?: boolean }[]
+  children: ReactElement | ((open: boolean) => ReactElement)
+  actions: readonly { label: string; icon: DashboardActionIcon; run: () => void; danger?: boolean }[]
 }) {
   const [open, setOpen] = useState(false)
   return <ContextMenu open={open} onOpenChange={setOpen}>
-    <ContextMenuTrigger render={children(open)} />
+    <ContextMenuTrigger render={typeof children === 'function' ? children(open) : children} />
     {actions.length > 0 && <ContextMenuContent>
       {actions.map(action => <ContextMenuItem key={action.label}
-        variant={action.danger ? 'destructive' : 'default'} onClick={action.run}>{action.label}</ContextMenuItem>)}
+        variant={action.danger ? 'destructive' : 'default'} onClick={action.run}>
+        <action.icon aria-hidden />{action.label}</ContextMenuItem>)}
     </ContextMenuContent>}
   </ContextMenu>
 }

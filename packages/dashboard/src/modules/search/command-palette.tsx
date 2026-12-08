@@ -46,7 +46,7 @@ interface PaletteProps {
   readonly onMedia: (asset: MediaIdentity) => void
 }
 
-type ResultGroup = { id: string; label: string; rows: readonly CommandEntry[] }
+type ResultGroup = { id: string; icon: DashboardActionIcon; label: string; rows: readonly CommandEntry[] }
 
 const shortcutDisplay = { separatorToken: '' } as const
 
@@ -88,17 +88,17 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
   const stage = props.context.stage
   const { searchLocale: locale, allLocales } = props
   const staticGroups: ResultGroup[] = [
-    { id: 'recents', label: t('productivity.recents'), rows: props.recents },
-    { id: 'navigation', label: t('productivity.destinations'), rows: props.destinations },
-    { id: 'actions', label: t('productivity.actions'), rows: props.actions },
-    { id: 'favorites', label: t('productivity.favorites'), rows: props.favorites },
+    { id: 'recents', icon: dashboardIcons.navigation.recent, label: t('productivity.recents'), rows: props.recents },
+    { id: 'navigation', icon: dashboardIcons.navigation.dashboard, label: t('productivity.destinations'), rows: props.destinations },
+    { id: 'actions', icon: dashboardIcons.action.configure, label: t('productivity.actions'), rows: props.actions },
+    { id: 'favorites', icon: dashboardIcons.action.favorite, label: t('productivity.favorites'), rows: props.favorites },
   ]
   const availableModels = props.searchEnabled ? [...props.models.values()].filter(model => model.searchable !== false) : []
   const areas = [
-    { id: 'all', label: t('productivity.allAreas') },
-    ...availableModels.filter(model => !model.upload).map(model => ({ id: `model:${model.id}`, label: model.labels?.plural ?? model.label })),
-    ...(availableModels.some(model => model.upload) && stage === 'draft' ? [{ id: 'media', label: t('navigation.media') }] : []),
-    ...staticGroups.filter(group => group.rows.length).map(({ id, label }) => ({ id, label })),
+    { id: 'all', label: t('productivity.allAreas'), icon: dashboardIcons.navigation.search },
+    ...availableModels.filter(model => !model.upload).map(model => ({ id: `model:${model.id}`, label: model.labels?.plural ?? model.label, icon: dashboardModelIcon(model, icons) })),
+    ...(availableModels.some(model => model.upload) && stage === 'draft' ? [{ id: 'media', label: t('navigation.media'), icon: dashboardIcons.navigation.media }] : []),
+    ...staticGroups.filter(group => group.rows.length).map(({ id, label, icon }) => ({ id, label, icon })),
   ]
   const selectedArea = areas.find(option => option.id === area) ?? areas[0]!
   const scope = selectedArea.id
@@ -133,7 +133,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
     }]
   }) : []
   const groups: ResultGroup[] = [
-    { id: 'content', label: scope === 'all' ? t('productivity.searchResults') : selectedArea.label, rows: contentRows },
+    { id: 'content', icon: selectedArea.icon, label: scope === 'all' ? t('productivity.searchResults') : selectedArea.label, rows: contentRows },
     ...staticGroups.filter(group => scope === 'all' || scope === group.id)
       .map(group => ({ ...group, rows: group.rows.filter(matches) })),
   ]
@@ -203,7 +203,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
                 onKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => { event.preventDefault(); inputRef.current?.focus() }}>
                 <DropdownMenu.RadioGroup value={selectedArea.id} onValueChange={setScope}>
                   {areas.map(option => <Fragment key={option.id}>
-                    <DropdownMenu.RadioItem value={option.id} textValue={option.label}><span className="wrap-anywhere">{option.label}</span></DropdownMenu.RadioItem>
+                    <DropdownMenu.RadioItem value={option.id} textValue={option.label}><option.icon aria-hidden /><span className="wrap-anywhere">{option.label}</span></DropdownMenu.RadioItem>
                     {option.id === 'all' && areas.length > 1 && <DropdownMenu.Separator />}
                   </Fragment>)}
                 </DropdownMenu.RadioGroup>
@@ -220,8 +220,8 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
             {groups.map(group => group.rows.length ? <CommandGroup key={group.id} heading={group.label}
               data-slot="command-group" className="overflow-hidden pb-3 text-foreground **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground">
               {group.rows.map(entry => <CommandItem key={entry.id} value={entry.id} onSelect={entry.run}
-                data-slot="command-item" className="group/command-item relative flex min-h-9 cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 text-sm outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-foreground/5 data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:*:[svg]:text-foreground">
-                {entry.icon && <entry.icon className="shrink-0 text-muted-foreground" aria-hidden={true} />}
+                variant={entry.destructive ? "destructive" : "default"} className="min-h-9 cursor-pointer px-3 py-2">
+                {entry.icon && <entry.icon aria-hidden />}
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>
                 {entry.detail && <span className="max-w-1/3 truncate text-muted-foreground">{entry.detail}</span>}
                 <Shortcut shortcut={entry.shortcut} commandBarShortcut={entry.commandBarShortcut} className="flex shrink-0 items-center gap-1" />

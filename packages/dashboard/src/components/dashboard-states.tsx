@@ -1,3 +1,4 @@
+import { icons } from './icons.js'
 import { messageText } from '../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
@@ -33,7 +34,7 @@ export function InlineError({ error, retry, retrying = false, detail }: ErrorFee
       {detail !== undefined && <Text size="xsmall" className="text-muted-foreground">{messageText(t, detail)}</Text>}
     </div>
     {retry && <Button type="button" size="sm" variant="ghost" loading={retrying}
-      onClick={retry}>{t('common.actions.retry')}</Button>}
+      onClick={retry}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>}
   </div>
 }
 export function NotFound({ title, detail }: { title: string; detail: string }): UI {
@@ -41,7 +42,7 @@ export function NotFound({ title, detail }: { title: string; detail: string }): 
   return <Container className="grid max-w-lg justify-items-start gap-2 p-4">
     <Heading level="h1" className="wrap-anywhere">{title}</Heading>
     <Text size="small" className="wrap-anywhere text-muted-foreground">{detail}</Text>
-    <Button nativeButton={false} render={<Link to={dashboardRoutes.home} />} size="sm" variant="secondary">{t('navigation.backToDashboard')}</Button>
+    <Button nativeButton={false} render={<Link to={dashboardRoutes.home} />} size="sm" variant="secondary"><icons.navigation.back aria-hidden />{t('navigation.backToDashboard')}</Button>
   </Container>
 }
 

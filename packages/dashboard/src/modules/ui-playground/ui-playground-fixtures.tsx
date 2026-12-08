@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { filterGroups } from '@aonida/backend/dashboard-contract'
 import { mediaFilterComparison } from '@aonida/backend/browser'
 import { useMemo, useRef, useState } from 'react'
@@ -385,9 +386,9 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
       <Heading level="h2">{t('developer.uiPlayground.fixtures.json')}</Heading>
       <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.fixtures.jsonDescription')}</Text>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" ref={jsonOpener} variant="secondary" onClick={() => setJsonOpen(true)}>{t('developer.uiPlayground.fixtures.openJson')}</Button>
-        <Button type="button" variant="secondary" onClick={event => { activeCommentsOpener.current = event.currentTarget; setComments(documentCommentTarget) }}>{t('developer.uiPlayground.fixtures.openComments')}</Button>
-        <Button type="button" variant="secondary" onClick={event => { activeCommentsOpener.current = event.currentTarget; setComments(fieldCommentTarget) }}>{t('developer.uiPlayground.fixtures.openFieldComments')}</Button>
+        <Button type="button" ref={jsonOpener} variant="secondary" onClick={() => setJsonOpen(true)}><icons.content.json aria-hidden />{t('developer.uiPlayground.fixtures.openJson')}</Button>
+        <Button type="button" variant="secondary" onClick={event => { activeCommentsOpener.current = event.currentTarget; setComments(documentCommentTarget) }}><icons.content.comments aria-hidden />{t('developer.uiPlayground.fixtures.openComments')}</Button>
+        <Button type="button" variant="secondary" onClick={event => { activeCommentsOpener.current = event.currentTarget; setComments(fieldCommentTarget) }}><icons.content.comments aria-hidden />{t('developer.uiPlayground.fixtures.openFieldComments')}</Button>
       </div>
     </Container>
     {jsonOpen && <DocumentJsonModal document={client.sampleDocument} workspace={undefined} onClose={() => setJsonOpen(false)} onCloseAutoFocus={event => {

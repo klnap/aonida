@@ -1,3 +1,4 @@
+import { icons } from '../../components/icons.js'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
 import { Container } from '../../components/ui/surface.js'
@@ -102,7 +103,7 @@ export function AccountSettings() {
         <PasswordField label={t('auth.newPassword')} value={next} onChange={setNext} autoComplete="new-password" disabled={busy} minLength={minimum} help={t('auth.passwordHelp', { count: minimum })} />
         <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minimum} />
         {message && (message.ok ? <Alert variant="success">{message.text}</Alert> : <Text role="alert" size="small" className="text-destructive">{message.text}</Text>)}
-        <div><Button type="submit" loading={busy} disabled={busy || !current || !next || !confirmation}>{t('account.changePassword')}</Button></div>
+        <div><Button type="submit" loading={busy} disabled={busy || !current || !next || !confirmation}><icons.navigation.tokens aria-hidden />{t('account.changePassword')}</Button></div>
       </form>
     </Container>,
     tokens: <AccessTokens />,
@@ -116,12 +117,12 @@ export function AccountSettings() {
               <Text size="small" weight="plus" className="truncate">{session.userAgent ?? t('account.unknownDevice')}{session.current ? ` · ${t('account.thisSession')}` : ''}</Text>
               <Text size="xsmall" className="text-muted-foreground">{t('account.expires', { date: new Date(session.expiresAt).toLocaleString() })}</Text>
             </div>
-            {!session.current && <Button type="button" size="sm" variant="secondary" loading={revokingSession === session.token} disabled={sessionActionPending} onClick={() => void revokeSession(session.token)}>{t('account.revoke')}</Button>}
+            {!session.current && <Button type="button" size="sm" variant="destructive" loading={revokingSession === session.token} disabled={sessionActionPending} onClick={() => void revokeSession(session.token)}><icons.action.revoke aria-hidden />{t('account.revoke')}</Button>}
           </li>)}
         </ul>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" loading={revokingOthers} disabled={sessionActionPending} onClick={() => void revokeOtherSessions()}>{t('account.revokeOthers')}</Button>
-          <Button type="button" variant="secondary" loading={signingOut} disabled={sessionActionPending} onClick={() => void signOut()}>{t('auth.signOut')}</Button>
+          <Button type="button" variant="destructive" loading={revokingOthers} disabled={sessionActionPending} onClick={() => void revokeOtherSessions()}><icons.action.revoke aria-hidden />{t('account.revokeOthers')}</Button>
+          <Button type="button" variant="secondary" loading={signingOut} disabled={sessionActionPending} onClick={() => void signOut()}><icons.action.logout aria-hidden />{t('auth.signOut')}</Button>
         </div>
       </Section.Body>
     </Section>,
