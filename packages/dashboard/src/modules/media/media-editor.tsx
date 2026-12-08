@@ -21,6 +21,7 @@ import { FocusModal } from '../../components/ui/focus-modal.js'
 import type { AssetUsage } from '@aonida/backend/browser'
 import { ChooseAssetModal } from './media-usage.js'
 import { AssetUsagePreview } from './media-preview.js'
+import { MediaTimeline } from './media-timeline.js'
 import { normalizeMediaFraming, resolveMediaCrop } from '@aonida/backend/browser'
 import type { MediaCrop, MediaFraming } from '@aonida/backend/browser'
 import type { MediaEditorProps } from './media-editor-slot.js'
@@ -58,7 +59,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const [caption, setCaption] = useState(initialUsage?.caption ?? '')
   const initial = useRef({ framing, poster, posterModel, posterFrame, alt, caption })
   const confirmingClose = useRef(false)
-  const [operation, setOperation] = useState<'save' | 'export' | 'poster-upload' | 'capture-frame' | 'poster-edit'>()
+  const [operation, setOperation] = useState<'save' | 'export' | 'rendition' | 'poster-upload' | 'capture-frame' | 'poster-edit'>()
   const busy = operation !== undefined
   const [error, setError] = useState<unknown>()
   const retainError = (reason: unknown, fallback: StandaloneMessageKey) =>
@@ -67,6 +68,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const videoRef = useRef<HTMLVideoElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const [duration, setDuration] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [trim, setTrim] = useState({ start: 0, end: 0 })
   const [posterEditor, setPosterEditor] = useState<{ document: DashboardDocument; metadata: DashboardMediaMetadata }>()
   const drag = useRef<{ pointerId: number; x: number; y: number; crop: MediaCrop; corner?: 'nw' | 'ne' | 'sw' | 'se' } | undefined>(undefined)
   const [source, setSource] = useState<{ width: number; height: number }>()
@@ -244,6 +247,24 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     } catch (error) { setError(error instanceof OperationError ? error : message('media.errors.cropExport')) }
     finally { setOperation(undefined) }
   }
+  const saveImageRendition = async () => {
+    if (isVideo || metadata.kind !== 'image' || metadata.size > 25 * 1024 * 1024) return
+    setOperation('rendition'); setError(undefined)
+    try {
+      const response = await fetch(mediaURL, { credentials: 'same-origin' })
+      if (!response.ok) throw message('media.errors.originalDownload', { status: response.status })
+      const input = await response.blob()
+      const format = (['image/jpeg', 'image/png', 'image/webp'] as const).find(candidate => candidate === metadata.contentType) ?? 'image/png'
+      const recipe = { kind: 'image' as const, crop, output: { format, ...(format === 'image/png' ? {} : { quality: .9 }) } }
+      const { processImageInBrowser } = await import('@aonida/backend/media/image-processing')
+      const output = await processImageInBrowser(input, recipe)
+      const rendition = await client.createMediaRendition(model.id, document.id, recipe, output, `${metadata.filename.replace(/\.[^.]+$/, '')}-edited.${format === 'image/jpeg' ? 'jpg' : format.slice(6)}`)
+      await queryClient.invalidateQueries({ queryKey: mediaQueryKey })
+      queryClient.setQueryData<readonly import('@aonida/backend/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
+        [...(current ?? []).filter(entry => entry.renditionId !== rendition.renditionId), rendition])
+    } catch (reason) { setError(reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message('media.errors.cropExport')) }
+    finally { setOperation(undefined) }
+  }
 
   const dirty = !equalContent(initial.current, { framing, poster, posterModel, posterFrame, alt, caption })
   const mayDismiss = async () => {
@@ -282,7 +303,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                 const { videoWidth, videoHeight, duration } = event.currentTarget
                 if (videoWidth && videoHeight) setSource({ width: videoWidth, height: videoHeight })
                 setDuration(Number.isFinite(duration) ? duration : 0)
-              }} onError={() => setError(message('media.errors.videoDecode'))} style={{ objectPosition: geometry.objectPosition }} />} /> : <img className="absolute inset-0 h-full w-full max-w-none object-fill" src={mediaURL} alt={alt || metadata.filename} draggable={false} onLoad={event => {
+                setTrim({ start: 0, end: Number.isFinite(duration) ? duration : 0 })
+              }} onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)} onSeeked={event => setCurrentTime(event.currentTarget.currentTime)} onError={() => setError(message('media.errors.videoDecode'))} style={{ objectPosition: geometry.objectPosition }} />} /> : <img className="absolute inset-0 h-full w-full max-w-none object-fill" src={mediaURL} alt={alt || metadata.filename} draggable={false} onLoad={event => {
                 const { naturalWidth, naturalHeight } = event.currentTarget
                 if (naturalWidth && naturalHeight) setSource({ width: naturalWidth, height: naturalHeight })
               }} style={mode === 'preview' ? mediaStyle : undefined} />}
@@ -312,6 +334,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
           </div></div>
         </section>
         <aside className="flex min-h-0 min-w-0 flex-col gap-6 border-t border-border p-4 md:overflow-y-auto md:overscroll-contain md:border-s md:border-t-0 [&>section]:flex [&>section]:flex-col [&>section]:gap-3 [&_figure]:max-w-36">
+          {isVideo && <section><h3>{t('media.timeline.title')}</h3><MediaTimeline kind="video" duration={duration} currentTime={currentTime} onSeek={seconds => { if (videoRef.current) videoRef.current.currentTime = seconds }} {...(trim.end > trim.start ? { trim } : {})} onTrimChange={setTrim} labels={{ seek: t('media.timeline.seek'), trimStart: t('media.timeline.trimStart'), trimEnd: t('media.timeline.trimEnd') }} /></section>}
           <section><h3>{t('media.framing')}</h3><span className="grid gap-1.5 text-sm text-muted-foreground">{t('media.aspectRatio')}</span><div className="flex flex-wrap gap-1.5">{ratios.map(item => {
               const selected = item.value === 0 ? framing.aspectRatio === undefined && !framing.crop
                 : item.value === -1 ? framing.aspectRatio === null : Math.abs((framing.aspectRatio ?? 0) - item.value) < .001
@@ -320,7 +343,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y', 'width', 'height'] as const).map(key => <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : t(key === 'width' ? 'media.cropSize.width' : 'media.cropSize.height')}<Input type="number" min="0" max="100" step="1" value={Math.round(crop[key] * 100)} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const unit = clamp(value / 100); const next = { ...crop, [key]: unit }; if (key === 'x') next.width = Math.min(next.width, 1 - unit); if (key === 'y') next.height = Math.min(next.height, 1 - unit); if (key === 'width') next.x = Math.min(next.x, 1 - unit); if (key === 'height') next.y = Math.min(next.y, 1 - unit); updateCrop(next) }} /></label>)}</div>
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y'] as const).map(axis => <label key={axis}>{t('media.focalAxis', { axis: axis.toUpperCase() })}<Input aria-label={t('media.focalPercent', { axis: axis.toUpperCase() })} type="number" min="0" max="100" value={Math.round(focal[axis] * 100)} onChange={event => { const unit = clamp(Number(event.target.value) / 100); const point = focal; setFraming(current => ({ ...current, focalPoint: { ...point, [axis]: clamp(unit, focalBounds[axis], focalBounds[axis] + focalBounds[axis === 'x' ? 'width' : 'height']) } })) }} /></label>)}</div>
             <Button variant="ghost" size="sm" onClick={() => { setFraming({}); setZoom(1) }}><Icon icon={icons.action.restore} />{t('media.resetFraming')}</Button>
-            {!isVideo && <Button variant="secondary" size="sm" loading={operation === 'export'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}><Icon icon={icons.action.download} />{t('media.downloadCrop')}</Button>}
+            {!isVideo && <><Button variant="secondary" size="sm" loading={operation === 'rendition'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void saveImageRendition()}><Icon icon={icons.action.save} />{t('media.saveRendition')}</Button><Button variant="ghost" size="sm" loading={operation === 'export'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}><Icon icon={icons.action.download} />{t('media.downloadCrop')}</Button></>}
           </section>
           {isVideo && (initialUsage || target) && <section>
             <h3>{t('media.poster')}</h3>

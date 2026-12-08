@@ -9,6 +9,7 @@ import type { ImpactResult, IntegrityIssue, TrashEntry } from './operations/inte
 import type { CollectionChangeRecord } from './dashboard-contract/collection.js'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
 import type { MediaMetadata } from './media/api.js'
+import type { MediaRendition } from './media/rendition.js'
 import { OperationError } from './errors.js'
 import type { RuntimeDiagnostics } from './health.js'
 import type { Permission } from './authorization.js'
@@ -363,6 +364,16 @@ export interface ManagementMediaListResponse {
 export interface ManagementMediaMetadataResponse {
   readonly contractVersion: 1
   readonly metadata: Omit<MediaMetadata, 'key'>
+}
+
+export interface ManagementMediaRenditionsResponse {
+  readonly contractVersion: 1
+  readonly renditions: readonly MediaRendition[]
+}
+
+export interface ManagementMediaRenditionResponse {
+  readonly contractVersion: 1
+  readonly rendition: MediaRendition
 }
 
 export interface ManagementMediaUsageResponse {

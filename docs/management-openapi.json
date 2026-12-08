@@ -2451,10 +2451,193 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/media/{model}/{id}/renditions": {
+      "get": {
+        "operationId": "listMediaRenditions",
+        "summary": "List immutable processed versions of an asset.",
+        "description": "Credential or grant permission: media:read; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:read",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRenditionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "createMediaRendition",
+        "summary": "Store a processed binary rendition and its validated recipe.",
+        "description": "The server verifies the processed binary before finalizing the rendition. Credential or grant permission: media:write; the model must be included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "media:write",
+        "tags": [
+          "media"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          },
+          {
+            "name": "recipe",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "string",
+                "contentEncoding": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRenditionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/media/{model}/{id}/file": {
       "get": {
         "operationId": "downloadMediaFile",
-        "summary": "Stream the file. Supports a single byte Range. HEAD returns the headers only.",
+        "summary": "Stream the original or a rendition. Supports a single byte Range. HEAD returns the headers only.",
         "description": "Credential or grant permission: media:read; the model must be included.",
         "security": [
           {
@@ -2498,6 +2681,15 @@
               ]
             },
             "description": "1 forces attachment disposition."
+          },
+          {
+            "name": "rendition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional immutable rendition ID."
           }
         ],
         "responses": {
@@ -2586,6 +2778,15 @@
               ]
             },
             "description": "1 forces attachment disposition."
+          },
+          {
+            "name": "rendition",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional immutable rendition ID."
           }
         ],
         "responses": {
@@ -6769,6 +6970,81 @@
         "required": [
           "contractVersion",
           "metadata"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRenditionsResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "renditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaRendition"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "renditions"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRenditionResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "rendition": {
+            "$ref": "#/components/schemas/MediaRendition"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "rendition"
+        ],
+        "additionalProperties": false
+      },
+      "MediaRendition": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "renditionId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "video",
+              "audio"
+            ]
+          },
+          "recipe": {
+            "description": "Any JSON value."
+          },
+          "file": {
+            "$ref": "#/components/schemas/MediaFileMetadata"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "id",
+          "renditionId",
+          "kind",
+          "recipe",
+          "file",
+          "createdAt"
         ],
         "additionalProperties": false
       },

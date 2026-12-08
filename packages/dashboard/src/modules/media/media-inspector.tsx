@@ -71,6 +71,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   const details = useQuery({ queryKey: ['dashboard', 'document', model, id, undefined, 'draft'],
     queryFn: ({ signal }) => client.getDocument(model, id, undefined, signal), enabled: knownDocument === undefined, staleTime: 0 })
   const metadata = useQuery({ ...assetMetadataOptions(client, model, id), enabled: !suppliedMetadata, retry: false })
+  const renditions = useQuery({ queryKey: ['dashboard', 'media-renditions', model, id], queryFn: ({ signal }) => client.listMediaRenditions(model, id, signal), enabled: !!(suppliedMetadata ?? metadata.data), staleTime: 30_000 })
   const file = suppliedMetadata ?? metadata.data
   const kind = file?.kind ?? asset.kind
   const size = file?.size ?? asset.file?.size
@@ -121,6 +122,13 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
       {file && <a href={`${url}?download=1`} download={file.filename} className="inline-flex items-center gap-2"><Icon icon={icons.action.download} />{t('media.downloadOriginal')}</a>}
       {onDelete && <Button type="button" size="sm" variant="destructive" onClick={onDelete}><Icon icon={icons.action.delete} />{t('media.delete')}</Button>}
     </div>
+    {file && (file.kind === 'image' || file.kind === 'video' || file.kind === 'audio') && <section className="grid gap-2">
+      <Heading level="h3">{t('media.renditions')}</Heading>
+      {renditions.isPending ? <Skeleton className="h-8 w-full" /> : renditions.error ? <Text size="small" role="alert" className="text-destructive">{t('media.renditionsUnavailable')}</Text> : renditions.data?.length ? <ul className="grid gap-1">{renditions.data.map(rendition => <li key={rendition.renditionId} className="flex min-w-0 items-center justify-between gap-2 text-sm">
+        <span className="min-w-0 truncate">{rendition.file.filename} · {formatFileSize(rendition.file.size, i18n.language)}</span>
+        <a className="shrink-0 text-link underline" href={client.assetDeliveryURL(model, id, rendition.renditionId)} download={rendition.file.filename}>{t('media.downloadRendition')}</a>
+      </li>)}</ul> : <Text size="small" className="text-muted-foreground">{t('media.noRenditions')}</Text>}
+    </section>}
   </>
   const sectionContent: Record<string, ReactNode> = {
     preview,
@@ -137,7 +145,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     })}
     {editable && editing && file && document && modelSchema && <Suspense fallback={<Skeleton className="h-8 w-full" />}>
       <MediaEditorSlot model={modelSchema} document={document} metadata={file} client={client}
-        onClose={() => setEditor(false)} onSaved={saved => {
+        onClose={() => { setEditor(false); void queryClient.invalidateQueries({ queryKey: ['dashboard', 'media-renditions', model, id] }) }} onSaved={saved => {
           queryClient.setQueryData(['dashboard', 'document', model, id, undefined, 'draft'], { document: saved, translations: [] })
           void queryClient.invalidateQueries({ queryKey: mediaQueryKey })
           void queryClient.invalidateQueries({ queryKey: mediaUsageKey })
@@ -163,6 +171,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     {content}
   </aside>
 }
+
 
 function MediaReferences({ client, asset, bootstrap, suspended = false }: { client: DashboardClient; asset: MediaCatalogEntry; bootstrap: DashboardBootstrap; suspended?: boolean }) {
   const { t } = useTranslation('dashboard')

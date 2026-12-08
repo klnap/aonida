@@ -15,7 +15,7 @@ import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/backend/me
 import { createImageThumbnail } from '@aonida/backend/media/image-processing'
 import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementMediaRenditionsResponse, ManagementMediaRenditionResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
 import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
@@ -136,7 +136,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path))
+      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
@@ -627,19 +627,46 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
+  app.get('/api/admin/management/v1/media/:model/:id/renditions', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const renditions = await runtime.media.renditions({ model: context.req.param('model'), id: context.req.param('id') })
+      const response: ManagementMediaRenditionsResponse = { contractVersion: 1, renditions }
+      return context.json(response)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/media/:model/:id/renditions', async context => {
+    context.header('Cache-Control', 'no-store')
+    try {
+      const params = requireSearch(context.req.url, ['recipe', 'filename'])
+      const recipeText = params.get('recipe')
+      if (!recipeText || recipeText.length > 16_384) throw new OperationError('INVALID_OPERATION', 'A valid recipe query parameter is required.')
+      let recipe: unknown
+      try { recipe = JSON.parse(recipeText) } catch { throw new OperationError('INVALID_OPERATION', 'The recipe query parameter must be valid JSON.') }
+      const body = context.req.raw.body
+      if (!body) throw new OperationError('INVALID_OPERATION', 'Rendition body is required.')
+      const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
+        ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body })
+      const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
+      return context.json(response, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.on(['GET', 'HEAD'], '/api/admin/management/v1/media/:model/:id/file', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const query = requireSearch(context.req.url, ['download'])
+      const query = requireSearch(context.req.url, ['download', 'rendition'])
       const download = query.get('download')
       if (download !== null && download !== '1' && download !== '0') throw new OperationError('QUERY_VALIDATION_ERROR', 'download must be 1 or 0.')
       const identity = { model: context.req.param('model'), id: context.req.param('id') }
-      const metadata = await runtime.media.stat(identity)
+      const renditionId = query.get('rendition') ?? undefined
+      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}) })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, download === '1') })
-      const file = await runtime.media.get({ ...identity, ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
       if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, download === '1') })
     } catch (error) { return handleError(context, error) }
@@ -1571,14 +1598,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const id = context.req.param('id')
-      const metadata = await runtime.media.stat({ model: model.id, id })
+      const renditionId = context.req.query('rendition')
+      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}) })
       if (!metadata) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') {
         return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, context.req.query('download') === '1') })
       }
-      const file = await runtime.media.get({ model: model.id, id, ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
       if (!file) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, context.req.query('download') === '1') })
     } catch (error) { return handleError(context, error) }

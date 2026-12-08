@@ -11,6 +11,7 @@ const origin = process.env.AONIDA_DASHBOARD_FIXTURE_ORIGIN
 const ids = JSON.parse(process.env.AONIDA_DASHBOARD_FIXTURE_IDS)
 const endpoint = '/api/admin/models/articles/documents/' + ids.draft
 const route = `/dashboard/articles/${ids.draft}`
+const mediaRoute = `/dashboard/media/assets~${ids.media}`
 const title = page.locator('[id^="field-translations.l"][id$=".title"]')
 const button = name => page.getByRole('button', { name, exact: true })
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
@@ -91,6 +92,32 @@ async function contrast(locator) {
 }
 
 try {
+  await page.goto(`${origin}${mediaRoute}`)
+  await button('Edit image').click()
+  const savedRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${ids.media}/renditions`) && response.request().method() === 'POST')
+  await button('Save as rendition').click()
+  const renditionResponse = await savedRendition
+  assert.equal(renditionResponse.status(), 201, 'The image editor should persist a verified rendition.')
+  await button('Cancel').click()
+  await page.getByText('Derived versions', { exact: true }).waitFor()
+  const renditionLinks = page.getByRole('link', { name: 'Download', exact: true })
+  await renditionLinks.first().waitFor()
+  assert(await renditionLinks.count() > 0, 'Asset Details should expose saved renditions.')
+  const renditionURL = await renditionLinks.first().getAttribute('href')
+  assert(renditionURL)
+  const renditionBinary = await page.evaluate(async url => {
+    const response = await fetch(url)
+    return { status: response.status, type: response.headers.get('content-type'), size: (await response.arrayBuffer()).byteLength }
+  }, renditionURL)
+  assert.equal(renditionBinary.status, 200)
+  assert.equal(renditionBinary.type, 'image/png')
+  assert(renditionBinary.size > 0)
+  console.log('Passed browser image processing, rendition persistence and delivery')
+  if (process.env.AONIDA_DASHBOARD_MEDIA_ONLY === '1') {
+    await browser.close()
+    process.exit(0)
+  }
+
   // Regression for publishing a new document whose Rich Text value is null:
   // activate the actual primary button by keyboard and verify the API result.
   await page.goto(`${origin}/dashboard/articles/${ids.keyboardPublish}?locale=pl&stage=draft`)

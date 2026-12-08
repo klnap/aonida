@@ -11,6 +11,8 @@ import type { Dependency } from '@aonida/backend/browser'
 import { collectionOutcomes } from '@aonida/backend/dashboard-contract'
 import type { CollectionChange, CollectionChangePreview } from '@aonida/backend/dashboard-contract'
 import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/backend/browser'
+import type { MediaRendition } from '@aonida/backend/media'
+import type { MediaRecipe } from '@aonida/backend/media'
 import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
 import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/browser'
 import type { ModelLocalePolicy } from '@aonida/backend/browser'
@@ -423,8 +425,24 @@ export class DashboardClient {
     return result.results
   }
 
-  assetDeliveryURL(model: string, id: string): string {
-    return `${this.#baseUrl}/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}`
+  assetDeliveryURL(model: string, id: string, renditionId?: string): string {
+    const url = `${this.#baseUrl}/models/${encodeURIComponent(model)}/assets/${encodeURIComponent(id)}`
+    return renditionId ? `${url}?rendition=${encodeURIComponent(renditionId)}` : url
+  }
+
+  listMediaRenditions(model: string, id: string, signal?: AbortSignal): Promise<readonly MediaRendition[]> {
+    const path = `/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/renditions`
+    return this.#request(path, signal, (value): value is { contractVersion: 1; renditions: readonly MediaRendition[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.renditions) && value.renditions.every(isMediaRendition)).then(value => value.renditions)
+  }
+
+  async createMediaRendition(model: string, id: string, recipe: MediaRecipe, body: Blob, filename: string, signal?: AbortSignal): Promise<MediaRendition> {
+    const params = new URLSearchParams({ recipe: JSON.stringify(recipe), filename })
+    const path = `/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/renditions?${params}`
+    const response = await this.#request(path, signal, (value): value is { contractVersion: 1; rendition: MediaRendition } =>
+      isRecord(value) && value.contractVersion === 1 && isMediaRendition(value.rendition),
+    { method: 'POST', headers: { 'content-type': body.type || 'application/octet-stream' }, body })
+    return response.rendition
   }
 
   assetThumbnailURL(model: string, id: string): string {
@@ -616,6 +634,13 @@ function optionalString(value: Record<string, unknown>, keys: readonly string[])
 function isTranslation(value: unknown): value is { readonly locale: string; readonly localeId: string } { return isRecord(value) && isString(value.locale) && isString(value.localeId) }
 function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) }
 function isMediaMetadata(value: unknown): value is DashboardMediaMetadata { return isRecord(value) && isString(value.contentType) && isString(value.filename) && isNumber(value.size) && isString(value.createdAt) && ['image', 'video', 'audio', 'file'].includes(String(value.kind)) && optionalNumber(value, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) && optionalString(value, ['format', 'videoCodec', 'audioCodec']) }
+function isMediaRendition(value: unknown): value is MediaRendition {
+  return isRecord(value) && isString(value.model) && isString(value.id) && isString(value.renditionId) &&
+    ['image', 'video', 'audio'].includes(String(value.kind)) && isRecord(value.recipe) && isRecord(value.file) &&
+    isString(value.file.filename) && isString(value.file.contentType) && isNumber(value.file.size) &&
+    optionalNumber(value.file, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) &&
+    optionalString(value.file, ['format', 'videoCodec', 'audioCodec']) && isString(value.createdAt)
+}
 function isDocumentResult(value: unknown): value is DashboardDocumentResult { return isRecord(value) && (value.document === null || isDocument(value.document)) && Array.isArray(value.translations) && value.translations.every(isTranslation) && (value.workspace === undefined || isWorkspace(value.workspace)) }
 function isWorkspace(value: unknown): boolean {
   return isRecord(value) && isString(value.id) && (value.shared === null || isRecord(value.shared)) && typeof value.hasSharedChanges === 'boolean' && Array.isArray(value.locales) && value.locales.every(item => isRecord(item) && isString(item.locale) && (item.values === null || isRecord(item.values)) && isNumber(item.required) && isNumber(item.complete) && Array.isArray(item.issues))

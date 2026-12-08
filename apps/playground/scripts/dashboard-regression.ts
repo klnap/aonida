@@ -1,6 +1,7 @@
 import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { serveStatic } from '@hono/bun'
 import { createCMS, localStorage } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'
@@ -15,7 +16,7 @@ if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAY
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
   try {
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64')
+    const png = fixturePng()
     const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
     const uploaded = await upload('reference-check.png')
     const target = { model: 'assets', id: uploaded.document.id }
@@ -70,6 +71,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         deleteProject: async () => 'ok' as const,
       },
     }
+
     const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
     const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
     app.get('/dashboard/_assets/*', serveStatic({
@@ -81,9 +83,32 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
-        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id }) },
+        env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }
   } finally { await cms.close() }
 })
+
+function fixturePng(): Buffer {
+  const chunk = (name: string, data: Buffer) => {
+    const type = Buffer.from(name)
+    const body = Buffer.concat([type, data])
+    const output = Buffer.alloc(12 + data.length)
+    output.writeUInt32BE(data.length, 0); body.copy(output, 4); output.writeUInt32BE(crc32(body), 8 + data.length)
+    return output
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(2, 0); header.writeUInt32BE(2, 4); header[8] = 8; header[9] = 6
+  const pixels = Buffer.from([0, 240, 40, 40, 255, 0, 0, 0, 255, 0, 40, 220, 40, 255, 240, 200, 30, 255])
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))])
+}
+
+function crc32(data: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of data) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}

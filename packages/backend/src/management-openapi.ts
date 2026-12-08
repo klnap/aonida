@@ -67,6 +67,9 @@ const schemas: Record<string, Schema> = {
   MediaListResponse: envelope({ result: obj({ docs: list(ref('MediaEntry')), total: int, page: int, limit: int }) }),
   MediaFileMetadata: { type: 'object', required: ['filename', 'size', 'contentType', 'createdAt', 'kind'], properties: { filename: str, size: int, contentType: str, createdAt: str, kind: { enum: ['image', 'video', 'audio', 'file'] }, width: int, height: int, duration: { type: 'number' }, format: str }, additionalProperties: true },
   MediaMetadataResponse: envelope({ metadata: ref('MediaFileMetadata') }),
+  MediaRenditionsResponse: envelope({ renditions: list(ref('MediaRendition')) }),
+  MediaRenditionResponse: envelope({ rendition: ref('MediaRendition') }),
+  MediaRendition: obj({ model: str, id: str, renditionId: str, kind: { enum: ['image', 'video', 'audio'] }, recipe: json, file: ref('MediaFileMetadata'), createdAt: str }),
   MediaUsageResponse: envelope({ usage: { type: 'object', required: ['ready', 'total', 'docs'], properties: { ready: bool, total: int, documents: int, working: int, published: int, historical: int, posters: int, docs: list({ type: 'object', additionalProperties: true }) }, additionalProperties: true } }),
   MediaUploadResponse: envelope({ model: str, id: str, file: ref('MediaFileMetadata') }),
   MediaUpdateResponse: envelope({ model: str, id: str, updatedAt: str }),
@@ -118,7 +121,7 @@ export function managementOpenApi(): Record<string, unknown> {
       return { name, in: 'path', required: true, schema: str, ...(name === 'model' ? { description: modelParam.description } : name === 'id' ? { description: idParam.description } : {}) }
     })
     for (const parameter of operation.query ?? []) parameters.push({ name: parameter.name, in: 'query', required: parameter.required === true, schema: parameter.schema, ...(parameter.description ? { description: parameter.description } : {}) })
-    const upload = operation.id === 'uploadMediaFile'
+    const upload = operation.id === 'uploadMediaFile' || operation.id === 'createMediaRendition'
     const status = String(operation.status ?? 200)
     const content = operation.response === 'binary'
       ? { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } }
