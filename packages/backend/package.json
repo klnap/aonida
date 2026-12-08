@@ -38,6 +38,10 @@
       "types": "./dist/media/react.d.ts",
       "import": "./dist/media/react.js"
     },
+    "./media/av-processing": {
+      "types": "./dist/media/av-processing.d.ts",
+      "import": "./dist/media/av-processing.js"
+    },
     "./sdk": {
       "types": "./dist/sdk/index.d.ts",
       "import": "./dist/sdk/index.js"

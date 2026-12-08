@@ -19,6 +19,7 @@ export type { ManagementApplicationListResponse, ManagementApplicationRegisterIn
 export { mediaKinds, mediaSorts } from './media/catalog.js'
 export type { MediaCatalogEntry, MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort, MediaUsagePage } from './media/catalog.js'
 export { extractMediaFrame } from './media/extract-frame.js'
+export { processAudioInBrowser, processVideoInBrowser } from './media/av-processing.js'
 export { normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'
 export type { MediaCrop, MediaFraming } from './media/framing.js'
 export { mediaGeometry } from './media/render.js'

@@ -113,6 +113,101 @@ try {
   assert.equal(renditionBinary.type, 'image/png')
   assert(renditionBinary.size > 0)
   console.log('Passed browser image processing, rendition persistence and delivery')
+
+  const videoFixture = await page.evaluate(async () => new Promise((resolve, reject) => {
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = 64; canvas.height = 48
+      const context = canvas.getContext('2d')
+      if (!context || !('MediaRecorder' in window) || !MediaRecorder.isTypeSupported('video/webm;codecs=vp8')) throw new Error('This browser cannot create a VP8 WebM test fixture.')
+      const stream = canvas.captureStream(12)
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' })
+      const chunks = []
+      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      recorder.onerror = () => reject(new Error('Could not create the video test fixture.'))
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop())
+        const blob = new Blob(chunks, { type: 'video/webm' })
+        const data = await new Promise((done, fail) => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.onerror = fail; reader.readAsDataURL(blob) })
+        resolve({ type: blob.type, data: String(data).split(',')[1] })
+      }
+      recorder.start()
+      let frame = 0
+      const interval = setInterval(() => { context.fillStyle = frame++ % 2 ? '#f00' : '#00f'; context.fillRect(0, 0, canvas.width, canvas.height) }, 100)
+      setTimeout(() => { clearInterval(interval); recorder.stop() }, 1400)
+    } catch (error) { reject(error) }
+  }))
+  const videoUpload = await page.evaluate(async ({ type, data }) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0))
+    const response = await fetch('/api/admin/models/assets/assets?filename=browser-fixture.webm&kind=video', { method: 'POST', headers: { 'content-type': type }, body: bytes })
+    return { status: response.status, data: await response.json() }
+  }, videoFixture)
+  assert.equal(videoUpload.status, 201, 'The fixture video should upload through native CMS transport.')
+  const videoId = videoUpload.data.document.id
+  await page.goto(`${origin}/dashboard/media/assets~${videoId}`)
+  await button('Edit video').click()
+  page.setDefaultTimeout(45000)
+  const savedVideoRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${videoId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })
+  await button('Export selected range').click()
+  const videoRenditionResponse = await savedVideoRendition
+  assert.equal(videoRenditionResponse.status(), 201, 'The video editor should persist an encoded, verified rendition.')
+  const videoRenditions = await request(`/api/admin/management/v1/media/assets/${videoId}/renditions`)
+  const videoRendition = videoRenditions.data.renditions[0]
+  assert(videoRendition?.file.size > 0 && videoRendition.file.contentType === 'video/webm')
+  const videoOutput = await page.evaluate(async ({ id, renditionId }) => {
+    const response = await fetch(`/api/admin/models/assets/assets/${id}?rendition=${encodeURIComponent(renditionId)}`)
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const video = document.createElement('video'); video.src = url
+    await new Promise((resolve, reject) => { video.onloadedmetadata = resolve; video.onerror = reject })
+    URL.revokeObjectURL(url)
+    return { status: response.status, type: blob.type, size: blob.size, duration: video.duration, width: video.videoWidth, height: video.videoHeight }
+  }, { id: videoId, renditionId: videoRendition.renditionId })
+  assert.equal(videoOutput.status, 200); assert.equal(videoOutput.type, 'video/webm')
+  assert(videoOutput.size > 0 && videoOutput.duration > 0 && videoOutput.duration <= 1.5 && videoOutput.width === 64 && videoOutput.height === 48)
+  console.log('Passed browser video trim, WebCodecs export, rendition persistence and verification')
+
+  const audioFixture = await page.evaluate(() => {
+    const sampleRate = 8000, frames = 8000, dataBytes = frames * 2
+    const bytes = new Uint8Array(44 + dataBytes)
+    const view = new DataView(bytes.buffer)
+    const text = (offset, value) => { for (let index = 0; index < value.length; index++) bytes[offset + index] = value.charCodeAt(index) }
+    text(0, 'RIFF'); view.setUint32(4, 36 + dataBytes, true); text(8, 'WAVE'); text(12, 'fmt ')
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
+    view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true)
+    text(36, 'data'); view.setUint32(40, dataBytes, true)
+    for (let frame = 0; frame < frames; frame++) view.setInt16(44 + frame * 2, Math.sin(frame / sampleRate * Math.PI * 2 * 440) * 12000, true)
+    return btoa(String.fromCharCode(...bytes))
+  })
+  const audioUpload = await page.evaluate(async data => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0))
+    const response = await fetch('/api/admin/models/assets/assets?filename=browser-fixture.wav&kind=audio', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: bytes })
+    return { status: response.status, data: await response.json() }
+  }, audioFixture)
+  assert.equal(audioUpload.status, 201, 'The fixture audio should upload through native CMS transport.')
+  const audioId = audioUpload.data.document.id
+  await page.goto(`${origin}/dashboard/media/assets~${audioId}`)
+  await button('Edit audio').click()
+  const savedAudioRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${audioId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })
+  await button('Export selected range').click()
+  const audioRenditionResponse = await savedAudioRendition
+  if (!audioRenditionResponse.ok()) console.error('Audio rendition response:', await audioRenditionResponse.text())
+  assert.equal(audioRenditionResponse.status(), 201, 'The audio editor should persist an encoded, verified rendition.')
+  const audioRenditions = await request(`/api/admin/management/v1/media/assets/${audioId}/renditions`)
+  const audioRendition = audioRenditions.data.renditions[0]
+  assert(audioRendition?.file.size > 44 && audioRendition.file.contentType === 'audio/wav')
+  const audioOutput = await page.evaluate(async ({ id, renditionId }) => {
+    const response = await fetch(`/api/admin/models/assets/assets/${id}?rendition=${encodeURIComponent(renditionId)}`)
+    const bytes = await response.arrayBuffer()
+    const context = new AudioContext()
+    const decoded = await context.decodeAudioData(bytes.slice(0))
+    await context.close()
+    return { status: response.status, type: response.headers.get('content-type'), size: bytes.byteLength, duration: decoded.duration, channels: decoded.numberOfChannels }
+  }, { id: audioId, renditionId: audioRendition.renditionId })
+  assert.equal(audioOutput.status, 200); assert.equal(audioOutput.type, 'audio/wav')
+  assert(audioOutput.size > 44 && audioOutput.duration > .9 && audioOutput.duration <= 1.1 && audioOutput.channels === 1)
+  console.log('Passed browser audio trim, WebCodecs export, rendition persistence and verification')
+  page.setDefaultTimeout(7500)
   if (process.env.AONIDA_DASHBOARD_MEDIA_ONLY === '1') {
     await browser.close()
     process.exit(0)

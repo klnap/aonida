@@ -8,6 +8,7 @@ export { mediaGeometry, mediaObjectPosition, mediaRenderSpec, resolveRenderableM
 export type { MediaResolver, ResolvedMedia } from './render.js'
 export { renderMediaToHTML } from './html.js'
 export { validateMediaRecipe } from './recipe.js'
+export { processAudioInBrowser, processVideoInBrowser } from './av-processing.js'
 export type {
   MediaAudioRecipe, MediaImageRecipe, MediaOutputFormat, MediaRecipe, MediaRecipeCrop,
   MediaRecipeOutputMetadata, MediaVideoRecipe,
