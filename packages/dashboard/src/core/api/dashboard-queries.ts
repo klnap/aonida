@@ -11,6 +11,7 @@ import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state
 import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
 
 export type SearchState = {
+  view?: 'tree' | undefined
   parent?: string | undefined
   publication?: 'draft' | 'published' | 'modified' | undefined
   savedView?: string | undefined

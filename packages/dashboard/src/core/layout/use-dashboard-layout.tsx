@@ -136,5 +136,5 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     {layouts.isError && !draft && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
   </>
 
-  return { resolved, editor, layouts, startEditing, cancelEditing, saving, actions }
+  return { resolved, editor, layouts, available, canEdit, editing: draft !== undefined, startEditing, cancelEditing, saving, actions }
 }

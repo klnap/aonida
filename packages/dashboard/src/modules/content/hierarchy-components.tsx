@@ -57,7 +57,7 @@ export function HierarchyIcon({ name, expanded = false, className }: { name: str
   const option = iconOptions.find(option => option.id === name)
   if (!option || option.id === defaultHierarchyIcon) {
     const Icon = expanded ? icons.content.folderOpen : icons.content.folder
-    return <Icon className={className} aria-hidden="true" />
+    return <Icon data-slot="hierarchy-folder" className={className} aria-hidden="true" />
   }
   const { Icon } = option
   return <Icon className={className ?? 'size-4 shrink-0 text-interactive'} aria-hidden="true" />
@@ -91,7 +91,7 @@ function isDescendant(nodes: readonly HierarchyNode[], candidateId: string, ance
   return false
 }
 
-export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, onMoveTo, selectedIds, onSelectionChange, selectionMode = 'none', searchable = false, onMove, changedIds, conflictIds, allowDrag = false, organizer = false }: {
+export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, onMoveTo, selectedIds, onSelectionChange, selectionMode = 'none', searchable = false, search, onMove, changedIds, conflictIds, allowDrag = false, organizer = false }: {
   nodes: readonly HierarchyNode[]
   label: string
   onOpen?: (id: string) => void
@@ -102,6 +102,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
   onSelectionChange?: (ids: ReadonlySet<string>) => void
   selectionMode?: 'none' | 'single' | 'multiple'
   searchable?: boolean
+  search?: string
   onMove?: (id: string, placement: HierarchyMove) => void
   changedIds?: ReadonlySet<string>
   conflictIds?: ReadonlySet<string>
@@ -109,7 +110,8 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
   organizer?: boolean
 }) {
   const { t } = useTranslation('dashboard')
-  const [query, setQuery] = useState('')
+  const [localQuery, setQuery] = useState('')
+  const query = search ?? localQuery
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(nodes.filter(node => nodes.some(candidate => candidate.parentId === node.id)).map(node => node.id)))
   const [draggedId, setDraggedId] = useState<string>()
   const [dropTarget, setDropTarget] = useState<{ id: string; position: HierarchyDropPosition }>()
@@ -210,11 +212,10 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
         </AriaButton>}
         {hasChildItems ? <AriaButton slot="chevron" aria-label={t(isExpanded ? 'hierarchy.collapse' : 'hierarchy.expand')}
           className={`${handleClass} rounded hover:bg-accent`}>
-          {organizer ? <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
-            : <icons.control.right className={isExpanded ? 'rotate-90 transition-transform' : 'transition-transform'} aria-hidden="true" />}
+          <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
-        <span className={handleClass}><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
+        <span className={`${handleClass} [&>[data-slot=hierarchy-folder]]:size-7 [&>[data-slot=hierarchy-folder]]:p-1.5`}><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         {!organizer && item.path && <span className="hidden max-w-[40%] truncate text-xs text-muted-foreground md:block">{item.path}</span>}
         {onMoveTo && <AriaButton className="rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"

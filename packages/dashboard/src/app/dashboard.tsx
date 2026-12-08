@@ -119,6 +119,7 @@ const collectionRoute = createRoute({
   path: dashboardRoutes.model,
   validateSearch: (search: Record<string, unknown>): SearchState => ({
     stage: search.stage === 'published' ? 'published' : 'draft',
+    view: search.view === 'tree' ? 'tree' : undefined,
     parent: typeof search.parent === 'string' ? search.parent : undefined,
     page: positive(search.page),
     publication: search.publication === 'draft' || search.publication === 'published' || search.publication === 'modified' ? search.publication : undefined,
@@ -133,7 +134,7 @@ const collectionRoute = createRoute({
 const collectionIndexRoute = createRoute({
   getParentRoute: () => collectionRoute,
   path: '/',
-  loaderDeps: ({ search: { queryPlayground: _overlay, ...search } }) => search,
+  loaderDeps: ({ search: { queryPlayground: _overlay, view: _view, ...search } }) => search,
   loader: ({ context, params, deps, cause }) => {
     const model = context.queryClient.getQueryData<DashboardBootstrap>(bootstrapOptions(context.client).queryKey)?.models.find(item => item.id === params.model)
     if (model?.singleton) return prefetchDocument(context, params.model, undefined, deps)

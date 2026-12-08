@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { Button } from '../../components/ui/button.js'
 import { Heading } from '../../components/ui/typography.js'
@@ -10,12 +11,13 @@ import type { HierarchyNode, HierarchySnapshot } from '@aonida/backend/dashboard
 import { HierarchyTree, TreePicker } from './hierarchy-components.js'
 import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 
-export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, onOpenDocument }: {
+export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, scope, onOpenDocument }: {
   open: boolean
   onOpenChange(open: boolean): void
   snapshot: HierarchySnapshot
   save(input: { expectedVersion: number; placements: readonly { id: string; parentId: string | null; rank: number }[] }): Promise<HierarchySnapshot>
   label: string
+  scope: ReactNode
   onOpenDocument(id: string): void
 }) {
   const { t } = useTranslation('dashboard')
@@ -86,7 +88,12 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
 
   return <FocusModal open={open} onOpenChange={next => { if (!next) void close() }}>
     <FocusModal.Content>
-      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Header>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title>
+          {scope}
+        </div>
+      </FocusModal.Header>
       <FocusModal.Body scrollArea={false} className="flex flex-col overflow-hidden">
         {error && <Text role="alert" size="small" className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2">{error}</Text>}
         <HierarchyTree organizer nodes={nodes} label={label} onOpen={id => { void openDocument(id) }} onMove={(id, placement) => place(id, placement.parentId, placement.rank)} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />

@@ -2,6 +2,9 @@ export const en = {
   hierarchy: {
     table: 'Table',
     tree: 'Tree',
+    viewMode: 'Collection view',
+    sharedScope: 'Shared hierarchy',
+    localizedScope: 'Localized hierarchy',
     search: 'Search hierarchy',
     expand: 'Expand',
     collapse: 'Collapse',
@@ -18,7 +21,7 @@ export const en = {
     createChild: 'Create a child of {{title}}',
     organizeAction: 'Organize',
     organize: 'Organize {{collection}}',
-    chooseLocale: 'Choose a specific locale to edit this hierarchy.',
+    chooseLocale: 'Choose a specific locale to browse this hierarchy.',
     discardTitle: 'Discard hierarchy changes?',
     discardDescription: 'Your unsaved moves will be discarded.',
     icons: {

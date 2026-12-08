@@ -14,6 +14,7 @@ import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
+import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { DataTable } from '../../components/data-table.js'
@@ -163,7 +164,7 @@ export function CollectionRoute(): UI {
       </CollectionLayout>
       : <CollectionTable key={tableScope}
         selectionKey={selectionKey} persistSelection={Boolean(storageScope && writable)} allLocales={allLocales} model={model}
-        locale={locale} stage={stage} writable={writable} result={result} page={search.page ?? 1} sort={search.sort ?? '-updatedAt'}
+        locale={locale} stage={stage} writable={writable} mutationsAllowed={bootstrap.data?.mutationsAllowed === true} result={result} page={search.page ?? 1} sort={search.sort ?? '-updatedAt'}
         query={search.q ?? ''} filters={search.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
         searchState={{ ...listSearch, translation }} navigation={collectionNavigation} locales={model.effectiveLocales ?? bootstrap.data?.locales ?? []}
         localeMetadata={bootstrap.data?.localeMetadata} resolveMatching={resolveMatching}
@@ -171,6 +172,7 @@ export function CollectionRoute(): UI {
         workspaceIdentity={bootstrap.data?.workspaceIdentity} actorIdentity={bootstrap.data?.recoveryIdentity}
         selectedView={search.savedView ?? ''} createAction={createAction} creating={creating}
         createChild={createChild}
+        onViewChange={view => void navigate({ search: (old: SearchState) => ({ ...old, view }), resetScroll: false })}
         onPage={page => setSearch({ page })} onSearch={q => setSearch({ q: q || undefined })}
         onSort={sort => setSearch({ sort })} onQueryChange={setSearch} />}
 
@@ -237,9 +239,10 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
   return <DropdownMenu>
     <Tooltip content={t('collections.columns.configure')}>
       <DropdownMenu.Trigger asChild>
-        <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.columns.configure')}>
+        <Button type="button" size="sm" variant="ghost">
           <icons.action.configure aria-hidden="true" />
-        </IconButton>
+          {t('navigation.settings')}
+        </Button>
       </DropdownMenu.Trigger>
     </Tooltip>
     <DropdownMenu.Content align="end" className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
@@ -277,13 +280,14 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
   </DropdownMenu>
 }
 
-function CollectionTable({ allLocales, model, locale, stage, writable, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating,
+function CollectionTable({ allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onViewChange,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
-  model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean
+  model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean; mutationsAllowed: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
   refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; storageScope?: string | undefined; savedViewKey?: string | undefined; selectedView: string; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
   createChild(id: string): void
   onPage(page: number): void; onSearch(query: string): void; onSort(sort: string): void
+  onViewChange(view: SearchState['view']): void
   selectionKey: string; persistSelection: boolean; searchState: SearchState; navigation: CollectionNavigation; locales: readonly string[]
   localeMetadata: DashboardBootstrap['localeMetadata']
   resolveMatching(signal: AbortSignal): Promise<string[]>; refresh(ids: readonly string[]): Promise<void>; openDocument(id: string): void; onQueryChange(patch: Partial<SearchState>): void
@@ -293,7 +297,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   entry => t(entry.id === 'views' ? 'collections.views.title' : 'collections.columns.configure'))
   const client = useDashboardClient()
   const queryClient = useQueryClient()
-  const [hierarchyView, setHierarchyView] = useState(false)
+  const hierarchyView = model.hierarchy === true && searchState.view === 'tree'
+  const [treeSearch, setTreeSearch] = useState('')
   const [organizing, setOrganizing] = useState(false)
   const [hierarchySettings, setHierarchySettings] = useState(false)
   const hierarchyQuery = useQuery({
@@ -301,6 +306,19 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     enabled: model.hierarchy === true,
     queryFn: ({ signal }) => client.hierarchy(model.id, { locale: allLocales ? 'all' : locale, stage }, signal),
   })
+  const hierarchy = hierarchyQuery.data
+  const needsHierarchyLocale = allLocales && hierarchy?.mode === 'per-locale'
+  const canManageHierarchy = model.hierarchy && mutationsAllowed
+  const canOrganize = canManageHierarchy && stage === 'draft'
+  const hierarchyScope = hierarchy && <span className="inline-flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+    {hierarchy.mode === 'global' ? <>
+      <icons.localization.shared className="size-4 shrink-0" aria-hidden="true" />
+      {t('hierarchy.sharedScope')}
+    </> : <>
+      {t('hierarchy.localizedScope')}
+      {!allLocales && locale && <LocaleLabel locale={locale} metadata={localeMetadata} />}
+    </>}
+  </span>
   const remembered = useMemo<ReturnType<typeof readSelection>>(() => persistSelection ? readSelection(selectionKey) : { ids: {}, all: false }, [selectionKey, persistSelection])
   const [selectionState, setSelectionState] = useState(() => ({ key: selectionKey, ...remembered }))
   const { ids: selection, all: allMatching } = selectionState.key === selectionKey ? selectionState : remembered
@@ -549,7 +567,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   const canReplace = writable && model.fields.some(field => field.name !== model.manualOrderField && replaceableText(field))
   const showTrash = stage === 'draft' && supportsTrash(model)
   const pageSelected = result.docs.length > 0 && result.docs.every(document => selection[document.id])
-  const actionBlocked = refreshing || staleRows || Boolean(listError) || requestPending || creating || editing || Boolean(operation)
+  const pageBusy = refreshing || staleRows || Boolean(listError) || requestPending || creating || editing || Boolean(operation)
+  const actionBlocked = hierarchyView || pageBusy
   const contextRow = rowData.find(row => row.id === contextRowId)
   function rowIdAt(target: EventTarget | null) {
     return target instanceof Element
@@ -679,12 +698,15 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     onOrder={order => instance.setColumnOrder([...(writable ? ['select'] : []), ...order.filter(id => id !== 'updatedAt'),
       ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])])}
     onRestoreDefaults={() => updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })} />
-  const hierarchyControls = model.hierarchy && <div className="flex items-center gap-1">
-    <Button type="button" size="sm" variant={hierarchyView ? 'outline' : 'ghost'} onClick={() => setHierarchyView(false)}>{t('hierarchy.table')}</Button>
-    <Button type="button" size="sm" variant={hierarchyView ? 'outline' : 'ghost'} onClick={() => setHierarchyView(true)} disabled={allLocales && hierarchyQuery.data?.mode === 'per-locale'}>{t('hierarchy.tree')}</Button>
-    {stage === 'draft' && <Button type="button" size="sm" variant="secondary" onClick={() => setOrganizing(true)} disabled={!hierarchyQuery.data || Boolean(allLocales && hierarchyQuery.data.mode === 'per-locale')}>{t('hierarchy.organizeAction')}</Button>}
-    <Button type="button" size="sm" variant="ghost" onClick={() => setHierarchySettings(true)} disabled={!hierarchyQuery.data}>{t('hierarchy.settings.title')}</Button>
-  </div>
+  const viewSwitcher = model.hierarchy && <ToggleGroup size="sm" variant="outline" spacing={0}
+    value={[hierarchyView ? 'tree' : 'table']} aria-label={t('hierarchy.viewMode')} onValueChange={([view]) => {
+      if (view === 'tree' || view === 'table') onViewChange(view === 'tree' ? view : undefined)
+    }}>
+    <ToggleGroupItem type="button" value="table">{t('hierarchy.table')}</ToggleGroupItem>
+    <ToggleGroupItem type="button" value="tree">{t('hierarchy.tree')}</ToggleGroupItem>
+  </ToggleGroup>
+  const organizeAction = canOrganize && <Button type="button" size="sm" variant="secondary" onClick={() => setOrganizing(true)}
+    disabled={!hierarchy || needsHierarchyLocale}>{t('hierarchy.organizeAction')}</Button>
   const toolbarControls = new Map<string, ReactNode>([
     ['views', <span key="views">{savedViews}</span>],
     ['columns', <span key="columns">{columnMenu}</span>],
@@ -698,7 +720,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     ...collectionSortFields(model.fields),
   ].filter(field => !visibleSorts.has(field.id))
   const sortingByOtherField = otherSorts.some(field => field.id === sorting.id)
-  const hasCollectionActions = canEditCells || canReplace || showTrash || writable && model.manualOrderField || workspaceActions.length > 0 || otherSorts.length > 0
+  const customizeLayout = !hierarchyView && collectionLayout.available
+  const hasCollectionActions = customizeLayout || model.hierarchy || showTrash || workspaceActions.length > 0 ||
+    !hierarchyView && (canEditCells || canReplace || writable && model.manualOrderField || otherSorts.length > 0)
   const titleActions = hasCollectionActions && <DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton ref={actionsTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
@@ -706,8 +730,14 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       </IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
-      <WorkspaceMenuItems actions={[...workspaceActions, ...(canEditCells ? [editCells!] : []), ...(canReplace ? [replaceMatching!] : [])]} disabled={actionBlocked} />
-      {writable && model.manualOrderField && <DropdownMenu.Item disabled={actionBlocked}
+      <WorkspaceMenuItems actions={[...workspaceActions, ...(!hierarchyView && canEditCells ? [editCells!] : []), ...(!hierarchyView && canReplace ? [replaceMatching!] : [])]} disabled={pageBusy} />
+      {customizeLayout && <DropdownMenu.Item disabled={!collectionLayout.canEdit || collectionLayout.editing} onSelect={collectionLayout.startEditing}>
+        <icons.action.configure aria-hidden="true" />{t('navigation.layout.customize')}
+      </DropdownMenu.Item>}
+      {model.hierarchy && <DropdownMenu.Item disabled={!canManageHierarchy || !hierarchy} onSelect={() => setHierarchySettings(true)}>
+        <icons.navigation.settings aria-hidden="true" />{t('hierarchy.settings.title')}
+      </DropdownMenu.Item>}
+      {!hierarchyView && writable && model.manualOrderField && <DropdownMenu.Item disabled={actionBlocked}
         onSelect={() => onSort(manual ? '-updatedAt' : model.manualOrderField!)}>
         <BarsThree className="me-2 shrink-0" aria-hidden="true" /> {manual ? t('collections.actions.sortUpdated') : t('collections.actions.manualOrder')}
       </DropdownMenu.Item>}
@@ -716,7 +746,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
           <icons.action.delete className="me-2 shrink-0" aria-hidden="true" /> {t('collections.actions.viewTrash')}
         </Link>
       </DropdownMenu.Item>}
-      {otherSorts.length > 0 && <DropdownMenu.SubMenu>
+      {!hierarchyView && otherSorts.length > 0 && <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger disabled={creating || editing}>{t('collections.table.sortOtherFields')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--available-height)]`}>
           <DropdownMenu.RadioGroup value={sortingByOtherField ? sorting.id : ''} onValueChange={id => instance.setSorting({ id, desc: sorting.desc })}>
@@ -734,6 +764,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     </DropdownMenu.Content>
   </DropdownMenu>
   const beforeTable = <>
+    {collectionLayout.editing ? collectionLayout.editor : collectionLayout.layouts.isError &&
+      <InlineError error={collectionLayout.layouts.error} retry={() => void collectionLayout.layouts.refetch()} />}
     {!editing && !staleRows && listError}
     {manual && writable && !canOrder && !refreshing && !listError && <Text size="small" className="text-muted-foreground">
       {t(orderScope && !ranksReady ? 'collections.ordering.invalidRanks'
@@ -755,16 +787,22 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   return <>
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout
-        heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions} actions={createAction} />}
-        toolbar={(model.titleField || filterable.length > 0 || columnMenu || updating || hierarchyControls) && <CollectionToolbar instance={instance} views={<div className="flex flex-wrap items-center justify-end gap-2">
-          {hierarchyControls}{collectionLayout.editor}{orderedToolbarControls}
-        </div>}
-          searchLabel={model.titleField ? t('collections.table.searchDocuments') : undefined} refreshing={updating && !editing} />}
-        beforeTable={beforeTable}>
-        {hierarchyView && model.hierarchy && hierarchyQuery.data
-          ? allLocales && hierarchyQuery.data.mode === 'per-locale'
-            ? <Text size="small" role="status" className="px-6 py-10 text-center text-muted-foreground">{t('hierarchy.chooseLocale')}</Text>
-            : <HierarchyTree nodes={hierarchyQuery.data.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} {...(stage === 'draft' ? { onCreateChild: createChild } : {})} searchable />
+        heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions}
+          actions={hierarchyScope || organizeAction || createAction ? <>{hierarchyScope}{organizeAction}{createAction}</> : undefined} />}
+        toolbar={<CollectionToolbar instance={instance}
+          views={hierarchyView ? viewSwitcher : <>{viewSwitcher}{orderedToolbarControls}</>}
+          search={hierarchyView && !needsHierarchyLocale ? <SearchInput aria-label={t('hierarchy.search')} value={treeSearch} onChange={event => setTreeSearch(event.target.value)} /> : undefined}
+          searchLabel={!hierarchyView && model.titleField ? t('collections.table.searchDocuments') : undefined}
+          showFilters={!hierarchyView} refreshing={!hierarchyView && updating && !editing} />}
+        beforeTable={hierarchyView ? undefined : beforeTable}>
+        {hierarchyView
+          ? hierarchyQuery.isError
+            ? <ErrorPanel title={t('collections.unavailable.loadFailed')} error={hierarchyQuery.error} retrying={hierarchyQuery.isFetching} retry={() => void hierarchyQuery.refetch()} />
+            : needsHierarchyLocale
+              ? <Text size="small" role="status" className="px-6 py-10 text-center text-muted-foreground">{t('hierarchy.chooseLocale')}</Text>
+              : hierarchy
+                ? <HierarchyTree nodes={hierarchy.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} search={treeSearch} {...(canOrganize ? { onCreateChild: createChild } : {})} />
+                : <CollectionSkeleton label={t('hierarchy.tree')} />
           : staleRows ? !editing && listError : <CollectionCells.Provider value={cells}><ContextActions actions={rowActions}>
           <div className="min-w-0" onContextMenuCapture={event => {
             const id = rowIdAt(event.target)
@@ -783,7 +821,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       </CollectionLayout>
       {!hierarchyView && !actionBlocked && !registry?.paletteOpen && <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />}
     </DataTable>
-    {organizing && hierarchyQuery.data && <HierarchyOrganizer open={organizing} onOpenChange={setOrganizing} snapshot={hierarchyQuery.data} label={model.labels?.plural ?? model.label}
+    {organizing && hierarchyQuery.data && <HierarchyOrganizer open={organizing} onOpenChange={setOrganizing} snapshot={hierarchyQuery.data} label={model.labels?.plural ?? model.label} scope={hierarchyScope}
       onOpenDocument={openDocument} save={input => client.saveHierarchy(model.id, { ...input, ...((allLocales ? 'all' : locale) ? { locale: allLocales ? 'all' : locale! } : {}) }).then(snapshot => {
         queryClient.setQueryData(['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, stage], snapshot)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
@@ -792,7 +830,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       })} />}
     {hierarchySettings && hierarchyQuery.data && <HierarchySettings open={hierarchySettings} onOpenChange={setHierarchySettings} snapshot={hierarchyQuery.data} locales={locales} {...(locale ? { locale } : {})}
       onSave={input => client.setHierarchyMode(model.id, { ...input, ...((allLocales ? 'all' : locale) ? { locale: allLocales ? 'all' : locale! } : {}) }).then(snapshot => {
-        queryClient.setQueryData(['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, stage], snapshot)
+        queryClient.setQueryData(['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, 'draft'], snapshot)
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy', model.id] })
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model.id] })
         return snapshot

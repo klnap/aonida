@@ -15,18 +15,20 @@ import type { DataTableRowData } from '../../components/data-table.js'
 import type { UseDataTableReturn } from '../../components/data-table.js'
 import { useTranslation } from 'react-i18next'
 
-export function CollectionToolbar({ instance, views, searchLabel, refreshing, filterRow }: {
+export function CollectionToolbar({ instance, views, search, searchLabel, refreshing, filterRow, showFilters = true }: {
   instance: Pick<UseDataTableReturn<DataTableRowData>, 'getFilters' | 'getFiltering' | 'addFilter' | 'clearFilters'>
   views: ReactNode
+  search?: ReactNode
   searchLabel?: string | undefined
   refreshing?: boolean
   filterRow?: ReactNode
+  showFilters?: boolean
 }) {
   const { t } = useTranslation('dashboard')
-  const filters = instance.getFiltering()
+  const filters = showFilters ? instance.getFiltering() : {}
   const hasFilters = Object.keys(filters).length > 0
   const hasActiveFilters = Object.values(filters).some(value => value != null && value !== '' && (!Array.isArray(value) || value.length > 0))
-  const filterOptions = instance.getFilters()
+  const filterOptions = showFilters ? instance.getFilters() : []
   const available = filterOptions.filter(filter => !Object.hasOwn(filters, filter.id))
   const addTrigger = useRef<HTMLButtonElement>(null)
   const openingFilter = useRef(false)
@@ -42,8 +44,8 @@ export function CollectionToolbar({ instance, views, searchLabel, refreshing, fi
   return <div className="min-w-0">
     <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
       <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">
-        {searchLabel && <div className="w-64 min-w-0 max-w-full shrink">
-          <DataTable.Search aria-label={searchLabel} />
+        {(search || searchLabel) && <div className="w-64 min-w-0 max-w-full shrink">
+          {search ?? <DataTable.Search aria-label={searchLabel} />}
         </div>}
         {refreshing && <Text size="xsmall" className="text-muted-foreground" role="status">{t('collections.table.updating')}</Text>}
       </div>
