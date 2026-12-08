@@ -108,7 +108,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       'localized fixed typed table values and stable row identities survive document persistence')
     assert(composition.rows[0]?.cells.material === 'Cotton' && composition.rows[0]?.cells.percentage === 80 && composition.rows[0]?.cells.origin === 'Unknown',
       'shared fixed table values apply native typed column defaults during document creation')
-    assert(specifications.columns.length === 8 && specifications.columns[0]?.id.startsWith('col_') && specifications.rows[0]?.id.startsWith('row_') &&
+    assert(specifications.columns.length === 8 && specifications.columns[0]?.id.startsWith('col_') && specifications.columns[0]?.label === 'Material' && specifications.rows[0]?.id.startsWith('row_') &&
       specifications.rows[0]?.cells[specificationColumnIds[0]!] === 'Cotton' && specifications.rows[0]?.cells[specificationColumnIds[1]!] === 'Natural fiber' &&
       specifications.rows[0]?.cells[specificationColumnIds[2]!] === 80 && specifications.rows[0]?.cells[specificationColumnIds[3]!] === true &&
       specifications.rows[0]?.cells[specificationColumnIds[4]!] === 'pl' && specifications.rows[0]?.cells[specificationColumnIds[5]!] === '2026-12-01' &&
@@ -178,6 +178,82 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       'revision restore revalidates and restores the historical dynamic table schema')
     await expectRejected(() => cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: restoredTable.version!,
       data: { sizeChart: { rows: [{ id: 'row_00000000000000000000000000', cells: { size: 'L', width: 'wide' } }] } } }), 'invalid fixed table cell types are rejected')
+
+    const nestedIds = Array.from({ length: 2 }, () => createTableColumnId())
+    const nestedDocument = await cms.api.create({ model: 'products', locale: 'pl', data: {
+      title: `Nested tables ${tableSuffix}`, slug: `nested-tables-${tableSuffix}`, price: 5,
+      tableGroup: { contents: { rows: [{ cells: { label: 'Shared', quantity: 2 } }] } },
+      tableRows: [{ label: 'Polski', contents: { rows: [{ cells: { label: 'Polish item', quantity: 3 } }] } }],
+      tableBlocks: [{ type: 'table-content', contents: {
+        columns: [{ id: nestedIds[0]!, label: 'Label', type: 'text' }, { id: nestedIds[1]!, label: 'Quantity', type: 'number', min: 0 }],
+        rows: [{ cells: { [nestedIds[0]!]: 'Polish block', [nestedIds[1]!]: 4 } }],
+      } }],
+    } })
+    await cms.api.createLocale({ model: 'products', id: nestedDocument.id, locale: 'en', expectedVersion: nestedDocument.version!, data: {
+      title: `Nested tables EN ${tableSuffix}`, slug: `nested-tables-en-${tableSuffix}`,
+      tableRows: [{ label: 'English', contents: { rows: [{ cells: { label: 'English item', quantity: 7 } }] } }],
+      tableBlocks: [{ type: 'table-content', contents: {
+        columns: [{ id: nestedIds[0]!, label: 'Label', type: 'text' }, { id: nestedIds[1]!, label: 'Quantity', type: 'number', min: 0 }],
+        rows: [{ cells: { [nestedIds[0]!]: 'English block', [nestedIds[1]!]: 8 } }],
+      } }],
+    } })
+    const nestedPolish = await cms.api.findById({ model: 'products', id: nestedDocument.id, locale: 'pl' })
+    const nestedEnglish = await cms.api.findById({ model: 'products', id: nestedDocument.id, locale: 'en' })
+    const groupTable = nestedPolish?.tableGroup as unknown as { contents: { rows: { id: string; cells: Record<string, unknown> }[] } }
+    const polishArray = nestedPolish?.tableRows as unknown as { id: string; label: string; contents: { rows: { id: string; cells: Record<string, unknown> }[] } }[]
+    const polishBlocks = nestedPolish?.tableBlocks as unknown as { id: string; type: string; contents: { columns: { id: string }[]; rows: { id: string; cells: Record<string, unknown> }[] } }[]
+    const englishArray = nestedEnglish?.tableRows as unknown as { label: string; contents: { rows: { cells: Record<string, unknown> }[] } }[]
+    const englishBlocks = nestedEnglish?.tableBlocks as unknown as { type: string; contents: { rows: { cells: Record<string, unknown> }[] } }[]
+    assert(groupTable.contents.rows[0]?.id.startsWith('row_') && groupTable.contents.rows[0]?.cells.quantity === 2 &&
+      polishArray[0]?.id.startsWith('itm_') && polishArray[0].contents.rows[0]?.id.startsWith('row_') && polishArray[0].contents.rows[0]?.cells.quantity === 3 &&
+      polishBlocks[0]?.id.startsWith('blk_') && polishBlocks[0].contents.rows[0]?.id.startsWith('row_') && polishBlocks[0].contents.rows[0]?.cells[nestedIds[1]!] === 4,
+      'nested fixed and dynamic tables persist with stable group, array, block, row and column identities')
+    assert(englishArray[0]?.label === 'English' && englishArray[0].contents.rows[0]?.cells.label === 'English item' &&
+      englishBlocks[0]?.contents.rows[0]?.cells[nestedIds[0]!] === 'English block' &&
+      (nestedEnglish?.tableGroup as typeof groupTable).contents.rows[0]?.cells.label === 'Shared',
+      'localized array and block table values remain independent while shared group table values carry across locales')
+    await expectRejected(() => cms.api.update({ model: 'products', id: nestedDocument.id, locale: 'pl', expectedVersion: nestedEnglish!.version!,
+      data: { tableRows: [{ id: polishArray[0]!.id, label: 'Polski', contents: { rows: [{ id: polishArray[0]!.contents.rows[0]!.id, cells: { label: 'Bad', quantity: -1 } }] } }] } }),
+    'native constraints reject invalid table cells inside array items')
+
+    const prePublishVersion = (await cms.api.findById({ model: 'products', id: nestedDocument.id, locale: 'en' }))!.version as number
+    const publishedPolish = await cms.api.publish({ model: 'products', id: nestedDocument.id, locale: 'pl', includeShared: true, expectedVersion: prePublishVersion })
+    const publishedEnglish = await cms.api.publish({ model: 'products', id: nestedDocument.id, locale: 'en', expectedVersion: publishedPolish!.version as number })
+    assert(publishedEnglish !== null, 'nested table values publish independently for each locale')
+    const nestedPublishedRows = await sql.unsafe(`SELECT p.table_group_contents, l.table_rows, l.table_blocks FROM products_published p JOIN products_locales_published l ON l.parent_id = p.id WHERE p.id = $1 AND l.locale = 'pl'`, [nestedDocument.id]) as { table_group_contents: unknown; table_rows: unknown; table_blocks: unknown }[]
+    assert((nestedPublishedRows[0]?.table_group_contents as { rows: unknown[] }).rows.length === 1 &&
+      (nestedPublishedRows[0]?.table_rows as unknown[]).length === 1 && (nestedPublishedRows[0]?.table_blocks as unknown[]).length === 1,
+      'publication stores nested table containers in their shared and localized JSONB scopes')
+    const nestedLocaleHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, locale: 'pl', scope: 'locale', limit: 10 })
+    const nestedSharedHistory = await cms.api.findRevisions({ model: 'products', id: nestedDocument.id, scope: 'shared', limit: 10 })
+    const nestedLocaleRevision = nestedLocaleHistory.docs[0]
+    const nestedSharedRevision = nestedSharedHistory.docs[0]
+    if (!nestedLocaleRevision || !nestedSharedRevision) throw new Error('Nested table publication did not create scope revisions.')
+    const nestedPublicRuntime = await createRuntime({ ...config, database: postgres({ url, maxConnections: 2 }) })
+    try {
+      const nestedPublic = await nestedPublicRuntime.content.query({ operation: 'findById', collection: 'products', id: nestedDocument.id, locale: 'pl', select: {
+        tableGroup: { contents: true }, tableRows: { label: true, contents: true }, tableBlocks: { $on: { 'table-content': { contents: true } } },
+      } }) as { tableGroup?: typeof groupTable; tableRows?: typeof polishArray; tableBlocks?: typeof polishBlocks }
+      assert(nestedPublic.tableGroup?.contents.rows[0]?.cells.quantity === 2 && nestedPublic.tableRows?.[0]?.contents.rows[0]?.cells.label === 'Polish item' &&
+        nestedPublic.tableBlocks?.[0]?.contents.rows[0]?.cells[nestedIds[1]!] === 4,
+        'Content API projects complete nested table values through groups, arrays and block selections')
+    } finally { await nestedPublicRuntime.close() }
+    const changedNested = await cms.api.update({ model: 'products', id: nestedDocument.id, locale: 'pl', expectedVersion: publishedEnglish!.version as number,
+      data: { tableRows: [{ id: polishArray[0]!.id, label: 'Changed', contents: polishArray[0]!.contents }],
+        tableBlocks: [{ id: polishBlocks[0]!.id, type: 'table-content', contents: { ...polishBlocks[0]!.contents, rows: [{ ...polishBlocks[0]!.contents.rows[0]!, cells: { ...polishBlocks[0]!.contents.rows[0]!.cells, [nestedIds[1]!]: 99 } }] } }] } as unknown as Record<string, JsonValue> })
+    assert(changedNested.version !== publishedEnglish!.version, 'draft nested table edits advance the containing document version')
+    const restoredNested = await cms.api.restoreRevision({ model: 'products', id: nestedDocument.id, revisionId: nestedLocaleRevision.id,
+      locale: 'pl', expectedVersion: changedNested.version as number })
+    const restoredNestedLocale = restoredNested as unknown as { tableRows: typeof polishArray; tableBlocks: typeof polishBlocks }
+    assert(restoredNestedLocale.tableRows[0]?.contents.rows[0]?.cells.quantity === 3 && restoredNestedLocale.tableBlocks[0]?.contents.rows[0]?.cells[nestedIds[1]!] === 4,
+      'localized revision restore revalidates nested table values')
+    const currentNested = await cms.api.findById({ model: 'products', id: nestedDocument.id, locale: 'pl' })
+    const changedShared = await cms.api.update({ model: 'products', id: nestedDocument.id, locale: 'pl', expectedVersion: currentNested!.version as number,
+      data: { tableGroup: { contents: { rows: [{ id: groupTable.contents.rows[0]!.id, cells: { label: 'Changed shared', quantity: 10 } }] } } } as unknown as Record<string, JsonValue> })
+    const restoredShared = await cms.api.restoreRevision({ model: 'products', id: nestedDocument.id, revisionId: nestedSharedRevision.id,
+      includeShared: true, expectedVersion: changedShared.version as number })
+    const restoredGroup = restoredShared as unknown as { tableGroup: typeof groupTable }
+    assert(restoredGroup.tableGroup.contents.rows[0]?.cells.quantity === 2, 'shared revision restore revalidates nested group table values')
 
     const smallTableValue = { rows: [{ cells: { size: 'M', width: 42, length: 60 } }] }
     const smallStarted = performance.now()

@@ -311,7 +311,7 @@ function validateDynamicColumns(field: CompiledField, value: unknown, path: stri
       })
     } else if (column.options !== undefined) throw invalid(`${columnPath}.options`, 'options are only supported for select columns', { reason: 'invalidColumnConfig' })
     const dataType = type === 'number' ? 'number' : type === 'checkbox' ? 'boolean' : type === 'date' ? 'date' : type === 'datetime' ? 'datetime' : 'string'
-    return { name: id, path: `${field.path}.columns.${id}`, type, dataType, localized: field.localized, required: column.required === true, unique: false, trackChanges: true,
+    return { name: id, path: `${field.path}.columns.${id}`, label: column.label, type, dataType, localized: field.localized, required: column.required === true, unique: false, trackChanges: true,
       ...(column.min !== undefined ? { min: column.min as number } : {}), ...(column.max !== undefined ? { max: column.max as number } : {}),
       ...(column.minLength !== undefined ? { minLength: column.minLength as number } : {}), ...(column.maxLength !== undefined ? { maxLength: column.maxLength as number } : {}),
       ...(compiledOptions ? { options: compiledOptions } : {}) }

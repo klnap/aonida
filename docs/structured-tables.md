@@ -44,13 +44,13 @@ The stored and public value is `{ columns: [{ id, label, type, ...constraints }]
 
 Supported types are `text`, `textarea`, `number`, `checkbox`, `select`, `date`, `datetime`, and `link`. They preserve string, number, boolean, select value, date, and ISO date-time semantics. Select columns require unique options. `number` supports `min`/`max`; text types support `minLength`/`maxLength`; every column may be required.
 
-The defaults are 100 columns and 1,000 rows per field. Developer limits can lower these; the hard configuration bounds are 100 columns and 2,000 rows. A table can contain at most 10,000 cells and each serialized value is limited to 2 MB. Unsupported field types, nested schemas, relationships, media, and Rich Text are rejected.
+The defaults are 100 columns and 1,000 rows per field. Developer limits can lower these; the hard configuration bounds are 100 columns and 2,000 rows. A table can contain at most 10,000 cells and each serialized value is limited to 2 MB. Unsupported column types, relationships, media, and Rich Text columns are rejected. Tables can be composed in supported groups, arrays, and blocks when the container's localization and storage shape is supported by the selected database adapter. For PostgreSQL, nested table values persist as JSONB inside the containing group, array item, or block; mixed-localization array/block shapes remain unsupported.
 
 ## Localization and lifecycle
 
 The table follows its containing field's localization setting. A nonlocalized table is shared by the document's locales; a localized table stores its entire value, including dynamic column definitions, in each locale. Fixed child definitions inherit the table field's scope. Mixed shared/localized columns inside one table are not supported. This works with document localization, field localization, runtime locale registration, and the existing All Locales workspace.
 
-Cell and schema changes are normal document form changes and use the existing save queue, concurrency checks, revisions, restore validation, draft/published lifecycle, and cache invalidation. The server validates all values, identities, type configuration, constraints, and payload size. DataGrid selection, focus, scroll state, and clipboard selection are presentation state only.
+Cell and schema changes are normal document form changes and use the existing save queue, concurrency checks, revisions, restore validation, draft/published lifecycle, and cache invalidation. Nested tables follow the containing document scope and lifecycle; their rows and dynamic columns do not have independent persistence. The server validates all values, identities, type configuration, constraints, and payload size. DataGrid selection, focus, scroll state, and clipboard selection are presentation state only.
 
 ## Content API, SDK, and rendering
 

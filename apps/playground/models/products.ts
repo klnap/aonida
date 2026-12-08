@@ -46,6 +46,24 @@ export const Products: Collection = {
       maxRows: 100,
     }),
     {
+      name: 'tableGroup', type: 'group', localized: false, content: { public: true },
+      fields: [table({ name: 'contents', label: 'Group table', content: { public: true },
+        columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', min: 0, label: 'Quantity' }] })],
+    },
+    {
+      name: 'tableRows', type: 'array', localized: true, content: { public: true },
+      fields: [
+        { name: 'label', type: 'text', localized: true, content: { public: true } },
+        table({ name: 'contents', label: 'Array item table', content: { public: true },
+          columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', min: 0, label: 'Quantity' }] }),
+      ],
+    },
+    {
+      name: 'tableBlocks', type: 'blocks', localized: true, content: { public: true },
+      blocks: [{ id: 'table-content', label: 'Table content', fields: [table({ name: 'contents', label: 'Block table', content: { public: true },
+        allowedColumnTypes: ['text', 'number'], maxColumns: 4, maxRows: 10 })] }],
+    },
+    {
       name: 'images', type: 'array', localized: false, content: { public: true },
       fields: [
         { name: 'image', type: 'assetUsage', relationTo: 'assets', localized: false, content: { public: true, media: ['alt', 'url', 'width', 'height'] } },

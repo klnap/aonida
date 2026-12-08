@@ -42,6 +42,9 @@
       "@aonida/cms/ui": [
         "./packages/cms/src/ui.ts"
       ],
+      "@aonida/cms/ui/table": [
+        "./packages/cms/src/ui-table.ts"
+      ],
       "@aonida/cms/ui/react": [
         "./packages/cms/src/ui/react.ts"
       ],
