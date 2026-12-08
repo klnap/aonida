@@ -29,6 +29,7 @@ export const dashboardReservedSegments = [
   'content-health',
   'ui-playground',
   'settings',
+  'access-management',
   'account',
   'extensions',
   '_assets',

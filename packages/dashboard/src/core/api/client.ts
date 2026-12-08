@@ -208,6 +208,42 @@ export class DashboardClient {
   revokeSession(token: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token }) }
   revokeOtherSessions(): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', {}) }
 
+  listAccessUsers(input: { query?: string; status?: 'active' | 'inactive'; roleId?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessUserList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    if (input.status) params.set('status', input.status)
+    if (input.roleId) params.set('roleId', input.roleId)
+    return this.#request(`/management/v1/access/users?${params}`, signal, isAccessUserList)
+  }
+  listAccessRoles(signal?: AbortSignal): Promise<readonly AccessRole[]> {
+    return this.#request('/management/v1/access/roles', signal, (value): value is { contractVersion: 1; roles: readonly AccessRole[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
+  }
+  listAccessPermissions(signal?: AbortSignal): Promise<readonly AccessPermission[]> {
+    return this.#request('/management/v1/access/permissions', signal, (value): value is { contractVersion: 1; permissions: readonly AccessPermission[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.permissions) && value.permissions.every(isAccessPermission)).then(result => result.permissions)
+  }
+  createAccessRole(input: { name: string; description: string; permissions: readonly string[] }): Promise<AccessRole> {
+    return this.#mutation('/management/v1/access/roles', 'POST', input,
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+  }
+  updateAccessRole(id: string, input: { name: string; description: string; permissions: readonly string[]; expectedVersion: number }): Promise<AccessRole> {
+    return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+  }
+  deleteAccessRole(id: string): Promise<unknown> {
+    return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
+  }
+  replaceUserRoles(userId: string, roleIds: readonly string[]): Promise<unknown> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/roles`, 'PUT', { roleIds },
+      (value): value is { contractVersion: 1; userId: string } => isRecord(value) && value.contractVersion === 1 && value.userId === userId)
+  }
+  setUserStatus(userId: string, expectedVersion: number, status: 'active' | 'inactive'): Promise<AccessUser> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+  }
+
   listCredentials(): Promise<readonly ManagementCredential[]> {
     return this.#request('/management/v1/credentials', undefined, (value): value is ManagementCredentialListResponse => isRecord(value) && Array.isArray(value.credentials)).then(result => result.credentials)
   }
@@ -574,6 +610,26 @@ export class DashboardClient {
     if (!isResponse(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')
     return body
   }
+}
+
+interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; total: number; page: number; limit: number }
+interface AccessPermission { id: string; resource: string; action: string; label: string | Record<string, string>; group: string; protected?: boolean }
+function isAccessPermission(value: unknown): value is AccessPermission {
+  return isRecord(value) && isString(value.id) && isString(value.resource) && isString(value.action) &&
+    (isString(value.label) || isRecord(value.label) && Object.values(value.label).every(isString)) && isString(value.group) && (value.protected === undefined || typeof value.protected === 'boolean')
+}
+function isAccessRole(value: unknown): value is AccessRole {
+  return isRecord(value) && isString(value.id) && isString(value.name) && isString(value.description) && Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessUser(value: unknown): value is AccessUser {
+  return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&
+    isRecord(value.profile) && (value.status === 'active' || value.status === 'inactive') && typeof value.owner === 'boolean' && Array.isArray(value.roles) && value.roles.every(isAccessRole) &&
+    Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessUserList(value: unknown): value is AccessUserList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
 }
 
 function isErrorBody(value: unknown): value is DashboardErrorBody {

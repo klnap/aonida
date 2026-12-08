@@ -1,0 +1,186 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Alert } from '../../components/ui/alert.js'
+import { Button } from '../../components/ui/button.js'
+import { Input } from '../../components/ui/input.js'
+import { Textarea } from '../../components/ui/textarea.js'
+import { createDataTableColumnHelper, DataTable, useDataTable } from '../../components/data-table.js'
+import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
+import { Page, Section } from '../../layouts/page.js'
+import { useDashboardClient } from '../../core/api/dashboard-queries.js'
+
+const pageSize = 20
+
+/** Owner-only user and role assignment surface. Server-side Management routes enforce the Owner grant. */
+export function AccessManagement() {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all')
+  const [roleFilter, setRoleFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({})
+  const [pending, setPending] = useState<string>()
+  const [error, setError] = useState<string>()
+  const [view, setView] = useState<'users' | 'roles'>('users')
+  const users = useQuery({
+    queryKey: ['dashboard', 'access', 'users', search, status, roleFilter, page],
+    queryFn: () => client.listAccessUsers({ ...(search ? { query: search } : {}), ...(status === 'all' ? {} : { status }), ...(roleFilter ? { roleId: roleFilter } : {}), page, limit: pageSize }),
+    staleTime: 0,
+  })
+  const roles = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
+  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }) }
+  const run = async (id: string, operation: () => Promise<unknown>) => {
+    setPending(id); setError(undefined)
+    try { await operation(); await refresh() }
+    catch { setError(t('access.saveFailed')) }
+    finally { setPending(undefined) }
+  }
+  const rows = users.data?.users ?? []
+  const totalPages = Math.max(1, Math.ceil((users.data?.total ?? 0) / pageSize))
+  type UserRow = NonNullable<typeof users.data>['users'][number]
+  const userColumn = createDataTableColumnHelper<UserRow>()
+  const userColumns = useMemo(() => [
+    userColumn.display({ id: 'user', header: t('access.user'), cell: ({ row: { original: user } }) => <div><div className="font-medium text-foreground">{user.name || user.email}{user.owner && <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-[11px]">{t('access.owner')}</span>}</div><div className="text-xs">{user.email}</div></div> }),
+    userColumn.display({ id: 'roles', header: t('access.roles'), cell: ({ row: { original: user } }) => {
+      const roleIds = selectedRoles[user.userId] ?? user.roles.map(role => role.id)
+      const changed = selectedRoles[user.userId] !== undefined && [...roleIds].sort().join('\\0') !== user.roles.map(role => role.id).sort().join('\\0')
+      return <details className="group"><summary className="cursor-pointer text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.roleCount', { count: user.roles.length })}</summary>
+        {user.owner ? <p className="mt-2 text-xs text-muted-foreground">{t('access.ownerProtected')}</p> : <div className="mt-2 grid gap-2">
+          {(roles.data ?? []).map(role => <label key={role.id} className="flex items-center gap-2 text-xs text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={pending !== undefined} onChange={event => setSelectedRoles(current => ({ ...current, [user.userId]: event.target.checked ? [...roleIds, role.id] : roleIds.filter(id => id !== role.id) }))} />{role.name}</label>)}
+          {changed && <Button size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, () => client.replaceUserRoles(user.userId, roleIds))}>{t('access.saveRoles')}</Button>}
+        </div>}
+      </details>
+    } }),
+    userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
+    userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button> }),
+  ], [t, selectedRoles, roles.data, pending, client])
+  const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
+
+  return <div className="mx-auto w-full max-w-[1400px]">
+    <Page>
+      <Page.Header title={t('access.title')} subtitle={t('access.description')} />
+      <Page.Body>
+        {error && <Alert variant="destructive">{error}</Alert>}
+        <div className="flex gap-2" aria-label={t('access.title')}>
+          <Button variant={view === 'users' ? 'default' : 'ghost'} onClick={() => setView('users')}>{t('access.users')}</Button>
+          <Button variant={view === 'roles' ? 'default' : 'ghost'} onClick={() => setView('roles')}>{t('access.roles')}</Button>
+        </div>
+        {view === 'roles' ? <RoleManagement /> : <>
+        <Section>
+          <Section.Header><div className="min-w-0"><h2 className="text-sm font-semibold text-foreground">{t('access.users')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.usersDescription')}</p></div></Section.Header>
+          <Section.Body>
+            <form className="mb-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}>
+              <label className="grid min-w-56 flex-1 gap-1 text-xs text-muted-foreground">{t('access.search')}<Input value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.status')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1) }}>
+                <option value="all">{t('access.allStatuses')}</option><option value="active">{t('access.active')}</option><option value="inactive">{t('access.inactive')}</option>
+              </select></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.roleFilter')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={roleFilter} onChange={event => { setRoleFilter(event.target.value); setPage(1) }}>
+                <option value="">{t('access.allRoles')}</option>{(roles.data ?? []).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select></label>
+              <Button type="submit" variant="secondary">{t('access.searchAction')}</Button>
+            </form>
+            {users.isError || roles.isError ? <Alert variant="destructive">{t('access.loadFailed')}</Alert> : <DataTable.Surface><DataTable instance={userTable}><DataTable.Table emptyState={{ empty: { heading: t('access.noUsers') }, filtered: { heading: t('access.noUsers') } }} /></DataTable></DataTable.Surface>}
+            <div className="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{t('access.results', { count: users.data?.total ?? 0, page, pages: totalPages })}</span><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={page <= 1 || users.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= totalPages || users.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>
+          </Section.Body>
+        </Section>
+        </>}
+      </Page.Body>
+    </Page>
+  </div>
+}
+
+function RoleManagement() {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const roleQuery = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
+  const permissionQuery = useQuery({ queryKey: ['dashboard', 'access', 'permissions'], queryFn: () => client.listAccessPermissions(), staleTime: 60_000 })
+  const [editing, setEditing] = useState<string>()
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [selected, setSelected] = useState<string[]>([])
+  const [search, setSearch] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const roles = roleQuery.data ?? []
+  const permissions = permissionQuery.data ?? []
+  const prompt = useDashboardPrompt()
+  const groups = useMemo(() => {
+    const needle = search.trim().toLocaleLowerCase()
+    const grouped: Record<string, typeof permissions[number][]> = {}
+    for (const item of permissions) if (!item.protected && (!needle || `${item.id} ${item.resource} ${item.action} ${item.group} ${typeof item.label === 'string' ? item.label : Object.values(item.label).join(' ')}`.toLocaleLowerCase().includes(needle))) (grouped[item.group] ??= []).push(item)
+    return grouped
+  }, [permissions, search])
+  const begin = (role?: typeof roles[number]) => {
+    setEditing(role?.id ?? '')
+    setName(role?.name ?? '')
+    setDescription(role?.description ?? '')
+    setSelected(role ? [...role.permissions] : [])
+    setError(undefined)
+  }
+  const toggleGroup = (ids: readonly string[], checked: boolean) => setSelected(current => checked ? [...new Set([...current, ...ids])] : current.filter(id => !ids.includes(id)))
+  const save = async () => {
+    if (!name.trim() || busy) return
+    setBusy(true); setError(undefined)
+    try {
+      if (editing) {
+        const role = roles.find(item => item.id === editing)
+        if (!role) throw new Error('Role no longer exists')
+        await client.updateAccessRole(role.id, { name, description, permissions: selected, expectedVersion: role.version })
+      } else await client.createAccessRole({ name, description, permissions: selected })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] })
+      setEditing(undefined)
+    } catch { setError(t('access.saveFailed')) }
+    finally { setBusy(false) }
+  }
+  const remove = async (id: string) => {
+    const role = roles.find(item => item.id === id)
+    if (!role || !await prompt(t => ({ title: t('access.deleteRoleTitle', { name: role.name }), description: t('access.deleteRoleDescription'), confirmText: t('access.deleteRole'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
+    setBusy(true); setError(undefined)
+    try { await client.deleteAccessRole(id); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }) }
+    catch { setError(t('access.roleDeleteFailed')) }
+    finally { setBusy(false) }
+  }
+  return <div className="grid gap-4 xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.4fr)]">
+    <Section>
+      <Section.Header><div><h2 className="text-sm font-semibold text-foreground">{t('access.roles')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.rolesDescription')}</p></div><Button size="sm" onClick={() => begin()}>{t('access.createRole')}</Button></Section.Header>
+      <Section.Body className="grid gap-2">
+        {error && <Alert variant="destructive">{error}</Alert>}
+        {roleQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
+        {roles.map(role => <div key={role.id} className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+          <div className="min-w-0"><div className="truncate text-sm font-medium text-foreground">{role.name}</div><div className="text-xs text-muted-foreground">{t('access.permissionCount', { count: role.permissions.length })}</div></div>
+          <div className="flex shrink-0 gap-1"><Button size="sm" variant="secondary" disabled={busy} onClick={() => begin(role)}>{t('access.editRole')}</Button><Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(role.id)}>{t('access.deleteRole')}</Button></div>
+        </div>)}
+        {!roles.length && !roleQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noRoles')}</p>}
+      </Section.Body>
+    </Section>
+    {editing !== undefined && <Section>
+      <Section.Header><div><h2 className="text-sm font-semibold text-foreground">{editing ? t('access.editRole') : t('access.createRole')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.matrixDescription')}</p></div></Section.Header>
+      <Section.Body className="grid gap-4">
+        {error && <Alert variant="destructive">{error}</Alert>}
+        <label className="grid gap-1 text-xs text-muted-foreground">{t('access.roleName')}<Input value={name} maxLength={120} onChange={event => setName(event.target.value)} /></label>
+        <label className="grid gap-1 text-xs text-muted-foreground">{t('access.roleDescription')}<Textarea value={description} maxLength={1000} rows={2} onChange={event => setDescription(event.target.value)} /></label>
+        <label className="grid gap-1 text-xs text-muted-foreground">{t('access.permissionSearch')}<Input value={search} onChange={event => setSearch(event.target.value)} /></label>
+        {permissionQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
+        <div className="grid max-h-[55vh] gap-3 overflow-y-auto pe-1">
+          {Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).map(([group, entries]) => {
+            const ids = entries!.map(entry => entry.id)
+            const count = ids.filter(id => selected.includes(id)).length
+            return <fieldset key={group} className="rounded-md border border-border p-3">
+              <legend className="px-1 text-sm font-medium text-foreground">{group}</legend>
+              <label className="mb-2 flex items-center gap-2 border-b border-border pb-2 text-xs font-medium text-foreground"><input type="checkbox" checked={count === ids.length} ref={element => { if (element) element.indeterminate = count > 0 && count < ids.length }} onChange={event => toggleGroup(ids, event.target.checked)} />{t('access.selectGroup')}</label>
+              <div className="grid gap-2 sm:grid-cols-2">{entries!.map(permission => <label key={permission.id} className="flex min-w-0 items-start gap-2 text-xs text-foreground"><input type="checkbox" checked={selected.includes(permission.id)} onChange={event => toggleGroup([permission.id], event.target.checked)} /><span className="min-w-0"><span className="block">{typeof permission.label === 'string' ? permission.label : permission.label.en ?? permission.id}</span><code className="text-[10px] text-muted-foreground">{permission.id}</code></span></label>)}</div>
+            </fieldset>
+          })}
+          {Object.keys(groups).length === 0 && <p className="py-4 text-sm text-muted-foreground">{t('access.noPermissions')}</p>}
+        </div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" disabled={busy} onClick={() => setEditing(undefined)}>{t('common.actions.cancel')}</Button><Button disabled={busy || !name.trim()} loading={busy} onClick={() => void save()}>{t('common.actions.save')}</Button></div>
+      </Section.Body>
+    </Section>}
+  </div>
+}
