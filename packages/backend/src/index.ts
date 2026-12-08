@@ -32,7 +32,7 @@ export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, Conf
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
 export { principalActor } from './principal.js'
 export type { DelegatedPrincipal, HumanPrincipal, MachinePrincipal, RestrictedPrincipal, TrustedPrincipal } from './principal.js'
-export { authorizeAccess, isPermission, permissions } from './authorization.js'
+export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from './authorization.js'
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission } from './authorization.js'
 export { PermissionRegistry, corePermissions } from './permissions.js'
 export { createAccessManagementAPI } from './access-management.js'

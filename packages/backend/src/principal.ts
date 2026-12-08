@@ -10,8 +10,10 @@ export interface HumanPrincipal {
   readonly id: string
   readonly name: string
   readonly email: string
-  /** Explicit administrator grant held by the framework. Authenticated users without it are denied. */
-  readonly administrator: true
+  /** Owner bypass, derived only from the protected administrator grant in server state. */
+  readonly administrator: boolean
+  /** Current role permissions loaded from persistence for this request. Never accepted from a caller. */
+  readonly permissions: readonly string[]
 }
 
 /**

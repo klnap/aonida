@@ -59,6 +59,13 @@ export class PermissionRegistry {
   forResource(resource: string): readonly PermissionDefinition[] {
     return this.all().filter(definition => definition.resource === resource)
   }
+  /** Model action permissions and every nested field permission generated for that model. */
+  forModel(modelId: string): readonly PermissionDefinition[] {
+    const segment = resourceSegment(modelId)
+    const modelResource = `model.${segment}`
+    const fieldPrefix = `field.${segment}.`
+    return this.all().filter(definition => definition.resource === modelResource || definition.resource.startsWith(fieldPrefix))
+  }
 }
 
 function validatePermission(definition: PermissionDefinition, moduleId: string): void {

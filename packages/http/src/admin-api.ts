@@ -6,8 +6,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
-import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
+import type { AccessDecision, HumanPrincipal, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -183,6 +183,41 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
     })
   }
+  /**
+   * Role users are admitted only to explicitly classified, safe Management reads. Until the rest of the operation
+   * surface has field, locale, relationship and module visibility policies, it stays Owner-only.
+   */
+  function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): AccessDecision {
+    const url = new URL(context.req.raw.url)
+    const matched = matchManagementOperation(context.req.method, url.pathname)
+    if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
+    const rule = matched.operation.access
+    if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
+    if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
+      matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
+      return authorizeHumanPermissions(principal, [rule.permission])
+    }
+    if (matched.operation.id !== 'listDocuments' && matched.operation.id !== 'getDocument') {
+      return { allowed: false, reason: 'This Management operation does not yet have a complete human visibility policy.' }
+    }
+    const modelId = matched.params.model
+    const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+    const scalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'identifier'])
+    if (!model || model.singleton || model.localization !== 'none' || model.publishing || model.upload || model.hierarchy ||
+      model.fields.some(field => !scalarTypes.has(field.type) || field.localized || containsRelationship(field))) {
+      return { allowed: false, reason: 'Role-based reads currently require a flat, nonlocalized, nonpublishing model without relationships or upload behavior.' }
+    }
+    if (url.searchParams.has('locale') || url.searchParams.has('stage')) {
+      return { allowed: false, reason: 'Role-based reads do not accept locale or stage overrides for this model.' }
+    }
+    const modelPermission = `model.${permissionSegment(model.id)}:read`
+    const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
+    if (!modelGrant.allowed) return modelGrant
+    const fieldReads = runtime.permissions.forModel(model.id)
+      .filter(permission => permission.resource.startsWith(`field.${permissionSegment(model.id)}.`) && permission.action === 'read')
+      .map(permission => permission.id)
+    return authorizeHumanPermissions(principal, fieldReads)
+  }
   // Authorization gate. Everything under /api/admin requires a trusted principal: a signed-in administrator, or a machine
   // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
   // token-protected setup routes are open. Status mapping: 401 no valid credential (or an ambiguous session-plus-key),
@@ -191,7 +226,24 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
     const trusted = trustedRequests.get(context.req.raw)
-    const resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
+    let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
+    const requestUrl = new URL(context.req.raw.url)
+    if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
+      requestUrl.pathname.startsWith('/api/admin/management/v1/') && authentication.sessionIdentity) {
+      const identity = await authentication.sessionIdentity(context.req.raw)
+      if (identity.status === 'ok') {
+        const effective = await runtime.accessManagement.resolveUser(identity.user.id)
+        if (effective?.status === 'active') {
+          const rolePrincipal: HumanPrincipal = {
+            type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
+            administrator: false, permissions: effective.permissions,
+          }
+          const decision = authorizeRoleManagement(context, rolePrincipal)
+          if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
+          resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
+        }
+      }
+    }
     if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in, or send a valid x-api-key credential.')
     if (resolved.status === 'ambiguous') return errorResponse(context, 401, 'AMBIGUOUS_CREDENTIALS', 'Send either a session cookie or an x-api-key credential, not both.')
     if (resolved.status === 'rate-limited') return errorResponse(context, 429, 'RATE_LIMITED', 'The credential exceeded its rate limit.')
@@ -2939,4 +2991,16 @@ function readImpactToken(value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new OperationError('INVALID_OPERATION', 'The operation impact token is invalid.')
   return value
+}
+
+function permissionSegment(value: string): string {
+  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+  return segment
+}
+
+function containsRelationship(field: CompiledField): boolean {
+  if (field.type === 'relationship') return true
+  if (field.fields?.some(containsRelationship)) return true
+  return field.blocks?.some(block => block.fields.some(containsRelationship)) ?? false
 }

@@ -99,6 +99,9 @@ export type PrincipalResult =
   | { readonly status: 'rate-limited' }
 
 export type HumanPrincipalResult = Exclude<PrincipalResult, { status: 'ok' }> | { readonly status: 'ok'; readonly principal: HumanPrincipal; readonly setCookies: readonly string[] }
+export type SessionIdentityResult =
+  | { readonly status: 'ok'; readonly user: { readonly id: string; readonly name: string; readonly email: string }; readonly setCookies: readonly string[] }
+  | { readonly status: 'unauthenticated' | 'forbidden' | 'unavailable' }
 
 export interface CredentialInput {
   readonly name: string
@@ -250,6 +253,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
   const principals = new WeakMap<Request, Promise<PrincipalResult>>()
   const humans = new WeakMap<Request, Promise<HumanPrincipalResult>>()
+  const identities = new WeakMap<Request, Promise<SessionIdentityResult>>()
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
   const sessionCookie = /(?:^|;\s*)(?:__Secure-)?tbd\.session_token=/
 
@@ -263,9 +267,24 @@ export function createAuthentication(options: AuthenticationOptions) {
         WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true } }
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true, permissions: [] } }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return { status: 'unavailable' }
+    }
+  }
+
+  /** Authenticated active identity for operation-scoped Management API authorization; it carries no authority. */
+  async function resolveSessionIdentity(request: Request): Promise<SessionIdentityResult> {
+    try {
+      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
+      const session = result.response
+      if (!session) return { status: 'unauthenticated' }
+      const active = await pool.query(`SELECT 1 FROM public.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
+      if (!active.rowCount) return { status: 'forbidden' }
+      return { status: 'ok', user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
+    } catch (error) {
+      options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
     }
   }
@@ -373,6 +392,12 @@ export function createAuthentication(options: AuthenticationOptions) {
     humanPrincipal(request: Request): Promise<HumanPrincipalResult> {
       let pending = humans.get(request)
       if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
+      return pending
+    },
+    /** Resolves an active signed-in user for routes that apply a live role policy themselves. */
+    sessionIdentity(request: Request): Promise<SessionIdentityResult> {
+      let pending = identities.get(request)
+      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveSessionIdentity(request); identities.set(request, pending) }
       return pending
     },
     /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
@@ -515,7 +540,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

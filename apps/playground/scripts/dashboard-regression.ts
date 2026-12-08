@@ -56,8 +56,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
     const fixtureAuthentication = {
       recoveryEnabled: false, minPasswordLength: 15,
-      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const } }),
-      humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const } }),
+      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
+      humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') }, revokeCredential: async () => false,
       remote: undefined,
       handle: async () => new Response(null, { status: 404 }),
