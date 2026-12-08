@@ -38,7 +38,7 @@ import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './colle
 import { TableSelectionCommandBar } from './selection-command-bar.js'
 import { ContextActions } from '../../components/context-actions.js'
 import { collectionOptions, collectionTranslation, refreshEditorialFeed, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardFindResult, DashboardModel } from '@aonida/backend/dashboard-contract'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { HierarchyTree } from './hierarchy-components.js'
@@ -53,6 +53,7 @@ import { useTranslation } from 'react-i18next'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
 import { asUsage } from '../media/media-preview.js'
 type UI = ReactNode
+const rowActionsColumnId = '$actions'
 
 const collectionToolbarLayout = {
   id: 'content.collection.toolbar',
@@ -204,6 +205,7 @@ const CollectionCells = createContext<{
   translations(document: DashboardDocument): UI
   status(document: DashboardDocument): UI
   order(document: DashboardDocument): UI
+  actions(document: DashboardDocument): ComponentProps<typeof ContextActions>['actions']
 } | null>(null)
 
 function CollectionCell({ document, field, title = false, thumbnail }: {
@@ -225,6 +227,22 @@ function CollectionThumbnail({ value, standalone = false }: { value: unknown; st
 function TranslationCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.translations(document) }
 function PublicationCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.status(document) }
 function OrderCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.order(document) }
+function RowActionsCell({ document, title }: { document: DashboardDocument; title: string }) {
+  const { t } = useTranslation('dashboard')
+  const actions = useContext(CollectionCells)?.actions(document)
+  return <div className="flex justify-end"><DropdownMenu>
+    <DropdownMenu.Trigger asChild>
+      <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.row', { document: title })}>
+        <icons.control.menu aria-hidden="true" />
+      </IconButton>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content align="end">
+      {actions?.map(action => <DropdownMenu.Item key={action.label} variant={action.danger ? 'destructive' : 'default'} onSelect={action.run}>
+        {action.label}
+      </DropdownMenu.Item>)}
+    </DropdownMenu.Content>
+  </DropdownMenu></div>
+}
 
 function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrder, onRestoreDefaults }: {
   columns: readonly { readonly id: string; readonly label: string; readonly hideable: boolean }[]
@@ -432,7 +450,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const columnPreference = columnOverride ?? storedColumns
   const orderedColumnIds = [...new Set([...columnPreference.order.filter(id => columnIds.includes(id)), ...columnIds])]
   const tableColumnOrder = [...(writable ? ['select'] : []), ...orderedColumnIds.filter(id => id !== 'updatedAt'),
-    ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])]
+    ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : []), rowActionsColumnId]
   const updateColumnPreference = (next: typeof storedColumns) => {
     const visibility = { ...defaultColumnVisibility, ...next.visibility, [titleField]: true }
     const order = [...new Set([...next.order.filter(id => columnIds.includes(id)), ...columnIds])]
@@ -451,9 +469,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
           referenceLocale={locale} sheet={sheet} allowEdit={!refreshing && !staleRows && !listError} translationMissing={translationMissing} />
       }
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
-      return <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64 hover:text-foreground hover:underline"
-        render={props => <Link {...props} to={dashboardRoutes.document} params={{ model: model.id, id: document.id }} data-collection-row-id={document.id}
-          search={(previous: SearchState) => ({ locale: allLocales ? allLocaleOption : locale ?? previous.locale, stage })} state={{ collectionNavigation: navigation }} />} />
+      return <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64" />
     },
     translations: (document: DashboardDocument) => <TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />,
     status: (document: DashboardDocument) => {
@@ -467,7 +483,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       const before = index > 0 ? result.docs[index - 1] : undefined
       const after = index >= 0 ? result.docs[index + 1] : undefined
       const title = getDocumentTitle(model, document) ?? document.id
-      return <div className="flex items-center gap-1" onDragOver={event => {
+      return <div data-table-row-control className="flex items-center gap-1" onDragOver={event => {
         if (canDrop) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }
       }} onDrop={event => {
         const moved = result.docs[source]
@@ -483,6 +499,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         <Tooltip content={t('collections.ordering.moveDown')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentDown', { document: title })}
           disabled={requestPending || !after} onClick={() => void move(document, after)}><icons.control.down aria-hidden="true" /></IconButton></Tooltip></div>
     },
+    actions: actionsForRow,
   }
   const columns = useMemo(() => {
     const helper = createDataTableColumnHelper<DashboardDocument>()
@@ -510,7 +527,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     const status = model.publishing && !allLocales ? [helper.display({ id: 'publication-status', header: t('collections.table.status'), cell: context => <PublicationCell document={context.row.original} /> })] : []
     const updated = helper.accessor('updatedAt', { header: t('collections.table.updated'), enableSorting: true, cell: context => formatDate(context.getValue(), i18n.language) })
     const ordering = canOrder ? [helper.display({ id: 'manual-order', header: t('collections.table.order'), cell: context => <OrderCell document={context.row.original} /> })] : []
-    return [...(writable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated]
+    const actions = helper.display({ id: rowActionsColumnId, header: '', size: 52,
+      cell: ({ row }) => <RowActionsCell document={row.original} title={getDocumentTitle(model, row.original) ?? row.original.id} /> })
+    return [...(writable ? [helper.select()] : []), primary, ...configuredFieldColumns, ...translated, ...status, ...ordering, updated, actions]
   }, [allLocales, configuredColumns, fields, model, titleField, writable, canOrder, t, i18n.language])
   const [unappliedFilters, setUnappliedFilters] = useState<DataTableFilteringState>({})
   const sorting = { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') }
@@ -560,16 +579,18 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const contextRow = rowData.find(row => row.id === contextRowId)
   function rowIdAt(target: EventTarget | null) {
     return target instanceof Element
-      ? target.closest('tbody tr')?.querySelector('[data-collection-row-id]')?.getAttribute('data-collection-row-id') ?? undefined
+      ? target.closest<HTMLTableRowElement>('tbody tr[data-table-row-id]')?.dataset.tableRowId
       : undefined
   }
-  const rowActions = contextRow ? [
-    { label: t('collections.bulk.openDocument'), run: () => openDocument(contextRow.id) },
-    ...(canReplace && !actionBlocked ? [{ label: t('collections.findReplace.title'), run: () =>
-      setOperation({ mode: 'replace', ids: [contextRow.id], scope: 'selection' }) }] : []),
-    ...(writable && showTrash && !actionBlocked ? [{ label: t('collections.bulk.moveToTrash'), danger: true, run: () =>
-      setOperation({ mode: 'bulk', initialKind: 'trash', ids: [contextRow.id], scope: 'selection' }) }] : []),
-  ] : []
+  function actionsForRow(document: DashboardDocument): ComponentProps<typeof ContextActions>['actions'] {
+    return [
+      { label: t('collections.bulk.openDocument'), run: () => openDocument(document.id) },
+      ...(canReplace && !actionBlocked ? [{ label: t('collections.findReplace.title'), run: () =>
+        setOperation({ mode: 'replace', ids: [document.id], scope: 'selection' }) }] : []),
+      ...(writable && showTrash && !actionBlocked ? [{ label: t('collections.bulk.moveToTrash'), danger: true, run: () =>
+        setOperation({ mode: 'bulk', initialKind: 'trash', ids: [document.id], scope: 'selection' }) }] : []),
+    ]
+  }
   const command = (action: () => void) => () => {
     if (actionBlocked) return
     const active = document.activeElement
@@ -604,6 +625,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     ...(writable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
       enableRowSelection: !actionBlocked } } : {}),
     data: rowData, columns, getRowId: row => row.id, rowCount: result.totalDocs,
+    onRowClick: (_event, row) => openDocument(row.id),
     columnVisibility: { state: columnPreference.visibility, onColumnVisibilityChange: visibility => updateColumnPreference({
       visibility: { ...defaultColumnVisibility, ...visibility, [titleField]: true }, order: columnPreference.order,
     }) },
@@ -684,7 +706,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const columnMenu = <CollectionColumnsMenu columns={columnLabels} visibility={columnPreference.visibility} order={orderedColumnIds}
     onVisibility={(id, visible) => instance.setColumnVisibility({ ...columnPreference.visibility, [id]: visible, [titleField]: true })}
     onOrder={order => instance.setColumnOrder([...(writable ? ['select'] : []), ...order.filter(id => id !== 'updatedAt'),
-      ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])])}
+      ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : []), rowActionsColumnId])}
     onRestoreDefaults={() => updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })} />
   const viewSwitcher = model.hierarchy && <ToggleGroup size="sm" variant="outline" spacing={0}
     value={[hierarchyView ? 'tree' : 'table']} aria-label={t('hierarchy.viewMode')} onValueChange={([view]) => {
@@ -781,7 +803,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
               : hierarchy
                 ? <HierarchyTree nodes={hierarchy.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} search={treeSearch} {...(canOrganize ? { onCreateChild: createChild } : {})} />
                 : <CollectionSkeleton label={t('hierarchy.tree')} />
-          : staleRows ? !editing && listError : <CollectionCells.Provider value={cells}><ContextActions actions={rowActions}>
+          : staleRows ? !editing && listError : <CollectionCells.Provider value={cells}><ContextActions actions={contextRow ? actionsForRow(contextRow) : []}>
           {open => <div className="min-w-0" onContextMenuCapture={event => {
             const id = rowIdAt(event.target)
             if (!id) { event.stopPropagation(); return }

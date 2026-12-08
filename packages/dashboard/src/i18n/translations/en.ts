@@ -566,6 +566,7 @@ export const en = {
     },
     actions: {
       collection: 'Collection actions',
+      row: 'Actions for {{document}}',
       editCells: 'Edit cells',
       findReplace: 'Find & replace',
       sortUpdated: 'Sort by updated',

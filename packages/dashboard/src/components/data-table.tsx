@@ -204,6 +204,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
       </TableRow>)}
     </TableHeader>
     <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} className={cn(grid && 'h-[3.25rem] border-border', options.onRowClick && 'cursor-pointer')}
+      data-table-row-id={row.id}
       data-state={(options.isRowSelected?.(row.original) ?? row.getIsSelected()) ? 'selected' : undefined}
       data-context-active={row.id === contextRowId ? '' : undefined}
       tabIndex={options.onRowClick ? 0 : undefined}
@@ -213,7 +214,8 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
         event.currentTarget.click()
       } : undefined}
       onClick={options.onRowClick ? event => {
-        if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"]')) return
+        if (event.defaultPrevented || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
+        if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"], [data-table-row-control]')) return
         options.onRowClick?.(event,row.original)
       } : undefined}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
