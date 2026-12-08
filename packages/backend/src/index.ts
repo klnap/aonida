@@ -8,6 +8,7 @@ import type { RunLocalTransaction } from './operations/local-api.js'
 import { createLocalAPI } from './operations/local-api.js'
 import type { LocalAPI, LocalDocument } from './operations/types.js'
 import { RichTextFeatureRegistry } from './rich-text/features.js'
+import { PermissionRegistry } from './permissions.js'
 import { createMediaAPI } from './media/api.js'
 import { localStorage } from './storage/local.js'
 import type { StorageAdapter } from './storage/types.js'
@@ -29,6 +30,7 @@ export { principalActor } from './principal.js'
 export type { DelegatedPrincipal, HumanPrincipal, MachinePrincipal, RestrictedPrincipal, TrustedPrincipal } from './principal.js'
 export { authorizeAccess, isPermission, permissions } from './authorization.js'
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission } from './authorization.js'
+export { PermissionRegistry, corePermissions } from './permissions.js'
 export { managementOperations, matchManagementOperation } from './management-operations.js'
 export type { ManagementOperation } from './management-operations.js'
 export { createHealthHandler } from './health.js'
@@ -85,6 +87,8 @@ export interface Runtime {
   readonly fields: FieldRegistry
   readonly models: ModelRegistry
   readonly modules: ModuleRegistry
+  /** Canonical capability metadata contributed by Core and registered modules. */
+  readonly permissions: PermissionRegistry
   readonly blocks: BlockRegistry
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
@@ -128,9 +132,10 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.id, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const models = new ModelRegistry(config.models, orderedModules, fields)
+  const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
-  return { orderedModules, fields, blocks, richText, models, schema }
+  return { orderedModules, permissions, fields, blocks, richText, models, schema }
 }
 
 export function compileApplicationSchema(config: Omit<Config, 'database'>): CompiledSchema {
@@ -138,7 +143,7 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 }
 
 export async function createRuntime(config: Config): Promise<Runtime> {
-  const { orderedModules, fields, blocks, richText, models, schema } = compileRuntime(config)
+  const { orderedModules, permissions, fields, blocks, richText, models, schema } = compileRuntime(config)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
   let withTransaction: RunLocalTransaction
@@ -222,6 +227,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     fields,
     models,
     modules: new ModuleRegistry(orderedModules),
+    permissions,
     blocks,
     schema,
     richText,
@@ -277,6 +283,7 @@ function copyModule(module: Module): Module {
     ...(module.richTextFeatures ? { richTextFeatures: [...module.richTextFeatures] } : {}),
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
+    ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
   }
 }
@@ -301,6 +308,7 @@ export type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityOperation, Int
 export type { Dependency } from './operations/integrity.js'
 
 export type { LinkField } from './types.js'
+export type { PermissionDefinition } from './types.js'
 
 export { resolveDashboardI18n, resolveDashboardText } from './i18n.js'
 export type { LocalizedDashboardText, TranslationMessages, DashboardI18nConfig, DashboardI18nResources } from './i18n.js'

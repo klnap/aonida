@@ -322,7 +322,28 @@ export interface Module {
   readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]
+  /**
+   * Capabilities owned by this module. The runtime validates these alongside Core permissions and exposes
+   * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
+   */
+  readonly permissions?: readonly PermissionDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
+}
+
+/** A stable, server-enforced capability contributed by Core or a registered module. */
+export interface PermissionDefinition {
+  /** Stable machine identity in `resource:action` form. */
+  readonly id: string
+  /** Stable resource identity used for grouping and future resource-level checks. */
+  readonly resource: string
+  /** Operation or capability within the resource. */
+  readonly action: string
+  /** Human-readable label shown by access-management interfaces. */
+  readonly label: LocalizedDashboardText
+  /** Stable presentation group, for example `content`, `system`, or a module identifier. */
+  readonly group: string
+  /** Marks capabilities whose assignment is protected by the owning system. */
+  readonly protected?: boolean
 }
 
 export type OperationName = 'create' | 'update' | 'delete'
