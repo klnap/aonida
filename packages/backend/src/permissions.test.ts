@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { PermissionRegistry } from './permissions.js'
+import { PermissionRegistry, corePermissions } from './permissions.js'
+import { permissions } from './authorization.js'
 
 describe('PermissionRegistry', () => {
+  test('projects every existing server permission exactly once', () => {
+    expect(corePermissions.map(permission => permission.id)).toEqual(permissions)
+  })
+
   test('combines core and module metadata without granting capabilities', () => {
     const registry = new PermissionRegistry([{ id: 'assets', permissions: [
       { id: 'assets:process', resource: 'assets', action: 'process', label: { en: 'Process assets', pl: 'Przetwarzaj zasoby' }, group: 'assets' },
