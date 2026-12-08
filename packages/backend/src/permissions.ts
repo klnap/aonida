@@ -1,26 +1,25 @@
 import { fail } from './errors.js'
+import { permissions } from './authorization.js'
 import type { Field, Module, Model, PermissionDefinition } from './types.js'
 
-/** Core capabilities are stable public identities; adding one never grants it to an existing role or credential. */
-export const corePermissions: readonly PermissionDefinition[] = [
-  { id: 'schema:read', resource: 'schema', action: 'read', label: 'Read schema', group: 'system' },
-  { id: 'documents:read', resource: 'documents', action: 'read', label: 'Read content', group: 'content' },
-  { id: 'documents:write', resource: 'documents', action: 'write', label: 'Edit content', group: 'content' },
-  { id: 'documents:delete', resource: 'documents', action: 'delete', label: 'Delete content', group: 'content' },
-  { id: 'publication:publish', resource: 'publication', action: 'publish', label: 'Publish content', group: 'content' },
-  { id: 'publication:unpublish', resource: 'publication', action: 'unpublish', label: 'Unpublish content', group: 'content' },
-  { id: 'revisions:read', resource: 'revisions', action: 'read', label: 'Read revision history', group: 'content' },
-  { id: 'revisions:restore', resource: 'revisions', action: 'restore', label: 'Restore revisions', group: 'content' },
-  { id: 'references:read', resource: 'references', action: 'read', label: 'Read references', group: 'content' },
-  { id: 'trash:read', resource: 'trash', action: 'read', label: 'Read trash', group: 'content' },
-  { id: 'trash:write', resource: 'trash', action: 'write', label: 'Manage trash', group: 'content' },
-  { id: 'media:read', resource: 'media', action: 'read', label: 'Read media', group: 'media' },
-  { id: 'media:write', resource: 'media', action: 'write', label: 'Manage media', group: 'media' },
-  { id: 'media:delete', resource: 'media', action: 'delete', label: 'Delete media', group: 'media' },
-  { id: 'translation:generate', resource: 'translation', action: 'generate', label: 'Generate translations', group: 'content' },
-  { id: 'configuration:read', resource: 'configuration', action: 'read', label: 'Read configuration', group: 'system' },
-  { id: 'configuration:write', resource: 'configuration', action: 'write', label: 'Manage configuration', group: 'system', protected: true },
-]
+const labels: Readonly<Record<string, string>> = {
+  'schema:read': 'Read schema', 'documents:read': 'Read content', 'documents:write': 'Edit content',
+  'documents:delete': 'Delete content', 'publication:publish': 'Publish content', 'publication:unpublish': 'Unpublish content',
+  'revisions:read': 'Read revision history', 'revisions:restore': 'Restore revisions', 'references:read': 'Read references',
+  'trash:read': 'Read trash', 'trash:write': 'Manage trash', 'media:read': 'Read media', 'media:write': 'Manage media',
+  'media:delete': 'Delete media', 'translation:generate': 'Generate translations',
+  'configuration:read': 'Read configuration', 'configuration:write': 'Manage configuration',
+}
+const groups: Readonly<Record<string, string>> = {
+  schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
+  trash: 'content', media: 'media', translation: 'content', configuration: 'system',
+}
+
+/** Metadata for the existing stable Core permission identities. */
+export const corePermissions: readonly PermissionDefinition[] = permissions.map(id => {
+  const [resource, action] = id.split(':') as [string, string]
+  return { id, resource, action, label: labels[id]!, group: groups[resource]!, ...(id === 'configuration:write' ? { protected: true } : {}) }
+})
 
 /**
  * One immutable, runtime-local registry used by authorization integrations and capability projections.
