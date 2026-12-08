@@ -1236,7 +1236,7 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
     <span className={wrap ? 'min-w-0 wrap-anywhere whitespace-normal' : 'min-w-0 truncate'}>{name}</span>
   </span>
   const selectedLabel = selected === allLocaleOption ? allLanguages : current ? localeName(current, metadata, i18n.language) : chooseLocale
-  const itemClass = 'min-h-9 px-3 py-1.5 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:font-medium [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
+  const itemClass = 'min-h-9 py-1.5 ps-3 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:font-medium [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
   return <Select value={selected} onValueChange={pick}>
     <Tooltip content={<span className="wrap-anywhere">{selectedLabel}</span>}>
       <Select.Trigger className="w-24 min-w-0 shrink-0 gap-1.5 px-2 text-xs data-[size=default]:h-9 min-[360px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
@@ -1246,16 +1246,16 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
         </Select.Value>
       </Select.Trigger>
     </Tooltip>
-    <Select.Content align="end" alignItemWithTrigger={false} sideOffset={6}
+    <Select.Content align="end"
       className="min-w-0 max-w-(--available-width) border border-border p-1 ring-0">
-      <Select.Item value={allLocaleOption} textValue={allLanguages} indicator="none" className={itemClass}>
+      <Select.Item value={allLocaleOption} textValue={allLanguages} className={itemClass}>
         {label(allLanguages, undefined, true)}
       </Select.Item>
       <Select.Separator className="mx-1" />
       {locales.map(code => {
         const name = localeName(code, metadata, i18n.language)
         const status = document?.workspace?.locales.find(item => item.locale === code)?.status
-        return <Select.Item key={code} value={localeOption(code)} textValue={name} indicator="none" className={itemClass}>
+        return <Select.Item key={code} value={localeOption(code)} textValue={name} className={itemClass}>
           <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
             {label(name, metadata?.[code]?.flag, true)}
             {status && <span className="shrink-0 text-xs text-muted-foreground">{t(`common.status.${status}`)}</span>}

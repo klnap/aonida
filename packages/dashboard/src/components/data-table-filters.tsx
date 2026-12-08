@@ -79,7 +79,7 @@ function ConditionSelect({ label, value, options, disabled, focusOnMount, onChan
 }) {
   return <Select value={value || null} disabled={disabled ?? false} items={Object.fromEntries(options.map(option => [option.value, option.label]))} onValueChange={onChange}>
     <Select.Trigger autoFocus={focusOnMount ?? false} aria-label={label} className="w-full min-w-0"><Select.Value placeholder={label} /></Select.Trigger>
-    <Select.Content alignItemWithTrigger={false}>
+    <Select.Content>
       {options.map(option => <Select.Item key={option.value} value={option.value} disabled={option.disabled ?? false}>{option.label}</Select.Item>)}
     </Select.Content>
   </Select>
