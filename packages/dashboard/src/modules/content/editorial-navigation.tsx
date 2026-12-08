@@ -239,7 +239,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><icons.control.close aria-hidden="true" /></IconButton></Tooltip>
     </div>
   </div>
-  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-[calc(var(--workspace-header-height,0px)+0.5rem)] grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-xl border border-border bg-background p-4">
+  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-[calc(var(--workspace-header-height,0px)+0.5rem)] grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-lg border border-border bg-background p-4">
     {heading}{inspecting ? <ScrollArea>{content}</ScrollArea> : content}
   </aside>
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>

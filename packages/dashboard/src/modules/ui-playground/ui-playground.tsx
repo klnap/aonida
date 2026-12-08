@@ -50,7 +50,7 @@ type Icon = ElementType<{ className?: string; 'aria-hidden'?: boolean | 'true' |
 const panels = ['foundations', 'components', 'forms', 'dataDisplay', 'navigation', 'overlays', 'patterns'] as const
 const foundations = ['typography', 'colors', 'effects', 'icons'] as const
 const spacingExamples = [
-  ['gap-2', 'rounded-sm'], ['gap-2', 'rounded-md'], ['gap-2', 'rounded-lg'], ['gap-2', 'rounded-xl'], ['gap-2', 'rounded-2xl'],
+  ['gap-2', 'rounded-xs'], ['gap-2', 'rounded-sm'], ['gap-2', 'rounded-md'], ['gap-2', 'rounded-lg'],
 ] as const
 const typographyScale = ['text-xs', 'text-sm', 'text-base', 'text-xl', 'font-mono'] as const
 type Panel = typeof panels[number]
@@ -207,7 +207,7 @@ function FoundationPanel() {
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
           {colors.map(({ token, source }) => <li key={token}>
             <Button type="button" variant="secondary" className="h-auto min-h-10 w-full justify-start gap-2 p-2 text-start" onClick={() => void copy(tailwindUtility(token))}>
-              <span className="size-6 shrink-0 rounded border border-border" style={{ backgroundColor: `var(${source})` }} aria-hidden="true" />
+              <span className="size-6 shrink-0 rounded-sm border border-border" style={{ backgroundColor: `var(${source})` }} aria-hidden="true" />
               <span className="min-w-0 wrap-anywhere font-mono text-xs">{tailwindUtility(token)}</span>
             </Button>
           </li>)}

@@ -119,7 +119,7 @@ const blockIconComponents = {
 function BlockTypeIcon({ icon }: { icon?: BlockIcon | undefined }) {
   if (!icon) return null
   const Icon = blockIconComponents[icon]
-  return <span className="inline-grid size-6 shrink-0 place-items-center rounded-2xl border border-border bg-muted"><Icon aria-hidden="true" /></span>
+  return <span className="inline-grid size-6 shrink-0 place-items-center rounded-sm border border-border bg-muted"><Icon aria-hidden="true" /></span>
 }
 
 function orderedFields(fields: readonly DashboardField[]): DashboardField[] {

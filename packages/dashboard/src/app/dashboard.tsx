@@ -901,7 +901,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     </> : <>
       <SidebarHeader className="shrink-0 gap-3 p-3 pb-0 group-data-[collapsible=icon]:gap-2 group-data-[collapsible=icon]:px-2">
         <Link to={dashboardRoutes.home} aria-label={branding.name}
-          className="flex min-h-12 w-full min-w-0 items-center rounded-lg text-foreground outline-hidden focus-visible:ring-3 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:min-h-8 group-data-[collapsible=icon]:justify-center">
+          className="flex min-h-12 w-full min-w-0 items-center rounded-md text-foreground outline-hidden focus-visible:ring-3 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:min-h-8 group-data-[collapsible=icon]:justify-center">
           <span className="flex w-full min-w-0 items-center overflow-hidden group-data-[collapsible=icon]:hidden [&>[data-slot=dashboard-wordmark]]:block [&>[data-slot=dashboard-wordmark]]:h-auto [&>[data-slot=dashboard-wordmark]]:w-full [&>[data-slot=dashboard-wordmark]]:max-w-40 [&_svg:not([data-slot=dashboard-wordmark])]:h-6 [&_svg:not([data-slot=dashboard-wordmark])]:w-auto [&_img]:h-6 [&_img]:w-auto">{branding.logo}</span>
           <span className="hidden group-data-[collapsible=icon]:inline-flex [&_svg]:size-4" aria-hidden="true"><dashboardIcons.navigation.dashboard /></span>
         </Link>

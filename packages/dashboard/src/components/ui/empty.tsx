@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react'
 import { cn } from 'cn'
 
 function Empty({ className, ...props }: ComponentProps<'div'>) {
-  return <div data-slot="empty" className={cn('flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-3xl border-dashed p-12 text-center text-balance', className)} {...props} />
+  return <div data-slot="empty" className={cn('flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-lg border-dashed p-12 text-center text-balance', className)} {...props} />
 }
 
 function EmptyHeader({ className, ...props }: ComponentProps<'div'>) {
@@ -13,7 +13,7 @@ function EmptyHeader({ className, ...props }: ComponentProps<'div'>) {
 const emptyMediaVariants = cva('mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0', {
   variants: { variant: {
     default: 'bg-transparent',
-    icon: 'flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground [&_svg:not([class*=\'size-\'])]:size-5',
+    icon: 'flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-foreground [&_svg:not([class*=\'size-\'])]:size-5',
   } }, defaultVariants: { variant: 'default' },
 })
 

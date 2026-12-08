@@ -258,8 +258,8 @@ export function DocumentStatus({ status, compact = false }: { status: 'draft' | 
   const { t } = useTranslation('dashboard')
   const label = t(`common.status.${status}`)
   const markers = <span aria-hidden="true" className="inline-flex items-center gap-1">
-    {(status === 'published' || status === 'modified') && <span className="size-2 rounded-[1px] bg-success" />}
-    {(status === 'draft' || status === 'modified') && <span className="size-2 rounded-[1px] bg-[#F97316]" />}
+    {(status === 'published' || status === 'modified') && <span className="size-2 rounded-xs bg-success" />}
+    {(status === 'draft' || status === 'modified') && <span className="size-2 rounded-xs bg-[#F97316]" />}
   </span>
   if (!compact) return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-normal text-muted-foreground">{status !== 'missing' && markers}{label}</span>
 

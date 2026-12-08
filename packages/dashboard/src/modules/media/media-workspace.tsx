@@ -245,13 +245,13 @@ export function MediaWorkspace(props: Props) {
         aria-label={t('media.preview', { filename: asset.filename })} title={asset.filename} onClick={() => activate(asset)}>
         <MediaThumbnail asset={asset} client={client} fill />
       </button>
-      <div className="absolute start-2 top-2 rounded bg-background p-0.5">
+      <div className="absolute start-2 top-2 rounded-sm bg-background p-0.5">
         <Checkbox aria-label={t('media.selectAsset', { filename: asset.filename })} disabled={!selectable(asset)} checked={selection.has(mediaKey(asset))} onCheckedChange={value => toggle(asset, value === true)} />
       </div>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-background px-2 py-1 text-xs text-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[visible=true]:opacity-100" data-visible={!asset.file || asset.kind === 'audio' || asset.kind === 'file'}>
         <span className="block truncate">{asset.filename}</span>
       </div>
-      {library && rowsCurrent && <div className="absolute end-1 top-1 rounded bg-background"><MediaRowActions asset={asset} activate={activate} onDelete={writable ? () => setPendingDeletion([asset]) : undefined} /></div>}
+      {library && rowsCurrent && <div className="absolute end-1 top-1 rounded-sm bg-background"><MediaRowActions asset={asset} activate={activate} onDelete={writable ? () => setPendingDeletion([asset]) : undefined} /></div>}
     </article>
   }
   const assetsContent = <div className="min-w-0">

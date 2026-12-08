@@ -211,16 +211,16 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
           <icons.control.drag className={organizer ? 'size-4' : 'size-3.5'} aria-hidden="true" />
         </AriaButton>}
         {hasChildItems ? <AriaButton slot="chevron" aria-label={t(isExpanded ? 'hierarchy.collapse' : 'hierarchy.expand')}
-          className={`${handleClass} rounded hover:bg-accent`}>
+          className={`${handleClass} rounded-md hover:bg-accent`}>
           <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
         <span className={`${handleClass} [&>[data-slot=hierarchy-folder]]:size-7 [&>[data-slot=hierarchy-folder]]:p-1.5`}><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         {!organizer && item.path && <span className="hidden max-w-[40%] truncate text-xs text-muted-foreground md:block">{item.path}</span>}
-        {onMoveTo && <AriaButton className="rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"
+        {onMoveTo && <AriaButton className="rounded-md p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"
           aria-label={t('hierarchy.moveTo', { title: item.title })} onPress={() => onMoveTo(item.id)}><icons.control.menu aria-hidden="true" /></AriaButton>}
-        {onCreateChild && <AriaButton className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        {onCreateChild && <AriaButton className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           aria-label={t('hierarchy.createChild', { title: item.title })} onPress={() => onCreateChild(item.id)}><icons.action.create aria-hidden="true" /></AriaButton>}
       </div>
     }}</TreeItemContent>

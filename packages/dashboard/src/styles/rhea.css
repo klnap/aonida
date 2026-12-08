@@ -3,6 +3,13 @@
    Copyright (c) 2021 Medusajs. MIT License, see ../assets/MEDUSA-LICENSE.txt. */
 @custom-variant dark (&:is(.dark *));
 
+@theme static {
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
 @theme inline {
   --shadow-field: var(--elevation-field);
   --shadow-table-card: var(--elevation-table-card);
@@ -94,13 +101,12 @@
   --color-status-purple: var(--status-purple);
   --color-status-purple-surface: var(--status-purple-surface);
   --color-status-purple-border: var(--status-purple-border);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  /* Keep existing consumer Tailwind classes within the Dashboard scale. */
+  --radius: var(--radius-sm);
+  --radius-xl: var(--radius-lg);
+  --radius-2xl: var(--radius-lg);
+  --radius-3xl: var(--radius-lg);
+  --radius-4xl: var(--radius-lg);
 }
 
 :root {
@@ -197,8 +203,6 @@
   --chart-3: oklch(0.546 0.245 262.881);
   --chart-4: oklch(0.488 0.243 264.376);
   --chart-5: oklch(0.424 0.199 265.638);
-
-  --radius: 0.6rem;
 }
 
 .dark {
@@ -418,8 +422,8 @@
       }
 
       :where(:not([data-slot="scroll-area-viewport"]))::-webkit-scrollbar-thumb {
+        @apply rounded-full;
         border: var(--scrollbar-edge-inset) solid transparent;
-        border-radius: 9999px;
         background-color: var(--scrollbar-thumb);
         background-clip: padding-box;
       }

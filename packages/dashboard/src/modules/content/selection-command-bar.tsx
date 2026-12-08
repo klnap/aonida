@@ -53,7 +53,7 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
 
   if (!open || typeof document === 'undefined') return null
   return createPortal(<div role="group" data-slot="command-bar"
-    className="fixed inset-x-0 bottom-5 z-30 mx-auto flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-contrast-background p-1 text-contrast-foreground shadow-md">
+    className="fixed inset-x-0 bottom-5 z-30 mx-auto flex w-max max-w-[calc(100%-1rem)] flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-contrast-background p-1 text-contrast-foreground shadow-md">
     <span role="status" className="whitespace-nowrap px-2 text-sm tabular-nums text-contrast-muted">{selectedLabel}</span>
     <Separator orientation="vertical" aria-hidden="true" className="mx-1 hidden h-4 self-center bg-contrast-subtle sm:block" />
     {commands.map(command => <Button key={command.label} type="button" variant="ghost" size="sm" className="gap-x-2 hover:bg-contrast-hover active:bg-contrast-pressed"

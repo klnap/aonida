@@ -8,7 +8,7 @@ import { SelectionDot } from './selection-dot.js'
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 function Trigger({ className, children, ...props }: Primitive.Trigger.Props) {
   return <Primitive.Trigger data-slot="combobox-trigger"
-    className={cn('flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-field-background px-3 text-start text-sm enabled:hover:bg-field-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none disabled:bg-disabled-background disabled:text-disabled-foreground', className)}
+    className={cn('flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-field-background px-3 text-start text-sm enabled:hover:bg-field-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none disabled:bg-disabled-background disabled:text-disabled-foreground', className)}
     {...props}>
     {children}
     <icons.control.selector aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -25,7 +25,7 @@ function Content({ className, ...props }: Primitive.Popup.Props) {
   return <Primitive.Portal>
     <Primitive.Positioner sideOffset={6} align="start" className="isolate z-[65]">
       <Primitive.Popup data-slot="combobox-content"
-        className={cn('group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-floating ring-1 ring-border duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95', className)}
+        className={cn('group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) overflow-hidden rounded-md bg-popover text-popover-foreground shadow-floating ring-1 ring-border duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95', className)}
         {...props} />
     </Primitive.Positioner>
   </Primitive.Portal>

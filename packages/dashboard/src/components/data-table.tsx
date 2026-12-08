@@ -158,7 +158,7 @@ function Search({ compact = true, ...props }: Pick<ComponentProps<typeof SearchI
 }
 function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
   const [failedSource, setFailedSource] = useState<string>()
-  return <span className="inline-grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-muted align-middle text-muted-foreground">
+  return <span className="inline-grid size-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-muted align-middle text-muted-foreground">
     {src && failedSource !== src
       ? <img src={src} alt={alt} loading="lazy" decoding="async" width={32} height={32}
         className="size-full object-cover" onError={() => setFailedSource(src)} />
@@ -300,7 +300,7 @@ function FilterBar() {
     const current = active[filter.id]
     const update = (value: unknown) => instance.addFilter({id:filter.id,value})
     const selectedValues = filter.type === 'multiselect' && Array.isArray(current) ? current.map(String) : []
-    return <div key={filter.id} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-sm">
+    return <div key={filter.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-sm">
       <span>{filter.label}</span>
       {'options' in filter ? filter.type === 'multiselect' ? <DropdownMenu>
         <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" aria-label={filter.label} className="h-7 max-w-40 justify-start px-2">

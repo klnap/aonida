@@ -454,7 +454,7 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
       <div className="min-w-0">
         {fieldAnchor && !thread.unavailable && onRevealField
           ? <button type="button" disabled={busy} onClick={() => onRevealField(fieldAnchor)}
-            className="flex min-w-0 items-start gap-1.5 rounded text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            className="flex min-w-0 items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
             <Tag className="shrink-0" aria-hidden="true" />
             <span className="wrap-anywhere">{label}</span>
           </button>
