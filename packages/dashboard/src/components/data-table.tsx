@@ -7,9 +7,11 @@ import {
 } from '@tanstack/react-table'
 import type { ColumnDef, ColumnSort, PaginationState, RowData } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
+import { cn } from 'cn'
 import { icons } from './icons.js'
 import { Button } from './ui/button.js'
 import { Checkbox } from './ui/checkbox.js'
+import { Container } from './ui/surface.js'
 import { Input } from './ui/input.js'
 import { Select } from './ui/select.js'
 import { DropdownMenu } from './ui/dropdown-menu.js'
@@ -63,6 +65,7 @@ interface Options<T extends RowData> {
   isLoading?: boolean
   autoResetPageIndex?: boolean
   onRowClick?: (event: MouseEvent<HTMLTableRowElement>, row: T) => void
+  isRowSelected?: (row: T) => boolean
   filters?: DataTableFilter[]
   commands?: DataTableCommand[]
   rowSelection?: { state: DataTableRowSelectionState; onRowSelectionChange(state: DataTableRowSelectionState): void; enableRowSelection?: boolean | ((row: import('@tanstack/react-table').Row<Features,T>) => boolean) }
@@ -145,9 +148,13 @@ function useInstance() {
 function Root<T extends RowData>({ instance, children, className }: { instance: UseDataTableReturn<T>; children: ReactNode; className?: string }) {
   return <TableContext.Provider value={instance as unknown as UseDataTableReturn<any>}><div className={className}>{children}</div></TableContext.Provider>
 }
-function Search(props: Pick<ComponentProps<typeof SearchInput>, 'aria-label'>) {
+function Surface({ className, ...props }: ComponentProps<typeof Container>) {
+  return <Container className={cn('w-full overflow-clip bg-background p-0 shadow-table-card ring-0', className)} {...props} />
+}
+function Search({ compact = true, ...props }: Pick<ComponentProps<typeof SearchInput>, 'aria-label'> & { compact?: boolean }) {
   const instance = useInstance()
-  return <SearchInput {...props} value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
+  return <SearchInput {...props} className={compact ? 'h-7 [&>input]:py-1 [&>input]:ps-1' : undefined}
+    value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
 function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
   const [failedSource, setFailedSource] = useState<string>()
@@ -159,37 +166,47 @@ function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?
   </span>
 }
 type EmptyTable = { heading: ReactNode; description?: ReactNode }
-function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: EmptyTable } }) {
+function Table({ emptyState, appearance = 'table' }: { emptyState?: { empty: EmptyTable; filtered: EmptyTable }; appearance?: 'table' | 'grid' }) {
   const { t } = useTranslation('dashboard')
   const { table, options, query, getFiltering } = useInstance()
   const rows = table.getRowModel().rows
   const empty = query || Object.keys(getFiltering()).length ? emptyState?.filtered : emptyState?.empty
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
-  return <SemanticTable>
-    <TableHeader className="sticky z-10 bg-muted">
+  const grid = appearance === 'grid'
+  const selectionSpacing = '[&_[role=checkbox]]:align-middle [&:has([role=checkbox])]:pe-2'
+  return <SemanticTable appearance={appearance}>
+    <TableHeader className="sticky z-10">
       {table.getHeaderGroups().map(group => <TableRow key={group.id} className="border-border">
         {group.headers.map(header => {
           const sorted = header.column.getIsSorted()
           const label = flexRender(header.column.columnDef.header,header.getContext())
           const SortIcon = sorted === 'asc' ? icons.control.up : sorted === 'desc' ? icons.control.down : icons.control.sort
           return <TableHead key={header.id} colSpan={header.colSpan}
-            className="h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle"
+            className={grid ? 'h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}
             style={{ minWidth: header.column.columnDef.minSize, width: header.column.columnDef.size }}
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
-            {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()} className="-ms-2">
-              {label}<SortIcon aria-hidden="true" />
-            </Button> : label}
+            {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()}
+              className={grid ? '-ms-2' : 'max-w-full gap-1 px-0 text-[13px] leading-5 font-medium hover:bg-transparent'}>
+              {grid ? label : <span className="min-w-0 max-w-64 truncate">{label}</span>}<SortIcon aria-hidden="true" />
+            </Button> : grid || header.column.id === 'select' ? label : <div className="max-w-64 truncate">{label}</div>}
           </TableHead>
         })}
       </TableRow>)}
     </TableHeader>
-    <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} className="h-[3.25rem] border-border" data-state={row.getIsSelected() ? 'selected' : undefined}
+    <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} className={cn(grid && 'h-[3.25rem] border-border', options.onRowClick && 'cursor-pointer')}
+      data-state={(options.isRowSelected?.(row.original) ?? row.getIsSelected()) ? 'selected' : undefined}
+      tabIndex={options.onRowClick ? 0 : undefined}
+      onKeyDown={options.onRowClick ? event => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        event.currentTarget.click()
+      } : undefined}
       onClick={options.onRowClick ? event => {
         if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"]')) return
         options.onRowClick?.(event,row.original)
       } : undefined}>
-      {row.getVisibleCells().map(cell => <TableCell key={cell.id} className="px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle">{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
-    </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="p-0 text-muted-foreground">
+      {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
+    </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="p-0 text-muted-foreground first:ps-0">
       {options.isLoading ? <div className="px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
         <Empty className="min-h-32 gap-2 rounded-none border-0 p-6">
           <EmptyHeader>
@@ -200,16 +217,36 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
     </TableCell></TableRow>}</TableBody>
   </SemanticTable>
 }
-function Pagination({ translations }: { translations: { of: string; results: string; pages: string; prev: string; next: string } }) {
+function PaginationFooter({ results, pages, prev, next, canPrevious, canNext, onPrevious, onNext }: {
+  results: string; pages: string; prev: string; next: string
+  canPrevious: boolean; canNext: boolean; onPrevious(): void; onNext(): void
+}) {
+  const buttonClass = 'h-auto px-3 py-1.5 text-[13px] leading-5 text-foreground focus-visible:bg-background disabled:bg-transparent! disabled:border-transparent!'
+  return <div className="flex w-full flex-wrap items-center justify-between gap-y-2 border-t border-border bg-background px-3 py-4 text-[13px] leading-5 font-medium text-muted-foreground tabular-nums">
+    <span className="px-3 py-[5px]">{results}</span>
+    <PaginationNav className="mx-0 w-auto justify-end"><PaginationContent className="flex-wrap gap-x-2 gap-y-1">
+      <PaginationItem><span className="inline-block px-3 py-[5px]">{pages}</span></PaginationItem>
+      <PaginationItem className="flex items-center gap-x-2">
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}>{prev}</Button>
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}>{next}</Button>
+      </PaginationItem>
+    </PaginationContent></PaginationNav>
+  </div>
+}
+function Pagination({ translations, appearance = 'table' }: { translations: { of: string; results: string; pages: string; prev: string; next: string }; appearance?: 'table' | 'grid' }) {
   const { table, options } = useInstance()
   const state = options.pagination?.state
   if (!state) return null
   const total = table.getRowCount()
+  const results = `${total ? state.pageIndex * state.pageSize + 1 : 0}–${Math.min(total,(state.pageIndex + 1) * state.pageSize)} ${translations.of} ${total} ${translations.results}`
+  const pages = `${state.pageIndex + 1} ${translations.of} ${Math.max(1,table.getPageCount())} ${translations.pages}`
+  if (appearance === 'table') return <PaginationFooter results={results} pages={pages} prev={translations.prev} next={translations.next}
+    canPrevious={table.getCanPreviousPage()} canNext={table.getCanNextPage()} onPrevious={() => table.previousPage()} onNext={() => table.nextPage()} />
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-4 py-4 text-sm sm:px-6 text-muted-foreground tabular-nums">
-    <span>{total ? state.pageIndex * state.pageSize + 1 : 0}–{Math.min(total,(state.pageIndex + 1) * state.pageSize)} {translations.of} {total} {translations.results}</span>
+    <span>{results}</span>
     <PaginationNav className="mx-0 w-auto justify-end">
       <PaginationContent className="gap-3">
-        <PaginationItem><span>{state.pageIndex + 1} {translations.of} {Math.max(1,table.getPageCount())} {translations.pages}</span></PaginationItem>
+        <PaginationItem><span>{pages}</span></PaginationItem>
         <PaginationItem><ButtonGroup>
           <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>{translations.prev}</Button>
           <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>{translations.next}</Button>
@@ -288,4 +325,4 @@ function FilterBar() {
   })}</div>
 }
 
-export const DataTable = Object.assign(Root,{ Search, Thumbnail, Table, FilterBar, Pagination })
+export const DataTable = Object.assign(Root,{ Surface, Search, Thumbnail, Table, FilterBar, Pagination, PaginationFooter })

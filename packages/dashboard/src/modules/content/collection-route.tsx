@@ -461,7 +461,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         return <SpreadsheetCell model={model} field={field} document={document} locale={targetLocale}
           referenceLocale={locale} sheet={sheet} allowEdit={!refreshing && !staleRows && !listError} translationMissing={translationMissing} />
       }
-      if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field)
+      if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
       return <Link to={dashboardRoutes.document} params={{ model: model.id, id: document.id }} data-collection-row-id={document.id}
         search={(previous: SearchState) => ({ locale: allLocales ? allLocaleOption : locale ?? previous.locale, stage })} state={{ collectionNavigation: navigation }}
         className="block max-w-64 truncate hover:text-foreground hover:underline">{getDocumentTitle(model, document) ?? document.id}</Link>
@@ -787,13 +787,14 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   return <>
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout
+        tableToolbar={!hierarchyView}
         heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions}
           actions={hierarchyScope || organizeAction || createAction ? <>{hierarchyScope}{organizeAction}{createAction}</> : undefined} />}
         toolbar={<CollectionToolbar instance={instance}
           views={hierarchyView ? viewSwitcher : <>{viewSwitcher}{orderedToolbarControls}</>}
           search={hierarchyView && !needsHierarchyLocale ? <SearchInput aria-label={t('hierarchy.search')} value={treeSearch} onChange={event => setTreeSearch(event.target.value)} /> : undefined}
           searchLabel={!hierarchyView && model.titleField ? t('collections.table.searchDocuments') : undefined}
-          showFilters={!hierarchyView} refreshing={!hierarchyView && updating && !editing} />}
+          tableMode={!hierarchyView} showFilters={!hierarchyView} refreshing={!hierarchyView && updating && !editing} />}
         beforeTable={hierarchyView ? undefined : beforeTable}>
         {hierarchyView
           ? hierarchyQuery.isError
@@ -868,9 +869,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
             {staleRows ? <Text size="small" className="px-4 py-2 text-muted-foreground">{t('collections.editCells.loadingPage')}</Text>
               : updating && <Text size="small" role="status" className="px-4 py-2 text-muted-foreground">{t('collections.table.updating')}</Text>}
             <CollectionCells.Provider value={{ ...cells, field: (document, field, title) => cells.field(document, field, title, true) }}>
-              <DataTable.Table />
+              <DataTable.Table appearance="grid" />
             </CollectionCells.Provider>
-            <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('collections.table.pagination.results'), pages: t('collections.table.pagination.pages'), prev: t('collections.table.pagination.previous'), next: t('collections.table.pagination.next') }} />
+            <DataTable.Pagination appearance="grid" translations={{ of: t('collections.table.pagination.of'), results: t('collections.table.pagination.results'), pages: t('collections.table.pagination.pages'), prev: t('collections.table.pagination.previous'), next: t('collections.table.pagination.next') }} />
           </DataTable>
         </FocusModal.Body>
       </FocusModal.Content>
@@ -895,9 +896,9 @@ function TranslationCount({ model, id, count, locale, stage }: { model: Dashboar
   return <Popover open={open} onOpenChange={setOpen}><Popover.Trigger asChild><Button size="sm" variant="secondary" className="font-normal tabular-nums" aria-label={t('collections.translationCount.label', { count, total: locales.length })}>{t('collections.translationCount.fraction', { available: count, configured: locales.length })}</Button></Popover.Trigger><Popover.Content align="start" className="w-[min(310px,calc(100vw-24px))]"><div className="mb-3 grid gap-1 text-sm [&>span]:text-muted-foreground"><strong>{t('collections.translationCount.title')}</strong><span>{t('collections.translationCount.summary', { available: count, configured: locales.length })}</span></div><SearchInput className="mb-2" aria-label={t('collections.translationCount.searchLanguages')} value={filter} onChange={event => setFilter(event.target.value)} />{details.isError ? <InlineError error={details.error} retry={() => void details.refetch()} /> : !details.data ? <div className="grid gap-2"><Skeleton className="h-8 w-full" /><Skeleton className="h-8 w-full" /></div> : <div className="max-h-[min(380px,55vh)] overflow-auto overscroll-contain">{visible.map(code => { const status = stage === 'published' ? lifecycle.get(code)?.published ? 'published' : 'missing' : lifecycle.get(code)?.status ?? (available.has(code) ? 'draft' : 'missing'); return <Link key={code} to={dashboardRoutes.document} params={{ model: model.id, id }} search={{ locale: code, stage }} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted data-[current=true]:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 [&>span:first-child]:grid [&_small]:text-muted-foreground" data-current={code === locale} onClick={() => setOpen(false)}><span><strong><LocaleLabel locale={code} metadata={bootstrap.data?.localeMetadata} /></strong><small>{code}</small></span><span className="text-xs text-muted-foreground data-[status=published]:text-success data-[status=modified]:text-link" data-status={status}>{t(`collections.translationCount.status.${status}`)}</span></Link> })}</div>}</Popover.Content></Popover>
 }
 
-function formatCell(value: unknown, t: ReturnType<typeof useTranslation<'dashboard'>>['t'], language: string, field?: DashboardField): UI {
+function formatCell(value: unknown, t: ReturnType<typeof useTranslation<'dashboard'>>['t'], language: string, field?: DashboardField, numeric = false): UI {
   const label = typeof value === 'boolean' ? t(value ? 'collections.filters.yes' : 'collections.filters.no')
     : typeof value === 'string' && (field?.type === 'date' || field?.type === 'datetime') ? formatDate(value, language)
       : field?.options?.find(option => option.value === value)?.label ?? displayValue(value, t)
-  return <span className="block max-w-56 truncate">{label}</span>
+  return <span className={numeric ? 'block truncate text-end tabular-nums' : 'block max-w-56 truncate'}>{label}</span>
 }

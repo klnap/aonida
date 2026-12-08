@@ -73,8 +73,10 @@ function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scop
   return <div className="grid gap-2">
     <Text size="xsmall" className="font-medium text-muted-foreground">{relation}</Text>
     {result.isPending ? <Skeleton className="h-12 w-full" /> : result.isError ? <Text role="alert" size="small" className="text-destructive">{dashboardErrorMessage(t, result.error)}</Text>
-      : <DataTable instance={table}><DataTable.Table emptyState={{ empty: { heading: t('hierarchy.related.empty') }, filtered: { heading: t('hierarchy.related.empty') } }} />
-        {result.data && result.data.totalPages > 1 && <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('hierarchy.related.document'), pages: t('collections.table.pagination.pages'), prev: t('common.actions.previous'), next: t('common.actions.next') }} />}</DataTable>}
+      : <DataTable instance={table}><DataTable.Surface>
+        <DataTable.Table emptyState={{ empty: { heading: t('hierarchy.related.empty') }, filtered: { heading: t('hierarchy.related.empty') } }} />
+        {result.data && result.data.totalPages > 1 && <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('hierarchy.related.document'), pages: t('collections.table.pagination.pages'), prev: t('common.actions.previous'), next: t('common.actions.next') }} />}
+      </DataTable.Surface></DataTable>}
   </div>
 }
 

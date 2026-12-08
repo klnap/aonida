@@ -15,7 +15,7 @@ import type { DataTableRowData } from '../../components/data-table.js'
 import type { UseDataTableReturn } from '../../components/data-table.js'
 import { useTranslation } from 'react-i18next'
 
-export function CollectionToolbar({ instance, views, search, searchLabel, refreshing, filterRow, showFilters = true }: {
+export function CollectionToolbar({ instance, views, search, searchLabel, refreshing, filterRow, showFilters = true, tableMode = true }: {
   instance: Pick<UseDataTableReturn<DataTableRowData>, 'getFilters' | 'getFiltering' | 'addFilter' | 'clearFilters'>
   views: ReactNode
   search?: ReactNode
@@ -23,6 +23,7 @@ export function CollectionToolbar({ instance, views, search, searchLabel, refres
   refreshing?: boolean
   filterRow?: ReactNode
   showFilters?: boolean
+  tableMode?: boolean
 }) {
   const { t } = useTranslation('dashboard')
   const filters = showFilters ? instance.getFiltering() : {}
@@ -40,50 +41,50 @@ export function CollectionToolbar({ instance, views, search, searchLabel, refres
     }
   }, [hasFilters])
 
-  // Keep the native filter editors in their own row and share their state with the toolbar actions.
+  const searchControl = (search || searchLabel) && <div className="w-64 min-w-0 max-w-full shrink">
+    {search ?? <DataTable.Search aria-label={searchLabel} compact={tableMode} />}
+  </div>
+  const progress = refreshing && <Text size="xsmall" className="text-muted-foreground" role="status">{t('collections.table.updating')}</Text>
+  const filterControls = <>
+    {filterOptions.length > 0 && <DropdownMenu>
+      <Tooltip content={t('collections.table.addFilter')}>
+        <DropdownMenu.Trigger asChild>
+          <IconButton ref={addTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.addFilter')} disabled={available.length === 0}>
+            <icons.action.filter aria-hidden="true" />
+          </IconButton>
+        </DropdownMenu.Trigger>
+      </Tooltip>
+      <DropdownMenu.Content align={tableMode ? 'start' : 'end'} className={`${editorialMenuDensity} max-h-[var(--available-height)]`}
+        onCloseAutoFocus={event => {
+          if (!openingFilter.current) return
+          openingFilter.current = false
+          event.preventDefault()
+        }}>
+        {available.map(filter => <DropdownMenu.Item key={filter.id} onSelect={() => {
+          openingFilter.current = true
+          instance.addFilter({ id: filter.id, value: filter.type === 'select' || filter.type === 'multiselect' ? [] : filter.type === 'string' ? '' : null })
+        }}>{filter.label}</DropdownMenu.Item>)}
+      </DropdownMenu.Content>
+    </DropdownMenu>}
+    {hasActiveFilters && <Tooltip content={t('collections.table.clearAllFilters')}>
+      <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.clearAllFilters')} onClick={() => {
+        cleared.current = true
+        instance.clearFilters()
+      }}><icons.control.close aria-hidden="true" /></IconButton>
+    </Tooltip>}
+  </>
   return <div className="min-w-0">
-    <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
-      <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">
-        {(search || searchLabel) && <div className="w-64 min-w-0 max-w-full shrink">
-          {search ?? <DataTable.Search aria-label={searchLabel} />}
-        </div>}
-        {refreshing && <Text size="xsmall" className="text-muted-foreground" role="status">{t('collections.table.updating')}</Text>}
-      </div>
-      {(filterOptions.length > 0 || hasActiveFilters || views) && <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
-        {filterOptions.length > 0 && <DropdownMenu>
-          <Tooltip content={t('collections.table.addFilter')}>
-            <DropdownMenu.Trigger asChild>
-              <IconButton ref={addTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.addFilter')} disabled={available.length === 0}>
-                <icons.action.filter aria-hidden="true" />
-              </IconButton>
-            </DropdownMenu.Trigger>
-          </Tooltip>
-          <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-[var(--available-height)]`}
-            onCloseAutoFocus={event => {
-              if (!openingFilter.current) return
-              openingFilter.current = false
-              event.preventDefault()
-            }}>
-            {available.map(filter => <DropdownMenu.Item key={filter.id} onSelect={() => {
-              openingFilter.current = true
-              instance.addFilter({ id: filter.id, value: filter.type === 'select' || filter.type === 'multiselect' ? [] : filter.type === 'string' ? '' : null })
-            }}>{filter.label}</DropdownMenu.Item>)}
-          </DropdownMenu.Content>
-        </DropdownMenu>}
-        {hasActiveFilters && <Tooltip content={t('collections.table.clearAllFilters')}>
-          <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.clearAllFilters')} onClick={() => {
-            cleared.current = true
-            instance.clearFilters()
-          }}><icons.control.close aria-hidden="true" /></IconButton>
-        </Tooltip>}
-        {views}
-      </div>}
-    </div>
-    {/* Hide the native bar's duplicate Clear all control. */}
-    {hasFilters && (filterRow ?? <div role="region" aria-label={t('collections.table.activeFilters')} tabIndex={0}
-      className="mt-3 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30 [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ring">
+    {tableMode ? <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2">{filterControls}{progress}</div>
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-2">{searchControl}{views}</div>
+    </div> : <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
+      <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">{searchControl}{progress}</div>
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-3">{filterControls}{views}</div>
+    </div>}
+    {hasFilters && <div className={tableMode ? 'border-t border-border px-6 py-2' : undefined}>{filterRow ?? <div role="region" aria-label={t('collections.table.activeFilters')} tabIndex={0}
+      className={clx(!tableMode && 'mt-3 [&>div]:justify-end', 'max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30 [&>div]:w-max [&>div]:min-w-full [&>div]:flex-nowrap [&>div>div]:whitespace-nowrap')}>
       <DataTable.FilterBar />
-    </div>)}
+    </div>}</div>}
   </div>
 }
 
@@ -98,8 +99,8 @@ export function CollectionSurface({ title, children, stickyHeaders, ref }: {
 }
 
 /** Keeps the table header in its horizontal scrollport and follows the outer sticky toolbar. */
-export function CollectionLayout({ heading, toolbar, beforeTable, children, tableSurface = true }: {
-  heading: ReactNode; toolbar?: ReactNode; beforeTable?: ReactNode; children: ReactNode; tableSurface?: boolean
+export function CollectionLayout({ heading, toolbar, beforeTable, children, tableSurface = true, tableToolbar = tableSurface }: {
+  heading: ReactNode; toolbar?: ReactNode; beforeTable?: ReactNode; children: ReactNode; tableSurface?: boolean; tableToolbar?: boolean
 }) {
   const layoutRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
@@ -142,13 +143,17 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
       cancelAnimationFrame(frame)
       surface.style.removeProperty('--collection-header-offset')
     }
-  }, [hasToolbar, tableSurface])
+  }, [hasToolbar, tableSurface, tableToolbar])
+
+  const toolbarElement = toolbar && <div ref={toolbarRef} className={clx('sticky top-[var(--workspace-header-height,0px)] z-20 min-w-0 bg-background',
+    !tableToolbar && 'border-b border-b-transparent py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border')}>{toolbar}</div>
 
   return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-4 sm:gap-y-5">
     {heading}
-    {toolbar && <div ref={toolbarRef} className="sticky top-[var(--workspace-header-height,0px)] z-10 min-w-0 border-b border-b-transparent bg-background py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border">{toolbar}</div>}
+    {!tableToolbar && toolbarElement}
     {beforeTable}
-    {tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
+    {tableToolbar ? <DataTable.Surface ref={surfaceRef} className="[&_thead]:top-[var(--collection-header-offset,0px)]">{toolbarElement}{children}</DataTable.Surface>
+      : tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
   </div>
 }
 

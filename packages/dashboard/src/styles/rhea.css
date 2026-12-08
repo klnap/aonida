@@ -5,6 +5,7 @@
 
 @theme inline {
   --shadow-field: var(--elevation-field);
+  --shadow-table-card: var(--elevation-table-card);
   --shadow-input: var(--input-shadow);
   --shadow-input-focus: var(--input-focus-shadow);
   --shadow-input-error: var(--input-error-shadow);
@@ -103,6 +104,7 @@
 }
 
 :root {
+  --elevation-table-card: 0 0 0 1px rgb(0 0 0 / 8%), 0 1px 2px -1px rgb(0 0 0 / 8%), 0 2px 4px rgb(0 0 0 / 4%);
   --elevation-field: 0 1px 2px rgb(0 0 0 / 12%);
   --input-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 8%);
   --input-focus-shadow: 0 0 0 4px rgb(37 99 235 / 20%), 0 0 0 1px rgb(37 99 235);
@@ -200,6 +202,8 @@
 }
 
 .dark {
+  --elevation-table-card: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(255 255 255 / 6%),
+    0 0 0 1px rgb(39 39 42), 0 1px 2px rgb(0 0 0 / 32%), 0 2px 4px rgb(0 0 0 / 32%);
   --elevation-field: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(39 39 42),
     0 0 1px 1.5px rgb(0 0 0 / 24%), 0 2px 2px rgb(0 0 0 / 24%);
   --input-shadow: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(255 255 255 / 6%),

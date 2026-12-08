@@ -1,30 +1,38 @@
 import * as React from "react"
 import { cn } from "cn"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+type TableAppearance = "table" | "grid"
+const TableAppearanceContext = React.createContext<TableAppearance>("table")
+
+function Table({ className, appearance = "table", ...props }: React.ComponentProps<"table"> & { appearance?: TableAppearance }) {
   return (
     <div
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
     >
-      <table
-        data-slot="table"
-        className={cn(
-          "w-full caption-bottom text-[13px] leading-5 font-normal text-muted-foreground",
-          "[&_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit] [&_:is([data-slot=badge],[data-slot=button])]:font-normal",
-          className
-        )}
-        {...props}
-      />
+      <TableAppearanceContext.Provider value={appearance}>
+        <table
+          data-slot="table"
+          className={cn(
+            "w-full caption-bottom text-[13px] leading-5 font-normal text-muted-foreground",
+            appearance === "grid"
+              ? "[&_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit] [&_:is([data-slot=badge],[data-slot=button])]:font-normal"
+              : "[&_tbody_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit] [&_tbody_:is([data-slot=badge],[data-slot=button])]:font-normal",
+            className
+          )}
+          {...props}
+        />
+      </TableAppearanceContext.Provider>
     </div>
   )
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
+  const grid = React.useContext(TableAppearanceContext) === "grid"
   return (
     <thead
       data-slot="table-header"
-      className={cn("[&_tr]:border-b [&_tr]:bg-muted [&_tr:hover]:bg-muted", className)}
+      className={cn("bg-muted [&_tr]:bg-muted [&_tr:hover]:bg-muted", grid ? "[&_tr]:border-b" : "border-y border-border", className)}
       {...props}
     />
   )
@@ -54,11 +62,13 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
 }
 
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
+  const grid = React.useContext(TableAppearanceContext) === "grid"
   return (
     <tr
       data-slot="table-row"
       className={cn(
         "border-b transition-colors hover:bg-background-hover has-aria-expanded:bg-background-hover data-[state=selected]:bg-selection data-[state=selected]:hover:bg-selection-hover",
+        !grid && "border-border bg-background focus-visible:bg-background-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring has-[:is(a,[data-table-row-link]):focus-visible]:bg-background-hover data-[state=selected]:focus-visible:bg-selection-hover data-[state=selected]:has-[:is(a,[data-table-row-link]):focus-visible]:bg-selection-hover motion-reduce:transition-none",
         className
       )}
       {...props}
@@ -66,12 +76,16 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
+const cellSpacing = "h-12 bg-inherit ps-0 pe-6 py-0 align-middle whitespace-nowrap first:ps-6"
+
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+  const grid = React.useContext(TableAppearanceContext) === "grid"
   return (
     <th
       data-slot="table-head"
       className={cn(
-        "h-10 px-2 text-left align-middle font-normal whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        grid ? "h-10 px-2 text-left align-middle font-normal whitespace-nowrap [&:has([role=checkbox])]:pr-0"
+          : cn(cellSpacing, "text-start font-medium"),
         className
       )}
       {...props}
@@ -80,11 +94,12 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
 }
 
 function TableCell({ className, ...props }: React.ComponentProps<"td">) {
+  const grid = React.useContext(TableAppearanceContext) === "grid"
   return (
     <td
       data-slot="table-cell"
       className={cn(
-        "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
+        grid ? "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0" : cellSpacing,
         className
       )}
       {...props}

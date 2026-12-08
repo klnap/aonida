@@ -275,19 +275,23 @@ export function MediaWorkspace(props: Props) {
               state.view === 'grid' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-2 md:grid-cols-[repeat(auto-fill,minmax(min(150px,100%),1fr))]">{docs.map(asset => tile(asset))}</div> :
               <MediaGalleryLayout assets={docs}>{asset => tile(asset, true)}</MediaGalleryLayout>}
           </>}
-        {catalog && !invalidRange && <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-muted-foreground [&>div]:flex [&>div]:items-center [&>div]:gap-2">
+        {catalog && !invalidRange && (table ? <DataTable.PaginationFooter
+          results={docs.length ? t('media.assetRange', { from: (catalog.page - 1) * limit + 1, to: (catalog.page - 1) * limit + docs.length, count: total }) : t('media.assetCount', { count: total })}
+          pages={t('media.page', { page: catalog.page, total: maxPage })} prev={t('collections.table.pagination.previous')} next={t('collections.table.pagination.next')}
+          canPrevious={page > 1 && rowsCurrent} canNext={page < maxPage && rowsCurrent} onPrevious={() => update('page', page - 1)} onNext={() => update('page', page + 1)} />
+          : <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-muted-foreground [&>div]:flex [&>div]:items-center [&>div]:gap-2">
           <span>{docs.length ? t('media.assetRange', { from: (catalog.page - 1) * limit + 1, to: (catalog.page - 1) * limit + docs.length, count: total }) : t('media.assetCount', { count: total })}</span>
           <div>
             <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.previousPage')} disabled={page <= 1 || !rowsCurrent} onClick={() => update('page', page - 1)}><icons.control.left /></IconButton>
             <span>{t('media.page', { page: catalog.page, total: maxPage })}</span>
             <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.nextPage')} disabled={page >= maxPage || !rowsCurrent} onClick={() => update('page', page + 1)}><icons.control.right /></IconButton>
           </div>
-        </div>}
+        </div>)}
       </div>
   const inspector = activeResolved && inspectorPlacement && <MediaInspector key={mediaKey(activeResolved)} asset={activeResolved} client={client} bootstrap={bootstrap} placement={inspectorPlacement}
         onClose={() => setInspection(undefined)} registerModal={open => { setNestedModal(open); props.onNestedModal?.(open) }}
         showRecord={library} onDelete={library && writable ? () => setPendingDeletion([activeResolved]) : undefined} />
-  const toolbar = <CollectionToolbar instance={instance} searchLabel={t('media.search')}
+  const toolbar = <CollectionToolbar instance={instance} searchLabel={t('media.search')} tableMode={table}
     filterRow={<div role="region" tabIndex={0} aria-label={t('media.activeFilters')}
       className="mt-2 flex max-w-full flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 focus-visible:ring-3 focus-visible:ring-ring/30">
       {definitions.map(definition => Object.hasOwn(filterValues, definition.id) && <MediaFilter key={definition.id}
@@ -333,7 +337,11 @@ export function MediaWorkspace(props: Props) {
     <DataTable instance={instance} className="min-w-0">
       {library ? <CollectionLayout heading={<PageHeading title={t('media.title')} subtitle={t('media.description')} />}
         toolbar={toolbar} beforeTable={feedback} tableSurface={table}>{assetsContent}</CollectionLayout>
-        : <div className="grid min-w-0 gap-3">
+        : table ? <DataTable.Surface>
+          {toolbar}
+          {feedback}
+          {assetsContent}
+        </DataTable.Surface> : <div className="grid min-w-0 gap-3">
           {toolbar}
           {feedback}
           {assetsContent}
@@ -404,20 +412,21 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
   const { t, i18n } = useTranslation('dashboard')
   const helper = createDataTableColumnHelper<MediaCatalogEntry>()
   const columns = [
-    helper.display({ id: 'selection', header: '', cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
+    helper.display({ id: 'selection', header: '', size: 48, cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
       disabled={!selectable(row.original)} checked={selection.has(mediaKey(row.original))} onCheckedChange={value => toggle(row.original, value === true)} /> }),
     helper.display({ id: 'thumb', header: '', cell: ({ row }) => <MediaThumbnail asset={row.original} client={client} compact /> }),
-    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) => <button type="button" className="block max-w-56 truncate text-start hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/30" disabled={!rowsCurrent} onClick={() => activate(row.original)}>{row.original.filename}</button> }),
+    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) => <button type="button" data-table-row-link className="block max-w-56 truncate text-start hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/30" disabled={!rowsCurrent} onClick={() => activate(row.original)}>{row.original.filename}</button> }),
     helper.accessor('kind', { header: t('media.type'), cell: ({ getValue }) => { const kind = getValue(); return kind ? t(`media.kindNames.${kind}`) : t('media.unavailableValue') } }),
     helper.accessor('model', { header: t('media.collection'), cell: ({ getValue }) => models.find(model => model.id === getValue())?.label ?? getValue() }),
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),
-    helper.accessor(row => row.file?.size, { id: 'size', header: t('media.size'), enableSorting: true, cell: ({ getValue }) => getValue() === undefined ? t('common.actions.blank') : formatFileSize(getValue()!, i18n.language) }),
+    helper.accessor(row => row.file?.size, { id: 'size', header: t('media.size'), enableSorting: true, cell: ({ getValue }) => <span className="block text-end tabular-nums">{getValue() === undefined ? t('common.actions.blank') : formatFileSize(getValue()!, i18n.language)}</span> }),
     helper.accessor('createdAt', { header: t('media.created'), enableSorting: true, cell: ({ getValue }) => new Intl.DateTimeFormat(i18n.language).format(new Date(getValue())) }),
-    ...(library ? [helper.display({ id: 'actions', header: '', cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete ? () => onDelete(row.original) : undefined} /> })] : []),
+    ...(library ? [helper.display({ id: 'actions', header: '', size: 52, cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete ? () => onDelete(row.original) : undefined} /> })] : []),
   ]
   const sort = state.sort ?? '-createdAt'
   return useDataTable({
     data: [...docs], columns, getRowId: mediaKey,
+    isRowSelected: asset => selection.has(mediaKey(asset)),
     search: { state: state.q ?? '', onSearchChange: onSearch, debounce: 260 },
     filtering: { state: filterValues, onFilteringChange: onFilters },
     filters: definitions.map((filter): DataTableFilter => {

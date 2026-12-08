@@ -448,11 +448,11 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   empty: string
 }) {
   const { t } = useTranslation('dashboard')
-  return <Section aria-busy={instance.options.isLoading} className="overflow-hidden">
+  return <DataTable.Surface aria-busy={instance.options.isLoading}>
     <DataTable instance={instance}>
-      <Section.Header>
+      <div className="flex justify-end px-6 py-4">
         <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div>
-      </Section.Header>
+      </div>
       <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
       {!instance.options.isLoading && <DataTable.Pagination translations={{
         of: t('collections.table.pagination.of'),
@@ -463,7 +463,7 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
       }} />}
     </DataTable>
     <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />
-  </Section>
+  </DataTable.Surface>
 }
 
 function ModelLocaleFlags({ model, codes, locales }: {

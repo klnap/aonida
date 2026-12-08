@@ -33,7 +33,7 @@ export function EditorialGrid({ columns, rows, renderCell, label }: {
   }
   return <ScrollArea horizontal className="min-h-0 flex-1" viewportProps={{ onKeyDown }} contentClassName="min-w-full">
     <div ref={root} role="grid" aria-label={label} className="min-w-full">
-      <Table className="w-max min-w-full border-separate border-spacing-0">
+      <Table appearance="grid" className="w-max min-w-full border-separate border-spacing-0">
         <TableHeader className="sticky top-0 z-20 [&_tr]:bg-muted">
           <TableRow className="hover:bg-muted">
             <TableHead className="sticky left-0 z-30 min-w-48 border-e border-border bg-muted px-4"> </TableHead>
