@@ -83,7 +83,7 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
   }
 
   return <FocusModal open={open} onOpenChange={next => { if (!next) void close() }}>
-    <FocusModal.Content fullWidth>
+    <FocusModal.Content>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0 p-0">
         <div className="flex min-h-0 flex-1 flex-col">
