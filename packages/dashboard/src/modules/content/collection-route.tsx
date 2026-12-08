@@ -446,7 +446,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field)
       return <Link to={dashboardRoutes.document} params={{ model: model.id, id: document.id }} data-collection-row-id={document.id}
         search={(previous: SearchState) => ({ locale: allLocales ? allLocaleOption : locale ?? previous.locale, stage })} state={{ collectionNavigation: navigation }}
-        className="text-sm block max-w-64 truncate text-foreground hover:underline">{getDocumentTitle(model, document) ?? document.id}</Link>
+        className="block max-w-64 truncate hover:text-foreground hover:underline">{getDocumentTitle(model, document) ?? document.id}</Link>
     },
     translations: (document: DashboardDocument) => <TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />,
     status: (document: DashboardDocument) => {

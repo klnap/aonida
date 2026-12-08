@@ -68,7 +68,7 @@ function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scop
   const table = useDataTable<RelatedHierarchyRow>({
     data: rows, getRowId: row => row.id, rowCount: result.data?.totalDocs ?? 0,
     pagination: { state: { pageIndex: page - 1, pageSize: result.data?.limit ?? 10 }, onPaginationChange: next => setPage(next.pageIndex + 1) },
-    columns: [relatedHierarchyColumns.accessor('title', { header: relation, cell: ({ row }) => <Link to={dashboardRoutes.document} params={{ model: relatedModel, id: row.original.id }} search={{ locale, stage }} className="text-sm underline-offset-4 hover:underline">{row.original.title}</Link> })],
+    columns: [relatedHierarchyColumns.accessor('title', { header: relation, cell: ({ row }) => <Link to={dashboardRoutes.document} params={{ model: relatedModel, id: row.original.id }} search={{ locale, stage }} className="underline-offset-4 hover:text-foreground hover:underline">{row.original.title}</Link> })],
   })
   return <div className="grid gap-2">
     <Text size="xsmall" className="font-medium text-muted-foreground">{relation}</Text>

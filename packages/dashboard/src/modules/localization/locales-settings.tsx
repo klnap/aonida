@@ -209,7 +209,7 @@ export function LocalesSettings() {
       localeColumn.accessor('code', {
         enableSorting: true,
         header: t('settings.locales.codeColumn'),
-        cell: ({ getValue }) => <code dir="ltr" className="text-sm text-muted-foreground">{getValue()}</code>,
+        cell: ({ getValue }) => <code dir="ltr">{getValue()}</code>,
       }),
       localeColumn.display({
         id: 'actions', size: 96,
