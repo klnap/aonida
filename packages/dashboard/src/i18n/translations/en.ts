@@ -29,6 +29,8 @@ export const en = {
       title: 'Hierarchy icons',
       search: 'Search icons',
       reset: 'Reset to folder',
+      loading: 'Loading icons…',
+      noMatches: 'No matching icons.',
       names: {
         folder: 'Folder', category: 'Category', location: 'Location', clothing: 'Clothing', device: 'Device',
         tag: 'Tag', store: 'Store', box: 'Box', running: 'Running', shoppingBag: 'Shopping bag', luggage: 'Luggage',

@@ -5,10 +5,8 @@ import { Tree, TreeItem, TreeItemContent } from 'react-aria-components/Tree'
 import { DropIndicator, useDragAndDrop } from 'react-aria-components/useDragAndDrop'
 import { Virtualizer, ListLayout } from 'react-aria-components/Virtualizer'
 import { Button as AriaButton } from 'react-aria-components/Button'
-import { IconCategory, IconMapPin, IconShirt, IconDeviceLaptop, IconTag, IconBuildingStore, IconBox, IconRun, IconShoppingBag, IconLuggage } from '@tabler/icons-react'
 import { Button } from '../../components/ui/button.js'
 import { SearchInput } from '../../components/ui/search-input.js'
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover.js'
 import { icons } from '../../components/icons.js'
 import { Drawer } from '../../components/ui/drawer.js'
 import { useTranslation } from 'react-i18next'
@@ -16,23 +14,9 @@ import type { HierarchyNode } from '@aonida/backend/dashboard-contract'
 import { placeHierarchyNode, projectHierarchyMove } from './hierarchy-projection.js'
 import type { HierarchyDropPosition, HierarchyMove, HierarchyRow } from './hierarchy-projection.js'
 import { useHierarchyPointerDrag } from './hierarchy-pointer-drag.js'
+import { defaultHierarchyIcon, HierarchyIcon } from './hierarchy-icon-picker.js'
 
 export type HierarchyItem = HierarchyNode & { children: HierarchyItem[] }
-export const defaultHierarchyIcon = 'IconFolderFilled'
-const iconOptions = [
-  { id: defaultHierarchyIcon, key: 'folder', Icon: icons.content.folder },
-  { id: 'IconCategory', key: 'category', Icon: IconCategory },
-  { id: 'IconMapPin', key: 'location', Icon: IconMapPin },
-  { id: 'IconShirt', key: 'clothing', Icon: IconShirt },
-  { id: 'IconDeviceLaptop', key: 'device', Icon: IconDeviceLaptop },
-  { id: 'IconTag', key: 'tag', Icon: IconTag },
-  { id: 'IconBuildingStore', key: 'store', Icon: IconBuildingStore },
-  { id: 'IconBox', key: 'box', Icon: IconBox },
-  { id: 'IconRun', key: 'running', Icon: IconRun },
-  { id: 'IconShoppingBag', key: 'shoppingBag', Icon: IconShoppingBag },
-  { id: 'IconLuggage', key: 'luggage', Icon: IconLuggage },
-]
-
 export function hierarchyItems(nodes: readonly HierarchyNode[]): HierarchyItem[] {
   const items = new Map(nodes.map(node => [node.id, { ...node, children: [] as HierarchyItem[] }]))
   const roots: HierarchyItem[] = []
@@ -51,35 +35,6 @@ export function hierarchyItems(nodes: readonly HierarchyNode[]): HierarchyItem[]
 
 export function flattenHierarchy(items: readonly HierarchyItem[]): HierarchyNode[] {
   return items.flatMap(({ children, ...node }) => [node, ...flattenHierarchy(children)])
-}
-
-export function HierarchyIcon({ name, expanded = false, className }: { name: string | null; expanded?: boolean; className?: string }) {
-  const option = iconOptions.find(option => option.id === name)
-  if (!option || option.id === defaultHierarchyIcon) {
-    const Icon = expanded ? icons.content.folderOpen : icons.content.folder
-    return <Icon data-slot="hierarchy-folder" className={className} aria-hidden="true" />
-  }
-  const { Icon } = option
-  return <Icon className={className ?? 'size-4 shrink-0 text-interactive'} aria-hidden="true" />
-}
-
-export function IconPicker({ value, onChange, label }: { value: string | null; onChange(value: string | null): void; label: string }) {
-  const { t } = useTranslation('dashboard')
-  const [query, setQuery] = useState('')
-  const options = iconOptions.filter(option => t(`hierarchy.icons.names.${option.key}`).toLowerCase().includes(query.toLowerCase()) || option.id.toLowerCase().includes(query.toLowerCase()))
-  const selected = iconOptions.find(option => option.id === value)
-  return <Popover>
-    <PopoverTrigger asChild><Button type="button" variant="outline" size="sm" aria-label={label}><HierarchyIcon name={value} />{t(selected ? `hierarchy.icons.names.${selected.key}` : 'hierarchy.icons.names.folder')}<icons.control.down aria-hidden="true" /></Button></PopoverTrigger>
-    <PopoverContent align="start" className="w-64 p-2">
-      <SearchInput aria-label={t('hierarchy.icons.search')} value={query} onChange={event => setQuery(event.target.value)} />
-      <div className="mt-2 grid max-h-52 grid-cols-4 gap-1 overflow-y-auto" role="group" aria-label={t('hierarchy.icons.title')}>
-        {options.map(({ id, key, Icon }) => <button key={id} type="button" aria-label={t(`hierarchy.icons.names.${key}`)} aria-pressed={value === id}
-          className="flex size-10 items-center justify-center rounded-md text-interactive hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-accent"
-          onClick={() => onChange(id)}><Icon className="size-5" aria-hidden="true" /></button>)}
-      </div>
-      <Button type="button" variant="ghost" size="sm" className="mt-2 w-full" onClick={() => onChange(null)}><HierarchyIcon name={null} />{t('hierarchy.icons.reset')}</Button>
-    </PopoverContent>
-  </Popover>
 }
 
 function isDescendant(nodes: readonly HierarchyNode[], candidateId: string, ancestorId: string): boolean {

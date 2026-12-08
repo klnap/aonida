@@ -52,7 +52,8 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
-import { HierarchyIcon, IconPicker, TreePicker } from './hierarchy-components.js'
+import { TreePicker } from './hierarchy-components.js'
+import { HierarchyIcon, IconPicker } from './hierarchy-icon-picker.js'
 import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 import { RecordNavigator } from './record-navigator.js'
 import { HierarchyRelatedDocuments, RelatedDocuments } from './relationship-picker.js'
@@ -396,16 +397,14 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const hierarchyNode = tree?.nodes.find(node => node.id === documentId)
   const activeTreeLocale = allLocales ? 'all' : locale
   const editPlacement = writable && !onCloseGuard && (!allLocales || tree?.mode === 'global')
-  const updateHierarchy = (changes: Pick<Parameters<DashboardClient['saveHierarchy']>[1], 'placements' | 'icon'>) => {
+  const updateHierarchy = async (changes: Pick<Parameters<DashboardClient['saveHierarchy']>[1], 'placements' | 'icon'>) => {
     if (!tree || !writable) return
-    void dashboardClient.saveHierarchy(model.id, { ...changes, locale: activeTreeLocale, expectedVersion: tree.version })
-      .then(snapshot => {
-        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy', model.id] })
-        queryClient.setQueryData(['dashboard', 'hierarchy', model.id, activeTreeLocale, stage], snapshot)
-        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model.id] })
-        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
-        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy-related', model.id] })
-      }).catch(setActionError)
+    const snapshot = await dashboardClient.saveHierarchy(model.id, { ...changes, locale: activeTreeLocale, expectedVersion: tree.version })
+    queryClient.setQueryData(['dashboard', 'hierarchy', model.id, activeTreeLocale, stage], snapshot)
+    void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy', model.id] })
+    void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model.id] })
+    void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
+    void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy-related', model.id] })
   }
   return <Page>
     {actionError !== undefined && <Text size="small" className="text-destructive" role="alert">{messageText(t, actionError)}</Text>}
@@ -443,7 +442,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             const parentId = ids[0] ?? null
             if (parentId === hierarchyNode.parentId) return
             const rank = tree.nodes.filter(node => node.parentId === parentId).length
-            updateHierarchy({ placements: placeHierarchyNode(tree.nodes, hierarchyNode.id, parentId, rank).map(({ id, parentId, rank }) => ({ id, parentId, rank })) })
+            void updateHierarchy({ placements: placeHierarchyNode(tree.nodes, hierarchyNode.id, parentId, rank).map(({ id, parentId, rank }) => ({ id, parentId, rank })) }).catch(setActionError)
           }} />}
       </div>
       {model.path && <div className="flex flex-wrap items-center gap-2 text-sm"><Text size="small" className="text-muted-foreground">{t('hierarchy.path')}</Text><code className="wrap-anywhere">{hierarchyNode.path ?? t('hierarchy.noPath')}</code></div>}
