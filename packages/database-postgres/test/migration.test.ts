@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { migrate, readMigrationStatus } from '../src/migrations.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
@@ -70,8 +70,10 @@ describe('migration adoption', () => {
         await applyLegacy(sql, frozen.folder, frozen.entries)
         const result = await migrate({ url, folder: current.folder })
         expect(result.adopted).toHaveLength(frozen.entries.length)
-        expect(result.applied).toHaveLength(1)
-        expect(result.applied[0]).toMatch(/^Migration\d{14}_/)
+        const ormFiles = (await readdir(join(current.folder, 'orm'))).filter(file => file.endsWith('.ts')).map(file => file.slice(0, -3))
+        expect(result.applied).toHaveLength(ormFiles.length)
+        expect(new Set(result.applied)).toEqual(new Set(ormFiles))
+        expect(result.applied.some(name => name === 'Migration20261208191300_native_access_management')).toBe(true)
         expect(await status(url, current.folder)).toMatchObject({ state: 'up-to-date', pending: 0 })
       })
     } finally { await frozen.dispose(); await current.dispose() }
