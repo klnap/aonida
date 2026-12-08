@@ -7,7 +7,6 @@ import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
 import { cn as clx } from 'cn'
-import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { ButtonGroup } from '../../components/ui/button-group.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -255,9 +254,19 @@ export function FieldLayout({ id, label, required, showOptional = true, descript
   </Field>
 }
 
-export function DocumentStatus({ status }: { status: 'draft' | 'published' | 'modified' | 'missing' }) {
-  const color = status === 'published' ? 'green' : status === 'modified' ? 'orange' : 'grey'
+export function DocumentStatus({ status, compact = false }: { status: 'draft' | 'published' | 'modified' | 'missing'; compact?: boolean }) {
   const { t } = useTranslation('dashboard')
   const label = t(`common.status.${status}`)
-  return <StatusBadge color={color}>{label}</StatusBadge>
+  const markers = <span aria-hidden="true" className="inline-flex items-center gap-1">
+    {(status === 'published' || status === 'modified') && <span className="size-2 rounded-[1px] bg-success" />}
+    {(status === 'draft' || status === 'modified') && <span className="size-2 rounded-[1px] bg-yellow-700 dark:bg-yellow-400" />}
+  </span>
+  if (!compact) return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-normal text-muted-foreground">{status !== 'missing' && markers}{label}</span>
+
+  const description = status === 'modified' ? t('common.status.publishedWithDraft') : label
+  return <Tooltip content={description}>
+    <span role="img" aria-label={description} className="inline-flex min-h-5 min-w-5 items-center align-middle">
+      {status === 'missing' ? <span aria-hidden="true">—</span> : markers}
+    </span>
+  </Tooltip>
 }

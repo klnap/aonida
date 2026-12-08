@@ -95,6 +95,7 @@ export const en = {
       missing: 'Missing',
       modified: 'Modified',
       published: 'Published',
+      publishedWithDraft: 'Published with draft changes',
       saved: 'Saved',
       saving: 'Saving…',
       shared: 'Shared',

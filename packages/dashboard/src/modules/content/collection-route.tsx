@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useParams, useRouter, useRouterState, useSearch } from '@tanstack/react-router'
 import { IconMenu2 as BarsThree } from '@tabler/icons-react'
 import { icons } from '../../components/icons.js'
-import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -32,7 +31,7 @@ import type { CollectionChange, CollectionChangeRecord } from '@aonida/backend/d
 import { legacySavedViewKey, SavedViews } from './saved-views.js'
 import { useWorkspacePreferences } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
-import { getDocumentTitle, PageHeading } from './editorial-components.js'
+import { DocumentStatus, getDocumentTitle, PageHeading } from './editorial-components.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
 import { TableSelectionCommandBar } from './selection-command-bar.js'
 import { ContextActions } from '../../components/context-actions.js'
@@ -451,8 +450,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     translations: (document: DashboardDocument) => <TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />,
     status: (document: DashboardDocument) => {
       const status = stage === 'published' ? document.localeId || model.localization === 'none' ? 'published' : 'missing' : result.lifecycle?.[document.id]?.status
-      const color = status === 'published' ? 'green' : status === 'modified' ? 'orange' : 'grey'
-      return status ? <StatusBadge color={color}>{t(`common.status.${status}`)}</StatusBadge> : '—'
+      return status ? <DocumentStatus status={status} compact /> : '—'
     },
     order: (document: DashboardDocument) => {
       const index = result.docs.findIndex(item => item.id === document.id)

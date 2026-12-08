@@ -283,7 +283,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
       helper.select(),
       helper.accessor('title', { header: t('developer.uiPlayground.titleField'), enableSorting: true, minSize: 180 }),
       helper.accessor('slug', { header: t('developer.uiPlayground.slugField'), enableSorting: true, minSize: 160 }),
-      helper.display({ id: 'status', header: t('developer.uiPlayground.statusLabel'), cell: ({ row }) => <DocumentStatus status={row.original.status} /> }),
+      helper.display({ id: 'status', header: t('developer.uiPlayground.statusLabel'), cell: ({ row }) => <DocumentStatus status={row.original.status} compact /> }),
     ]
   }, [t])
   const displayedRows: PatternRow[] = display === 'empty' ? [] : [
@@ -390,7 +390,7 @@ function DisplayTable() {
     <div className="overflow-x-auto">
       <Table>
         <TableHeader><TableRow><TableHead>{t('developer.uiPlayground.titleField')}</TableHead><TableHead>{t('developer.uiPlayground.statusLabel')}</TableHead></TableRow></TableHeader>
-        <TableBody><TableRow><TableCell>{t('developer.uiPlayground.summerCampaign')}</TableCell><TableCell><DocumentStatus status="published" /></TableCell></TableRow></TableBody>
+        <TableBody><TableRow><TableCell>{t('developer.uiPlayground.summerCampaign')}</TableCell><TableCell><DocumentStatus status="published" compact /></TableCell></TableRow></TableBody>
       </Table>
     </div>
   </Container>
