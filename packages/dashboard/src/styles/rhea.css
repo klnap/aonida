@@ -436,7 +436,9 @@
     a[href],
     summary,
     select,
-    input:is([type="button"], [type="submit"], [type="reset"], [type="image"], [type="checkbox"], [type="radio"]),
+    input:is([type="button"], [type="submit"], [type="reset"], [type="image"], [type="checkbox"], [type="radio"], [type="file"]),
+    label[for],
+    label:has(input:is([type="checkbox"], [type="radio"]), [role="checkbox"], [role="radio"], [role="switch"]),
     [role="button"],
     [role="checkbox"],
     [role="radio"],
@@ -446,9 +448,21 @@
     [role="menuitemcheckbox"],
     [role="menuitemradio"],
     [role="option"],
-    [data-slot="select-trigger"]
-  ):not(:where(:disabled, [aria-disabled="true"], [data-disabled])) {
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"]
+  ) {
     cursor: pointer;
+    &:is(:disabled, [aria-disabled="true"], [data-disabled]:not([data-disabled="false"])) {
+      cursor: not-allowed;
+    }
+  }
+
+  [data-slot="button"][data-loading] {
+    cursor: wait;
+  }
+
+  :where([contenteditable="true"]) {
+    cursor: text;
   }
 
   :where(input[type="file"]:enabled)::file-selector-button {
@@ -468,7 +482,23 @@
 }
 
 @layer utilities {
-  html:has([data-slot="scroll-area-thumb"][data-dragging]) * {
+  html:has(:is([data-slot="scroll-area-thumb"][data-dragging], [data-reorder-moving="true"], [data-drag-cursor="grabbing"], [data-slot="drawer-popup"][data-swiping])) * {
     cursor: grabbing;
+  }
+
+  html:has([data-query-resizing] [role="separator"][data-active][aria-orientation="vertical"]) * {
+    cursor: col-resize;
+  }
+
+  html:has([data-query-resizing] [role="separator"][data-active][aria-orientation="horizontal"]) * {
+    cursor: row-resize;
+  }
+
+  html:has([data-drag-cursor="nwse-resize"]) * {
+    cursor: nwse-resize;
+  }
+
+  html:has([data-drag-cursor="nesw-resize"]) * {
+    cursor: nesw-resize;
   }
 }

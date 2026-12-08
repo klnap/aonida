@@ -138,7 +138,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
   const handleClass = `flex shrink-0 items-center justify-center ${organizer ? 'size-7' : 'size-5'}`
   const itemDependencies = [t, organizer, allowDrag, onMoveTo, onCreateChild, rowLayout, draggedId, keyboardPlacement, pointer.activeId, changedIds, conflictIds]
   const renderItem = (item: HierarchyItem): ReactElement => <TreeItem id={item.id} textValue={item.title}
-    className="outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+    className={`${onOpen || onSelect || selectionMode !== 'none' ? 'cursor-pointer ' : ''}outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}>
     <TreeItemContent>{({ isExpanded, hasChildItems, level }) => {
       const Folder = hasChildItems && isExpanded ? icons.content.folderOpen : icons.content.folder
       const layout = rowLayout?.get(item.id)

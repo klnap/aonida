@@ -486,7 +486,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         event.preventDefault(); setDragged(undefined); void move(moved, document)
       }}>
         <span draggable={canOrder && !requestPending} title={t('collections.ordering.dragAdjacent')} aria-hidden="true"
-          className="cursor-grab px-1 text-muted-foreground" onDragStart={event => {
+          className={`px-1 text-muted-foreground ${requestPending ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}`} onDragStart={event => {
             event.dataTransfer.setData('text/plain', document.id); event.dataTransfer.effectAllowed = 'move'; setDragged(document.id)
           }} onDragEnd={() => setDragged(undefined)}><BarsThree /></span>
         <Tooltip content={t('collections.ordering.moveUp')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentUp', { document: title })}

@@ -39,7 +39,7 @@ function List({ className, ...props }: Primitive.List.Props) {
 
 function Item({ className, children, ...props }: Primitive.Item.Props) {
   return <Primitive.Item data-slot="combobox-item"
-    className={cn('relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1.5 pe-8 ps-2 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50', className)}
+    className={cn('relative flex min-h-7 w-full items-center gap-2 rounded-md py-1.5 pe-8 ps-2 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-50', className)}
     {...props}>
     {children}
     <Primitive.ItemIndicator className="pointer-events-none absolute end-2 flex size-4 items-center justify-center">

@@ -206,11 +206,13 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     if (!surface.current) return
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, crop }
     event.currentTarget.setPointerCapture(event.pointerId)
+    surface.current.setAttribute('data-drag-cursor', 'grabbing')
   }
   const beginCropResize = (event: PointerEvent<HTMLElement>, corner: 'nw' | 'ne' | 'sw' | 'se') => {
     event.preventDefault(); event.stopPropagation()
     drag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, crop, corner }
     event.currentTarget.setPointerCapture(event.pointerId)
+    surface.current?.setAttribute('data-drag-cursor', corner === 'nw' || corner === 'se' ? 'nwse-resize' : 'nesw-resize')
   }
   const focalPointer = (event: PointerEvent<HTMLDivElement>) => {
     if (mode !== 'focal' || !surface.current) return
@@ -218,6 +220,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     const x = clamp((event.clientX - bounds.left) / bounds.width, focalBounds.x, focalBounds.x + focalBounds.width)
     const y = clamp((event.clientY - bounds.top) / bounds.height, focalBounds.y, focalBounds.y + focalBounds.height)
     event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.setAttribute('data-drag-cursor', 'grabbing')
     setFraming(current => ({ ...current, focalPoint: { x, y } }))
   }
   const mediaStyle = geometry.imageStyle
@@ -268,7 +271,11 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
           <div className="grid min-h-0 flex-1 place-items-center-safe overflow-auto rounded-md bg-muted [container-type:size]"><div className="relative" style={{ aspectRatio: mode === 'preview' ? ratio : width / height,
             width: `calc(min(94cqw, ${(mode === 'preview' ? ratio : width / height) * 94}cqh, 1100px) * ${zoom})`,
           }}>
-            <div className="absolute inset-0 touch-none overflow-hidden select-none" ref={surface} onPointerDown={focalPointer} onPointerMove={onPointerMove} onLostPointerCapture={() => { drag.current = undefined }}>
+            <div className={`absolute inset-0 touch-none overflow-hidden select-none ${mode === 'focal' ? 'cursor-crosshair' : ''}`}
+              ref={surface} onPointerDown={focalPointer} onPointerMove={onPointerMove} onLostPointerCapture={event => {
+                drag.current = undefined
+                event.currentTarget.removeAttribute('data-drag-cursor')
+              }}>
               {isVideo ? <MediaPlayer labels={playerLabels} className="absolute! inset-0 h-full w-full overflow-hidden" controls={mode === 'preview'} media={<video ref={videoRef} className="absolute inset-0 h-full w-full max-w-none object-cover" src={mediaURL} preload="metadata" playsInline poster={poster ? client.assetDeliveryURL(posterModel, poster) : undefined} onLoadedMetadata={event => {
                 const { videoWidth, videoHeight, duration } = event.currentTarget
                 if (videoWidth && videoHeight) setSource({ width: videoWidth, height: videoHeight })
@@ -279,8 +286,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
               }} style={mode === 'preview' ? mediaStyle : undefined} />}
               {mode === 'crop' && <>
                 <div className="pointer-events-none absolute inset-0 bg-primary-foreground/50" style={{ clipPath: cropShade(crop) }} />
-                <div className="absolute cursor-move touch-none border-2 border-primary-foreground shadow-xs" style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.width * 100}%`, height: `${crop.height * 100}%` }}>
-                  <button type="button" className="absolute inset-0 cursor-move" aria-label={t('media.moveCrop')}
+                <div className="absolute touch-none border-2 border-primary-foreground shadow-xs" style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.width * 100}%`, height: `${crop.height * 100}%` }}>
+                  <button type="button" className="absolute inset-0 cursor-grab active:cursor-grabbing" aria-label={t('media.moveCrop')}
                     onPointerDown={beginCropMove} onKeyDown={event => {
                       const shift = arrowOffset(event.key, event.shiftKey)
                       if (!shift) return

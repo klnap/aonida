@@ -68,6 +68,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
     if (!current) return
     session.current = null
     cancelAnimationFrame(current.frame)
+    current.capture.removeAttribute('data-drag-cursor')
     if (current.capture.hasPointerCapture(current.pointerId)) current.capture.releasePointerCapture(current.pointerId)
     for (const row of mountedRows.current.values()) resetRow(row)
     setActiveId(undefined)
@@ -165,6 +166,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
     current.y = event.clientY
     if (current.active || Math.hypot(current.x - current.startX, current.y - current.startY) < 5) return
     current.active = true
+    current.capture.setAttribute('data-drag-cursor', 'grabbing')
     setActiveId(current.id)
     let previousFrame = performance.now()
     const draw = (timestamp: number) => {
