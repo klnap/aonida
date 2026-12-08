@@ -1,4 +1,6 @@
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
 import { Select } from "../../components/ui/select.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
@@ -114,13 +116,25 @@ export function RevisionValue({ value, field }: { value: unknown; field?: Dashbo
   if (value === undefined || value === null || value === '') return <Text size="small" className="text-muted-foreground">{value === undefined ? t('history.values.missing') : value === null ? t('history.values.null') : t('history.values.emptyText')}</Text>
   if (field?.type === 'richText') return <div className="grid gap-1">
     <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{richTextSummary(value, t) || t('history.values.emptyRichText')}</Text>
-    <details><summary className="cursor-pointer text-xs text-muted-foreground">{t('history.values.richTextStructure')}</summary>
-      <pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></details>
+    <Collapsible>
+      <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
+        className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
+        <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+        {t('history.values.richTextStructure')}
+      </CollapsibleTrigger>
+      <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
+    </Collapsible>
   </div>
   if (typeof value !== 'object') return <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{String(value)}</Text>
   if (Array.isArray(value) && !value.length) return <Text size="small" className="text-muted-foreground">{t('history.values.emptyList')}</Text>
-  return <details><summary className="cursor-pointer text-sm">{Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}</summary>
-    <pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></details>
+  return <Collapsible>
+    <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
+      className="group w-fit justify-start gap-1 px-1 text-sm">
+      <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+      {Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}
+    </CollapsibleTrigger>
+    <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
+  </Collapsible>
 }
 
 function historicalPresentation(field: DashboardField, value: unknown): unknown {
@@ -198,11 +212,15 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
             : value !== undefined && value !== null && value !== '' && ['relationship', 'media', 'upload'].includes(change.field.type) && renderValue
             ? renderValue(change.field, value, change.scope.locale) : <RevisionValue value={historicalPresentation(change.field, value)} field={change.field} />}
         </div>)}</div>
-      {change.details.some(item => item.path.length > change.path.length) && <details>
-        <summary className="cursor-pointer text-sm text-muted-foreground">{t('history.values.structuredChanges')}</summary>
-        <ul className="mt-1 grid gap-1 text-xs text-muted-foreground">{change.details.map((item, i) =>
-          <li key={i}>{t(`history.values.${item.kind === 'moved' ? 'reordered' : item.kind}`)} · {describePath(item.path, t)}</li>)}</ul>
-      </details>}
+      {change.details.some(item => item.path.length > change.path.length) && <Collapsible>
+        <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
+          className="group w-fit justify-start gap-1 px-1 text-sm text-muted-foreground">
+          <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+          {t('history.values.structuredChanges')}
+        </CollapsibleTrigger>
+        <CollapsibleContent keepMounted><ul className="mt-1 grid gap-1 text-xs text-muted-foreground">{change.details.map((item, i) =>
+          <li key={i}>{t(`history.values.${item.kind === 'moved' ? 'reordered' : item.kind}`)} · {describePath(item.path, t)}</li>)}</ul></CollapsibleContent>
+      </Collapsible>}
       {actions?.(change)}
     </article>
   })}</div>
@@ -234,7 +252,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
   return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <FocusModal.Content>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{title ?? t('conflicts.title')}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain">
+      <FocusModal.Body className="min-h-0">
         <div className="mx-auto max-w-[920px] px-6 py-5">
           <FocusModal.Description className="text-muted-foreground">{t('conflicts.description')}</FocusModal.Description>
           {blocked && <div className="mt-3 flex items-center gap-2"><Text role="alert" size="small" className="text-destructive">{blocked}</Text>
@@ -243,9 +261,14 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
             {recoveryVersion === latestVersion ? t('conflicts.recoveryMatchesVersion', { version: latestVersion }) : t('conflicts.recoveryStartedAtVersion', { recoveryVersion, latestVersion })}
           </Text>}
           {changes.length > visible.length && <Text size="small" className="mt-3 text-muted-foreground">{t('conflicts.localChangesAlreadyMatch', { count: changes.length - visible.length })}</Text>}
-          {remoteOnly.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-sm">{t('conflicts.serverOnlyFields', { count: remoteOnly.length })}</summary>
-            <RevisionChangeList changes={remoteOnly} metadata={metadata} before={t('history.values.earlierSaved')} after={t('history.values.latestSaved')} />
-          </details>}
+          {remoteOnly.length > 0 && <Collapsible className="mt-3">
+            <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
+              className="group w-fit justify-start gap-1 px-1 text-sm">
+              <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+              {t('conflicts.serverOnlyFields', { count: remoteOnly.length })}
+            </CollapsibleTrigger>
+            <CollapsibleContent keepMounted><RevisionChangeList changes={remoteOnly} metadata={metadata} before={t('history.values.earlierSaved')} after={t('history.values.latestSaved')} /></CollapsibleContent>
+          </Collapsible>}
           {!comparison.length && !changes.length && !blocked && <Text size="small" className="mt-3">{t('conflicts.noLocalValues')}</Text>}
           <RevisionChangeList changes={comparison} metadata={metadata} before={t('history.values.latestSavedShort')} after={t('history.values.myValue')} actions={change => {
             const original = visible.find(item => item.key === change.key)!
@@ -254,7 +277,14 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
             return <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="grid gap-1">
                 <Text size="xsmall" className="text-muted-foreground">{incompatible ? t('conflicts.differentValueStructures') : remoteChanged ? t('conflicts.changedBoth') : t('conflicts.changedLocallyOnly')}</Text>
-                {remoteChanged && !change.redacted && <details><summary className="cursor-pointer text-xs text-muted-foreground">{t('history.values.earlierSaved')}</summary><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></details>}
+                {remoteChanged && !change.redacted && <Collapsible>
+                  <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
+                    className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
+                    <icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />
+                    {t('history.values.earlierSaved')}
+                  </CollapsibleTrigger>
+                  <CollapsibleContent keepMounted><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></CollapsibleContent>
+                </Collapsible>}
               </div>
               <Select value={choiceFor(change)} onValueChange={choice => setChoices(previous => ({ ...previous, [change.key]: choice }))}>
                 <Select.Trigger aria-label={t('conflicts.resolutionFor', { field: change.field.label ?? change.path.join(' / ') })}><Select.Value placeholder={t('conflicts.chooseValue')} /></Select.Trigger>

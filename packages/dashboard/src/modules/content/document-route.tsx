@@ -11,8 +11,10 @@ import type { IntegrityView } from './integrity-drawer.js'
 import type { ImpactResult, IntegrityIssue } from '@aonida/backend/browser'
 import { lazy, Suspense, useContext, useState, useRef, useCallback, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
-import { IconBrackets as Brackets, IconCircleCheck as CheckCircle, IconDots as EllipsisHorizontal, IconFile as File, IconWorld as GlobeEurope, IconHistory as History, IconX as XMark, IconChartBar as ChartBar, IconLink as LinkIcon, IconShieldCheck as ShieldCheck, IconTrash as Trash, IconFileText as DocumentText } from '@tabler/icons-react'
+import { IconChartBar as ChartBar, IconShieldCheck as ShieldCheck } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -29,6 +31,7 @@ import { RevisionChangeList, RevisionValue, revisionChanges, revisionValue } fro
 import { recoveryField } from './draft-recovery.js'
 import { equalContent } from '@aonida/backend/browser'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
+import type { ToastContextAction } from '../../components/dashboard-toast.js'
 import { AssetUsagePreview, asUsage } from '../media/media-preview.js'
 import { MediaPlayer } from '@aonida/backend/media/react'
 import { CreateDocumentForm, DocumentEditor } from './editor.js'
@@ -47,6 +50,7 @@ import { displayValue, formatDate, formatFileSize, humanize, isRecord } from '..
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
+import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
 import { RecordNavigator } from './record-navigator.js'
 import { RelatedDocuments } from './relationship-picker.js'
@@ -139,11 +143,21 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   const workspace = data?.workspace
   const document = data?.document
+  const openWorkingDocument = async (id: string, targetLocale: string | undefined) => {
+    const search = { locale: targetLocale, stage: 'draft' as const }
+    if (singleton) {
+      const current = await dashboardClient.getSingleton(model.id, targetLocale, undefined, 'draft')
+      if (current.document?.id !== id) throw new DashboardMessageError('editor.document.unavailableForOperation')
+      await navigate({ to: dashboardRoutes.model, params: { model: model.id }, search })
+    } else {
+      await navigate({ to: dashboardRoutes.document, params: { model: model.id, id }, search, state: { collectionNavigation } })
+    }
+  }
   const openLocale = (code: string) => {
     if (onContextLocale) { onContextLocale(code); return }
     const search = { locale: code, stage }
-    if (singleton) void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search })
-    else if (documentId) void navigate({ to: dashboardRoutes.document, params: { model: model.id, id: documentId }, search, state: { collectionNavigation } })
+    if (singleton) return navigate({ to: dashboardRoutes.model, params: { model: model.id }, search })
+    if (documentId) return navigate({ to: dashboardRoutes.document, params: { model: model.id, id: documentId }, search, state: { collectionNavigation } })
   }
   const refreshLocalization = () => {
     void onRefresh()
@@ -205,15 +219,18 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     getVersion()
     let nextVersion: number | undefined
     let publishedCount = 0
+    let publishedLocale = target
     if (scope === allLocaleOption) {
       const result = await dashboardClient.publishAll(model.id, id, version, includeShared, impact.token)
       nextVersion = result.version
       publishedCount = result.publishedLocales.length
+      publishedLocale = result.publishedLocales.includes(locale ?? '') ? locale : result.publishedLocales[0]
     } else {
       const result = await dashboardClient.lifecycleAction(model.id, id, 'publish', {
         ...(target ? { locale: target } : {}), expectedVersion: version, includeShared, impactToken: impact.token,
       })
       nextVersion = result.mutationVersion ?? result.document?.version
+      publishedLocale = result.document?.locale ?? target
       publishedCount = nextVersion !== undefined && nextVersion > version ? 1 : 0
     }
     if (nextVersion !== undefined) versionRef.current?.(nextVersion)
@@ -221,8 +238,49 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       toast.info(message('publishing.nothingToPublish'))
       return false
     }
-    if (publishedCount === 1) toast.success(message('publishing.published'))
-    else toast.success(message('publishing.publishedLocales', { count: publishedCount }))
+    const publishedVersion = nextVersion
+    const publicationLocale = publishedLocale
+    const hasExactScope = model.localization === 'none' || Boolean(publicationLocale)
+    const firstPublication = publishedCount === 1 && hasExactScope && !document?.publishedAt && !savedWorkspace?.locales.some(item => item.published)
+      && await isFirstPublication(dashboardClient, model.id, id, version, savedWorkspace, publicationLocale).catch(() => false)
+    const publishAction: ToastContextAction | undefined = !hasExactScope ? undefined
+      : publishedVersion !== undefined && firstPublication
+        ? {
+            label: message('publishing.unpublish'),
+            success: message('common.status.documentUnpublished'),
+            run: async () => {
+              const input = { model: model.id, id, ...(publicationLocale ? { locale: publicationLocale } : {}) }
+              const review = await dashboardClient.previewImpact({ ...input, operation: 'unpublish' })
+              assertReviewedImpact(review, publishedVersion)
+              if (!await prompt((t, language) => ({
+                title: publicationLocale
+                  ? t('editor.document.unpublishLocale', { locale: localeName(publicationLocale, localeMetadata, language) })
+                  : t('editor.document.unpublishTitle'),
+                description: publicationLocale ? t('editor.document.otherPublishedLocales') : t('editor.document.keepDraftOnUnpublish'),
+                confirmText: t('publishing.unpublish'), cancelText: t('common.actions.cancel'), variant: 'danger',
+              }))) return false
+              const result = await dashboardClient.lifecycleAction(model.id, id, 'unpublish', {
+                ...(publicationLocale ? { locale: publicationLocale } : {}), expectedVersion: publishedVersion, impactToken: review.token,
+              })
+              if ((result.mutationVersion ?? publishedVersion) <= publishedVersion) throw new DashboardMessageError('editor.document.unavailableForOperation')
+              await refreshToastDocument(queryClient, model.id, id, singleton)
+            },
+          }
+        : {
+            label: message('common.actions.viewPublished'),
+            run: async () => {
+              const result = await (singleton
+                ? dashboardClient.getSingleton(model.id, publicationLocale, undefined, 'published')
+                : dashboardClient.getDocument(model.id, id, publicationLocale, undefined, 'published'))
+              if (result.document?.id !== id) throw new DashboardMessageError('editor.document.unavailableForOperation')
+              const search = { ...(publicationLocale ? { locale: publicationLocale } : {}), stage: 'published' as const }
+              await (singleton
+                ? navigate({ to: dashboardRoutes.model, params: { model: model.id }, search })
+                : navigate({ to: dashboardRoutes.document, params: { model: model.id, id }, search }))
+            },
+          }
+    toast.success(publishedCount === 1 ? message('publishing.published') : message('publishing.publishedLocales', { count: publishedCount }),
+      publishAction ? { contextAction: publishAction } : undefined)
     await Promise.all([
       onRefresh(),
       refreshWorkspaceSearch(queryClient),
@@ -257,8 +315,13 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
-        return navigate({ to: dashboardRoutes.document, params: { model: model.id, id: duplicate.id },
-          search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' }, state: { collectionNavigation } })
+        const destination = { to: dashboardRoutes.document, params: { model: model.id, id: duplicate.id },
+          search: { locale: duplicate.locale ?? (allLocales ? allLocaleOption : locale), stage: 'draft' as const }, state: { collectionNavigation } }
+        toast.success(message('common.status.draftDuplicated'), { contextAction: {
+          label: message('common.actions.openDraft'),
+          run: () => navigate({ ...destination, search: { ...destination.search, locale: duplicate.locale ?? locale } }),
+        } })
+        return navigate(destination)
       }}
       fieldLinkBase={onCloseGuard && documentId ? router.buildLocation({
         to: dashboardRoutes.document, params: { model: model.id, id: documentId }, search: { stage, locale },
@@ -307,9 +370,19 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             else void navigate({ to: dashboardRoutes.document, params: { model: model.id, id: displayedDocument.id }, search, hash, state: { collectionNavigation } })
           }}
           flush={flushRef} onRefresh={() => void onRefresh()} onError={setActionError} />}
-      renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} />}
-      onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale} />
-  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><GlobeEurope /><strong>{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}>{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} singleton onCreated={created => { refreshMediaQueries(queryClient, !!model.upload); onDocument(created); onRefresh(); void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } }) }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><File /><strong>{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}>{t('editor.document.viewWorking')}</Button>}</div>
+      renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} metadata={localeMetadata} />}
+      onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale}
+      onOpenCreatedTranslation={targetLocale => openWorkingDocument(displayedDocument.id, targetLocale)} />
+  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong>{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}>{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
+    refreshMediaQueries(queryClient, !!model.upload)
+    onDocument(created)
+    void onRefresh()
+    toast.success(message('common.status.documentCreated'), { contextAction: {
+      label: message('common.actions.openDocument'),
+      run: () => openWorkingDocument(created.id, created.locale ?? locale),
+    } })
+    void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } })
+  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><icons.content.file /><strong>{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}>{t('editor.document.viewWorking')}</Button>}</div>
   const canWriteRelated = (id: string) => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload))
   return <Page>
@@ -344,6 +417,8 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
   const { t, i18n } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const toast = useDashboardToast()
   const [editing, setEditing] = useState(request.kind === 'edit')
   const [peekOpen, setPeekOpen] = useState(request.kind === 'peek')
   const [requestedLocale, setRequestedLocale] = useState(request.locale)
@@ -374,18 +449,23 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
     if (needsLocale) return <FocusModal open onOpenChange={open => { if (!open) onClose() }}>
       <FocusModal.Content onCloseAutoFocus={restore}>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('editor.creation.namedTitle', { model: model.labels?.singular ?? model.label })}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto px-6 py-4"><FocusModal.Description className="sr-only">{t('editor.document.relatedEditing')}</FocusModal.Description>
+        <FocusModal.Body className="min-h-0 px-6 py-4"><FocusModal.Description className="sr-only">{t('editor.document.relatedEditing')}</FocusModal.Description>
           <RelatedLocalePicker locales={applicableLocales} metadata={bootstrap.localeMetadata} onChange={setRequestedLocale} />
         </FocusModal.Body>
       </FocusModal.Content>
     </FocusModal>
-    return <CreateDocumentForm model={model} client={client} locale={locale}
+    return <CreateDocumentForm model={model} client={client} locale={locale} localeMetadata={bootstrap.localeMetadata}
       modal={{ title: t('editor.creation.namedTitle', { model: model.labels?.singular ?? model.label }), dismiss: onClose, restoreFocus: restore, contextual: true }}
       onCreated={document => {
         void refreshEditorialFeed(queryClient)
         request.select(document)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
         onClose()
+        toast.success(message('common.status.documentCreated'), { contextAction: {
+          label: message('common.actions.openDocument'),
+          run: () => navigate({ to: dashboardRoutes.document, params: { model: model.id, id: document.id },
+            search: { locale: document.locale ?? locale, stage: 'draft' } }),
+        } })
       }} />
   }
   const document = isUnavailableResource(query.error) ? undefined : query.data?.document
@@ -412,7 +492,7 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
       <FocusModal.Header>
         <FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('common.actions.edit')}</Heading></FocusModal.Title>
       </FocusModal.Header>
-      <FocusModal.Body className="@container min-h-0 overflow-auto px-6 py-4">
+      <FocusModal.Body className="@container min-h-0 px-6 py-4">
         <FocusModal.Description className="sr-only">{t('editor.document.relatedEditing')}</FocusModal.Description>
         {!canEdit ? <Text>{t('editor.document.relatedEditUnavailable')}</Text>
           : needsLocale ? <RelatedLocalePicker locales={applicableLocales} metadata={bootstrap.localeMetadata} onChange={setRequestedLocale} />
@@ -446,8 +526,9 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
       switchingToEdit.current = false
       setEditing(true)
     }}>
-      <Drawer.Header><Drawer.Title>{title}</Drawer.Title><Drawer.Description>{model.label}{locale ? ` · ${localeName(locale, bootstrap.localeMetadata)}` : ''}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-y-auto">
+      <Drawer.Header><Drawer.Title>{title}</Drawer.Title></Drawer.Header>
+      <Drawer.Body className="min-h-0">
+        <Drawer.Description className="mb-4">{model.label}{locale ? ` · ${localeName(locale, bootstrap.localeMetadata)}` : ''}</Drawer.Description>
         {!allowedStage ? <Text>{t('editor.document.noPublishedView')}</Text> : needsLocale ? <RelatedLocalePicker locales={applicableLocales} metadata={bootstrap.localeMetadata} onChange={setRequestedLocale} />
           : query.error && !document ? <ErrorPanel title={t('editor.document.relatedOpenFailed')} error={query.error} retrying={query.isFetching} retry={() => void query.refetch()} />
           : query.isPending ? <Skeleton className="h-24 w-full" /> : document ? <>
@@ -516,7 +597,7 @@ function ReadOnlyRelationships({ field, value, locale }: { field: DashboardField
     onClick={event => editorial.open({ kind: 'peek', id, model, locale, opener: event.currentTarget })}>{t('common.actions.peek')}<code>{id}</code></Button>)}</div>
 }
 
-function FieldValue({ field, value, locale }: { field: DashboardField; value: unknown; locale?: string | undefined }): UI {
+function FieldValue({ field, value, locale, metadata }: { field: DashboardField; value: unknown; locale?: string | undefined; metadata?: DashboardBootstrap['localeMetadata'] }): UI {
   const { t, i18n } = useTranslation('dashboard')
   const client = useDashboardClient()
   const label = <div className="flex min-w-0 items-center gap-2">
@@ -529,7 +610,7 @@ function FieldValue({ field, value, locale }: { field: DashboardField; value: un
     {label}
     {description}
     <div className="min-w-0 border-s border-border ps-3">
-      {field.fields?.map(child => <FieldValue key={child.path} field={child} value={isRecord(value) ? value[child.name] : undefined} locale={locale} />)}
+      {field.fields?.map(child => <FieldValue key={child.path} field={child} value={isRecord(value) ? value[child.name] : undefined} locale={locale} metadata={metadata} />)}
     </div>
   </div>
   if (field.type === 'array' || field.type === 'blocks') {
@@ -550,7 +631,7 @@ function FieldValue({ field, value, locale }: { field: DashboardField; value: un
               {typeof record?.id === 'string' && <code className="min-w-0 wrap-anywhere text-xs text-muted-foreground">{record.id}</code>}
             </div>
             {(field.type === 'blocks' ? block?.fields : field.fields)?.map(child =>
-              <FieldValue key={child.path} field={child} value={record?.[child.name]} locale={locale} />)}
+              <FieldValue key={child.path} field={child} value={record?.[child.name]} locale={locale} metadata={metadata} />)}
           </li>
         })}
       </ol> : <Text size="small" className="text-muted-foreground">{t('editor.document.noItems')}</Text>}
@@ -561,7 +642,7 @@ function FieldValue({ field, value, locale }: { field: DashboardField; value: un
   return <div className="grid min-w-0 gap-1 border-b border-border py-3 last:border-b-0">
     {label}
     {description}
-    <div className="mt-1 min-w-0 wrap-anywhere text-foreground">
+    <div lang={field.localized ? locale : undefined} dir={field.localized && locale ? metadata?.[locale]?.direction : undefined} className="mt-1 min-w-0 wrap-anywhere text-foreground">
       {usage ? <AssetUsagePreview usage={usage} client={client} />
         : field.type === 'richText' && value !== undefined && value !== null
           ? <Suspense fallback={<span className="text-muted-foreground">{t('editor.fields.loadingRichTextView')}</span>}>
@@ -575,7 +656,7 @@ function FieldValue({ field, value, locale }: { field: DashboardField; value: un
 
 function formatField(field: DashboardField, value: unknown, t: TFunction<'dashboard'>, language: string): UI {
   if (value === undefined || value === null) return <span className="text-muted-foreground">—</span>
-  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1">{value === true ? <><CheckCircle />{t('editor.fields.booleanYes')}</> : <><XMark />{t('editor.fields.booleanNo')}</>}</span>
+  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1">{value === true ? <><icons.control.selected />{t('editor.fields.booleanYes')}</> : <><icons.control.close />{t('editor.fields.booleanNo')}</>}</span>
   if (field.type === 'relationship') return Array.isArray(value) ? <span className="flex flex-wrap gap-1 [&>code]:rounded-sm [&>code]:bg-muted [&>code]:px-1">{value.map(item => <code key={String(item)}>{String(item)}</code>)}</span> : <code className="font-mono text-xs">{String(value)}</code>
   if (field.type === 'json' || field.type === 'mediaFraming') return <pre className="max-h-64 overflow-auto rounded-md border border-border bg-muted p-2.5 font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>
   if (field.type === 'textarea') return <p className="whitespace-pre-wrap">{String(value)}</p>
@@ -727,7 +808,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
       comparisonResult.scope === 'all' && scopedLocale ? [{ key: '', shared: true }, { key: '', locale: scopedLocale }] : [comparisonScope]) : []
   return <>
     <Tooltip content={t('editor.document.historyTitle')}><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.document.historyTitle')} disabled={disabled}
-      onClick={openHistory}><History aria-hidden="true" /></IconButton></Tooltip>
+      onClick={openHistory}><icons.action.history aria-hidden="true" /></IconButton></Tooltip>
     {view === 'history' && <Drawer open onOpenChange={open => { if (!open) close() }}>
       <Drawer.Content onCloseAutoFocus={event => {
         event.preventDefault()
@@ -739,18 +820,17 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
         }
         trigger.current?.focus({ preventScroll: true })
       }}>
-        <Drawer.Header><Drawer.Title>{field ? t('editor.document.historyField') : t('editor.document.historyTitle')}</Drawer.Title>
-          <Drawer.Description>{field ? historyField?.label ?? field.path : getDocumentTitle(model, document) ?? model.label}
+        <Drawer.Header><Drawer.Title>{field ? t('editor.document.historyField') : t('editor.document.historyTitle')}</Drawer.Title></Drawer.Header>
+        <Drawer.Body className="min-h-0">
+          <Drawer.Description className="mb-4">{field ? historyField?.label ?? field.path : getDocumentTitle(model, document) ?? model.label}
             {scopedLocale && (field?.localized || !field) ? ` · ${localeName(scopedLocale, metadata)}` : field ? ` · ${t('common.status.shared')}` : ''}</Drawer.Description>
-        </Drawer.Header>
-        <Drawer.Body className="min-h-0 overflow-auto">
           <div className="grid gap-3">
             {!field && <div className="flex flex-wrap gap-2">
               {model.publishing && <><Button size="sm" variant={tab === 'revisions' ? 'default' : 'secondary'} onClick={() => { setTab('revisions'); setPage(1) }}>{t('editor.document.versionsList')}</Button>
                 <Button size="sm" variant="secondary" onClick={() => compare()}>{t('editor.document.compareVersions')}</Button></>}
               <Button size="sm" variant={tab === 'activity' ? 'default' : 'secondary'} onClick={() => { setTab('activity'); setPage(1) }}>{t('editor.document.changelog')}</Button>
               {workspace && <Select value={historyLocale ?? ''} onValueChange={chooseLocale}><Select.Trigger aria-label={t('editor.document.historyLocale')}><Select.Value placeholder={t('localization.language')} /></Select.Trigger>
-                <Select.Content>{workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, metadata)}</Select.Item>)}</Select.Content></Select>}
+                <Select.Content>{workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={metadata} /></Select.Item>)}</Select.Content></Select>}
             </div>}
             {!field && tab === 'activity' && <div className="grid gap-2 sm:grid-cols-2">
               <Input aria-label={t('editor.document.changedFieldFilter')} placeholder={t('editor.document.fieldPath')} value={activityFilter.field} onChange={event => filterActivity('field', event.target.value)} />
@@ -834,7 +914,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
     {view === 'comparison' && <FocusModal open onOpenChange={open => { if (!open) setView('history') }}>
       <FocusModal.Content>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('editor.document.compareTitle')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain"><div className="mx-auto grid max-w-[920px] gap-3 px-6 py-5">
+        <FocusModal.Body className="min-h-0"><div className="mx-auto grid max-w-[920px] gap-3 px-6 py-5">
           <FocusModal.Description className="text-muted-foreground">{getDocumentTitle(model, document) ?? model.label}{scopedLocale ? ` · ${localeName(scopedLocale, metadata)}` : ''}</FocusModal.Description>
           <div className="grid gap-2 sm:grid-cols-2">{([
             { value: left, onChange: setLeft, key: 'compareBefore' },
@@ -851,7 +931,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
               {[comparisonResult?.left, comparisonResult?.right].map((source, index) => source?.unavailablePaths?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground" key={index}>
                 {t('editor.document.comparisonUnknownFields', { version: comparisonLabel(index === 0 ? left : right) })} {source.unavailablePaths.join(', ')}
               </Text> : null)}<RevisionChangeList changes={compared} metadata={metadata}
-              before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} />} /></>}
+              before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} /></>}
         </div></FocusModal.Body>
       </FocusModal.Content>
     </FocusModal>}
@@ -1008,13 +1088,22 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     finally { if (mounted.current) setBusy(false) }
   }
   const copyDocumentLink = async () => {
+    const href = router.buildLocation({ to: dashboardRoutes.document, params: { model: model.id, id: document.id },
+      search: { ...(allLocales ? { locale: allLocaleOption } : locale ? { locale } : {}), stage } }).publicHref
+    const url = new URL(href, window.location.origin).href
+    const copy = async () => {
+      if (!navigator.clipboard) throw new DashboardMessageError('editor.document.documentLinkCopyFailed')
+      await navigator.clipboard.writeText(url)
+    }
     try {
-      if (!navigator.clipboard) throw new Error('Clipboard unavailable')
-      const href = router.buildLocation({ to: dashboardRoutes.document, params: { model: model.id, id: document.id },
-        search: { ...(allLocales ? { locale: allLocaleOption } : locale ? { locale } : {}), stage } }).publicHref
-      await navigator.clipboard.writeText(new URL(href, window.location.origin).href)
+      await copy()
       toast.success(message('editor.document.documentLinkCopied'))
-    } catch { toast.error(message('editor.document.documentLinkCopyFailed')) }
+    } catch {
+      toast.error(message('editor.document.documentLinkCopyFailed'), { contextAction: {
+        label: message('common.actions.retry'), run: copy, success: message('editor.document.documentLinkCopied'),
+        error: message('editor.document.documentLinkCopyFailed'),
+      } })
+    }
   }
   const runDuplicate = async () => {
     if (!canCreateAnother || !duplicateDraft || busy) return
@@ -1061,8 +1150,12 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         description: translation ? t('editor.document.deleteLocaleDescription', { locale: localeName(locale ?? '', localeMetadata) })
           : impact?.locales.length ? t('trash.moveAllTranslationsDescription') : t('trash.moveDescription'),
         confirmText: translation ? t('trash.deleteTranslation') : t('trash.move'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
-      const removed = translation && locale ? await client.deleteLocale(model.id, document.id, locale, version)
-        : await client.deleteDocument(model.id, document.id, version, impact?.token)
+      const modelId = model.id
+      const id = document.id
+      const result = !translation && !model.upload && !model.singleton ? await client.moveToTrash(modelId, id, version, impact?.token) : undefined
+      const removed = result?.deleted ?? (translation && locale
+        ? await client.deleteLocale(modelId, id, locale, version)
+        : await client.deleteDocument(modelId, id, version, impact?.token))
       if (!removed) { onError(message('editor.document.unavailableForOperation')); return }
       const origin = router.state.location.state.collectionNavigation
       const originSearch = origin?.model === model.id && origin.search.stage === 'draft'
@@ -1077,15 +1170,33 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         queryClient.invalidateQueries({ queryKey: ['dashboard', 'trash'] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard', 'content-health', model.id] }),
       ])
-      toast.success(message(translation ? 'editor.document.translationDeleted' : 'trash.moved'))
+      const receipt = result?.trashReceipt
+      const contextAction: ToastContextAction | undefined = receipt ? {
+        label: message('common.actions.undo'), success: message('trash.restored'),
+        run: async () => {
+          const review = await client.previewImpact({ model: receipt.model, id: receipt.id, operation: 'restore' })
+          assertReviewedImpact(review, receipt.version)
+          if (!await prompt(t => ({
+            title: t('trash.restoreTitle'),
+            description: t(model.publishing ? 'trash.confirmRestoreDraft' : 'trash.confirmRestore', { document: getDocumentTitle(model, latest ?? document) ?? receipt.id }),
+            confirmText: t(model.publishing ? 'trash.restoreDraft' : 'common.actions.restore'), cancelText: t('common.actions.cancel'),
+          }))) return false
+          if (!await client.restoreTrash({ model: receipt.model, id: receipt.id, trashedAt: receipt.trashedAt,
+            ...(receipt.version === undefined ? {} : { expectedVersion: receipt.version }), impactToken: review.token })) {
+            throw new DashboardMessageError('trash.unavailable')
+          }
+          await refreshToastDocument(queryClient, receipt.model, receipt.id)
+        },
+      } : undefined
+      toast.success(message(translation ? 'editor.document.translationDeleted' : 'trash.moved'), contextAction ? { contextAction } : undefined)
     } catch (error) { onError(error) }
     finally { if (mounted.current) setBusy(false) }
   }
   const canOpenActions = !disabled && !busy && !view && !jsonOpen && !blocked
   const inspections = usePageActions([
-    ...(onReview ? [{ id: 'document-review', label: 'editor.document.reviewChanges', icon: DocumentText, enabled: canOpenActions, run: () => onReview(trigger.current) } as const] : []),
+    ...(onReview ? [{ id: 'document-review', label: 'editor.document.reviewChanges', icon: icons.content.document, enabled: canOpenActions, run: () => onReview(trigger.current) } as const] : []),
     ...(stage === 'draft' && model.publishing ? [{ id: 'document-readiness', label: 'integrity.readiness', icon: ShieldCheck, enabled: canOpenActions, run: () => setView('readiness') } as const] : []),
-    { id: 'document-dependencies', label: 'integrity.dependencies', icon: LinkIcon, enabled: canOpenActions, run: () => setView('dependencies') },
+    { id: 'document-dependencies', label: 'integrity.dependencies', icon: icons.content.relationship, enabled: canOpenActions, run: () => setView('dependencies') },
     { id: 'document-quality', label: 'integrity.quality', icon: ChartBar, enabled: canOpenActions, run: () => setView('quality') },
   ], !contextual && !reviewOnly)
   const reviewActions = inspections.filter(action => action.id === 'document-review' || action.id === 'document-readiness')
@@ -1103,7 +1214,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       <Tooltip content={t('editor.document.actions')}>
         <DropdownMenu.Trigger asChild>
           <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" disabled={disabled || busy} aria-label={t('editor.document.actions')}>
-            <EllipsisHorizontal aria-hidden="true" />
+            <icons.control.menu aria-hidden="true" />
           </IconButton>
         </DropdownMenu.Trigger>
       </Tooltip>
@@ -1142,7 +1253,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         <DropdownMenu.Group>
           <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.inspection')}</DropdownMenu.Label>
           <WorkspaceMenuItems actions={inspectionActions} />
-          {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><Brackets className="me-2 shrink-0" aria-hidden="true" />{t('editor.json.open')}</DropdownMenu.Item>}
+          {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><icons.content.json className="me-2 shrink-0" aria-hidden="true" />{t('editor.json.open')}</DropdownMenu.Item>}
         </DropdownMenu.Group>
         {canManageDraft && (canUnpublishLocales || canDiscard) && <>
           <DropdownMenu.Separator />
@@ -1164,8 +1275,8 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
-            {canDeleteTranslation && <DropdownMenu.Item className="text-destructive" onSelect={() => void remove(true)}><Trash className="me-2 shrink-0" aria-hidden="true" />{t('editor.document.deleteTranslation')}</DropdownMenu.Item>}
-            {canMoveToTrash && <DropdownMenu.Item className="text-destructive" onSelect={() => void remove(false)}><Trash className="me-2 shrink-0" aria-hidden="true" />{t('trash.move')}</DropdownMenu.Item>}
+            {canDeleteTranslation && <DropdownMenu.Item className="text-destructive" onSelect={() => void remove(true)}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('editor.document.deleteTranslation')}</DropdownMenu.Item>}
+            {canMoveToTrash && <DropdownMenu.Item className="text-destructive" onSelect={() => void remove(false)}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('trash.move')}</DropdownMenu.Item>}
           </DropdownMenu.Group>
         </>}
       </DropdownMenu.Content>
@@ -1193,6 +1304,42 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         returningToField.current = false
       }} />}
   </>
+}
+
+async function isFirstPublication(client: DashboardClient, model: string, id: string, version: number,
+  workspace: LocalizationWorkspace | undefined, targetLocale: string | undefined) {
+  const locales = new Set(workspace?.locales.filter(variant => variant.started || variant.values !== null).map(variant => variant.locale))
+  const scopes = targetLocale ? [...locales.add(targetLocale)] : [undefined]
+  const seenVersions = new Set<number>()
+  let foundCreation = false
+  for (const locale of scopes) {
+    for (let page = 1; ; page++) {
+      const revisions = await client.getRevisions(model, id, locale, page)
+      for (const revision of revisions.docs) {
+        if (revision.version > version) continue
+        if (revision.operation === 'publish' || revision.operation === 'unpublish') return false
+        seenVersions.add(revision.version)
+        if (revision.operation === 'create' && revision.version === 1) foundCreation = true
+      }
+      if (page >= revisions.totalPages) break
+    }
+  }
+  // Missing history cannot prove that the document has never been published.
+  return foundCreation && seenVersions.size === version
+}
+
+async function refreshToastDocument(queryClient: QueryClient, model: string, id: string, singleton = false) {
+  await Promise.all([
+    refreshEditorialFeed(queryClient),
+    refreshWorkspaceSearch(queryClient),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model] }),
+    queryClient.invalidateQueries({ queryKey: singleton ? ['dashboard', 'singleton', model] : ['dashboard', 'document', model, id] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'translations', model, id] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'revisions', model, id] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'integrity'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'trash'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard', 'content-health', model] }),
+  ])
 }
 
 function assertReviewedImpact(impact: ImpactResult, version?: number) {

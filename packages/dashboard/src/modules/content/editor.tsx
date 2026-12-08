@@ -20,7 +20,8 @@ import { CommentsDrawer, commentQueryKey, documentCommentTarget, parseCommentLin
 import type { CommentTarget } from '../comments/comments-drawer.js'
 import { commentAnchorKey } from '@aonida/backend/browser'
 import type { CommentAnchor } from '@aonida/backend/browser'
-import { IconArrowsDiagonal as ArrowsPointingOut, IconMessageCircle as ChatBubble, IconCode as CodeIcon, IconFileText as DocumentText, IconDots as EllipsisHorizontal, IconPhoto as Image, IconLanguage as Language, IconList as ListBullet, IconUpload as ArrowUpTray, IconArrowBackUp as ArrowUturnLeft, IconLink as LinkIcon, IconCopy as SquareTwoStack, IconTypography as TextIcon, IconX as XMark } from '@tabler/icons-react'
+import { IconTypography as TextIcon } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Badge } from '../../components/ui/badge.js'
 import { StatusBadge } from '../../components/status-badge.js'
@@ -55,6 +56,9 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/backend/browser'
 import type { FieldIssue } from '@aonida/backend/browser'
 import { matchesCondition } from '@aonida/backend/browser'
+import { EditorialGrid } from '../../components/editorial-grid.js'
+import { TranslationCell } from './translation-cell.js'
+import { Kbd } from '../../components/ui/kbd.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
@@ -67,7 +71,8 @@ import type { DraftRecovery } from './draft-recovery.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from './rich-text-context.js'
-import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldIndicator, SharedFieldIndicator } from './editorial-components.js'
+import { FieldOptionalText } from '../../components/ui/field.js'
+import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText, SharedFieldIndicator } from './editorial-components.js'
 import { useWorkspacePreferences, workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import type { LayoutDefinition, LayoutEntry } from '../../core/layout/types.js'
@@ -103,11 +108,11 @@ const ActiveEditorTab = createContext(true)
 
 const blockIconComponents = {
   text: TextIcon,
-  media: Image,
-  quote: ChatBubble,
-  code: CodeIcon,
-  link: LinkIcon,
-  document: DocumentText,
+  media: icons.content.image,
+  quote: icons.content.comments,
+  code: icons.editor.code,
+  link: icons.editor.link,
+  document: icons.content.document,
 } satisfies Record<BlockIcon, typeof TextIcon>
 
 function BlockTypeIcon({ icon }: { icon?: BlockIcon | undefined }) {
@@ -141,7 +146,7 @@ function renderAdminFields(fields: readonly DashboardField[], renderField: (fiel
     if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}</Fragment>
     const headingId = `editor-section-${group.section.id}-${group.fields[0]?.path.replace(/[^A-Za-z0-9_-]/g, '-') ?? 'fields'}`
     return <section key={group.key} data-editorial-section aria-labelledby={headingId}
-      className="grid min-w-0 gap-2 [&:has([data-editorial-field]):not(:has([data-editorial-field]:not([hidden])))]:hidden">
+      className="grid min-w-0 gap-3 [&:has([data-editorial-field]):not(:has([data-editorial-field]:not([hidden])))]:hidden">
       <div className="grid gap-0.5">
         {level === 'h4'
           ? <h4 id={headingId} className="text-sm text-foreground">{group.section.label}</h4>
@@ -225,7 +230,7 @@ function SchemaTabs({ model, tabs, active, onChange, errors, renderField }: {
           </Tabs.Trigger>
         })}
       </Tabs.List>
-      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id} className="min-w-0 pt-3">
+      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id} className="min-w-0 pt-4">
         <ActiveEditorTab.Provider value={tab.id === activeId}>
           {tab.description && <Text size="small" className="mb-3 text-muted-foreground">{tab.description}</Text>}
           {renderAdminFields(tab.fields, renderField)}
@@ -260,6 +265,7 @@ export function DocumentEditor(props: {
   readonly renderLocalizationValue?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined
   onUnpublishLocale?(locale: string, getVersion: () => number): Promise<number | undefined>
   onOpenLocale?(locale: string): void
+  onOpenCreatedTranslation?(locale: string): Promise<void>
   readonly onFieldHistory?: ((path: string, localized: boolean, locale?: string, identity?: readonly string[]) => void) | undefined
   onDocument(document: DashboardDocument): void
   onDuplicateDraft?(document: DashboardDocument): void | Promise<void>
@@ -600,6 +606,7 @@ export function DocumentEditor(props: {
     setState('saving')
     let workspaceChanged = false
     let failedScope: { key: string; locale?: string | undefined } | undefined
+    let createdTranslationLocale: string | undefined
     const operation = (async (): Promise<DashboardDocument> => {
       while (pending.current) {
         const snapshot = pending.current
@@ -638,6 +645,7 @@ export function DocumentEditor(props: {
               ...(currentProps.model.publishing ? { mode: 'autosave' as const } : {}),
             })
             if (!response.document) throw new DashboardMessageError('editor.document.scopeReloadFailed')
+            if (creating && scope.locale) createdTranslationLocale = scope.locale
             if (scope.locale) existingLocales.current.add(scope.locale)
             const document = response.document
             const assigned = new Map<string, string>()
@@ -717,6 +725,16 @@ export function DocumentEditor(props: {
     try {
       const result = await operation
       if (activeSave.current === operation) activeSave.current = null
+      if (createdTranslationLocale && currentProps.onOpenCreatedTranslation) {
+        const openLocale = currentProps.onOpenCreatedTranslation
+        const targetLocale = createdTranslationLocale
+        dashboardToast.success(uiMessage('common.status.saved'), {
+          contextAction: {
+            label: uiMessage('common.actions.openTranslation'),
+            run: () => openLocale(targetLocale),
+          },
+        })
+      }
       if (pending.current) return save(form.getValues() as EditorData)
       return result
     } catch (error) {
@@ -1116,6 +1134,33 @@ export function DocumentEditor(props: {
       </>}
       tools={<>
         {props.workspace && <TranslationsModal workspace={props.workspace} metadata={props.localeMetadata}
+          model={props.model} client={props.client} readOnly={editingDisabled} preview={props.renderLocalizationValue}
+          prepare={async () => {
+            if (!editingDisabled) await flush()
+            return { values: structuredClone(form.getValues()), version: version.current }
+          }}
+          persist={async (locale, values, expected, order) => {
+            const index = props.workspace!.locales.findIndex(item => item.locale === locale)
+            if (version.current !== expected || index < 0 || !equalContent(order, props.workspace!.locales.map(item => item.locale)) ||
+              activeSave.current || lifecycleInFlight.current || conflictDetected.current || stable(form.getValues()) !== saved.current) {
+              throw new DashboardMessageError('editor.document.draftChangedDuringOperation')
+            }
+            const snapshot = structuredClone(acknowledged.current)
+            const path = `translations.l${index}`
+            writeAt(snapshot, path, values)
+            try {
+              await save(snapshot)
+            } catch (error) {
+              // The grid owns unconfirmed edits. Never enqueue them for background autosave.
+              pending.current = undefined
+              throw error
+            }
+            applyingIdentity.current = true
+            try { form.setValue(path, structuredClone(dataAt(acknowledged.current, path))) }
+            finally { applyingIdentity.current = false }
+            setState('saved')
+            return { values: structuredClone(dataAt(acknowledged.current, path)), version: version.current }
+          }}
           selectedLocale={props.locale} filters={props.allLocales ? filters : undefined} onFiltersChange={setFilters} />}
         {props.commentsEnabled && <Tooltip content={t('editor.document.comments')}>
           <IconButton type="button" size="icon-sm" variant="ghost"
@@ -1123,14 +1168,14 @@ export function DocumentEditor(props: {
             aria-description={openThreadCount ? t('comments.threads.openThreadCount', { count: openThreadCount }) : undefined}
             onClick={event => openComments(documentCommentTarget, event.currentTarget)}>
             <span className="relative inline-flex" aria-hidden="true">
-              <ChatBubble />
-              {openThreadCount > 0 && <span className="absolute -end-px -top-px size-1.5 rounded-full bg-link ring-1 ring-muted" />}
+              <icons.content.comments />
+              {openThreadCount > 0 && <span className="absolute -end-px -top-px size-1.5 rounded-full bg-interactive ring-1 ring-muted" />}
             </span>
           </IconButton>
         </Tooltip>}
         <Tooltip content={t('editor.document.outline.title')}>
           <IconButton ref={navigationTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.document.outline.title')} aria-description={editorialFilter === 'all' ? undefined : t('editor.document.outline.filterActive')} aria-haspopup="dialog"
-            aria-expanded={navigationOpen} onClick={() => preferences.setOutlineOpen(!navigationOpen)}><ListBullet aria-hidden="true" /></IconButton>
+            aria-expanded={navigationOpen} onClick={() => preferences.setOutlineOpen(!navigationOpen)}><icons.editor.outline aria-hidden="true" /></IconButton>
         </Tooltip>
         {props.renderHistory?.(publishing)}
       </>}
@@ -1206,10 +1251,10 @@ export function DocumentEditor(props: {
         dashboardToast.success(uiMessage('editor.document.copyFieldLinkSuccess'))
       },
     }}>
-    <div className={navigationOpen ? 'mx-auto grid min-w-0 w-full items-start gap-4 xl:max-w-[1240px] xl:grid-cols-[minmax(0,920px)_18rem]' : 'min-w-0 w-full'}>
+    <div className={navigationOpen ? 'mx-auto grid min-w-0 w-full items-start gap-6 xl:max-w-[1240px] xl:grid-cols-[minmax(0,920px)_18rem]' : 'min-w-0 w-full'}>
       <form ref={formElement} className={navigationOpen ? 'w-full max-w-[920px] pb-16' : 'mx-auto w-full max-w-[920px] pb-16'} data-read-only={editingDisabled || undefined} onSubmit={event => event.preventDefault()}>
         <fieldset disabled={publishing} className="min-w-0">
-          {props.workspace ? <LocalizationFields workspace={props.workspace} filters={filters} referenceLocale={props.locale} singleLocale={props.allLocales ? undefined : props.locale} onFieldHistory={props.onFieldHistory} model={props.model} client={props.client} metadata={props.localeMetadata} readOnly={props.readOnly} disabled={editingDisabled || publishing} renderValue={props.renderLocalizationValue} flush={flush} onReview={props.onLocalizationSaved} comments={fieldComments} activeTab={activeTab} onTabChange={setActiveTab} /> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={form.formState.errors} renderField={field => <FieldRenderer key={field.path} field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} onFieldHistory={props.onFieldHistory} comments={fieldComments} />} />}
+          {props.workspace ? <LocalizationFields workspace={props.workspace} filters={filters} referenceLocale={props.locale} singleLocale={props.allLocales ? undefined : props.locale} onFieldHistory={props.onFieldHistory} model={props.model} client={props.client} metadata={props.localeMetadata} readOnly={props.readOnly} disabled={editingDisabled || publishing} renderValue={props.renderLocalizationValue} flush={flush} onReview={props.onLocalizationSaved} comments={fieldComments} activeTab={activeTab} onTabChange={setActiveTab} /> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={form.formState.errors} renderField={field => <FieldRenderer key={field.path} field={field} disabled={editingDisabled || publishing} modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} onFieldHistory={props.onFieldHistory} comments={fieldComments} />} />}
         </fieldset>
       </form>
       {navigationOpen && <DocumentNavigation root={formElement.current} active={activeField} filter={editorialFilter} onFilter={setEditorialFilter}
@@ -1220,7 +1265,7 @@ export function DocumentEditor(props: {
         }} />}
     </div>
     </EditorialFields.Provider>
-    {duplicateInitialValues && <CreateDocumentForm key={`${props.model.id}:${duplicateInitialValues.locale ?? ''}`} model={props.model} client={props.client} locale={duplicateInitialValues.locale}
+    {duplicateInitialValues && <CreateDocumentForm key={`${props.model.id}:${duplicateInitialValues.locale ?? ''}`} model={props.model} client={props.client} locale={duplicateInitialValues.locale} localeMetadata={props.localeMetadata}
       initialValues={duplicateInitialValues.data} modal={{ title: t('editor.document.duplicateDraft'), confirmUnsaved: true,
         discardDescription: t('editor.document.discardDuplicateValues'), dismiss: () => setDuplicateInitialValues(undefined), restoreFocus: () => undefined }}
       onCreated={document => props.onDuplicateDraft?.(document)} />}
@@ -1233,14 +1278,14 @@ export function DocumentEditor(props: {
             <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.sourceLocale')}</Text>
               <Select value={copyMissingSource} onValueChange={setCopyMissingSource} disabled={copyMissingBusy}>
                 <Select.Trigger aria-label={t('localization.sourceLocale')}><Select.Value /></Select.Trigger><Select.Content>
-                  {props.workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
+                  {props.workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={props.localeMetadata} /></Select.Item>)}
                 </Select.Content>
               </Select>
             </label>
             <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.targetLocale')}</Text>
               <Select value={copyMissingTarget} onValueChange={setCopyMissingTarget} disabled={copyMissingBusy}>
                 <Select.Trigger aria-label={t('localization.targetLocale')}><Select.Value /></Select.Trigger><Select.Content>
-                  {props.workspace.locales.filter(item => item.locale !== copyMissingSource).map(item => <Select.Item key={item.locale} value={item.locale}>{localeName(item.locale, props.localeMetadata)}</Select.Item>)}
+                  {props.workspace.locales.filter(item => item.locale !== copyMissingSource).map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={props.localeMetadata} /></Select.Item>)}
                 </Select.Content>
               </Select>
             </label>
@@ -1362,7 +1407,7 @@ function ReviewChanges({ model, title, control, baseline, savedValues, storedVal
   return <FocusModal open onOpenChange={open => { if (!open) onClose() }}>
     <FocusModal.Content onCloseAutoFocus={onCloseAutoFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('editor.document.reviewChanges')}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain">
+      <FocusModal.Body className="min-h-0">
         <div className="mx-auto max-w-[920px] px-6 py-5">
           <Heading level="h2">{title}</Heading>
           <FocusModal.Description className="text-muted-foreground">{t('editor.document.compareDraftDescription')}</FocusModal.Description>
@@ -1412,91 +1457,180 @@ function ToolbarPublicationStatus({ status, locales, readOnly }: {
   return <DocumentStatus status={!readOnly && locales.some(locale => locale.status === 'modified') ? 'modified' : 'published'} />
 }
 
-export function TranslationsModal({ workspace, metadata, selectedLocale, filters, onFiltersChange }: {
+type TranslationSnapshot = { values: EditorData; version: number }
+type TranslationModalProps = {
   workspace: LocalizationWorkspace
+  model: DashboardModel
+  client: DashboardClient
+  readOnly: boolean
   metadata?: DashboardBootstrap['localeMetadata']
   selectedLocale?: string | undefined
   filters?: WorkspaceFilters | undefined
   onFiltersChange(next: WorkspaceFilters): void
+  prepare?(): Promise<TranslationSnapshot>
+  persist?(locale: string, values: EditorData, expected: number, order: string[]): Promise<TranslationSnapshot>
+  preview?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined
+}
+
+function translationRows(fields: readonly DashboardField[], prefix = '', parent = '', inherited: WorkspaceCondition[] = []) {
+  type Row = { id: string; label: string; field: DashboardField; conditions: WorkspaceCondition[] }
+  const rows: Row[] = []
+  for (const field of orderedFields(fields)) {
+    const id = prefix + field.name
+    const label = parent + (field.label ?? humanize(field.name))
+    const conditions = field.admin?.condition ? [...inherited, { path: id, condition: field.admin.condition }] : inherited
+    if (field.type === 'group') rows.push(...translationRows(field.fields ?? [], id + '.', label + ' / ', conditions))
+    else if (field.localized) rows.push({ id, label, field, conditions })
+  }
+  return rows
+}
+
+export function TranslationsModal(props: TranslationModalProps) {
+  const { t } = useTranslation('dashboard')
+  const outer = useFormContext()
+  const toast = useDashboardToast()
+  const [session, setSession] = useState<TranslationSnapshot>()
+  const opening = useRef(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const open = async () => {
+    if (opening.current) return
+    opening.current = true
+    try { setSession(props.prepare ? await props.prepare() : { values: structuredClone(outer.getValues()), version: 0 }) }
+    catch (error) { toast.error(error instanceof Error ? error : uiMessage('errors.unexpected')) }
+    finally { opening.current = false }
+  }
+  return <>
+    <Tooltip content={t('localization.translations')}><IconButton ref={opener} type="button" size="icon-sm" variant="ghost"
+      aria-label={t('localization.translations')} aria-haspopup="dialog" onClick={() => void open()}><icons.localization.translation aria-hidden /></IconButton></Tooltip>
+    {session && <TranslationSheet {...props} initial={session} dismiss={() => setSession(undefined)} restore={() => opener.current?.focus()} />}
+  </>
+}
+
+function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, selectedLocale, persist, preview, filters, onFiltersChange }: TranslationModalProps & {
+  initial: TranslationSnapshot; dismiss(): void; restore(): void
 }) {
   const { t } = useTranslation('dashboard')
-  const active = Boolean(filters && (filters.filter !== 'all' || filters.hiddenLocales.size > 0))
-  const statusLocales = filters ? workspace.locales : workspace.locales.filter(locale => locale.locale === selectedLocale)
-  const options: readonly { value: WorkspaceFilter; label: string }[] = [
-    { value: 'all', label: t('editor.document.allLocalizedFields') },
-    { value: 'missing', label: t('editor.document.missingTranslations') },
-    { value: 'incomplete', label: t('editor.document.incompleteTranslations') },
-    ...(workspace.sourceLocale ? [
-      { value: 'review-needed' as const, label: t('editor.document.translationReviewNeeded') },
-      { value: 'not-reviewed' as const, label: t('editor.document.translationNotReviewed') },
-    ] : []),
-  ]
-  return <FocusModal>
-    <Tooltip content={active ? t('editor.document.translationFiltersActive') : t('localization.translations')}>
-      <FocusModal.Trigger asChild>
-        <IconButton type="button" size="icon-sm" variant={active ? 'default' : 'ghost'} aria-label={t('localization.translations')} aria-description={active ? t('editor.document.filtersActive') : undefined}>
-          <Language aria-hidden="true" />
-        </IconButton>
-      </FocusModal.Trigger>
-    </Tooltip>
-    <FocusModal.Content>
-      <FocusModal.Header>
-        <FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.translations')}</Heading></FocusModal.Title>
-      </FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain">
-        <div className="mx-auto grid w-full max-w-2xl gap-6 px-4 py-6 sm:px-6 sm:py-10">
-          <FocusModal.Description asChild>
-            <Text size="small" className="text-muted-foreground">{t('editor.document.translationCoverageDescription')}</Text>
-          </FocusModal.Description>
-          {filters && <div className="flex flex-wrap items-end gap-3">
-            <label className="grid gap-1">
-              <Text as="span" size="small" weight="plus">{t('editor.document.translationFilters')}</Text>
-              <Select size="small" value={filters.filter} onValueChange={value => {
-                const next = options.find(option => option.value === value)
-                if (next) onFiltersChange({ ...filters, filter: next.value })
-              }}>
-                <Select.Trigger aria-label={t('editor.document.translationFilters')}><Select.Value /></Select.Trigger>
-                <Select.Content>
-                  {options.map(option => <Select.Item key={option.value} value={option.value}>{option.label}</Select.Item>)}
-                </Select.Content>
-              </Select>
-            </label>
-            {active && <Button type="button" size="sm" variant="secondary" onClick={() => onFiltersChange({ ...filters, filter: 'all', hiddenLocales: new Set() })}>{t('editor.document.clearFilters')}</Button>}
-          </div>}
-          <div className="grid gap-2">
-            {filters && <Heading level="h3">{t('editor.document.visibleLocales', { count: workspace.locales.length - filters.hiddenLocales.size })}</Heading>}
-            <ul className="divide-y divide-border">
-              {statusLocales.map(variant => {
-                const visible = !filters?.hiddenLocales.has(variant.locale)
-                const last = visible && filters?.hiddenLocales.size === workspace.locales.length - 1
-                return <li key={variant.locale} className="flex min-w-0 flex-wrap items-start justify-between gap-2 py-3">
-                  <div className="grid min-w-0 gap-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      {filters && <Checkbox checked={visible} disabled={last}
-                        aria-label={t('localization.showLocale', { locale: localeName(variant.locale, metadata) })}
-                        onCheckedChange={checked => {
-                          const hiddenLocales = new Set(filters.hiddenLocales)
-                          if (checked === true) hiddenLocales.delete(variant.locale)
-                          else if (!last) hiddenLocales.add(variant.locale)
-                          onFiltersChange({ ...filters, hiddenLocales })
-                        }} />}
-                      <Text as="span" size="small"><LocaleLabel locale={variant.locale} metadata={metadata} /></Text>
-                    </div>
-                    <Text size="xsmall" className="text-muted-foreground">
-                      {variant.values === null ? t('editor.document.noLocalizedValues') : !variant.started ? t('editor.document.translationNotStarted') :
-                        variant.required ? t('editor.document.requiredCoverage', { count: variant.required, complete: variant.complete }) : t('editor.document.noRequiredLocalizedFields')}
-                    </Text>
-                  </div>
-                  <DocumentStatus status={variant.status} />
-                </li>
-              })}
-            </ul>
-          </div>
-        </div>
-      </FocusModal.Body>
+  const prompt = useDashboardPrompt()
+  const form = useForm<FieldValues>({ defaultValues: structuredClone(initial.values) })
+  const values = useWatch({ control: form.control })
+  const baseline = useRef(structuredClone(initial))
+  const [order] = useState(() => workspace.locales.map(item => item.locale))
+  const initialSource = workspace.sourceLocale ?? order.find(code => workspace.locales.find(item => item.locale === code)?.started) ?? order[0] ?? ''
+  const defaults = () => [...new Set([initialSource, selectedLocale !== initialSource && selectedLocale || order.find(code => code !== initialSource)].filter((code): code is string => !!code))]
+  const [source, setSource] = useState(initialSource)
+  const [visible, setVisible] = useState(defaults)
+  const [detail, setDetail] = useState<{ row: string; code: string }>()
+  const [help, setHelp] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const locked = useRef(false)
+  const [failure, setFailure] = useState('')
+  const features = useRichTextFeatures()
+  const loadFeatures = useRichTextFeatureLoader()
+  const prepareValue = async (field: DashboardField, value: unknown) => withTemporaryStructureIds(field, await prepareEditorialValue(field, value, { features, loadFeatures }))
+  const rows = useMemo(() => translationRows(model.fields), [model.fields])
+  const codes = [source, ...order.filter(code => code !== source && visible.includes(code))].filter(Boolean)
+  const pathFor = (code: string) => 'translations.l' + order.indexOf(code)
+  const changed = order.filter(code => Object.keys(scopePatch(model.fields, dataAt(baseline.current.values, pathFor(code)), dataAt(values, pathFor(code)), true)).length)
+  const dirty = Boolean(changed.length || hasUnparsedField(form.formState.errors))
+  const mayLeave = async () => !locked.current && (!dirty || await prompt(t => ({
+    title: t('editor.document.leaveUnsavedTitle'), description: t('editor.document.leaveUnsavedDescription'),
+    confirmText: t('common.actions.discard'), cancelText: t('editor.document.keepEditing'), variant: 'danger',
+  })))
+  useBlocker({ shouldBlockFn: async () => !(await mayLeave()), enableBeforeUnload: () => dirty || locked.current })
+  const close = async () => { if (await mayLeave()) dismiss() }
+  const commit = async (andClose: boolean) => {
+    if (readOnly || locked.current) return
+    locked.current = true
+    setBusy(true)
+    setFailure('')
+    let saving = ''
+    try {
+      if (hasUnparsedField(form.formState.errors) || !await form.trigger()) throw new DashboardMessageError('editor.document.fixFieldsBeforeSave')
+      for (const code of changed) {
+        saving = code
+        const path = pathFor(code)
+        const next = structuredClone(dataAt(form.getValues(), path))
+        const ack = persist ? await persist(code, next, baseline.current.version, order) : { values: next, version: 0 }
+        writeAt(baseline.current.values, path, structuredClone(ack.values))
+        baseline.current.version = ack.version
+        form.setValue(path, structuredClone(ack.values))
+      }
+      form.reset(structuredClone(baseline.current.values))
+      if (andClose) dismiss()
+    } catch (error) {
+      setFailure([saving && localeName(saving, metadata), dashboardErrorMessage(t, error)].filter(Boolean).join(' · '))
+    } finally { locked.current = false; setBusy(false) }
+  }
+  const variants = new Map(workspace.locales.map(item => [item.locale, item]))
+  const detailRow = rows.find(row => row.id === detail?.row)
+  const label = t('localization.grid.title', { model: model.labels?.singular ?? model.label })
+  return <FormProvider {...form}><FocusModal open onOpenChange={open => { if (!open) void close() }}>
+    <FocusModal.Content onCloseAutoFocus={event => { event.preventDefault(); restore() }} onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.target instanceof Element && event.target.closest('[role=dialog]') !== event.currentTarget) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void commit(false) }
+    }}>
+      <FocusModal.Header><FocusModal.Title>{label}</FocusModal.Title></FocusModal.Header>
+      <FocusModal.Description className="sr-only">{t('localization.grid.description')}</FocusModal.Description>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+        <Select value={source} onValueChange={code => { setVisible(codes); setSource(code) }}>
+          <Select.Trigger aria-label={t('localization.grid.source')}><Select.Value>{t('localization.grid.source')} · {localeName(source, metadata)}</Select.Value></Select.Trigger>
+          <Select.Content>{order.map(code => <Select.Item key={code} value={code}><LocaleLabel locale={code} metadata={metadata} /></Select.Item>)}</Select.Content>
+        </Select>
+        <DropdownMenu><DropdownMenu.Trigger asChild><Button variant="secondary" size="sm">{t('localization.grid.languages')} ({codes.length})</Button></DropdownMenu.Trigger>
+          <DropdownMenu.Content>
+            <DropdownMenu.Item onSelect={() => setVisible(order)}>{t('localization.allLocales')}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => { setSource(initialSource); setVisible(defaults()) }}>{t('localization.grid.reset')}</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            {order.map(code => <DropdownMenu.CheckboxItem key={code} checked={codes.includes(code)} disabled={source === code}
+              onCheckedChange={on => setVisible(previous => on ? [...previous, code] : previous.filter(item => item !== code))}><LocaleLabel locale={code} metadata={metadata} /></DropdownMenu.CheckboxItem>)}
+          </DropdownMenu.Content>
+        </DropdownMenu>
+        {filters && <Select value={filters.filter} onValueChange={filter => onFiltersChange({ ...filters, filter: filter as WorkspaceFilter })}>
+          <Select.Trigger aria-label={t('editor.document.translationFilters')}><Select.Value>{t(filterLabels[filters.filter])}</Select.Value></Select.Trigger>
+          <Select.Content>{Object.entries(filterLabels).map(([id,key]) => <Select.Item key={id} value={id}>{t(key)}</Select.Item>)}</Select.Content></Select>}
+        {!busy && <TranslateDocumentControl workspace={workspace} model={model} client={client} metadata={metadata} singleLocale={undefined} readOnly={readOnly} prepareValue={prepareValue} excludedTarget={source} preferredSource={source} />}
+        <Button size="sm" variant="secondary" className="ms-auto" onClick={() => setHelp(!help)} aria-expanded={help}>{t('productivity.shortcuts')}</Button>
+      </div>
+      {help && <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-xs"><span><Kbd>{t('localization.grid.arrowKeys')}</Kbd> {t('localization.grid.navigate')}</span><span><Kbd>{t('localization.grid.enterKey')}</Kbd> {t('localization.grid.edit')}</span><span><Kbd>{t('localization.grid.escapeKey')}</Kbd> {t('common.actions.cancel')}</span><span><Kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} S</Kbd> {t('common.actions.save')}</span></div>}
+      <EditorialGrid label={label} rows={rows} columns={codes.map(code => ({ id: code, header: <div className="flex items-center gap-2">
+        <LocaleLabel locale={code} metadata={metadata} size={18} />{code === source && <Badge>{t('localization.grid.source')}</Badge>}
+        <DocumentStatus status={variants.get(code)?.status ?? 'missing'} /></div> }))}
+        renderCell={(id, code) => {
+          const row = rows.find(item => item.id === id)!
+          const name = pathFor(code) + '.' + id
+          const disabled = row.conditions.some(({ path, condition }) => {
+            const key = resolveConditionPath(path, condition.field)
+            const local = valueAt(values, pathFor(code) + '.' + key)
+            return !matchesCondition(local === undefined ? valueAt(values, 'shared.' + key) : local, condition)
+          })
+          const value = valueAt(values, name)
+          const src = valueAt(values, pathFor(source) + '.' + id)
+          return disabled ? <span aria-label={t('errors.methodUnavailable')}>—</span> : <TranslationCell field={row.field} name={name} label={row.label + ' — ' + localeName(code, metadata)}
+            readOnly={readOnly || busy || code === source} preview={typeof value === 'object' && value !== null ? (Array.isArray(value) ? t('localization.grid.items', { count: value.length }) : displayValue(value, t)) : displayValue(value,t)}
+            onFocus={() => setDetail({ row: id, code })} {...(src == null || readOnly || busy || code === source ? {} : { onCopySource: async () => {
+              if (value != null && !await prompt(t => ({ title: t('localization.copyOverwriteTitle', { field: row.label }), description: t('localization.copyOverwriteDescription', { source: localeName(source, metadata), target: localeName(code, metadata) }), confirmText: t('localization.copyValue'), cancelText: t('common.actions.cancel') }))) return
+              try { form.setValue(name, await prepareValue(row.field, src), { shouldDirty: true }) } catch(error) { setFailure(dashboardErrorMessage(t,error)) }
+            } })} />
+        }} />
+      <FocusModal.Footer><Text role="status" size="small" className="me-auto">{failure || (busy ? t('common.status.saving') : changed.length ? t('localization.grid.pending', { languages: changed.map(code => localeName(code, metadata)).join(', ') }) : t('common.status.saved'))}</Text>
+        <Button variant="secondary" disabled={busy} onClick={() => void close()}>{t('common.actions.cancel')}</Button>
+        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={busy} onClick={() => void commit(false)}>{t('common.actions.save')}</Button>
+          <Button disabled={busy} onClick={() => void commit(true)}>{t('localization.grid.saveClose')}</Button></>}
+      </FocusModal.Footer>
     </FocusModal.Content>
-  </FocusModal>
+    {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || source === detail.code}
+      canClose={() => !hasUnparsedField(form.formState.errors)} onClose={() => setDetail(undefined)} restoreFocus={() => document.querySelector<HTMLElement>('[data-grid-row]:focus-within')?.focus()}>
+      <LocalizedField field={detailRow.field} name={pathFor(detail.code) + '.' + detail.row} path={detail.row} conditions={detailRow.conditions}
+        workspace={workspace} variant={variants.get(detail.code)!} hidden={false} filter="all" single model={model} client={client} metadata={metadata}
+        readOnly={readOnly || source === detail.code} renderValue={preview} />
+    </FieldFocusModal>}
+  </FocusModal></FormProvider>
 }
+
+const filterLabels = {
+  all: 'editor.document.allLocalizedFields', missing: 'editor.document.missingTranslations', incomplete: 'editor.document.incompleteTranslations',
+  'review-needed': 'editor.document.translationReviewNeeded', 'not-reviewed': 'editor.document.translationNotReviewed',
+} as const
 
 export function LocalizationFields({ workspace, filters = defaultWorkspaceFilters, referenceLocale, singleLocale, onFieldHistory, model, client, metadata, readOnly, disabled, renderValue, flush, onReview, comments, activeTab, onTabChange }: {
   workspace: LocalizationWorkspace
@@ -1516,7 +1650,6 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
   activeTab: string
   onTabChange(id: string): void
 }) {
-  const { t } = useTranslation('dashboard')
   const headingPrefix = useId()
   const { errors } = useFormState()
   const { filter, hiddenLocales } = filters
@@ -1548,7 +1681,7 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
     return <Container key={path} role="group" aria-labelledby={headingId}
       className="my-5 min-w-0 [&:not(:has(>[data-translation-visible=true]))]:hidden">
       <div>
-        <Heading id={headingId} level="h3">{field.label ?? humanize(field.name)}{!field.required && <Text as="span" size="small" className="ms-1 text-muted-foreground">{t('editor.fields.optional')}</Text>}</Heading>
+        <Heading id={headingId} level="h3">{field.label ?? humanize(field.name)}{!field.required && <FieldOptionalText className="ms-1" />}</Heading>
         {field.description && <Text size="small" className="mt-1 text-muted-foreground">{field.description}</Text>}
       </div>
       {workspace.locales.map((variant, index) => <LocalizedField key={variant.locale} field={field} path={path} name={`translations.l${index}.${path}`}
@@ -1574,7 +1707,6 @@ function WorkspaceFieldGroup({ field, path, readOnly, variantCount, comments, an
   anchor: CommentAnchor | undefined
   children: ReactNode
 }) {
-  const { t } = useTranslation('dashboard')
   const { getFieldState } = useFormContext<FieldValues>()
   const toast = useDashboardToast()
   const editorial = useContext(EditorialFields)
@@ -1589,7 +1721,7 @@ function WorkspaceFieldGroup({ field, path, readOnly, variantCount, comments, an
     <details open data-editorial-section data-editorial-field={JSON.stringify([null, ...path.split('.')])}
       data-editorial-label={label} data-editorial-search={[path, field.description].filter(Boolean).join(' ')} tabIndex={-1}>
       <summary data-editorial-control className="min-h-9 cursor-pointer py-2 pe-10 text-sm wrap-anywhere">{label}{field.required
-        ? <RequiredFieldIndicator announce /> : <Text as="span" size="small" className="ms-2 text-muted-foreground">{t('editor.fields.optional')}</Text>}</summary>
+        ? <RequiredFieldText /> : <FieldOptionalText className="ms-2" />}</summary>
       <div className="grid min-w-0 gap-1 border-s border-border ps-3">
         {field.description && <Text size="xsmall" className="text-muted-foreground">{field.description}</Text>}
         {children}
@@ -1638,9 +1770,9 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
   if (unavailable) return <Text size="xsmall" className="py-2 text-muted-foreground" data-translation-visible="true">
     {field.label ?? humanize(field.name)} · {unavailable.description ?? conditionExplanation(unavailable.condition, t)}
   </Text>
-  return <Surface lang={locale} dir={locale ? metadata?.[locale]?.direction : undefined} data-translation-visible="true" className={contained ? 'my-5 min-w-0' : undefined}>
+  return <Surface data-translation-visible="true" className={contained ? 'my-5 min-w-0' : undefined}>
     <FieldRenderer field={{ ...controlField, name, path: name }} disabled={disabled}
-      modelId={model.id} client={client} locale={locale} historyPath={path} onFieldHistory={onFieldHistory}
+      modelId={model.id} client={client} locale={locale} localeMetadata={metadata} historyPath={path} onFieldHistory={onFieldHistory}
       comments={comments} actionOptions={{
         label: field.label ?? humanize(field.name),
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, false, undefined, field.path.split('.')) : undefined,
@@ -1787,7 +1919,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       {reviewState && <Badge>{t(reviewLabels[reviewState.status])}</Badge>}
     </div>
     {(!readOnly || variant.values !== null) && <FieldRenderer field={{ ...controlField, name, path: name, label: single ? label : language, ...(single && field.description ? { description: field.description } : {}) }}
-      modelId={model.id} client={client} locale={variant.locale} disabled={readOnly || Boolean(disabled)} showOptional={Boolean(single)} historyPath={path} comments={comments} commentLabel={label} actionOptions={{
+      modelId={model.id} client={client} locale={variant.locale} localeMetadata={metadata} disabled={readOnly || Boolean(disabled)} showOptional={Boolean(single)} historyPath={path} comments={comments} commentLabel={label} actionOptions={{
         label: `${label} — ${language}`, triggerRef: reviewTrigger,
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, field.localized, variant.locale, field.path.split('.')) : undefined,
         onReview: !readOnly && !disabled && reviewState?.baseline ? () => setReview(true) : undefined,
@@ -1847,18 +1979,20 @@ function TranslationReview({ field, path, variant, workspace, state, model, clie
   return <FocusModal open onOpenChange={open => { if (!open && !saving.current) onClose() }}>
     <FocusModal.Content onCloseAutoFocus={onRestoreFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('editor.document.reviewTranslation')}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain">
+      <FocusModal.Body className="min-h-0">
         <div className="mx-auto grid w-full max-w-4xl gap-4 p-6">
           <Heading level="h2">{field.label ?? humanize(field.name)}</Heading>
           <FocusModal.Description>{t('editor.document.reviewTranslationDescription')}</FocusModal.Description>
           {previousError && <Text size="small" className="text-muted-foreground">{t('editor.document.previousSourceUnavailable')}</Text>}
           {[
-            ...(baseline.revision ? [{ key: 'previous', label: t('editor.document.previousReviewedSource'), data: previous }] : []),
-            { key: 'source', label: t('editor.document.currentReviewSource', { locale: localeName(baseline.sourceLocale ?? '', metadata) }), data: baseline.source },
-            { key: 'translation', label: t('editor.document.currentReviewTranslation', { locale: localeName(variant.locale, metadata) }), data: baseline.target },
+            ...(baseline.revision ? [{ key: 'previous', label: t('editor.document.previousReviewedSource'), data: previous, locale: variant.locale }] : []),
+            { key: 'source', label: t('editor.document.currentReviewSource', { locale: localeName(baseline.sourceLocale ?? '', metadata) }), data: baseline.source, locale: baseline.sourceLocale },
+            { key: 'translation', label: t('editor.document.currentReviewTranslation', { locale: localeName(variant.locale, metadata) }), data: baseline.target, locale: variant.locale },
           ].map(item => <Container key={item.key}>
             <Heading level="h3">{item.label}</Heading>
-            <div className="mt-2 min-w-0 wrap-anywhere">{item.data == null ? t('integrity.unavailable') : renderValue ? renderValue(field, item.data) : String(item.data)}</div>
+            <div lang={field.localized ? item.locale : undefined} dir={field.localized ? metadata?.[item.locale ?? '']?.direction : undefined} className="mt-2 min-w-0 wrap-anywhere">
+              {item.data == null ? t('integrity.unavailable') : renderValue ? renderValue(field, item.data, item.locale) : String(item.data)}
+            </div>
           </Container>)}
           {error !== undefined && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
         </div>
@@ -1966,6 +2100,7 @@ export function CreateDocumentForm(props: {
   readonly model: DashboardModel
   readonly client: DashboardClient
   readonly locale?: string | undefined
+  readonly localeMetadata?: DashboardBootstrap['localeMetadata']
   readonly singleton?: boolean | undefined
   readonly initialValues?: Readonly<Record<string, unknown>> | undefined
   readonly modal?: { title: string; dismiss(): void; restoreFocus(event: Event): void; contextual?: boolean; confirmUnsaved?: boolean; discardDescription?: string | undefined }
@@ -2065,7 +2200,7 @@ export function CreateDocumentForm(props: {
 
   const action = created ? <Button type="button" onClick={() => void openCreated(created)}>{t('editor.document.openCreated')}</Button> :
     <Button type="submit" form={formId} loading={saving} disabled={saving || created === null || Boolean(upload && !file)}>{submitLabel}</Button>
-  const formContent = <form ref={formElement} id={formId} className={props.modal ? 'mx-auto grid w-full max-w-3xl gap-3 px-4 py-6 sm:px-6 sm:py-10' : 'mx-auto w-full max-w-[920px] pb-16'} onSubmit={event => void submit(event)}>
+  const formContent = <form ref={formElement} id={formId} className={props.modal ? 'mx-auto grid w-full max-w-3xl gap-4 px-4 py-6 sm:px-8 sm:py-10' : 'mx-auto w-full max-w-[920px] pb-16'} onSubmit={event => void submit(event)}>
     {!props.modal && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border py-4">
       <div>
         <Heading level="h1">{props.singleton && !props.model.labels?.singular ? t('editor.creation.singletonTitle') : creationTitle(props.model, t)}</Heading>
@@ -2087,7 +2222,7 @@ export function CreateDocumentForm(props: {
       {file && <Text size="small" className="wrap-anywhere">{file.name}</Text>}
     </div> : <SchemaFieldTabs model={props.model} active={activeTab} onChange={setActiveTab} errors={errors}
       renderField={field => <FieldRenderer key={field.path} field={field} disabled={saving || created !== undefined}
-        modelId={props.model.id} client={props.client} locale={props.locale} />} />}
+        modelId={props.model.id} client={props.client} locale={props.locale} localeMetadata={props.localeMetadata} />} />}
   </form>
 
   const modal = props.modal
@@ -2105,7 +2240,7 @@ export function CreateDocumentForm(props: {
         <FocusModal.Header>
           <FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{modal.title}</Heading></FocusModal.Title>
         </FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">{formContent}</FocusModal.Body>
+        <FocusModal.Body className="min-h-0">{formContent}</FocusModal.Body>
         <FocusModal.Footer>
           <Button type="button" variant="secondary" disabled={saving} onClick={() => void dismissModal()}>{t('common.actions.cancel')}</Button>
           {action}
@@ -2140,7 +2275,7 @@ export function FieldFocusModal({ label, readOnly, wide = false, canClose, onClo
       requestAnimationFrame(restoreFocus)
     }}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{label}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-auto overscroll-contain">
+      <FocusModal.Body className="min-h-0">
         <FocusModal.Description className="sr-only">{t(readOnly ? 'errors.readOnly' : 'editor.fields.focusDescription')}</FocusModal.Description>
         <div className={wide ? 'mx-auto w-full max-w-[1600px] p-6' : 'mx-auto w-full max-w-3xl p-6 [&_textarea]:min-h-64'}>
           <FieldFocusContext.Provider value={true}>{children}</FieldFocusContext.Provider>
@@ -2157,6 +2292,7 @@ type FieldRendererProps = {
   modelId: string
   client: DashboardClient
   locale?: string | undefined
+  localeMetadata?: DashboardBootstrap['localeMetadata']
   onFieldHistory?: ((path: string, localized: boolean, locale?: string, identity?: readonly string[]) => void) | undefined
   historyPath?: string | undefined
   showOptional?: boolean | undefined
@@ -2265,7 +2401,7 @@ function useCommentAnchor(field: DashboardField, locale: string | undefined, com
   return field.localized && locale ? { scope: 'localized', path, locale } : { scope: 'shared', path }
 }
 
-function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
@@ -2298,8 +2434,9 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
     child.localized === field.localized && sameScope(child.fields ?? []))
   const mixedGroup = field.type === 'group' && !sameScope(field.fields ?? [])
   const fieldHasUnparsedInput = () => hasUnparsedField({ field: getFieldState(name).error })
-  const canFocus = Boolean(editorial && !insideFieldFocus && !focused)
+  const canFocus = !insideFieldFocus && !focused
   const focusLabel = actionOptions?.label ?? label
+  const textDirection = field.localized && locale ? localeMetadata?.[locale]?.direction : undefined
   const restoreFocus = () => (actionOptions?.triggerRef ?? focusOpener).current?.focus({ preventScroll: true })
   const renderInFocus = (surface: ReactNode, wide = false) => focused ? <FieldFocusModal label={focusLabel} readOnly={disabled} wide={wide}
     canClose={() => !fieldHasUnparsedInput()} onClose={() => setFocused(false)} restoreFocus={restoreFocus}>{surface}</FieldFocusModal> : surface
@@ -2316,7 +2453,7 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
         title: t('editor.fields.pasteReplaceTitle'), description: t('editor.fields.pasteReplaceDescription'),
         confirmText: t('editor.fields.replaceValue'), cancelText: t('common.actions.cancel'),
       }))) return
-      if (!mounted.current || !actionEnabled.current || editorial?.historyEpoch() !== epoch || stable(getValues(name)) !== stable(previous)) {
+      if (!mounted.current || !actionEnabled.current || (editorial?.historyEpoch() ?? 0) !== epoch || stable(getValues(name)) !== stable(previous)) {
         dashboardToast.error(uiMessage('editor.fields.pasteTargetChanged'))
         return
       }
@@ -2326,7 +2463,7 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
       dashboardToast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('editor.fields.pasteFailed'))
     } finally { pasteInFlight.current = false; if (mounted.current) setPasting(false) }
   }
-  const availablePasteHistory = pasteHistory?.epoch === editorial?.historyEpoch() ? pasteHistory : undefined
+  const availablePasteHistory = pasteHistory?.epoch === (editorial?.historyEpoch() ?? 0) ? pasteHistory : undefined
   const travelPaste = () => {
     if (!availablePasteHistory || disabled || getFieldState(name).error?.type === 'parse') return
     const { before, after, undone } = availablePasteHistory
@@ -2348,18 +2485,25 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
       .catch(error => dashboardToast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('editor.fields.copyValueFailed')))
   }
 
-  const fieldActions = <FieldActions {...actionOptions} triggerRef={actionOptions?.triggerRef ?? focusOpener} onCopyLink={copyFieldLink}
-    onFocus={canFocus ? () => requestAnimationFrame(() => {
+  const fieldActionProps: ComponentProps<typeof FieldActions> = {
+    ...actionOptions,
+    label: focusLabel,
+    triggerRef: actionOptions?.triggerRef ?? focusOpener,
+    onCopyLink: copyFieldLink,
+    onFocus: canFocus ? () => requestAnimationFrame(() => {
       if (!mounted.current) return
       if (fieldHasUnparsedInput()) dashboardToast.error(uiMessage('validation.invalidJson'))
       else setFocused(true)
-    }) : undefined}
-    onCopyValue={editorial && !mixedGroup ? copy : undefined}
-    onPasteValue={editorial && !disabled && !pasting && !repeatable && !mixedGroup ? () => void paste() : undefined}
-    onUndo={!disabled && availablePasteHistory && !availablePasteHistory.undone ? travelPaste : undefined}
-    onRedo={!disabled && availablePasteHistory?.undone ? travelPaste : undefined} label={actionOptions?.label ?? label} onHistory={actionOptions ? actionOptions.onHistory : defaultHistory}
-    onComments={anchor && comments ? opener => comments.open({ anchor, label: commentLabel ?? label }, opener) : undefined}
-    unresolvedComments={anchor && comments ? comments.counts[commentAnchorKey(anchor)] : undefined} />
+    }) : undefined,
+    onCopyValue: !mixedGroup ? copy : undefined,
+    onPasteValue: !disabled && !pasting && !repeatable && !mixedGroup ? () => void paste() : undefined,
+    onUndo: !disabled && availablePasteHistory && !availablePasteHistory.undone ? travelPaste : undefined,
+    onRedo: !disabled && availablePasteHistory?.undone ? travelPaste : undefined,
+    onHistory: actionOptions ? actionOptions.onHistory : defaultHistory,
+    onComments: anchor && comments ? opener => comments.open({ anchor, label: commentLabel ?? label }, opener) : undefined,
+    unresolvedComments: anchor && comments ? comments.counts[commentAnchorKey(anchor)] : undefined,
+  }
+  const fieldActions = <FieldActions {...fieldActionProps} />
   const controlId = `field-${field.path}`
   const a11y = {
     id: controlId,
@@ -2370,20 +2514,20 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
   if (field.type === 'group') return renderInFocus(<div className="relative my-2 min-w-0 border-t border-border">
     <details open data-editorial-section>
       <summary id={controlId} data-editorial-control aria-describedby={a11y['aria-describedby']} className="min-h-9 cursor-pointer py-2 pe-10 text-sm wrap-anywhere">
-        {label}{field.required ? <RequiredFieldIndicator announce /> : showOptional && <Text as="span" size="small" className="ms-2 text-muted-foreground">{t('editor.fields.optional')}</Text>}
+        {label}{field.required ? <RequiredFieldText /> : showOptional && <FieldOptionalText className="ms-2" />}
       </summary>
       <div className="grid min-w-0 gap-1 border-s border-border ps-3">
         {!field.localized && <div><SharedFieldIndicator /></div>}
         {field.description && <Text size="xsmall" id={`${controlId}-description`} className="text-muted-foreground">{field.description}</Text>}
         {renderAdminFields((field.fields ?? []).map(child => ({ ...child, name: `${field.name}.${child.name}`, path: `${field.path}.${child.name}` })), child => <FieldRenderer key={child.path}
           field={child} historyPath={field.fields?.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
-          disabled={disabled} modelId={modelId} client={client} locale={locale} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
+          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
       </div>
     </details>
     <div className="absolute end-0 top-1 empty:hidden">{fieldActions}</div>
     {error && <Text size="xsmall" role="alert" id={`${controlId}-error`} className="text-destructive">{error}</Text>}
   </div>)
-  if (field.type === 'array' || field.type === 'blocks') return <ArrayEditor field={field} disabled={disabled} modelId={modelId} client={client} locale={locale} onFieldHistory={onFieldHistory} showOptional={showOptional} actions={fieldActions} comments={comments} renderSurface={renderInFocus} />
+  if (field.type === 'array' || field.type === 'blocks') return <ArrayEditor field={field} disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} showOptional={showOptional} actions={fieldActionProps} comments={comments} renderSurface={renderInFocus} />
   const layout = (content: ReactNode, inlineControl = false) => <FieldLayout id={controlId} label={label}
     required={field.required} showOptional={showOptional} description={field.description} shared={!field.localized}
     error={error} actions={fieldActions} inlineControl={inlineControl}>
@@ -2411,9 +2555,11 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
       </div>
     } /> : field.type === 'richText' ? <Suspense fallback={<Text className="p-3 text-muted-foreground" size="small" role="status">{t('editor.fields.loadingRichText')}</Text>}>
       <RichTextFieldEditor field={field} disabled={disabled} name={name} client={client} locale={locale} focused={focused}
-        insideFieldFocus={insideFieldFocus} focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
+        direction={textDirection}
+        focusLabel={focusLabel} describedBy={a11y['aria-describedby']} invalid={Boolean(error)}
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
-    </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
+    </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
+      rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
     : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = field.options?.find(option => option.value === input.value)
       return <Select disabled={disabled} value={current ? `option:${current.value}` : 'empty'}
@@ -2429,7 +2575,8 @@ function FieldControl({ field, disabled, modelId, client, locale, onFieldHistory
         value={typeof input.value === 'string' ? toLocalDateTime(input.value) : ''}
         onChange={event => input.onChange(event.target.value ? new Date(event.target.value).toISOString() : null)} />}
     /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
-    : <Input {...a11y} type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+    : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
+      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
       disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}
       {...register(name, field.type === 'number' ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
@@ -2494,10 +2641,11 @@ function JsonEditor({ name, disabled, inputProps }: {
     }} />
 }
 
-function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory, showOptional, actions, comments, renderSurface }: {
+function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, showOptional, actions, comments, renderSurface }: {
   field: DashboardField; disabled: boolean; modelId: string; client: DashboardClient; locale?: string | undefined
+  localeMetadata?: DashboardBootstrap['localeMetadata']
   onFieldHistory?: ((path: string, localized: boolean, locale?: string, identity?: readonly string[]) => void) | undefined
-  showOptional: boolean; actions?: ReactNode; comments?: FieldComments | undefined
+  showOptional: boolean; actions: ComponentProps<typeof FieldActions>; comments?: FieldComments | undefined
   renderSurface(surface: ReactNode, wide?: boolean): ReactNode
 }) {
   const { t, i18n } = useTranslation('dashboard')
@@ -2552,7 +2700,6 @@ function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory,
   const canRemove = (count: number) => field.minRows === undefined || ids.length - count >= field.minRows
   const hasInvalidInput = () => hasUnparsedField({ field: getFieldState(name).error })
   const remember = (before: Rows, after: Rows, partner?: Edit['partner']) => {
-    if (!editorial) return
     history.remember(structuredClone({ before, after, ...(partner ? { partner } : {}) }))
   }
   const remap = (rows: Rows): Rows => {
@@ -2798,20 +2945,16 @@ function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory,
     } : undefined}>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <span className="flex min-w-0 flex-wrap items-center gap-2"><span id={`${sectionId}-label`} className="min-w-0 wrap-anywhere">{label}</span>
-        {field.required ? <RequiredFieldIndicator announce /> : showOptional && <Text as="span" size="small" className="text-muted-foreground">{t('editor.fields.optional')}</Text>}
+        {field.required ? <RequiredFieldText /> : showOptional && <FieldOptionalText />}
         {!field.localized && <SharedFieldIndicator />}
         <Text as="span" size="xsmall" className="text-muted-foreground">{field.minRows !== undefined ? t('editor.fields.array.minimumItems', { items: itemCount, min: field.minRows }) : itemCount}</Text>
       </span>
       <div className="flex flex-wrap items-center gap-2">
-        {actions}
-        {!disabled && editorial && <DropdownMenu>
-          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost">{t('editor.fields.array.actions')}</Button></DropdownMenu.Trigger>
-          <DropdownMenu.Content align="end" className={editorialMenuDensity}>
-            <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [])}><ArrowUpTray className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.pasteNew')}</DropdownMenu.Item>
-            <DropdownMenu.Item disabled={busy || !history.canUndo} onSelect={() => travel('undo')}><ArrowUturnLeft className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.undo')}</DropdownMenu.Item>
-            <DropdownMenu.Item disabled={busy || !history.canRedo} onSelect={() => travel('redo')}>{t('editor.fields.array.redo')}</DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu>}
+        <FieldActions {...actions} listActions={disabled || busy ? undefined : {
+          ...(canInsert(1) ? { paste: () => void changeItems('paste', []) } : {}),
+          ...(history.canUndo ? { undo: () => travel('undo') } : {}),
+          ...(history.canRedo ? { redo: () => travel('redo') } : {}),
+        }} />
         {!disabled && (attachment ? <Button ref={addMediaTrigger} type="button" variant="secondary" size="sm"
           disabled={busy || !canInsert(1)} onClick={() => setMediaPicker({ epoch })}>{t('media.gallery.add')}</Button>
           : field.type === 'blocks' ? <Popover open={inserting} onOpenChange={open => { setInserting(open); if (open) setSearch(''); else setInsertionIndex(undefined) }}>
@@ -2901,7 +3044,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory,
         {renderAdminFields(children.map(child => ({ ...child, name: `${field.name}.${fieldIndex}.${child.name}`, path: `${field.path}.${fieldIndex}.${child.name}` })), child => <FieldRenderer key={child.path}
           field={child}
           historyPath={children.find(original => original.name === child.name.slice(child.name.lastIndexOf('.') + 1))?.path ?? child.path}
-          disabled={disabled} modelId={modelId} client={client} locale={locale} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
+          disabled={disabled} modelId={modelId} client={client} locale={locale} localeMetadata={localeMetadata} onFieldHistory={onFieldHistory} comments={comments} />, 'h4')}
       </>
       const focused = focusedItem === id
       return <>
@@ -2915,24 +3058,24 @@ function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory,
             <DropdownMenu.Trigger asChild><IconButton ref={button => {
               if (button) itemActionButtons.current.set(id, button)
               else itemActionButtons.current.delete(id)
-            }} type="button" size="icon-sm" variant="ghost" data-list-item-action aria-label={t('editor.fields.array.itemActions', { item: itemLabel })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
-            <DropdownMenu.Content className={editorialMenuDensity}>
+            }} type="button" size="icon-sm" variant="ghost" data-list-item-action aria-label={t('editor.fields.array.itemActions', { item: itemLabel })}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" className={editorialMenuDensity}>
               {!insideFieldFocus && <DropdownMenu.Item onSelect={() => {
                 focusReturn.current = itemActionButtons.current.get(id) ?? null
                 setFocusedItem(id)
-              }}><ArrowsPointingOut className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.focusItem')}</DropdownMenu.Item>}
-              {editorial && !attachment && <>
+              }}><icons.control.expand className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.focusItem')}</DropdownMenu.Item>}
+              {!attachment && <>
                 <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex)}>{t('editor.fields.array.insertBefore')}</DropdownMenu.Item>
                 <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => insertAt(fieldIndex + 1)}>{t('editor.fields.array.insertAfter')}</DropdownMenu.Item>
               </>}
-              {editorial && <>{key && path.every(part => part && !part.startsWith('@new:')) && <DropdownMenu.Item onSelect={() => {
+              {editorial && key && path.every(part => part && !part.startsWith('@new:')) && <DropdownMenu.Item onSelect={() => {
                 void editorial.link(key).catch(() => dashboardToast.error(uiMessage('editor.fields.array.copyLinkFailed')))
-              }}><LinkIcon className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.copyLink')}</DropdownMenu.Item>}
-                <DropdownMenu.Item onSelect={() => copy([fieldIndex])}><SquareTwoStack className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.copy')}</DropdownMenu.Item>
-                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'before')}>{t('editor.fields.array.pasteBefore')}</DropdownMenu.Item>
-                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'after')}>{t('editor.fields.array.pasteAfter')}</DropdownMenu.Item>
-                <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('duplicate', [fieldIndex])}>{t('editor.fields.array.duplicate')}</DropdownMenu.Item></>}
-              {editorial && <DropdownMenu.Separator />}
+              }}><icons.action.copyLink aria-hidden="true" />{t('editor.fields.array.copyLink')}</DropdownMenu.Item>}
+              <DropdownMenu.Item onSelect={() => copy([fieldIndex])}><icons.action.copy aria-hidden="true" />{t('editor.fields.array.copy')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'before')}>{t('editor.fields.array.pasteBefore')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('paste', [fieldIndex], 'after')}>{t('editor.fields.array.pasteAfter')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy || !canInsert(1)} onSelect={() => void changeItems('duplicate', [fieldIndex])}>{t('editor.fields.array.duplicate')}</DropdownMenu.Item>
+              <DropdownMenu.Separator />
               {ids.length > 1 && <>
                 <DropdownMenu.Group>
                   <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.fields.array.organization')}</DropdownMenu.Label>
@@ -2942,7 +3085,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, onFieldHistory,
               </>}
               <DropdownMenu.Group>
                 <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
-                <DropdownMenu.Item className="text-destructive" disabled={busy || !canRemove(1)} onSelect={() => void changeItems('remove', [fieldIndex])}><XMark className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.remove')}</DropdownMenu.Item>
+                <DropdownMenu.Item className="text-destructive" disabled={busy || !canRemove(1)} onSelect={() => void changeItems('remove', [fieldIndex])}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('editor.fields.array.remove')}</DropdownMenu.Item>
               </DropdownMenu.Group>
             </DropdownMenu.Content>
           </DropdownMenu>

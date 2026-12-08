@@ -2,7 +2,7 @@ import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
-import { IconChevronLeft as ChevronLeft, IconChevronRight as ChevronRight } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Text } from '../../components/ui/typography.js'
@@ -72,11 +72,11 @@ export function RecordNavigator({ model, id, locale, allLocales, stage }: {
   }
   return <div className="flex shrink-0 items-center gap-1">
     <Tooltip content={t('collections.navigator.previous')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.previous')} disabled={!before || busy} onClick={() => before && void navigateRecord(before)}>
-      <ChevronLeft aria-hidden="true" /></IconButton></Tooltip>
+      <icons.control.left aria-hidden="true" /></IconButton></Tooltip>
     <Text size="xsmall" className="whitespace-nowrap tabular-nums text-muted-foreground" aria-live="polite">
       {recordPosition ?? <><span className="sr-only">{current.isFetching || previous.isFetching || next.isFetching ? t('collections.navigator.findingPosition') : t('collections.navigator.positionUnavailable')}</span><span aria-hidden="true">—</span></>}
     </Text>
     <Tooltip content={t('collections.navigator.next')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.next')} disabled={!after || busy} onClick={() => after && void navigateRecord(after)}>
-      <ChevronRight aria-hidden="true" /></IconButton></Tooltip>
+      <icons.control.right aria-hidden="true" /></IconButton></Tooltip>
   </div>
 }

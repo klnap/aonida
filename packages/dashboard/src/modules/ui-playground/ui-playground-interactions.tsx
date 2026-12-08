@@ -3,6 +3,7 @@ import { Accordion } from '../../components/ui/accordion.js'
 import { Tabs } from '../../components/ui/tabs.js'
 import { useRef, useState } from 'react'
 import { Button } from '../../components/ui/button.js'
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../../components/ui/command.js'
 import { Input } from '../../components/ui/input.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
@@ -11,7 +12,8 @@ import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { useTranslation } from 'react-i18next'
 import { Drawer } from '../../components/ui/drawer.js'
-import { IconFileText as DocumentText, IconLibraryPhoto as Images, IconLibraryPlus as SquaresPlus } from '@tabler/icons-react'
+import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '../../components/ui/dialog.js'
+import { icons } from '../../components/icons.js'
 import { NavigationRail, NavigationTree } from '../../layouts/navigation-tree.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
@@ -23,7 +25,7 @@ function NavigationExample() {
   const [current, setCurrent] = useState('articles')
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>({})
   const article = {
-    id: 'articles', label: t('developer.uiPlayground.interactions.navigationArticles'), icon: DocumentText,
+    id: 'articles', label: t('developer.uiPlayground.interactions.navigationArticles'), icon: icons.content.document,
     current: current === 'articles', onNavigate: () => setCurrent('articles'), children: [],
   }
   const editorial = section === 'editorial'
@@ -31,19 +33,19 @@ function NavigationExample() {
     <Heading level="h2">{t('developer.uiPlayground.interactions.sidebarNavigation')}</Heading>
     <div className="flex min-w-0 overflow-hidden rounded-md border border-border">
       <NavigationRail label={t('navigation.sections')} items={[
-        { id: 'editorial', label: t('developer.uiPlayground.interactions.navigationEditorial'), icon: DocumentText, current: editorial,
+        { id: 'editorial', label: t('developer.uiPlayground.interactions.navigationEditorial'), icon: icons.content.document, current: editorial,
           onNavigate: () => { setSection('editorial'); setCurrent('articles') } },
-        { id: 'library', label: t('navigation.media'), icon: Images, current: !editorial,
+        { id: 'library', label: t('navigation.media'), icon: icons.navigation.media, current: !editorial,
           onNavigate: () => { setSection('library'); setCurrent('media') } },
       ]} />
       <nav aria-label={t('navigation.primary')} className="min-w-0 flex-1 p-2">
         <NavigationTree rows={editorial ? [{
           ...article, activeDescendant: current === 'categories',
           expandLabel: t('navigation.expandGroup', { label: article.label }), collapseLabel: t('navigation.collapseGroup', { label: article.label }),
-          children: [{ id: 'categories', label: t('developer.uiPlayground.interactions.navigationCategories'), icon: SquaresPlus,
+          children: [{ id: 'categories', label: t('developer.uiPlayground.interactions.navigationCategories'), icon: icons.content.collection,
             current: current === 'categories', onNavigate: () => setCurrent('categories'), children: [] }],
         }] : [{
-          id: 'media', label: t('navigation.media'), collapsible: false, icon: Images,
+          id: 'media', label: t('navigation.media'), collapsible: false, icon: icons.navigation.media,
           current: current === 'media', onNavigate: () => setCurrent('media'), children: [],
         }, article]} expanded={expanded} onToggle={(id, value) => setExpanded(previous => ({ ...previous, [id]: value }))} />
       </nav>
@@ -176,17 +178,19 @@ export function PlaygroundOverlays() {
             menuOpener.current?.focus({ preventScroll: true })
             void deleteCopy()
           }}>
-            <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('developer.uiPlayground.interactions.queryActions')}</DropdownMenu.Label>
-            <DropdownMenu.Item onSelect={() => {
-              void navigator.clipboard.writeText(sampleQuery)
-                .then(() => dashboardToast.success(message('developer.uiPlayground.interactions.queryCopied')))
-                .catch(() => dashboardToast.error(message('developer.uiPlayground.interactions.copyFailed')))
-            }}>{t('developer.uiPlayground.interactions.copyQuery')}</DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => setCopies(previous => previous + 1)}>{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
-            {copies > 0 && <>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item className="text-destructive" onSelect={() => { openPromptFromMenu.current = true }}>{t('developer.uiPlayground.interactions.deleteQuery')}</DropdownMenu.Item>
-            </>}
+            <DropdownMenu.Group>
+              <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('developer.uiPlayground.interactions.queryActions')}</DropdownMenu.Label>
+              <DropdownMenu.Item onSelect={() => {
+                void navigator.clipboard.writeText(sampleQuery)
+                  .then(() => dashboardToast.success(message('developer.uiPlayground.interactions.queryCopied')))
+                  .catch(() => dashboardToast.error(message('developer.uiPlayground.interactions.copyFailed')))
+              }}>{t('developer.uiPlayground.interactions.copyQuery')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => setCopies(previous => previous + 1)}>{t('developer.uiPlayground.interactions.duplicateQuery')}</DropdownMenu.Item>
+              {copies > 0 && <>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item className="text-destructive" onSelect={() => { openPromptFromMenu.current = true }}>{t('developer.uiPlayground.interactions.deleteQuery')}</DropdownMenu.Item>
+              </>}
+            </DropdownMenu.Group>
           </DropdownMenu.Content>
         </DropdownMenu>
         <Popover open={popoverOpen} onOpenChange={open => startEditing(open, setPopoverOpen)}>
@@ -198,11 +202,32 @@ export function PlaygroundOverlays() {
           </Popover.Content>
         </Popover>
         <Drawer open={drawerOpen} onOpenChange={open => startEditing(open, setDrawerOpen)}>
-          <Drawer.Trigger asChild><Button variant="secondary">{t('developer.uiPlayground.interactions.openDrawer')}</Button></Drawer.Trigger>
+          <Drawer.Trigger render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.openDrawer')}</Drawer.Trigger>
           <Drawer.Content>
-            <Drawer.Header><div className="grid gap-1"><Drawer.Title>{t('developer.uiPlayground.interactions.drawerTitle')}</Drawer.Title><Drawer.Description>{t('developer.uiPlayground.interactions.drawerDescription')}</Drawer.Description></div></Drawer.Header>
-            <Drawer.Body className="grid content-start gap-4"><Text size="small">{t('developer.uiPlayground.interactions.drawerBody')}</Text><label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => setInput(event.target.value)} /></label></Drawer.Body>
-            <Drawer.Footer><Drawer.Close asChild><Button variant="secondary">{t('developer.uiPlayground.interactions.close')}</Button></Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}>{t('developer.uiPlayground.interactions.saveChanges')}</Button></Drawer.Footer>
+            <Drawer.Header><Drawer.Title>{t('developer.uiPlayground.interactions.drawerTitle')}</Drawer.Title></Drawer.Header>
+            <Drawer.Body className="grid content-start gap-4">
+              <Drawer.Description>{t('developer.uiPlayground.interactions.drawerDescription')}</Drawer.Description>
+              <Text size="small">{t('developer.uiPlayground.interactions.drawerBody')}</Text>
+              <label className="grid gap-1.5 text-sm"><span>{t('developer.uiPlayground.interactions.queryName')}</span><Input value={input} onChange={event => setInput(event.target.value)} /></label>
+              <div className="flex flex-wrap gap-2">
+                <Drawer>
+                  <Drawer.Trigger render={<Button type="button" variant="outline" />}>{t('developer.uiPlayground.interactions.openNestedDrawer')}</Drawer.Trigger>
+                  <Drawer.Content>
+                    <Drawer.Header><Drawer.Title>{t('developer.uiPlayground.interactions.nestedDrawerTitle')}</Drawer.Title></Drawer.Header>
+                    <Drawer.Body><Drawer.Description>{t('developer.uiPlayground.interactions.nestedDrawerBody')}</Drawer.Description></Drawer.Body>
+                  </Drawer.Content>
+                </Drawer>
+                <Dialog>
+                  <DialogTrigger render={<Button type="button" variant="outline" />}>{t('developer.uiPlayground.interactions.openDialog')}</DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader><DialogTitle>{t('developer.uiPlayground.interactions.queryOptions')}</DialogTitle></DialogHeader>
+                    <DialogBody><DialogDescription>{t('developer.uiPlayground.interactions.popoverDescription')}</DialogDescription></DialogBody>
+                    <DialogFooter><DialogClose render={<Button type="button" variant="secondary" />}>{t('common.actions.close')}</DialogClose></DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              </div>
+            </Drawer.Body>
+            <Drawer.Footer><Drawer.Close render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.close')}</Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}>{t('developer.uiPlayground.interactions.saveChanges')}</Button></Drawer.Footer>
           </Drawer.Content>
         </Drawer>
         <Button variant="secondary" onClick={() => toast.success(t('developer.uiPlayground.interactions.toastSuccess'))}>{t('developer.uiPlayground.interactions.showToast')}</Button>
@@ -210,10 +235,17 @@ export function PlaygroundOverlays() {
     </Container>
     <Container className="grid gap-4 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{t('developer.uiPlayground.interactions.command')}</Heading><Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.interactions.commandDescription')}</Text></div>
-      <div className="flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-border bg-muted p-2">
-        <code className="wrap-anywhere">{sampleCommand}</code>
-        <Button variant="outline" size="sm" onClick={() => void navigator.clipboard.writeText(sampleCommand)}>{t('developer.uiPlayground.interactions.copyCommand')}</Button>
-      </div>
+      <Command label={t('developer.uiPlayground.interactions.command')} className="max-w-xl border border-border">
+        <CommandInput aria-label={t('productivity.searchActions')} placeholder={t('productivity.searchPlaceholder')}
+          className="w-full border-b border-border px-3 py-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" />
+        <CommandList className="p-1">
+          <CommandEmpty>{t('productivity.noMatches')}</CommandEmpty>
+          <CommandItem className="cursor-pointer" onSelect={() => void navigator.clipboard.writeText(sampleCommand)
+            .catch(() => dashboardToast.error(message('developer.uiPlayground.interactions.copyFailed')))}>
+            {t('developer.uiPlayground.interactions.copyCommand')} <code className="ms-auto text-muted-foreground">{sampleCommand}</code>
+          </CommandItem>
+        </CommandList>
+      </Command>
     </Container>
   </>
 }

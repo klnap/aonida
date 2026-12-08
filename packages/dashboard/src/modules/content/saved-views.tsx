@@ -1,6 +1,7 @@
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { IconRefresh as ArrowPath, IconBookmarks as Bookmarks, IconEdit as PencilSquare, IconPlus as Plus, IconCopy as SquareTwoStack, IconTrash as Trash } from '@tabler/icons-react'
+import { IconBookmarks as Bookmarks } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -166,7 +167,7 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
             <DropdownMenu.Trigger asChild>
               <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" className={`relative ${active ? 'bg-muted text-foreground' : ''}`} aria-label={viewsLabel}>
                 <Bookmarks aria-hidden="true" />
-                {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-link" />}
+                {changed && <span aria-hidden="true" className="absolute end-1 top-1 size-1.5 rounded-full bg-interactive" />}
               </IconButton>
             </DropdownMenu.Trigger>
           </Tooltip>
@@ -179,14 +180,14 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
               </DropdownMenu.RadioItem>)}
             </DropdownMenu.RadioGroup>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => edit('save')}><Plus className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.saveAs')}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => edit('save')}><icons.action.create className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.saveAs')}</DropdownMenu.Item>
             {active && <>
               {changed && <DropdownMenu.Item onSelect={() => updateView(active)}>
-                <ArrowPath className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.update')}
+                <icons.action.update className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.update')}
               </DropdownMenu.Item>}
-              <DropdownMenu.Item onSelect={() => edit('rename')}><PencilSquare className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><SquareTwoStack className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
-              <DropdownMenu.Item className="text-destructive" onSelect={() => { setError(undefined); void remove() }}><Trash className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => edit('rename')}><icons.action.edit className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.rename')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { setError(undefined); duplicate() }}><icons.action.duplicate className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.duplicate')}</DropdownMenu.Item>
+              <DropdownMenu.Item className="text-destructive" onSelect={() => { setError(undefined); void remove() }}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" /> {t('collections.views.delete')}</DropdownMenu.Item>
             </>}
           </DropdownMenu.Content>
         </DropdownMenu>

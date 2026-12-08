@@ -1,4 +1,4 @@
-import { IconCheck as Check, IconCopy as SquareTwoStack, IconChevronDown as TriangleDownMini } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Heading } from '../../components/ui/typography.js'
@@ -31,11 +31,11 @@ export function DocumentJsonModal({ document, workspace, onClose, onCloseAutoFoc
     <FocusModal.Content onCloseAutoFocus={onCloseAutoFocus}>
       <FocusModal.Header>
         <FocusModal.Title asChild>
-          <Heading level="h2" className="text-end">{t('editor.json.title')}{value && <span className="text-muted-foreground"> · {t('editor.json.keys', { count: Object.keys(value).length })}</span>}</Heading>
+          <Heading level="h2">{t('editor.json.title')}{value && <span className="text-muted-foreground"> · {t('editor.json.keys', { count: Object.keys(value).length })}</span>}</Heading>
         </FocusModal.Title>
         <FocusModal.Description className="sr-only">{t('editor.json.saved')}</FocusModal.Description>
       </FocusModal.Header>
-      <FocusModal.Body dir="ltr" className="flex min-h-0 flex-col overflow-hidden bg-background text-foreground">
+      <FocusModal.Body scrollArea={false} dir="ltr" className="flex min-h-0 flex-col overflow-hidden bg-background text-foreground">
         <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain scrollbar-gutter-stable bg-muted p-3.5 font-mono text-[13px] leading-5">
           <div className="w-max min-w-full whitespace-pre">
             <JsonValue value={value ?? null} expanded />
@@ -74,7 +74,7 @@ function JsonValue({ value, name, expanded = false }: { value: unknown; name?: s
       {expanded ? <span className="w-[18px] shrink-0" aria-hidden /> : <CopyJson value={value} name={name} />}
       {entries.length ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
         className="relative cursor-pointer rounded-sm ps-3 text-start focus-visible:outline-2 focus-visible:outline-ring">
-        <TriangleDownMini aria-hidden className={`absolute start-0 top-1/2 size-3 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
+        <icons.control.down aria-hidden className={`absolute start-0 top-1/2 size-3 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
         {summary}
       </button> : <span className="ps-3">{summary}</span>}
     </div>
@@ -95,7 +95,7 @@ function CopyJson({ value, name, all = false }: { value: unknown; name?: string 
     : name === undefined ? t('editor.json.copy')
       : t('editor.json.copyValue', { name })
   const copiedLabel = t('editor.json.copied')
-  const Icon = copied ? Check : SquareTwoStack
+  const Icon = copied ? icons.control.selected : icons.action.copy
 
   useEffect(() => {
     if (!copied) return

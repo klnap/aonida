@@ -13,6 +13,8 @@ export const dashboardRoutes = {
   trash: '/trash',
   health: '/content-health',
   playground: '/ui-playground',
+  settings: '/settings',
+  settingsSubpage: '/settings/$',
   extension: '/extensions/$extension/$contribution',
 } as const
 

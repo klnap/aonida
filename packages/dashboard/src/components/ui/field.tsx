@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
+import { useTranslation } from "react-i18next"
 
 import { Label } from "./label.js"
 import { Separator } from "./separator.js"
@@ -96,20 +97,30 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+function FieldOptionalText({ className }: { className?: string }) {
+  const { t } = useTranslation("dashboard")
+  return <span className={cn("shrink-0 text-xs font-normal text-muted-foreground", className)}>{t("editor.fields.optional")}</span>
+}
+
 function FieldLabel({
   className,
+  children,
+  optional,
   ...props
-}: React.ComponentProps<typeof Label>) {
+}: React.ComponentProps<typeof Label> & { optional?: boolean | undefined }) {
   return (
     <Label
       data-slot="field-label"
       className={cn(
-        "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:bg-input/30 has-[>[data-slot=field]]:rounded-2xl has-[>[data-slot=field]]:border has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled]]:hover:bg-input/40 has-[>[data-slot=field]]:has-[:focus-visible]:border-ring has-[>[data-slot=field]]:has-[:focus-visible]:ring-3 has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring/50 *:data-[slot=field]:p-4",
+        "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:bg-selection has-[>[data-slot=field]]:rounded-2xl has-[>[data-slot=field]]:border has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled]]:hover:bg-field-hover has-[>[data-slot=field]]:has-[:focus-visible]:border-ring has-[>[data-slot=field]]:has-[:focus-visible]:ring-3 has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring/50 *:data-[slot=field]:p-4",
         "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
         className
       )}
       {...props}
-    />
+    >
+      {children}
+      {optional && <FieldOptionalText />}
+    </Label>
   )
 }
 
@@ -133,7 +144,7 @@ function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
       className={cn(
         "text-left text-sm leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",
         "last:mt-0 nth-last-2:-mt-1",
-        "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "[&>a]:underline [&>a]:underline-offset-4 [&>a]:text-link [&>a:hover]:text-link-hover",
         className
       )}
       {...props}
@@ -225,6 +236,7 @@ function FieldError({
 export {
   Field,
   FieldLabel,
+  FieldOptionalText,
   FieldDescription,
   FieldError,
   FieldGroup,

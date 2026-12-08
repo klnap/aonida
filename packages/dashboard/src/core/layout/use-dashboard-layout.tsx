@@ -12,7 +12,7 @@ import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from './r
 import type { LayoutDefinition, LayoutEntry, LayoutPreference } from './types.js'
 
 /** Persistent personal/project layout state shared by framework-owned Dashboard surfaces. */
-export function useDashboardLayout(definition: LayoutDefinition, workspaceIdentity: string | undefined, actorIdentity: string | undefined, label: (entry: LayoutEntry) => string, customizationLabel?: string) {
+export function useDashboardLayout(definition: LayoutDefinition, workspaceIdentity: string | undefined, actorIdentity: string | undefined, label: (entry: LayoutEntry) => string, customizationLabel?: string, dialog?: { close(): void }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
@@ -38,10 +38,20 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     project: state?.project?.preference,
   }), [definition, draft, state?.personal?.preference, state?.project?.preference])
   const canEdit = available && layouts.isSuccess
+  function startEditing() {
+    if (!canEdit || draft) return
+    setError(undefined)
+    setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
+  }
+  function cancelEditing() {
+    setError(undefined)
+    setDraft(undefined)
+    dialog?.close()
+  }
 
   async function persist(operation: () => Promise<unknown>) {
     setSaving(true); setError(undefined)
-    try { await operation(); setDraft(undefined) }
+    try { await operation(); setDraft(undefined); dialog?.close() }
     catch (reason) { setError(reason) }
     finally {
       try { await queryClient.invalidateQueries({ queryKey: layoutQueryKey }) }
@@ -83,11 +93,21 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
   }
 
   const entries = [...Object.values(resolved.zones).flat(), ...resolved.hidden]
+  const personal = <Button size="sm" variant={dialog ? 'default' : 'secondary'} disabled={!canEdit || saving} onClick={() => void savePersonal()}>{t('navigation.home.savePersonal')}</Button>
+  const project = <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void saveProject()}>{t('navigation.home.saveProject')}</Button>
+  const secondaryActions = <>
+    {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void savePersonal(true)}>{t('navigation.home.resetPersonal')}</Button>}
+    {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void saveProject(true)}>{t('navigation.home.resetProject')}</Button>}
+    <Button size="sm" variant="ghost" disabled={saving} onClick={cancelEditing}>{t('common.actions.cancel')}</Button>
+  </>
+  const actions = !draft ? null : dialog
+    ? <>{secondaryActions}{project}{personal}</>
+    : <>{personal}{project}{secondaryActions}</>
   const editor = available && <>
     {!draft ? <div className="flex justify-end"><Button type="button" size="sm" variant="secondary" disabled={!canEdit}
-      onClick={() => { setError(undefined); setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null }) }}>{customizationLabel ?? t('navigation.layout.customize')}</Button></div>
-      : <Container className="grid gap-3 p-4">
-        <Heading level="h2">{customizationLabel ?? t('navigation.layout.customize')}</Heading>
+      onClick={startEditing}>{customizationLabel ?? t('navigation.layout.customize')}</Button></div>
+      : <Container className={dialog ? 'grid gap-3 border-0 bg-transparent p-0 shadow-none' : 'grid gap-3 p-4'}>
+        {!dialog && <Heading level="h2">{customizationLabel ?? t('navigation.layout.customize')}</Heading>}
         {layouts.isError && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
         {error !== undefined && <InlineError error={error} />}
         <ul className="grid gap-2">{entries.map(entry => {
@@ -103,16 +123,10 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
             </Button>
           </div></li>
         })}</ul>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void savePersonal()}>{t('navigation.home.savePersonal')}</Button>
-          <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void saveProject()}>{t('navigation.home.saveProject')}</Button>
-          {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void savePersonal(true)}>{t('navigation.home.resetPersonal')}</Button>}
-          {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void saveProject(true)}>{t('navigation.home.resetProject')}</Button>}
-          <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
-        </div>
+        {!dialog && <div className="flex flex-wrap gap-2">{actions}</div>}
       </Container>}
     {layouts.isError && !draft && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
   </>
 
-  return { resolved, editor, layouts }
+  return { resolved, editor, layouts, startEditing, cancelEditing, saving, actions }
 }

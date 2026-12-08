@@ -7,11 +7,16 @@ import {
 } from '@tanstack/react-table'
 import type { ColumnDef, ColumnSort, PaginationState, RowData } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
-import { IconArrowsSort, IconChevronDown, IconChevronUp, IconPhoto, IconX } from '@tabler/icons-react'
+import { icons } from './icons.js'
 import { Button } from './ui/button.js'
 import { Checkbox } from './ui/checkbox.js'
 import { Input } from './ui/input.js'
+import { Select } from './ui/select.js'
+import { DropdownMenu } from './ui/dropdown-menu.js'
 import { Skeleton } from './ui/skeleton.js'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty.js'
+import { ButtonGroup } from './ui/button-group.js'
+import { Pagination as PaginationNav, PaginationContent, PaginationItem } from './ui/pagination.js'
 import { Table as SemanticTable, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table.js'
 
 const features = tableFeatures({
@@ -143,7 +148,7 @@ function Search(props: Pick<ComponentProps<typeof Input>, 'placeholder' | 'aria-
   const instance = useInstance()
   return <Input {...props} type="search" value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
-function Thumbnail({ src, alt = '', fallback = <IconPhoto /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
+function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
   const [failedSource, setFailedSource] = useState<string>()
   return <span className="inline-grid size-8 shrink-0 place-items-center overflow-hidden rounded-md bg-muted align-middle text-muted-foreground">
     {src && failedSource !== src
@@ -160,12 +165,12 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
   const empty = query || Object.keys(getFiltering()).length ? emptyState?.filtered : emptyState?.empty
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
   return <SemanticTable>
-    <TableHeader className="sticky z-10 bg-background">
+    <TableHeader className="sticky z-10 bg-muted">
       {table.getHeaderGroups().map(group => <TableRow key={group.id} className="border-border">
         {group.headers.map(header => {
           const sorted = header.column.getIsSorted()
           const label = flexRender(header.column.columnDef.header,header.getContext())
-          const SortIcon = sorted === 'asc' ? IconChevronUp : sorted === 'desc' ? IconChevronDown : IconArrowsSort
+          const SortIcon = sorted === 'asc' ? icons.control.up : sorted === 'desc' ? icons.control.down : icons.control.sort
           return <TableHead key={header.id} colSpan={header.colSpan}
             className="h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle"
             style={{ minWidth: header.column.columnDef.minSize, width: header.column.columnDef.size }}
@@ -183,9 +188,14 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
         options.onRowClick?.(event,row.original)
       } : undefined}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} className="px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle">{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
-    </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="py-8 text-center text-muted-foreground">
-      {options.isLoading ? <Skeleton className="mx-auto h-4 w-32" /> :
-        <><p className="font-medium">{empty?.heading ?? t('collections.table.noMatches')}</p>{empty?.description && <p className="mt-1 text-xs">{empty.description}</p>}</>}
+    </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="p-0 text-muted-foreground">
+      {options.isLoading ? <div className="px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
+        <Empty className="min-h-32 gap-2 rounded-none border-0 p-6">
+          <EmptyHeader>
+            <EmptyTitle className="text-sm font-medium tracking-normal">{empty?.heading ?? t('collections.table.noMatches')}</EmptyTitle>
+            {empty?.description && <EmptyDescription>{empty.description}</EmptyDescription>}
+          </EmptyHeader>
+        </Empty>}
     </TableCell></TableRow>}</TableBody>
   </SemanticTable>
 }
@@ -196,11 +206,15 @@ function Pagination({ translations }: { translations: { of: string; results: str
   const total = table.getRowCount()
   return <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-border px-4 py-4 text-sm sm:px-6 text-muted-foreground tabular-nums">
     <span>{total ? state.pageIndex * state.pageSize + 1 : 0}–{Math.min(total,(state.pageIndex + 1) * state.pageSize)} {translations.of} {total} {translations.results}</span>
-    <div className="flex items-center gap-3">
-      <span>{state.pageIndex + 1} {translations.of} {Math.max(1,table.getPageCount())} {translations.pages}</span>
-      <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>{translations.prev}</Button>
-      <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>{translations.next}</Button>
-    </div>
+    <PaginationNav className="mx-0 w-auto justify-end">
+      <PaginationContent className="gap-3">
+        <PaginationItem><span>{state.pageIndex + 1} {translations.of} {Math.max(1,table.getPageCount())} {translations.pages}</span></PaginationItem>
+        <PaginationItem><ButtonGroup>
+          <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>{translations.prev}</Button>
+          <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>{translations.next}</Button>
+        </ButtonGroup></PaginationItem>
+      </PaginationContent>
+    </PaginationNav>
   </div>
 }
 const numericOperators = [
@@ -223,14 +237,13 @@ function NumericFilter({ label, placeholder, current, onChange }: {
   const operator = entry?.[0] ?? pendingOperator
   const value = typeof entry?.[1] === 'number' && Number.isFinite(entry[1]) ? entry[1] : undefined
   return <>
-    <select aria-label={t('collections.table.filterOperator')} className="bg-background" value={operator}
-      onChange={event => {
-        const next = event.currentTarget.value
+    <Select value={operator} onValueChange={next => {
         setPendingOperator(next)
         if (value !== undefined) onChange({ [next]: value })
       }}>
-      {numericOperators.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-    </select>
+      <Select.Trigger size="sm" className="w-16" aria-label={t('collections.table.filterOperator')}><Select.Value /></Select.Trigger>
+      <Select.Content>{numericOperators.map(([id, name]) => <Select.Item key={id} value={id}>{name}</Select.Item>)}</Select.Content>
+    </Select>
     <Input aria-label={label} placeholder={placeholder} type="number" step="any" className="h-7 w-32"
       value={value ?? ''} onChange={event => {
         const input = event.currentTarget
@@ -248,17 +261,28 @@ function FilterBar() {
   return <div className="flex flex-wrap items-center gap-2">{instance.getFilters().filter(filter=>Object.hasOwn(active,filter.id)).map(filter=>{
     const current = active[filter.id]
     const update = (value: unknown) => instance.addFilter({id:filter.id,value})
-    return <div key={filter.id} className="flex items-center gap-1 rounded-2xl border border-border px-2 py-1 text-sm">
+    const selectedValues = filter.type === 'multiselect' && Array.isArray(current) ? current.map(String) : []
+    return <div key={filter.id} className="flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-sm">
       <span>{filter.label}</span>
-      {'options' in filter ? <select aria-label={filter.label} className="max-w-40 bg-background" multiple={filter.type==='multiselect'}
-        value={filter.type==='multiselect' ? Array.isArray(current) ? current.map(String) : [] : String(current ?? '')}
-        onChange={event=>update(filter.type==='multiselect' ? Array.from(event.currentTarget.selectedOptions,option=>option.value) : event.currentTarget.value)}>
-        {filter.type!=='multiselect' && <option value="">{t('common.actions.blank')}</option>}
-        {filter.options.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
-      </select> : filter.type === 'number' ? <NumericFilter label={filter.label} placeholder={filter.placeholder}
+      {'options' in filter ? filter.type === 'multiselect' ? <DropdownMenu>
+        <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="outline" aria-label={filter.label} className="h-7 max-w-40 justify-start px-2">
+          <span className="truncate">{selectedValues.length ? filter.options.filter(option=>selectedValues.includes(option.value)).map(option=>option.label).join(', ') : t('common.actions.blank')}</span>
+        </Button></DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" sideOffset={4} className="max-h-72 overflow-y-auto">
+          {filter.options.map(option=><DropdownMenu.CheckboxItem key={option.value} checked={selectedValues.includes(option.value)}
+            onCheckedChange={checked=>update(checked ? [...new Set([...selectedValues,option.value])] : selectedValues.filter(value=>value!==option.value))}>
+            {option.label}
+          </DropdownMenu.CheckboxItem>)}
+        </DropdownMenu.Content>
+      </DropdownMenu> : <Select value={current == null || current === '' ? 'blank' : `option:${current}`} onValueChange={value=>update(value === 'blank' ? '' : value.slice('option:'.length))}>
+        <Select.Trigger size="sm" aria-label={filter.label} className="h-7 max-w-40 px-2"><Select.Value /></Select.Trigger>
+        <Select.Content><Select.Item value="blank">{t('common.actions.blank')}</Select.Item>
+          {filter.options.map(option=><Select.Item key={option.value} value={`option:${option.value}`}>{option.label}</Select.Item>)}
+        </Select.Content>
+      </Select> : filter.type === 'number' ? <NumericFilter label={filter.label} placeholder={filter.placeholder}
         current={current} onChange={update} /> : <Input aria-label={filter.label} placeholder={filter.placeholder} type="search" className="h-7 w-32"
         value={String(current ?? '')} onChange={event => update(event.currentTarget.value)} />}
-      <Button variant="ghost" size="icon-xs" aria-label={t('collections.table.removeFilter',{label:filter.label})} onClick={()=>instance.removeFilter(filter.id)}><IconX aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-xs" aria-label={t('collections.table.removeFilter',{label:filter.label})} onClick={()=>instance.removeFilter(filter.id)}><icons.control.close aria-hidden="true" /></Button>
     </div>
   })}</div>
 }

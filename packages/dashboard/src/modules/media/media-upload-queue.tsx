@@ -9,13 +9,15 @@ import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { FocusModal } from '../../components/ui/focus-modal.js'
-import { useBlocker } from '@tanstack/react-router'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
 import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 import { isDashboardMessage, message, messageText } from '../../i18n/errors.js'
 import { mediaQueryKey } from '../../core/api/media-state.js'
+import { dashboardMediaId, dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
+import { useDashboardToast } from '../../components/dashboard-toast.js'
 
 export function MediaUploadAction({ client, models, enabled, label, variant, collection, kinds, droppedFiles: initialFiles,
   onAssetUploaded, onBusyChange, onOpenChange }: Omit<Parameters<typeof MediaUploadQueue>[0], 'onUploaded'> & {
@@ -87,6 +89,8 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   onBusyChange?: ((busy: boolean) => void) | undefined
 }) {
   const { t } = useTranslation('dashboard')
+  const navigate = useNavigate({ from: dashboardRoutes.media })
+  const toast = useDashboardToast()
   const id = useId()
   const fileInput = useRef<HTMLInputElement>(null)
   const [target, setTarget] = useState('')
@@ -140,6 +144,20 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
       for (const item of items.slice(next)) update(item.id, 'stopped')
       assets.forEach(asset => onAssetUploaded?.(asset))
       for (const model of accepted) onUploaded(model)
+      const uploaded = assets.filter((asset): asset is MediaIdentity => Boolean(asset))
+      const latestAsset = uploaded.at(-1)
+      if (latestAsset) {
+        const identity = { model: latestAsset.model, id: latestAsset.id }
+        toast.success(message('media.uploadSuccessToast', { count: uploaded.length, total: items.length }), {
+          contextAction: {
+            label: message('common.actions.viewAsset'),
+            run: async () => {
+              await navigate({ to: dashboardRoutes.mediaDetail, params: { id: dashboardMediaId(identity.model, identity.id) },
+                search: { stage: 'draft' }, state: { mediaOrigin: true } })
+            },
+          },
+        })
+      }
     } finally { running.current = false; setBusy(false); setStopping(false); onBusyChange?.(false) }
   }
   function add(files: FileList | readonly File[]) {
@@ -187,9 +205,9 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Text size="small" weight="plus" role="status">{t('media.uploadedCount', { count: complete, total: uploads.length })}</Text>
         <div className="ms-auto flex flex-wrap items-center gap-2">
-          {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping} aria-busy={stopping}
+          {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping}
             onClick={() => { stop.current = true; setStopping(true) }}>
-            {t(stopping ? 'media.stoppingUploads' : 'media.stopUploads')}
+            {t('media.stopUploads')}
           </Button> :
             <>
               {!!retryable.length && <Button type="button" size="sm" variant="secondary" onClick={() => {

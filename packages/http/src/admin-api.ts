@@ -1243,7 +1243,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         })
       }
       const input = await readObjectBody(context.req.raw)
-      return context.json(await presetStore.update(actorId, current => changePresetLibrary(current, input)))
+      let createdPresetId: string | undefined
+      const library = await presetStore.update(actorId, current => {
+        const next = changePresetLibrary(current, input)
+        if (input.action === 'createPreset') createdPresetId = next.presets.at(-1)?.id
+        return next
+      })
+      return context.json(createdPresetId ? { ...library, createdPresetId } : library)
     } catch (error) {
       if (error instanceof PresetError) return errorResponse(context, error.status, error.code, error.message)
       if (error instanceof PayloadTooLargeError) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
@@ -2006,10 +2012,25 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['expectedVersion', 'impactToken'])
+      assertKeys(body, ['expectedVersion', 'impactToken', 'includeTrashReceipt'])
+      if (body.includeTrashReceipt !== undefined && typeof body.includeTrashReceipt !== 'boolean') {
+        throw new OperationError('INVALID_OPERATION', 'includeTrashReceipt must be a boolean.')
+      }
       const expectedVersion = requiredVersion(body.expectedVersion, model.publishing)
       const impactToken = readImpactToken(body.impactToken)
-      const deleted = await runtime.api.delete({ model: model.id, id: context.req.param('id'), context: dashboardContext, ...(impactToken ? { impactToken } : {}), ...(expectedVersion !== undefined ? { expectedVersion } : {}) })
+      const input = { model: model.id, id: context.req.param('id'), context: dashboardContext, ...(impactToken ? { impactToken } : {}), ...(expectedVersion !== undefined ? { expectedVersion } : {}) }
+      if (body.includeTrashReceipt === true && !model.upload && !model.singleton) {
+        return context.json(await runtime.api.transaction(async tx => {
+          const deleted = await tx.delete(input)
+          if (!deleted) return { deleted }
+          const { entries } = await tx.listTrash({ model: input.model, query: input.id, page: 1 })
+          const entry = entries.find(candidate => candidate.id === input.id)
+          return entry
+            ? { deleted, trashReceipt: { model: entry.model, id: entry.id, trashedAt: entry.trashedAt, ...(entry.version === undefined ? {} : { version: entry.version }) } }
+            : { deleted }
+        }))
+      }
+      const deleted = await runtime.api.delete(input)
       return context.json({ deleted })
     } catch (error) { return handleError(context, error) }
   })

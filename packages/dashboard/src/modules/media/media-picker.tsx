@@ -86,7 +86,7 @@ export function AssetPicker({ client, mode = 'single', collections, kinds, initi
         if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
       }}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('media.select')}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-auto p-4 md:px-6">
+      <FocusModal.Body className="min-h-0 p-4 md:px-6">
         <FocusModal.Description className="sr-only">{t('media.chooseForField')}</FocusModal.Description>
         {error !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, error)}</Text>}
         {bootstrap.isError && <InlineError error={bootstrap.error} retrying={bootstrap.isFetching} retry={() => void bootstrap.refetch()} />}

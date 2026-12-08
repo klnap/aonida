@@ -204,7 +204,9 @@ export function projectTransactions(models: ReadonlyMap<string, CompiledModel>) 
       })
       if (sameLocale(previous, locale)) return previous
       await repository.update(locale)
-      await appendChange(tx, { operation: 'updated', locale: locale.code, defaultLocale: state.defaultLocale! })
+      if (previous.label !== locale.label || previous.direction !== locale.direction) {
+        await appendChange(tx, { operation: 'updated', locale: locale.code, defaultLocale: state.defaultLocale! })
+      }
       return locale
     },
     async setDefaultLocale(tx: DatabaseTransaction, code: string): Promise<ProjectLocalizationState> {
@@ -289,18 +291,33 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
     },
     async deleteLocale(input) {
       const code = canonicalLocaleCode(input)
-      if (protectedLocales.has(code)) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is configured as the Translation Drift source and cannot be deleted.`)
+      if (protectedLocales.has(code)) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is configured as the Translation Drift source and cannot be deleted.`, {
+        errorReason: 'localeTranslationSourceProtected',
+        params: { locale: code },
+      })
       await mutate(async tx => {
         const repository = requireRepository(tx)
         await repository.lockConfiguration(true)
         const state = await initializedState(tx)
         if (!state.locales.some(locale => locale.code === code)) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${code}" is not registered.`)
-        if (state.defaultLocale === code) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The default locale cannot be deleted. Change the default locale first.')
-        if (state.locales.length <= 1) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The final registered locale cannot be deleted.')
+        if (state.defaultLocale === code) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The default locale cannot be deleted. Change the default locale first.', {
+          errorReason: 'localeDefaultCannotDelete',
+          params: { locale: code },
+        })
+        if (state.locales.length <= 1) throw new OperationError('DEFAULT_LOCALE_REQUIRED', 'The final registered locale cannot be deleted.', {
+          errorReason: 'localeFinalCannotDelete',
+          params: { locale: code },
+        })
         const dependentModel = await repository.findModelLocalePolicyUsing(code)
-        if (dependentModel) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is selected by model "${dependentModel}". Remove it from that model's Selected locales policy before deleting it.`)
+        if (dependentModel) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is selected by model "${dependentModel}". Remove it from that model's Selected locales policy before deleting it.`, {
+          errorReason: 'localeSelectedByModel',
+          params: { locale: code, model: dependentModel },
+        })
         await repository.lockLocale(code, true)
-        if (await repository.isLocaleInUse(code)) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is used by content, publication history or editorial references and cannot be deleted.`)
+        if (await repository.isLocaleInUse(code)) throw new OperationError('LOCALE_IN_USE', `Locale "${code}" is used by content, publication history or editorial references and cannot be deleted.`, {
+          errorReason: 'localeHasProtectedUsage',
+          params: { locale: code },
+        })
         await repository.delete(code)
         await appendChange(tx, { operation: 'removed', locale: code, defaultLocale: state.defaultLocale! })
       })

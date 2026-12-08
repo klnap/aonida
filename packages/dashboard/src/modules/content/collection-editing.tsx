@@ -1,4 +1,5 @@
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
+import { icons } from '../../components/icons.js'
 import { useId, useRef, useState } from 'react'
 import { Link, useBlocker } from '@tanstack/react-router'
 import { Badge } from '../../components/ui/badge.js'
@@ -7,6 +8,7 @@ import { Input } from '../../components/ui/input.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { Select } from "../../components/ui/select.js"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
@@ -138,19 +140,21 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
     finally { pending.current = false; setBusy(false) }
   }
   if (results) return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
-    <Drawer.Content onCloseAutoFocus={onCloseAutoFocus}><Drawer.Header><Drawer.Title>{t('collections.bulk.resultsTitle', { operation: review ? operationLabel(review.change) : title })}</Drawer.Title>
-      <Drawer.Description>{t(scope === 'selection' ? 'collections.bulk.selectedResults' : 'collections.bulk.matchingResults', { count: results.length, collection: model.label })}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="overflow-auto">
+    <Drawer.Content onCloseAutoFocus={onCloseAutoFocus}><Drawer.Header><Drawer.Title>{t('collections.bulk.resultsTitle', { operation: review ? operationLabel(review.change) : title })}</Drawer.Title></Drawer.Header>
+      <Drawer.Body>
+        <Drawer.Description className="mb-4">{t(scope === 'selection' ? 'collections.bulk.selectedResults' : 'collections.bulk.matchingResults', { count: results.length, collection: model.label })}</Drawer.Description>
         <OutcomeCounts records={results} />
         <ul className="mt-3 divide-y divide-border">
           {results.map(record => <li key={record.id} className="py-2">
-            <details>
-              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:ring-3 focus-visible:ring-ring/30">
+            <Collapsible>
+              <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
+                className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
+                <icons.control.right aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle">
                   <span className="truncate">{record.title}</span><OutcomeBadge status={record.status} />
                 </span>
-              </summary>
-              <div className="grid justify-items-start gap-2 py-2">
+              </CollapsibleTrigger>
+              <CollapsibleContent keepMounted><div className="grid justify-items-start gap-2 py-2">
                 <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{record.id}
                   {record.locales?.length ? ` · ${record.locales.map(code => localeName(code, localeMetadata)).join(', ')}` : review?.change.locale ? ` · ${localeName(review.change.locale, localeMetadata)}` : ''}
                 </Text>
@@ -158,8 +162,8 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
                   {review?.change.kind === 'trash' && record.status === 'completed'
                   ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary">{t('collections.bulk.viewInTrash')}</Button>
                   : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}>{t('collections.bulk.openDocument')}</Button>}
-              </div>
-            </details>
+              </div></CollapsibleContent>
+            </Collapsible>
           </li>)}
         </ul>
       </Drawer.Body>
@@ -175,7 +179,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
   return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <FocusModal.Content onCloseAutoFocus={onCloseAutoFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{review ? t('collections.bulk.reviewTitle', { operation: operationLabel(review.change) }) : title}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-y-auto overscroll-contain"><div className="mx-auto grid min-w-0 max-w-2xl gap-4 p-6">
+      <FocusModal.Body className="min-h-0"><div className="mx-auto grid min-w-0 max-w-2xl gap-4 p-6">
         <FocusModal.Description>{t(scope === 'selection' ? 'collections.bulk.selectedDescription' : 'collections.bulk.matchingDescription', { collection: model.label, count: ids.length })}</FocusModal.Description>
         {error !== undefined && <Text size="small" role="alert" className="text-destructive">{messageText(t, error)}</Text>}
         {review ? <>
@@ -195,19 +199,21 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
           {review.change.kind === 'trash' && <Text size="small">{t('collections.bulk.trashConsequence')}</Text>}
           {sharedImpact && <label className="flex items-center gap-2"><Checkbox checked={confirmShared} onCheckedChange={checked => setConfirmShared(checked === true)} /> {t('collections.bulk.confirmShared')}</label>}
           <ul className="divide-y divide-border">
-            {review.preview.records.map(record => <li key={record.id} className="py-2"><details>
-              <summary className="cursor-pointer rounded-sm py-1 text-sm focus-visible:ring-3 focus-visible:ring-ring/30">
+            {review.preview.records.map(record => <li key={record.id} className="py-2"><Collapsible>
+              <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
+                className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
+                <icons.control.right aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle"><span className="truncate">{record.title}</span><OutcomeBadge status={record.status} /></span>
-              </summary>
-              <div className="grid gap-2 py-2">
+              </CollapsibleTrigger>
+              <CollapsibleContent keepMounted><div className="grid gap-2 py-2">
                 <RecordMessage record={record} />
                 {record.matches !== undefined && <Text size="small">{t('collections.bulk.occurrences', { count: record.matches })}</Text>}
                 {record.locales?.length ? <Text size="small">{record.locales.map(code => localeName(code, localeMetadata)).join(', ')}</Text> : null}
                 {'field' in review.change && (record.before !== undefined || record.after !== undefined) &&
                   <div className="grid gap-2 sm:grid-cols-2"><div className="min-w-0"><Text size="xsmall">{t('collections.bulk.before')}</Text><RevisionValue value={record.before} {...(field ? { field } : {})} /></div>
                     <div className="min-w-0"><Text size="xsmall">{t('collections.bulk.after')}</Text><RevisionValue value={record.after} {...(field ? { field } : {})} /></div></div>}
-              </div>
-            </details></li>)}
+              </div></CollapsibleContent>
+            </Collapsible></li>)}
           </ul>
         </> : <>
           {mode === 'bulk' && <div className="grid gap-1">

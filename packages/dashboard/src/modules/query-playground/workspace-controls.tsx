@@ -5,11 +5,13 @@ import { Tooltip } from "../../components/ui/tooltip.js"
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+export const queryPanelHeader = 'flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-popover px-4 py-1.5'
+
 export function WordWrap({ wrapped, onChange }: { wrapped: boolean; onChange(wrapped: boolean): void }) {
   const { t } = useTranslation('dashboard')
   const label = t('developer.queryPlayground.layout.wordWrap')
   return <Tooltip content={t(wrapped ? 'developer.queryPlayground.layout.disableWrap' : 'developer.queryPlayground.layout.enableWrap')}>
-    <IconButton type="button" size="icon-sm" variant="ghost" className={wrapped ? 'bg-muted text-foreground' : undefined}
+    <IconButton type="button" size="icon-sm" variant="ghost" className={wrapped ? 'bg-foreground/5 text-foreground' : undefined}
       aria-label={label} aria-pressed={wrapped} onClick={() => onChange(!wrapped)}><BarsArrowDown aria-hidden="true" /></IconButton>
   </Tooltip>
 }

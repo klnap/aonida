@@ -4,15 +4,22 @@ import type { DashboardMessageKey } from '../../i18n/types.js'
 import { dashboardSegmentPattern, isDashboardReservedSegment } from './dashboard-routes.js'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 
+export interface DashboardSettingsPlacement {
+  readonly group: 'general' | 'access' | 'integrations' | 'system'
+  /** Sort order within the settings group. */
+  readonly order?: number
+}
+
 export interface DashboardPage {
   /** Stable destination identity used by navigation references. */
   readonly id: string
-  /** One static path segment, including its leading slash, e.g. "/analytics". */
+  /** A static path such as "/analytics", or a registered settings path such as "/settings/storage". */
   readonly path: string
   readonly label: string
   readonly labelKey?: DashboardMessageKey
   readonly icon?: DashboardActionIcon
   readonly component: ComponentType
+  readonly settings?: DashboardSettingsPlacement
   /** UI discovery hint only; the route must still enforce authorization. */
   readonly available?: (context: DashboardActionContext) => boolean
 }
@@ -142,14 +149,21 @@ function resolveDestination(
 /** Pages the Dashboard registers itself. Only these may use the reserved segment their route owns; the Dashboard always appends them, so a consumer page with the same id is a duplicate. */
 const builtInPageSegments: Readonly<Record<string, string>> = { 'settings-locales': 'settings', 'account-settings': 'account' }
 
-function pageSegment(path: string, errorPath: string, pageId: string): string {
+function pageSegment(page: DashboardPage, errorPath: string): string {
+  const { path, id } = page
   if (typeof path !== 'string') return configurationError(errorPath, 'page path must be a string.')
   if (!path.startsWith('/')) return configurationError(errorPath, 'page path must start with a slash, for example "/analytics".')
   const segment = path.slice(1)
+  if (page.settings && path.startsWith('/settings/')) {
+    if (!segment.split('/').every(part => dashboardSegmentPattern.test(part))) {
+      return configurationError(errorPath, 'settings path must contain safe static segments, for example "/settings/storage".')
+    }
+    return segment
+  }
   if (!dashboardSegmentPattern.test(segment) || segment.includes('/') || segment === '.' || segment === '..') {
     return configurationError(errorPath, 'page path must contain exactly one safe static segment, for example "/analytics".')
   }
-  if (isDashboardReservedSegment(segment) && builtInPageSegments[pageId] !== segment) return configurationError(errorPath, `path segment "${segment}" is owned by a built-in Dashboard route.`)
+  if (isDashboardReservedSegment(segment) && builtInPageSegments[id] !== segment) return configurationError(errorPath, `path segment "${segment}" is owned by a built-in Dashboard route.`)
   return segment
 }
 
@@ -179,7 +193,7 @@ function compileItems(
     }
     if (item.label !== undefined && (typeof item.label !== 'string' || item.label.trim() === '')) return configurationError(`${path}.label`, 'label must be a non-empty string when provided.')
     if (item.labelKey !== undefined && typeof item.labelKey !== 'string') return configurationError(`${path}.labelKey`, 'expected a Dashboard translation key.')
-    if (item.icon !== undefined && !isComponent(item.icon)) return configurationError(`${path}.icon`, 'expected a Medusa icon component.')
+    if (item.icon !== undefined && !isComponent(item.icon)) return configurationError(`${path}.icon`, 'expected a React icon component.')
     if (item.collapsible !== undefined && typeof item.collapsible !== 'boolean') return configurationError(`${path}.collapsible`, 'expected a boolean.')
     if (item.destination === undefined && (!item.children?.length || item.label === undefined && item.labelKey === undefined)) {
       return configurationError(path, 'a destination-less group needs a label and at least one child.')
@@ -225,7 +239,7 @@ export function compileDashboardNavigation(input: CompileDashboardNavigationInpu
   for (const [index, page] of (input.pages ?? []).entries()) {
     if (!page || typeof page !== 'object' || typeof page.id !== 'string' || !stableIdPattern.test(page.id) || !isComponent(page.component)) configurationError(`pages[${index}]`, 'a page requires a stable id and React component.')
     if (pageMap.has(page.id)) configurationError(`pages[${index}].id`, `duplicate page id "${page.id}".`)
-    const segment = pageSegment(page.path, `pages[${index}].path`, page.id)
+    const segment = pageSegment(page, `pages[${index}].path`)
     const existingModel = modelSegments.get(segment.toLowerCase())
     if (existingModel) configurationError(`pages[${index}].path`, `path collides with model route "${existingModel.id}".`)
     if (pageSegments.has(segment.toLowerCase())) configurationError(`pages[${index}].path`, `path collides with page "${pageSegments.get(segment.toLowerCase())}".`)
@@ -265,7 +279,7 @@ export function compileDashboardNavigation(input: CompileDashboardNavigationInpu
     const path = `navigation.sections[${index}]`
     if (!section || typeof section.id !== 'string' || !stableIdPattern.test(section.id) || sectionsSeen.has(section.id)) configurationError(`${path}.id`, 'expected a unique stable section id.')
     if (typeof section.label !== 'string' || section.label.trim() === '') configurationError(`${path}.label`, 'section label must be non-empty.')
-    if (!isComponent(section.icon)) configurationError(`${path}.icon`, 'expected a Medusa icon component.')
+    if (!isComponent(section.icon)) configurationError(`${path}.icon`, 'expected a React icon component.')
     sectionsSeen.add(section.id)
     const landing = section.landing === undefined ? undefined : resolveDestination(section.landing, modelMap, pageMap, extensionMap, `${path}.landing`)
     if (section.items !== undefined && !Array.isArray(section.items)) configurationError(`${path}.items`, 'items must be an array.')

@@ -3,7 +3,7 @@ import { dashboardErrorMessage, message } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { IconDots as EllipsisHorizontal, IconEye as Eye, IconX as XMark } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -291,12 +291,12 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
             : <Text as="span" size="small" className="min-w-0 truncate px-1" title={title}>{title}</Text>}
           {(!disabled || canPeek) && <DropdownMenu>
             <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" className="ms-auto" data-list-item-action
-              aria-label={t('editor.fields.array.itemActions', { item: title })}><EllipsisHorizontal aria-hidden /></IconButton></DropdownMenu.Trigger>
+              aria-label={t('editor.fields.array.itemActions', { item: title })}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
               {canPeek && <DropdownMenu.Item onSelect={() => {
                 const opener = list.current?.querySelectorAll<HTMLElement>('[data-list-item-action]')[position]
                 if (opener) requestAnimationFrame(() => related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener }))
-              }}><Eye className="me-2 shrink-0" aria-hidden />{t('common.actions.peek')}</DropdownMenu.Item>}
+              }}><icons.action.preview className="me-2 shrink-0" aria-hidden />{t('common.actions.peek')}</DropdownMenu.Item>}
               {!disabled && selected.length > 1 && <>
                 {canPeek && <DropdownMenu.Separator />}
                 <DropdownMenu.Group>
@@ -306,7 +306,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
               </>}
               {!disabled && <>
                 {(selected.length > 1 || canPeek) && <DropdownMenu.Separator />}
-                <DropdownMenu.Item className="text-destructive" onSelect={() => removeRecords([recordId])}><XMark className="me-2 shrink-0" aria-hidden />{t('editor.relationships.remove')}</DropdownMenu.Item>
+                <DropdownMenu.Item className="text-destructive" onSelect={() => removeRecords([recordId])}><icons.control.close className="me-2 shrink-0" aria-hidden />{t('editor.relationships.remove')}</DropdownMenu.Item>
               </>}
             </DropdownMenu.Content>
           </DropdownMenu>}
@@ -324,7 +324,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
           : <Text as="span" size="small" className="truncate px-2" title={title}>{title}</Text>}
         {!disabled && <Tooltip content={t('editor.relationships.remove')}>
           <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label={t('editor.relationships.removeSelected', { document: title })}
-            onClick={() => remove(recordId)}><XMark aria-hidden="true" /></IconButton>
+            onClick={() => remove(recordId)}><icons.control.close aria-hidden="true" /></IconButton>
         </Tooltip>}
       </li>
     })}</ul>}

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { IconFileText as DocumentText, IconPhoto as Photo, IconPlayerPlay as PlaySolid, IconAlertCircle as ExclamationCircle } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
 import { Button } from '../../components/ui/button.js'
 import { Text } from '../../components/ui/typography.js'
 import { DataTable } from '../../components/data-table.js'
@@ -17,12 +18,12 @@ export function MediaThumbnail({ asset, client, compact = false, fill = false }:
   const { t } = useTranslation('dashboard')
   const visual = asset.kind === 'image' && asset.file ? { ...asset, file: asset.file } : asset.poster
   if (compact) return <DataTable.Thumbnail src={visual ? client.assetThumbnailURL(visual.model, visual.id) : undefined}
-    fallback={!asset.file ? <ExclamationCircle /> : asset.kind === 'video' ? <PlaySolid /> : asset.kind === 'image' ? <Photo /> : <DocumentText />} />
+    fallback={!asset.file ? <icons.status.unavailable /> : asset.kind === 'video' ? <icons.content.video /> : asset.kind === 'image' ? <icons.content.image /> : <icons.content.file />} />
   return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-muted text-muted-foreground [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md" data-fill={fill}>
     {visual ? <ThumbnailImage key={`${visual.model}/${visual.id}`} source={visual} url={client.assetDeliveryURL(visual.model, visual.id)} /> :
-      !asset.file ? <><ExclamationCircle /><small>{t('media.fileUnavailable')}</small></> :
-        asset.kind === 'video' ? <PlaySolid /> : asset.kind === 'audio' ? <DocumentText /> : <><DocumentText /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
-    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><PlaySolid /></span>}
+      !asset.file ? <><icons.status.unavailable /><small>{t('media.fileUnavailable')}</small></> :
+        asset.kind === 'video' ? <icons.content.video /> : asset.kind === 'audio' ? <icons.content.file /> : <><icons.content.file /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
+    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><icons.content.video /></span>}
   </div>
 }
 
@@ -34,7 +35,7 @@ function ThumbnailImage({ source, url }: {
   const [failed, setFailed] = useState(false)
   const { width, height } = source.file
   const geometry = width && height ? mediaGeometry(width, height, source.framing) : undefined
-  if (failed) return <><Photo /><small>{t('media.thumbnailUnavailable')}</small></>
+  if (failed) return <><icons.content.image /><small>{t('media.thumbnailUnavailable')}</small></>
   return <div className="relative max-h-full max-w-full overflow-hidden" style={geometry && {
     aspectRatio: geometry.aspectRatio,
     width: `min(100cqw, ${geometry.aspectRatio * 100}cqh)`,
@@ -93,7 +94,7 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
   const geometry = dimensions.width && dimensions.height ? mediaGeometry(dimensions.width, dimensions.height, usage.framing) : undefined
   const url = client.assetDeliveryURL(usage.model, usage.assetId)
   if (file.kind === 'image') {
-    return <figure className="w-full max-w-[560px] [&_img]:block [&_img]:w-full [&_video]:block [&_video]:w-full [&_summary]:cursor-pointer">
+    return <figure className="w-full max-w-[560px] [&_img]:block [&_img]:w-full [&_video]:block [&_video]:w-full">
       <div className={geometry ? 'relative overflow-hidden' : undefined} style={geometry && { aspectRatio: geometry.aspectRatio }}>
         <img src={url} alt={usage.alt ?? ''} loading="lazy" onError={() => setFailedSource(key)} onLoad={event => {
           const { naturalWidth, naturalHeight } = event.currentTarget
@@ -109,11 +110,13 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
     if (Number.isFinite(duration)) onDuration?.(duration)
     setNatural({ key, width: videoWidth, height: videoHeight })
   }} className={geometry ? 'w-full object-cover' : undefined} style={geometry && { aspectRatio: geometry.aspectRatio, objectPosition: geometry.objectPosition }} />} />
-  return <figure className="w-full max-w-[560px] [&_img]:block [&_img]:w-full [&_video]:block [&_video]:w-full [&_summary]:cursor-pointer">
-    {usage.poster ? <details onToggle={event => setVideoExpanded(event.currentTarget.open)}>
-      <summary className="grid cursor-pointer justify-items-start gap-2">{t('media.playVideo')}<img src={client.assetDeliveryURL(usage.poster.model, usage.poster.assetId)} alt="" loading="lazy" decoding="async" className="max-h-48 w-auto rounded-md object-contain" /></summary>
-      {videoExpanded && video}
-    </details> : video}
+  return <figure className="w-full max-w-[560px] [&_img]:block [&_img]:w-full [&_video]:block [&_video]:w-full">
+    {usage.poster ? <Collapsible open={videoExpanded} onOpenChange={setVideoExpanded}>
+      <CollapsibleTrigger className="grid w-fit justify-items-start gap-2 rounded-md text-start focus-visible:ring-3 focus-visible:ring-ring/30">
+        {t('media.playVideo')}<img src={client.assetDeliveryURL(usage.poster.model, usage.poster.assetId)} alt="" loading="lazy" decoding="async" className="max-h-48 w-auto rounded-md object-contain" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>{videoExpanded && video}</CollapsibleContent>
+    </Collapsible> : video}
     {usage.caption && <figcaption>{usage.caption}</figcaption>}
   </figure>
 }

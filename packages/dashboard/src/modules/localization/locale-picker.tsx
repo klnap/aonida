@@ -1,50 +1,87 @@
-import { Button } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
-import { Label } from '../../components/ui/label.js'
-import { Text } from '../../components/ui/typography.js'
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Input } from '../../components/ui/input.js'
+import { Field, FieldDescription, FieldError, FieldLabel } from '../../components/ui/field.js'
+import { Text } from '../../components/ui/typography.js'
+import { localeName } from '../../components/locale-label.js'
+import { CataloguePicker } from './catalogue-picker.js'
+import type { CatalogueOption } from './catalogue-picker.js'
+import { localeIdentityKey, searchKey, suggestLocaleFlag, validLocaleCode } from './locale-catalogue.js'
 
-const languageChoices = [
-  'ar', 'bg', 'cs', 'da', 'de', 'el', 'en', 'en-GB', 'en-US', 'es', 'fi', 'fr', 'he', 'hi', 'hr', 'hu', 'id', 'it', 'ja', 'ko', 'lt', 'lv', 'nl', 'no', 'pl', 'pt', 'pt-BR', 'ro', 'ru', 'sk', 'sl', 'sr', 'sv', 'th', 'tr', 'uk', 'vi', 'zh-Hans', 'zh-Hant',
-] as const
-
-export function localeIdentityKey(value: string): string {
-  const trimmed = value.trim()
-  try { return (Intl.getCanonicalLocales(trimmed)[0] ?? trimmed).toLowerCase() }
-  catch { return trimmed.toLowerCase() }
+function describeLocale(code: string, language: string): CatalogueOption {
+  const label = localeName(code, undefined, language)
+  const native = localeName(code)
+  return {
+    id: code, label, code, flag: suggestLocaleFlag(code),
+    ...(searchKey(native) === searchKey(label) ? {} : { native }),
+  }
 }
 
-export function suggestedLocaleCode(registered: readonly string[]): string {
-  const existing = new Set(registered.map(localeIdentityKey))
-  return languageChoices.find(value => !existing.has(localeIdentityKey(value))) ?? 'en'
-}
-
-export function LocalePicker({ code, onChange, disabled = false, registered = [] }: { code: string; onChange(code: string): void; disabled?: boolean; registered?: readonly string[] }) {
-  const { t } = useTranslation('dashboard')
-  const searchId = useId()
+export function LocalePicker({ code, onChange, disabled = false, registered = [], error, preset, children }: {
+  code: string
+  onChange(code: string): void
+  disabled?: boolean
+  registered?: readonly string[]
+  error?: string | undefined
+  preset?: { selection: string | null; onSelect(code: string): void }
+  children?: ReactNode
+}) {
+  const { t, i18n } = useTranslation('dashboard')
   const codeId = useId()
-  const [search, setSearch] = useState('')
-  const labels = useMemo(() => new Intl.DisplayNames(['en'], { type: 'language' }), [])
-  const options = languageChoices.map(value => ({ value, label: labels.of(value) ?? value }))
+  const codeInput = useRef<HTMLInputElement>(null)
+  const customFocus = useRef(false)
+  const [requested, setRequested] = useState(false)
+  const [codes, setCodes] = useState<readonly string[]>([])
+  const [loadFailed, setLoadFailed] = useState(false)
+  useEffect(() => {
+    if (!requested) return
+    let active = true
+    void import('./locale-presets.js').then(
+      module => { if (active) setCodes(module.default) },
+      () => { if (active) setLoadFailed(true) },
+    )
+    return () => { active = false }
+  }, [requested])
+
+  const language = i18n.language
+  const sorted = useMemo(() => {
+    const collator = new Intl.Collator(language)
+    return codes.map(value => describeLocale(value, language))
+      .sort((left, right) => collator.compare(left.label, right.label) || collator.compare(left.id, right.id))
+  }, [codes, language])
   const registeredCodes = new Set(registered.map(localeIdentityKey))
-  const query = search.trim().toLocaleLowerCase()
-  const visible = options.filter(option => !query || `${option.label} ${option.value}`.toLocaleLowerCase().includes(query)).slice(0, 10)
-  return <div className="grid gap-2">
-    <div className="grid gap-1"><Label htmlFor={searchId}>{t('settings.locales.searchLanguages')}</Label>
-      <Input id={searchId} value={search} disabled={disabled} onChange={event => setSearch(event.target.value)} placeholder={t('settings.locales.searchPlaceholder')} autoComplete="off" />
-    </div>
-    <div className="max-h-44 overflow-auto rounded-md border border-border" role="group" aria-label={t('settings.locales.suggestions')}>
-      {visible.length ? visible.map(option => {
-        const alreadyRegistered = registeredCodes.has(localeIdentityKey(option.value))
-        return <Button key={option.value} type="button" variant={code === option.value ? 'default' : 'ghost'} className="flex w-full justify-start rounded-none" disabled={disabled || alreadyRegistered} aria-pressed={code === option.value} onClick={() => onChange(option.value)}>
-          {option.label} <span className="ms-2 text-muted-foreground">{option.value}{alreadyRegistered ? ` · ${t('settings.locales.alreadyRegisteredShort')}` : ''}</span>
-        </Button>
-      }) : <Text size="small" className="block p-3 text-muted-foreground">{t('settings.locales.noSuggestions')}</Text>}
-    </div>
-    <div className="grid gap-1"><Label htmlFor={codeId}>{t('settings.locales.code')}</Label>
-      <Input id={codeId} value={code} disabled={disabled} maxLength={128} autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => onChange(event.target.value)} placeholder={t('settings.locales.codePlaceholder')} />
-    </div>
-    <Text size="xsmall" className="text-muted-foreground">{t('settings.locales.bcp47Help')}</Text>
+  const custom = { id: '', label: t('settings.locales.customLocale'), flag: null, alwaysVisible: true }
+  const options = [custom, ...sorted.filter(option => !registeredCodes.has(localeIdentityKey(option.id)))]
+  const canonical = validLocaleCode(code)
+  const selectedCode = preset ? preset.selection : canonical
+  const selected = selectedCode === null ? null
+    : options.find(option => option.id === selectedCode) ?? (selectedCode ? describeLocale(selectedCode, language) : custom)
+  const codeError = error ?? (code.trim() && !canonical ? t('settings.locales.invalidCode') : undefined)
+
+  return <div className="grid gap-5">
+    <CataloguePicker label={t('settings.locales.language')} searchLabel={t('settings.locales.searchPlaceholder')}
+      empty={t('settings.locales.noSuggestions')} selected={selected} options={options} disabled={disabled}
+      placeholder={t('settings.locales.chooseLanguage', { defaultValue: 'Choose a language' })}
+      onOpen={() => { customFocus.current = false; setRequested(true) }}
+      onPick={option => {
+        customFocus.current = option.id === ''
+        if (preset) preset.onSelect(option.id)
+        else onChange(option.id)
+      }}
+      focusAfterPick={() => customFocus.current ? codeInput.current ?? undefined : undefined} />
+    {loadFailed && <Text size="xsmall" role="status" className="text-muted-foreground">{t('settings.locales.presetUnavailable')}</Text>}
+    {preset?.selection !== null && <div className={preset ? 'grid gap-5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150 motion-safe:ease-out' : undefined}>
+      <Field data-invalid={Boolean(codeError)} className="gap-1">
+        <FieldLabel htmlFor={codeId}>{t('settings.locales.code')}</FieldLabel>
+        <Input id={codeId} ref={codeInput} value={code} disabled={disabled} maxLength={128} dir="ltr"
+          autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={event => onChange(event.target.value)}
+          placeholder={t('settings.locales.codePlaceholder')} aria-invalid={Boolean(codeError)}
+          aria-describedby={codeError ? `${codeId}-help ${codeId}-error` : `${codeId}-help`} />
+        <FieldDescription id={`${codeId}-help`}>{t('settings.locales.codeHelp')}</FieldDescription>
+        {codeError && <FieldError id={`${codeId}-error`}>{codeError}</FieldError>}
+      </Field>
+      {children}
+    </div>}
   </div>
 }

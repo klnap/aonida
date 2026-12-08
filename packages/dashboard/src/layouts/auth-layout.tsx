@@ -1,4 +1,4 @@
-import { IconEye, IconEyeOff, IconLoader2 } from '@tabler/icons-react'
+import { IconEye, IconEyeOff } from '@tabler/icons-react'
 import { useId, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,10 +32,7 @@ export function AuthLayout({ title, description, children, footer }: {
 }
 
 export function AuthSubmit({ busy, disabled, children, ...props }: ComponentProps<typeof Button> & { busy: boolean }) {
-  return <Button {...props} type="submit" className="w-full" disabled={busy || disabled} aria-busy={busy}>
-    {busy && <IconLoader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />}
-    {children}
-  </Button>
+  return <Button {...props} type="submit" className="w-full" loading={busy} disabled={busy || disabled}>{children}</Button>
 }
 
 /** Keep the autocomplete token intact when switching the visibility of the value. */

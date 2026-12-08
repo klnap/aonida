@@ -1,7 +1,7 @@
 import { useContext, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRight, IconSearch as MagnifyingGlass, IconStarFilled as StarSolid } from '@tabler/icons-react'
+import { icons as dashboardIcons } from '../../components/icons.js'
 import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -12,7 +12,8 @@ import { Container } from '../../components/ui/surface.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
-import { Command } from 'cmdk'
+import { Command, CommandInput, CommandItem, CommandList } from '../../components/ui/command.js'
+import { Empty, EmptyHeader, EmptyTitle } from '../../components/ui/empty.js'
 import { Page } from '../../layouts/page.js'
 import { DocumentStatus, PageHeading } from '../content/editorial-components.js'
 import { InlineError } from '../../components/dashboard-states.js'
@@ -384,7 +385,7 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
               </span>
             </span>
             {entry.status && <DocumentStatus status={entry.status} />}
-            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+            <dashboardIcons.control.right aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
           </button>
         </li>
       })}
@@ -416,27 +417,27 @@ function CreatePicker({ models, destinations, onSelect }: {
   }
 
   return <Popover open={open} onOpenChange={changeOpen}>
-    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<ChevronDownMini aria-hidden="true" /></Button></Popover.Trigger>
+    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<dashboardIcons.control.down aria-hidden="true" /></Button></Popover.Trigger>
     <Popover.Content align="end" aria-label={t('navigation.home.createCollection')}
       className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
       initialFocus={() => input.current}>
       <Command label={t('navigation.home.createCollection')} shouldFilter={false} loop>
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <MagnifyingGlass aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <Command.Input ref={input} value={search} onValueChange={setSearch} maxLength={120}
+          <dashboardIcons.navigation.search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <CommandInput ref={input} value={search} onValueChange={setSearch} maxLength={120}
             placeholder={t('navigation.home.searchCollections')} aria-label={t('navigation.home.searchCollections')}
             className="h-7 min-w-0 flex-1 rounded-sm bg-transparent text-sm outline-hidden placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/30" />
         </div>
-        <Command.List label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
-          {items.length ? items.map(({ id, label, icon: Icon }) => <Command.Item key={id} value={id}
+        <CommandList label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
+          {items.length ? items.map(({ id, label, icon: Icon }) => <CommandItem key={id} value={id}
             className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md p-2 text-sm outline-hidden hover:bg-muted aria-selected:bg-muted"
             onSelect={() => { changeOpen(false); onSelect(id) }}>
             {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
             <span className="truncate">{label}</span>
-          </Command.Item>) : <Text role="status" size="small" className="px-2 py-3 text-muted-foreground">
+          </CommandItem>) : <Text role="status" size="small" className="px-2 py-3 text-muted-foreground">
             {t(models.length ? 'navigation.home.noMatchingCollections' : 'navigation.home.noCreateCollections')}
           </Text>}
-        </Command.List>
+        </CommandList>
       </Command>
     </Popover.Content>
   </Popover>
@@ -475,12 +476,12 @@ function PreferenceRows({ entries, status = 'ready', empty, emptyDescription, sc
             <Text as="span" size="small" weight="plus" className="truncate">{label}</Text>
             {detail && <Text as="span" size="xsmall" className="truncate text-muted-foreground">{detail}</Text>}
           </span>
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+          <dashboardIcons.control.right aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
         </button>
         {remove && <Tooltip content={t('productivity.unfavorite')}>
           <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0"
             aria-label={t('navigation.home.removeFavorite', { label })} onClick={remove}>
-            <StarSolid aria-hidden="true" />
+            <dashboardIcons.action.starred aria-hidden="true" />
           </IconButton>
         </Tooltip>}
       </li>)}

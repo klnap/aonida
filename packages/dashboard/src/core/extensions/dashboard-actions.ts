@@ -1,7 +1,9 @@
 import { createContext } from 'react'
 import type { ComponentType } from 'react'
-import { IconFile as File, IconLibraryPhoto as Images, IconLibraryPlus as SquaresPlus } from '@tabler/icons-react'
+import { IconLibraryPhoto as Images } from '@tabler/icons-react'
+import { icons as dashboardIcons } from '../../components/icons.js'
 import type { CustomFieldEditor } from './custom-fields.js'
+import type { DashboardSettingsPlacement } from '../navigation/dashboard-navigation.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import type { DashboardInspectorExtension } from './inspector-extensions.js'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
@@ -24,7 +26,7 @@ export const DashboardModelIconsContext = createContext<Readonly<Record<string, 
 
 export function dashboardModelIcon(model: DashboardModel, icons: Readonly<Record<string, DashboardActionIcon>>) {
   if (Object.hasOwn(icons, model.id)) return icons[model.id]!
-  return model.upload ? Images : model.singleton ? File : SquaresPlus
+  return model.upload ? Images : model.singleton ? dashboardIcons.content.singleton : dashboardIcons.content.collection
 }
 
 type ShortcutLetter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' |
@@ -54,6 +56,8 @@ export interface DashboardExtensionRoute {
   readonly id: string
   readonly label: `modules.${string}.${string}`
   readonly component: ComponentType
+  readonly icon?: DashboardActionIcon
+  readonly settings?: DashboardSettingsPlacement
   readonly available?: (context: DashboardActionContext) => boolean
 }
 

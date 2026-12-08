@@ -9,13 +9,16 @@ import type { Extensions, JSONContent } from '@tiptap/core'
 import type { NodeViewProps } from '@tiptap/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEditor, EditorContent, useEditorState, NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react'
-import { BubbleMenu } from '@tiptap/react/menus'
 import Suggestion from '@tiptap/suggestion'
-import { IconArrowRight as ArrowRight, IconArrowBackUp as ArrowUturnLeft, IconArrowsDiagonal as ArrowsPointingOut, IconCode as CodeEditor, IconPhoto as Image, IconInfoCircle as InformationCircle, IconLink as Link, IconList as ListBullet, IconListCheck as ListCheckbox, IconPlayerPlay as MediaPlay, IconMinus as Minus, IconListDetails as QueueList, IconTableOptions as TablePen } from '@tabler/icons-react'
+import { IconInfoCircle as InformationCircle, IconMinus as Minus } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Button } from '../../components/ui/button.js'
-import { Button as IconButton } from '../../components/ui/button.js'
-import { Checkbox } from "../../components/ui/checkbox.js"
+import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group.js'
+import { Separator } from '../../components/ui/separator.js'
+import { Kbd, KbdGroup } from '../../components/ui/kbd.js'
+import { useFormatForDisplay } from '@tanstack/react-hotkeys'
+import { RichTextBlockActions, RichTextBlockMenu, selectedBlockPosition } from './rich-text-block-menu.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
@@ -45,9 +48,10 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 const emptyDocument: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
 type Command = { id: string; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }
 
-export function RichTextFieldEditor({ field, disabled, name, client, locale, focused, insideFieldFocus, focusLabel, describedBy, invalid, onCloseFocus, restoreFieldFocus }: {
+export function RichTextFieldEditor({ field, disabled, name, client, locale, direction, focused, focusLabel, describedBy, invalid, onCloseFocus, restoreFieldFocus }: {
   field: DashboardField; disabled: boolean; name: Path<Record<string, unknown>>; client: DashboardClient; locale?: string | undefined
-  focused: boolean; insideFieldFocus: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
+  direction?: 'ltr' | 'rtl' | undefined
+  focused: boolean; focusLabel: string; describedBy?: string | undefined; invalid?: boolean; onCloseFocus(): void; restoreFieldFocus(): void
 }) {
   const { control } = useFormContext()
   const { t, i18n } = useTranslation('dashboard')
@@ -92,6 +96,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
   disabledRef.current = disabled
   const editorExtensions = useMemo<Extensions>(() => [
     ...extensions.map(extension => {
+      if (extension.name === 'tableKit' && extension.options.table !== false) {
+        return extension.configure({ table: { renderWrapper: true } })
+      }
       if (extension.name === 'placeholder') return extension.configure({ placeholder: () => i18n.t('editor.richText.placeholder', { ns: 'dashboard' }) })
       if (extension.name === 'taskItem') return extension.configure({
         a11y: { checkboxLabel: (node: { textContent: string }) => node.textContent
@@ -139,6 +146,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
         return true
       },
       attributes: {
+        ...(field.localized && locale ? { lang: locale } : {}),
+        ...(field.localized && direction ? { dir: direction } : {}),
         class: `wrap-anywhere text-sm text-foreground outline-hidden
           [&>p]:mb-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0
           [&_h1]:text-xl [&_h2]:text-base [&_h3]:text-sm [&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-2
@@ -148,6 +157,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
           [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:font-mono [&_pre_code]:bg-transparent [&_pre_code]:p-0
           [&_hr]:my-5 [&_hr]:border-border [&_a]:text-link [&_a]:underline
           [&_table]:my-3 [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse
+          [&_.tableWrapper]:my-3 [&_.tableWrapper_table]:my-0
           [&_:is(td,th)]:min-w-20 [&_:is(td,th)]:border [&_:is(td,th)]:border-border [&_:is(td,th)]:p-2 [&_:is(td,th)]:align-top
           [&_th]:bg-muted [&_.selectedCell]:bg-muted
           [&_ul[data-type=taskList]]:list-none [&_ul[data-type=taskList]]:ps-0
@@ -172,12 +182,16 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     const attributes = editorProps.attributes
     if (!attributes || typeof attributes === 'function') return
     const next: Record<string, string> = { ...attributes, 'aria-label': field.label ?? field.name, 'aria-readonly': String(disabled) }
+    if (field.localized && locale) next.lang = locale
+    else delete next.lang
+    if (field.localized && direction) next.dir = direction
+    else delete next.dir
     if (describedBy) next['aria-describedby'] = describedBy
     else delete next['aria-describedby']
     if (invalid) next['aria-invalid'] = 'true'
     else delete next['aria-invalid']
     editor.setOptions({ editorProps: { ...editorProps, attributes: next } })
-  }, [editor, editorReady, field.label, field.name, describedBy, invalid, disabled])
+  }, [editor, editorReady, field.label, field.name, field.localized, locale, direction, describedBy, invalid, disabled])
   useEffect(() => {
     if (editorReady && editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta('dashboardLanguage', true))
   }, [editor, editorReady, i18n.language])
@@ -210,14 +224,32 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     }
   }, [editor, editorReady, value, extensions, activeSchemaError])
 
-  const state = useEditorState({ editor, selector: ({ editor: current }) => current?.isInitialized && !current.isDestroyed ? ({ bold: current.isActive('bold'), italic: current.isActive('italic'), underline: current.isActive('underline'), strike: current.isActive('strike'), code: current.isActive('code'), bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'), quote: current.isActive('blockquote'), table: current.isActive('table'), canUndo: current.can().undo(), canRedo: current.can().redo(), words: countWords(current.getText()), selectedBlock: selectedBlock(current) }) : null })
+  const state = useEditorState({ editor, selector: ({ editor: current }) => {
+    if (!current?.isInitialized || current.isDestroyed) return null
+    const text = current.getText()
+    return {
+      bold: current.isActive('bold'), italic: current.isActive('italic'), underline: current.isActive('underline'),
+      strike: current.isActive('strike'), code: current.isActive('code'), bullet: current.isActive('bulletList'),
+      ordered: current.isActive('orderedList'), task: current.isActive('taskList'), table: current.isActive('table'),
+      canUndo: current.can().undo(), canRedo: current.can().redo(), block: selectedBlockPosition(current),
+      words: countWords(text), characters: text.length,
+      style: [1, 2, 3].find(level => current.isActive('heading', { level })) ?? (current.isActive('blockquote') ? 'quote' : 'paragraph'),
+    }
+  } })
+  const [contentSurface, setContentSurface] = useState<HTMLDivElement | null>(null)
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const [toolbarWidth, setToolbarWidth] = useState(0)
+  useEffect(() => {
+    if (!toolbar) return
+    const observer = new ResizeObserver(entries => setToolbarWidth(entries[0]?.contentRect.width ?? 0))
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [toolbar])
   const [linkOpen, setLinkOpen] = useState(false)
-  const [expandedLocally, setExpanded] = useState(false)
-  const expanded = focused || expandedLocally
   const [mediaKind, setMediaKind] = useState<'image' | 'video'>()
   const supportsMedia = selectedFeatures.includes('media')
-  const mediaModels = useBootstrap(supportsMedia)
-  const uploads = mediaModels.data?.models.filter(model => model.upload) ?? []
+  const mediaModels = useBootstrap()
+  const uploads = supportsMedia ? mediaModels.data?.models.filter(model => model.upload) ?? [] : []
   openImagePicker.current = () => {
     if (uploads.length) setMediaKind('image')
     else dashboardToast.info(message('editor.richText.noMediaCollection'))
@@ -228,10 +260,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
   const focusEditor = () => {
     if (editor && !editor.isDestroyed && editor.isInitialized) editor.commands.focus()
   }
-  const presentEditor = (surface: ReactNode, canFocusEditor = false) => expanded ? <FocusModal open onOpenChange={open => {
-    if (open) return
-    setExpanded(false)
-    if (focused) onCloseFocus()
+  const presentEditor = (surface: ReactNode, canFocusEditor = false) => focused ? <FocusModal open onOpenChange={open => {
+    if (!open) onCloseFocus()
   }}>
     <FocusModal.Content onOpenAutoFocus={event => {
       if (!canFocusEditor) return
@@ -239,12 +269,14 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
       requestAnimationFrame(focusEditor)
     }} onCloseAutoFocus={event => {
       event.preventDefault()
-      requestAnimationFrame(focused ? restoreFieldFocus : focusEditor)
+      requestAnimationFrame(restoreFieldFocus)
     }}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{focusLabel}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="flex min-h-0 flex-1 overflow-auto">
+      <FocusModal.Body className="ps-(--scroll-area-gutter)">
         <FocusModal.Description className="sr-only">{field.description ?? t('editor.richText.editorDescription')}</FocusModal.Description>
-        {surface}
+        <div className="px-8 py-8 sm:px-12">
+          <div className="mx-auto w-full min-w-0 max-w-[70ch] text-sm">{surface}</div>
+        </div>
       </FocusModal.Body>
       <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('editor.richText.done')}</Button></FocusModal.Close></FocusModal.Footer>
     </FocusModal.Content>
@@ -255,6 +287,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
   if (activeSchemaError) return presentEditor(<div className="grid gap-1 rounded-md border border-destructive p-3 text-sm text-muted-foreground [&>strong]:text-destructive" role="alert"><strong>{t('editor.richText.unsafeEdit')}</strong><span>{t(activeSchemaError === 'unsupported' ? 'editor.richText.unsupportedContent' : 'editor.richText.schemaIncompatible')}</span><small>{t('editor.richText.storedValueUnchanged')}</small></div>)
   if (!editorReady || !editor) return presentEditor(<div className="grid gap-1 p-3 text-sm text-muted-foreground" role="status">{t('editor.richText.preparing')}</div>)
   const pasteText = async (mode: 'markdown' | 'table') => {
+    focusEditor()
     try {
       const text = await navigator.clipboard.readText()
       if (text.length > 100_000) throw message('editor.richText.errors.clipboardTooLarge')
@@ -298,98 +331,169 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, foc
     else chain.unsetLink().run()
     setLinkOpen(false)
   }
-  const editorSurface = <section className="rounded-md border border-border bg-background focus-within:border-ring data-[readonly=true]:bg-muted data-[expanded=true]:flex data-[expanded=true]:w-full data-[expanded=true]:flex-col data-[expanded=true]:rounded-none data-[expanded=true]:border-0" data-readonly={disabled} data-expanded={expanded} aria-label={field.label ?? field.name}>
-    <div className={clx(
-      'z-1 flex flex-wrap items-center gap-1 border-b border-border bg-muted p-1.5 [&_[aria-pressed=true]]:text-link',
-      expanded ? 'sticky top-0 shrink-0' : 'relative',
-    )} role="toolbar" aria-label={t('editor.richText.fieldFormatting', { field: field.label ?? field.name })}>
-      {!disabled && <>
-        <Select value={editor.isActive('heading', { level: 1 }) ? 'h1' : editor.isActive('heading', { level: 2 }) ? 'h2' : editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('blockquote') ? 'quote' : 'paragraph'} onValueChange={value => {
-          const chain = editor.chain().focus()
-          if (value === 'h1') chain.toggleHeading({ level: 1 }).run()
-          else if (value === 'h2') chain.toggleHeading({ level: 2 }).run()
-          else if (value === 'h3') chain.toggleHeading({ level: 3 }).run()
-          else if (value === 'quote') chain.toggleBlockquote().run()
-          else chain.setParagraph().run()
+  const showMarks = toolbarWidth >= 350
+  const showHistory = toolbarWidth >= 520
+  const marks = availableToggles(editor.schema.marks, [
+    { id: 'bold', label: t('editor.richText.bold'), icon: <icons.editor.bold />, active: state?.bold, disabled: !editor.schema.marks.bold || !editor.can().toggleBold(), shortcut: 'Mod+B', run: () => editor.chain().focus().toggleBold().run() },
+    { id: 'italic', label: t('editor.richText.italic'), icon: <icons.editor.italic />, active: state?.italic, disabled: !editor.schema.marks.italic || !editor.can().toggleItalic(), shortcut: 'Mod+I', run: () => editor.chain().focus().toggleItalic().run() },
+    { id: 'underline', label: t('editor.richText.underline'), icon: <icons.editor.underline />, active: state?.underline, disabled: !editor.schema.marks.underline || !editor.can().toggleUnderline(), shortcut: 'Mod+U', run: () => editor.chain().focus().toggleUnderline().run() },
+  ])
+  const advanced = availableToggles(editor.schema.marks, [
+    { id: 'strike', label: t('editor.richText.strikethrough'), icon: <icons.editor.strikethrough />, active: state?.strike, disabled: !editor.schema.marks.strike || !editor.can().toggleStrike(), run: () => editor.chain().focus().toggleStrike().run() },
+    { id: 'code', label: t('editor.richText.inlineCode'), icon: <icons.editor.code />, active: state?.code, disabled: !editor.schema.marks.code || !editor.can().toggleCode(), run: () => editor.chain().focus().toggleCode().run() },
+  ])
+  const listActions = availableToggles(editor.schema.nodes, [
+    { id: 'bulletList', label: t('editor.richText.bulletList'), icon: <icons.editor.bulletList />, active: state?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
+    { id: 'orderedList', label: t('editor.richText.orderedList'), icon: <icons.editor.orderedList />, active: state?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
+    { id: 'taskList', label: t('editor.richText.taskList'), icon: <icons.editor.checklist />, active: state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
+  ])
+  const history: EditorAction[] = [
+    { label: t('editor.richText.undo'), icon: <icons.editor.undo />, disabled: !state?.canUndo, shortcut: 'Mod+Z', run: () => editor.chain().focus().undo().run() },
+    { label: t('editor.richText.redo'), icon: <icons.editor.redo />, disabled: !state?.canRedo, shortcut: 'Mod+Shift+Z', run: () => editor.chain().focus().redo().run() },
+  ]
+  const insertActions: EditorAction[] = [
+    ...(supportsMedia && uploads.length > 0 ? [
+      { label: t('editor.richText.insertImage'), icon: <icons.content.image />, run: () => setMediaKind('image') },
+      { label: t('editor.richText.insertVideo'), icon: <icons.content.video />, run: () => setMediaKind('video') },
+    ] : []),
+    ...(editor.schema.nodes.table ? [{ label: t('editor.richText.insertTable'), icon: <icons.editor.table />, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }] : []),
+    ...(editor.schema.nodes.codeBlock ? [{ label: t('editor.richText.codeBlock'), icon: <icons.editor.code />, run: () => editor.chain().focus().toggleCodeBlock().run() }] : []),
+    ...(field.richTextFeatures?.includes('example.callout') && editor.schema.nodes.callout ? [{ label: t('editor.richText.insertCallout'), icon: <InformationCircle />, run: () => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run() }] : []),
+    ...(editor.schema.nodes.horizontalRule ? [{ label: t('editor.richText.divider'), icon: <Minus />, run: () => editor.chain().focus().setHorizontalRule().run() }] : []),
+  ]
+  const tableActions: EditorAction[] = [
+    { label: t('editor.richText.addRow'), run: () => editor.chain().focus().addRowAfter().run() },
+    { label: t('editor.richText.deleteRow'), run: () => editor.chain().focus().deleteRow().run() },
+    { label: t('editor.richText.addColumn'), run: () => editor.chain().focus().addColumnAfter().run() },
+    { label: t('editor.richText.deleteColumn'), run: () => editor.chain().focus().deleteColumn().run() },
+    { label: t('editor.richText.deleteTable'), run: () => editor.chain().focus().deleteTable().run() },
+  ]
+  const pressedMarks = marks.filter(mark => mark.active).map(mark => mark.id)
+  const editorSurface = <section className="min-w-0 rounded-md border border-input bg-field-background focus-within:border-ring data-[readonly=true]:bg-muted data-[expanded=true]:rounded-none data-[expanded=true]:border-0 data-[expanded=true]:bg-background" data-readonly={disabled} data-expanded={focused} aria-label={field.label ?? field.name}>
+    {!disabled && <div ref={setToolbar} className={clx(
+      'z-2 flex min-w-0 items-center gap-1 border-b border-border bg-background px-2 py-1.5',
+      focused ? 'sticky top-0 shrink-0' : 'relative',
+    )} role="group" aria-label={t('editor.richText.fieldFormatting', { field: field.label ?? field.name })}>
+      <Select size="small" value={String(state?.style ?? 'paragraph')} onValueChange={value => {
+        const chain = editor.chain().focus()
+        if (value === 'quote') chain.toggleBlockquote().run()
+        else if (value === '1' || value === '2' || value === '3') chain.toggleHeading({ level: Number(value) as 1 | 2 | 3 }).run()
+        else chain.setParagraph().run()
+      }}>
+        <Select.Trigger aria-label={t('editor.richText.style')} className="w-28 min-w-0 shrink px-2"><Select.Value /></Select.Trigger>
+        <Select.Content>
+          <Select.Item value="paragraph">{t('editor.richText.paragraph')}</Select.Item>
+          {editor.schema.nodes.heading && ([1, 2, 3] as const).map(level =>
+            <Select.Item key={level} value={String(level)}>{t('editor.richText.heading', { level })}</Select.Item>)}
+          {editor.schema.nodes.blockquote && <Select.Item value="quote">{t('editor.richText.quote')}</Select.Item>}
+        </Select.Content>
+      </Select>
+      {showMarks && marks.length > 0 && <>
+        <Separator orientation="vertical" className="my-1" />
+        <ToggleGroup multiple size="sm" spacing={1} value={pressedMarks} aria-label={t('editor.richText.textFormatting')}
+          onValueChange={values => marks.find(mark => values.includes(mark.id) !== pressedMarks.includes(mark.id))?.run()}>
+          {marks.map(mark => <Tooltip key={mark.id} content={<EditorActionHint action={mark} />}>
+            <ToggleGroupItem type="button" value={mark.id} aria-label={mark.label} disabled={mark.disabled}
+              className="size-7 px-0 hover:bg-accent aria-pressed:bg-accent aria-pressed:text-link" onMouseDown={event => event.preventDefault()}>
+              {mark.icon}
+            </ToggleGroupItem>
+          </Tooltip>)}
+        </ToggleGroup>
+      </>}
+      {editor.schema.marks.link && <Popover open={linkOpen} onOpenChange={setLinkOpen}>
+        <Tooltip content={t('editor.richText.editLink')}>
+          <Popover.Trigger asChild><Button type="button" size="icon-sm" variant="ghost"
+            aria-label={t('editor.richText.editLink')} onMouseDown={event => event.preventDefault()}><icons.editor.link aria-hidden="true" /></Button></Popover.Trigger>
+        </Tooltip>
+        <Popover.Content className="w-[min(360px,calc(100vw-32px))]" align="start" onCloseAutoFocus={event => {
+          event.preventDefault()
+          focusEditor()
         }}>
-          <Select.Trigger aria-label={t('editor.richText.style')} className="w-32"><Select.Value /></Select.Trigger>
-          <Select.Content>
-            <Select.Item value="paragraph">{t('editor.richText.paragraph')}</Select.Item>
-            <Select.Item value="h1">{t('editor.richText.heading', { level: 1 })}</Select.Item>
-            <Select.Item value="h2">{t('editor.richText.heading', { level: 2 })}</Select.Item>
-            <Select.Item value="h3">{t('editor.richText.heading', { level: 3 })}</Select.Item>
-            <Select.Item value="quote">{t('editor.richText.quote')}</Select.Item>
-          </Select.Content>
-        </Select>
-        <ToolbarButton label={t('editor.richText.bold')} active={state?.bold} disabled={!editor.can().toggleBold()} onClick={() => editor.chain().focus().toggleBold().run()}><strong>{t('editor.richText.symbols.bold')}</strong></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.italic')} active={state?.italic} disabled={!editor.can().toggleItalic()} onClick={() => editor.chain().focus().toggleItalic().run()}><i>{t('editor.richText.symbols.italic')}</i></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.underline')} active={state?.underline} disabled={!editor.can().toggleUnderline()} onClick={() => editor.chain().focus().toggleUnderline().run()}><u>{t('editor.richText.symbols.underline')}</u></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.strikethrough')} active={state?.strike} disabled={!editor.can().toggleStrike()} onClick={() => editor.chain().focus().toggleStrike().run()}><s>{t('editor.richText.symbols.strikethrough')}</s></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.inlineCode')} active={state?.code} disabled={!editor.can().toggleCode()} onClick={() => editor.chain().focus().toggleCode().run()}><CodeEditor /></ToolbarButton>
-        <ToolbarSeparator />
-        <ToolbarButton label={t('editor.richText.bulletList')} active={state?.bullet} onClick={() => editor.chain().focus().toggleBulletList().run()}><ListBullet /></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.orderedList')} active={state?.ordered} onClick={() => editor.chain().focus().toggleOrderedList().run()}><QueueList /></ToolbarButton>
-        {editor.extensionManager.extensions.some(extension => extension.name === 'taskList') && <ToolbarButton label={t('editor.richText.taskList')} onClick={() => editor.chain().focus().toggleTaskList().run()}><ListCheckbox /></ToolbarButton>}
-        <ToolbarButton label={t('editor.richText.codeBlock')} onClick={() => editor.chain().focus().toggleCodeBlock().run()}><CodeEditor /></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.divider')} onClick={() => editor.chain().focus().setHorizontalRule().run()}><Minus /></ToolbarButton>
-        <ToolbarSeparator />
-        <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-          <Tooltip content={t('editor.richText.editLink')}><Popover.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost"
-            aria-label={t('editor.richText.editLink')} onMouseDown={event => event.preventDefault()}><Link aria-hidden="true" /></IconButton></Popover.Trigger></Tooltip>
-          <Popover.Content className="w-[min(360px,calc(100vw-32px))]" align="start" onCloseAutoFocus={event => {
-            event.preventDefault()
-            if (!editor.isDestroyed) editor.commands.focus()
-          }}>
-            {linkOpen && <LinkPicker client={client} locale={locale} value={typeof linkAttributes.href === 'string' ? linkAttributes.href : ''}
-              newTab={linkAttributes.target === '_blank'} apply={applyLink} remove={() => applyLink()} />}
-          </Popover.Content>
-        </Popover>
-        {editor.extensionManager.extensions.some(extension => extension.name === 'table') && <ToolbarButton label={t('editor.richText.insertTable')} onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}><TablePen /></ToolbarButton>}
-        {field.richTextFeatures?.includes('example.callout') && <ToolbarButton label={t('editor.richText.insertCallout')} onClick={() => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run()}><InformationCircle /></ToolbarButton>}
-        {supportsMedia && uploads.length > 0 && <>
-          <ToolbarButton label={t('editor.richText.insertImage')} onClick={() => setMediaKind('image')}><Image /></ToolbarButton>
-          <ToolbarButton label={t('editor.richText.insertVideo')} onClick={() => setMediaKind('video')}><MediaPlay /></ToolbarButton>
-          {mediaKind && <ChooseAssetModal client={client} kind={mediaKind} onClose={() => setMediaKind(undefined)} onSelect={choice => {
-            if (editor.isDestroyed || !editor.isEditable) return
-            const end = editor.state.selection.$to
-            // Insert after the current block. A selected atom is edited through its own controls.
-            const position = end.depth > 0 ? end.after(1) : end.pos
-            editor.chain().focus().insertContentAt(position, {
-              type: mediaKind === 'image' ? MEDIA_IMAGE_NODE : MEDIA_VIDEO_NODE,
-              attrs: { id: crypto.randomUUID(), usage: defaultUsage(choice) },
-            }).run()
-            setMediaKind(undefined)
-          }} />}
+          {linkOpen && <LinkPicker client={client} locale={locale} value={typeof linkAttributes.href === 'string' ? linkAttributes.href : ''}
+            newTab={linkAttributes.target === '_blank'} apply={applyLink} remove={() => applyLink()} />}
+        </Popover.Content>
+      </Popover>}
+      {showMarks && listActions.length > 0 && <EditorMenu label={t('editor.richText.commandGroups.lists')} icon={<icons.editor.bulletList />}>
+        {commit => <EditorMenuActions actions={listActions} commit={commit} />}
+      </EditorMenu>}
+      {insertActions.length > 0 && <EditorMenu label={t('editor.richText.insert')} icon={<icons.action.create />} showLabel={toolbarWidth >= 420}>
+        {commit => <EditorMenuActions actions={insertActions} commit={commit} />}
+      </EditorMenu>}
+      <EditorMenu label={t('editor.richText.moreActions')} icon={<icons.control.menu />} align="end">
+        {commit => <>
+          {(!showMarks || advanced.length > 0) && <DropdownMenu.Group>
+            <DropdownMenu.Label>{t('editor.richText.textFormatting')}</DropdownMenu.Label>
+            <EditorMenuActions actions={showMarks ? advanced : [...marks, ...advanced]} commit={commit} />
+          </DropdownMenu.Group>}
+          {!showMarks && listActions.length > 0 && <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger><icons.editor.bulletList />{t('editor.richText.commandGroups.lists')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={listActions} commit={commit} /></DropdownMenu.SubContent>
+          </DropdownMenu.Sub>}
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger><icons.action.paste />{t('editor.richText.pasteAs')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubContent className="w-max">
+              <DropdownMenu.Item onSelect={() => commit(() => void pasteText('markdown'))}>{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
+              {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => commit(() => void pasteText('table'))}>{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
+            </DropdownMenu.SubContent>
+          </DropdownMenu.Sub>
+          {state?.block !== undefined && <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger>{t('editor.richText.selectedBlockControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubContent className="w-max">
+              <RichTextBlockActions editor={editor} position={state.block} onAction={commit} />
+            </DropdownMenu.SubContent>
+          </DropdownMenu.Sub>}
+          {state?.table && <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger><icons.editor.table />{t('editor.richText.tableControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={tableActions} commit={commit} /></DropdownMenu.SubContent>
+          </DropdownMenu.Sub>}
+          {!showHistory && <><DropdownMenu.Separator /><EditorMenuActions actions={history} commit={commit} /></>}
         </>}
-        <DropdownMenu>
-          <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost">{t('editor.richText.pasteAs')}</Button></DropdownMenu.Trigger>
-          <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-            <DropdownMenu.Item onSelect={() => void pasteText('markdown')}>{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
-            {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => void pasteText('table')}>{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
-          </DropdownMenu.Content>
-        </DropdownMenu>
-      </>}
-      <span className="flex-1 max-md:hidden" />
-      <EditorContentsMenu editor={editor} />
-      {!disabled && !expanded && !insideFieldFocus && <Tooltip content={t('editor.richText.expand')}><IconButton variant="ghost" size="icon-sm" aria-label={t('editor.richText.expandAccessible')} onClick={() => setExpanded(true)}><ArrowsPointingOut /></IconButton></Tooltip>}
-      {!disabled && <>
-        <ToolbarButton label={t('editor.richText.undo')} disabled={!state?.canUndo} onClick={() => editor.chain().focus().undo().run()}><ArrowUturnLeft /></ToolbarButton>
-        <ToolbarButton label={t('editor.richText.redo')} disabled={!state?.canRedo} onClick={() => editor.chain().focus().redo().run()}><ArrowRight /></ToolbarButton>
-      </>}
-    </div>
+      </EditorMenu>
+      <span className="ms-auto" />
+      {showHistory && history.map(action => <Tooltip key={action.label} content={<EditorActionHint action={action} />}>
+        <Button type="button" size="icon-sm" variant="ghost" aria-label={action.label} disabled={action.disabled}
+          onMouseDown={event => event.preventDefault()} onClick={action.run}>{action.icon}</Button>
+      </Tooltip>)}
+    </div>}
+    {!disabled && supportsMedia && uploads.length > 0 && mediaKind && <ChooseAssetModal client={client} kind={mediaKind} onClose={() => {
+      setMediaKind(undefined)
+      focusEditor()
+    }} onSelect={choice => {
+      if (editor.isDestroyed || !editor.isEditable) return
+      const end = editor.state.selection.$to
+      // Insert after the current block. A selected atom is edited through its own controls.
+      const position = end.depth > 0 ? end.after(1) : end.pos
+      editor.chain().focus().insertContentAt(position, {
+        type: mediaKind === 'image' ? MEDIA_IMAGE_NODE : MEDIA_VIDEO_NODE,
+        attrs: { id: crypto.randomUUID(), usage: defaultUsage(choice) },
+      }).run()
+      setMediaKind(undefined)
+    }} />}
     {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
       <Text size="small" className="me-auto">{uploadingImage ? t('editor.richText.uploadImage') : t('editor.richText.clipboardImage')}</Text>
       {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}>{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
       {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}>{t('editor.richText.discard')}</Button>
         {!imageTargets.length && <Text size="small" className="text-muted-foreground">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
     </div>}
-    {state?.selectedBlock && !disabled && <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1 [&>span]:me-auto [&>span]:text-xs [&>span]:text-muted-foreground" role="toolbar" aria-label={t('editor.richText.selectedBlockControls')}><span>{state.selectedBlock.type}</span><ToolbarButton label={t('editor.richText.insertBefore')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.from, { type: 'paragraph' })}>{t('editor.richText.before')}</ToolbarButton><ToolbarButton label={t('editor.richText.insertAfter')} onClick={() => editor.commands.insertContentAt(state.selectedBlock!.to, { type: 'paragraph' })}>{t('editor.richText.after')}</ToolbarButton><ToolbarButton label={t('editor.richText.duplicateBlock')} onClick={() => duplicateBlock(editor, state.selectedBlock!)}>{t('editor.richText.duplicateBlock')}</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockUp')} disabled={!state.selectedBlock.canMoveUp} onClick={() => moveBlock(editor, state.selectedBlock!, -1)}>↑</ToolbarButton><ToolbarButton label={t('editor.richText.moveBlockDown')} disabled={!state.selectedBlock.canMoveDown} onClick={() => moveBlock(editor, state.selectedBlock!, 1)}>↓</ToolbarButton><ToolbarButton label={t('editor.richText.deleteBlock')} onClick={() => editor.chain().focus().deleteNode(state.selectedBlock!.type).run()}>{t('editor.richText.deleteBlock')}</ToolbarButton></div>}
-    <div className={expanded ? "relative min-h-[60vh] flex-1 p-4 md:px-[clamp(20px,7vw,88px)] md:py-9" : disabled ? "relative p-4 md:px-6 md:py-5" : "relative p-4 md:px-6 md:py-5 min-h-70"}>
-      {!disabled && <BubbleMenu editor={editor} options={{ placement: 'top' }}><div className="z-1 flex items-center gap-1 rounded-md border border-border bg-background p-1 shadow-md [&_[aria-pressed=true]]:text-link" role="toolbar" aria-label={t('editor.richText.selectedTextFormatting')}><ToolbarButton label={t('editor.richText.bold')} active={state?.bold} onClick={() => editor.chain().focus().toggleBold().run()}>{t('editor.richText.symbols.bold')}</ToolbarButton><ToolbarButton label={t('editor.richText.italic')} active={state?.italic} onClick={() => editor.chain().focus().toggleItalic().run()}><i>{t('editor.richText.symbols.italic')}</i></ToolbarButton><ToolbarButton label={t('editor.richText.underline')} active={state?.underline} onClick={() => editor.chain().focus().toggleUnderline().run()}><u>{t('editor.richText.symbols.underline')}</u></ToolbarButton><ToolbarButton label={t('editor.richText.strikethrough')} active={state?.strike} onClick={() => editor.chain().focus().toggleStrike().run()}><s>{t('editor.richText.symbols.strikethrough')}</s></ToolbarButton><ToolbarButton label={t('editor.richText.inlineCode')} active={state?.code} onClick={() => editor.chain().focus().toggleCode().run()}><CodeEditor /></ToolbarButton><ToolbarButton label={t('editor.richText.link')} onClick={() => setLinkOpen(true)}>{t('editor.richText.link')}</ToolbarButton></div></BubbleMenu>}
-      <EditorContent editor={editor} className="has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4" />
+    <div ref={setContentSurface} data-focused={focused} className={clx(
+      'group/editor relative',
+      focused ? 'py-6' : 'px-4 py-5 md:px-6',
+      !focused && !disabled && 'min-h-70 ps-10 md:ps-10',
+    )}>
+      <EditorContent editor={editor} className={clx(
+        'has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4',
+        focused && '[&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal',
+      )} />
+      {!disabled && <RichTextBlockMenu editor={editor} surface={contentSurface} selected={state?.block} />}
     </div>
-    {state?.table && !disabled && <div className="flex flex-wrap items-center justify-end gap-1 border-t border-border bg-background p-1" role="toolbar" aria-label={t('editor.richText.tableControls')}><ToolbarButton label={t('editor.richText.addRow')} onClick={() => editor.chain().focus().addRowAfter().run()}>{t('editor.richText.addRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteRow')} onClick={() => editor.chain().focus().deleteRow().run()}>{t('editor.richText.deleteRow')}</ToolbarButton><ToolbarButton label={t('editor.richText.addColumn')} onClick={() => editor.chain().focus().addColumnAfter().run()}>{t('editor.richText.addColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteColumn')} onClick={() => editor.chain().focus().deleteColumn().run()}>{t('editor.richText.deleteColumn')}</ToolbarButton><ToolbarButton label={t('editor.richText.deleteTable')} onClick={() => editor.chain().focus().deleteTable().run()}>{t('editor.richText.deleteTable')}</ToolbarButton></div>}
-    <footer className={expanded ? "flex justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground sticky bottom-0 shrink-0 bg-background" : "flex justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground"}><span>{t('editor.richText.title')}</span><span>{t('editor.richText.wordsAndCharacters', { words: t('editor.richText.words', { count: state?.words ?? 0 }), characters: t('editor.fields.characters', { count: editor.getText().length }) })}</span></footer>
+    <footer className={clx('flex min-h-9 items-center gap-2 border-t border-border px-2 text-xs text-muted-foreground',
+      focused && 'sticky bottom-0 bg-background')}>
+      <EditorContentsMenu editor={editor} />
+      <span className="ms-auto text-end tabular-nums">{t('editor.richText.wordsAndCharacters', {
+        words: t('editor.richText.words', { count: state?.words ?? 0 }),
+        characters: t('editor.fields.characters', { count: state?.characters ?? 0 }),
+      })}</span>
+    </footer>
   </section>
   return presentEditor(editorSurface, !disabled)
 }
@@ -427,12 +531,52 @@ function clipboardTextNodes(editor: Editor, text: string, mode: 'markdown' | 'ta
   return nodes
 }
 
-function ToolbarButton({ label, active, disabled = false, onClick, children }: { label: string; active?: boolean | undefined; disabled?: boolean | undefined; onClick(): void; children: ReactNode }) {
-  return <Tooltip content={label}><Button variant={active ? 'secondary' : 'ghost'} size="sm" aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{children}</Button></Tooltip>
+type EditorShortcut = 'Mod+B' | 'Mod+I' | 'Mod+U' | 'Mod+Z' | 'Mod+Shift+Z'
+type EditorAction = { label: string; icon?: ReactNode; disabled?: boolean; shortcut?: EditorShortcut; run(): void }
+type ToggleAction = EditorAction & { id: string; active: boolean | undefined }
+type CommitAction = (run?: () => void) => void
+
+function availableToggles(schema: Record<string, unknown>, actions: ToggleAction[]) {
+  return actions.filter(action => schema[action.id] !== undefined)
 }
 
-function ToolbarSeparator() {
-  return <span className="mx-1 min-h-5 w-px self-stretch bg-border" role="separator" aria-orientation="vertical" />
+function EditorActionHint({ action }: { action: EditorAction }) {
+  const format = useFormatForDisplay()
+  return <>{action.label}{action.shortcut && <KbdGroup className="ms-auto shrink-0">
+    {format(action.shortcut, { parts: true }).map((key, index) => <Kbd key={index}>{key}</Kbd>)}
+  </KbdGroup>}</>
+}
+
+function EditorMenuActions({ actions, commit }: {
+  actions: readonly (EditorAction | ToggleAction)[]
+  commit: CommitAction
+}) {
+  return actions.map(action => 'active' in action
+    ? <DropdownMenu.CheckboxItem key={action.id} checked={Boolean(action.active)} disabled={action.disabled} closeOnClick
+        onCheckedChange={() => commit(action.run)}>{action.icon}<EditorActionHint action={action} /></DropdownMenu.CheckboxItem>
+    : <DropdownMenu.Item key={action.label} disabled={action.disabled}
+        onSelect={() => commit(action.run)}>{action.icon}<EditorActionHint action={action} /></DropdownMenu.Item>)
+}
+
+function EditorMenu({ label, icon, showLabel = false, align = 'start', children }: {
+  label: string; icon: ReactNode; showLabel?: boolean; align?: 'start' | 'end'
+  children(commit: CommitAction): ReactNode
+}) {
+  const ranAction = useRef(false)
+  const commit: CommitAction = run => { ranAction.current = true; run?.() }
+  return <DropdownMenu onOpenChange={open => { if (open) ranAction.current = false }}>
+    <Tooltip content={label}>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" size={showLabel ? 'sm' : 'icon-sm'} variant="ghost" aria-label={label}
+          onMouseDown={event => event.preventDefault()}>{icon}{showLabel && label}</Button>
+      </DropdownMenu.Trigger>
+    </Tooltip>
+    <DropdownMenu.Content className="w-max max-w-[calc(100vw-2rem)]" align={align} aria-label={label} onCloseAutoFocus={event => {
+      if (ranAction.current) event.preventDefault()
+    }}>
+      {children(commit)}
+    </DropdownMenu.Content>
+  </DropdownMenu>
 }
 
 function createCommands(extensions: Extensions, moduleCommands: readonly NonNullable<RichTextFeatureDefinition['slashCommands']>[number][], openImage: () => void, t: (key: string, options?: { level?: number; defaultValue?: string }) => string): Command[] {
@@ -519,35 +663,6 @@ function createSlashExtension(commands: readonly Command[], language: import('i1
 }
 
 function countWords(value: string): number { return value.trim() ? value.trim().split(/\s+/u).length : 0 }
-
-type SelectedBlock = { readonly id: string; readonly type: string; readonly from: number; readonly to: number; readonly previousSize?: number; readonly nextSize?: number; readonly canMoveUp: boolean; readonly canMoveDown: boolean }
-function selectedBlock(editor: Editor): SelectedBlock | undefined {
-  const { $from } = editor.state.selection
-  for (let depth = $from.depth; depth > 0; depth--) {
-    const node = $from.node(depth)
-    const id = node.attrs.id
-    if (!node.isBlock || typeof id !== 'string' || !node.type.spec.attrs?.id) continue
-    const parent = $from.node(depth - 1)
-    const index = $from.index(depth - 1)
-    const from = $from.before(depth)
-    const previous = index > 0 ? parent.child(index - 1) : undefined
-    const next = index < parent.childCount - 1 ? parent.child(index + 1) : undefined
-    return { id, type: node.type.name, from, to: from + node.nodeSize, ...(previous ? { previousSize: previous.nodeSize } : {}), ...(next ? { nextSize: next.nodeSize } : {}), canMoveUp: Boolean(previous), canMoveDown: Boolean(next) }
-  }
-}
-function moveBlock(editor: Editor, block: SelectedBlock, direction: -1 | 1): void {
-  const node = editor.state.doc.nodeAt(block.from)
-  if (!node) return
-  const transaction = editor.state.tr.delete(block.from, block.to)
-  const insertAt = direction < 0 ? block.from - (block.previousSize ?? 0) : block.from + (block.nextSize ?? 0)
-  editor.view.dispatch(transaction.insert(insertAt, node).scrollIntoView())
-  editor.commands.focus(insertAt + 1)
-}
-function duplicateBlock(editor: Editor, block: SelectedBlock): void {
-  const node = editor.state.doc.nodeAt(block.from)
-  if (!node) return
-  editor.view.dispatch(editor.state.tr.insert(block.to, node).scrollIntoView())
-}
 
 function EditorContentsMenu({ editor }: { readonly editor: Editor }) {
   const [open, setOpen] = useState(false)

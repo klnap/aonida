@@ -5,10 +5,11 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "./button.js"
-import { IconX } from "@tabler/icons-react"
+import { Dialog, DialogOverlay } from "./dialog.js"
+import { icons } from '../icons.js'
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+  return <Dialog data-slot="sheet" {...props} />
 }
 
 function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
@@ -21,19 +22,6 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
-}
-
-function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
-  return (
-    <SheetPrimitive.Backdrop
-      data-slot="sheet-overlay"
-      className={cn(
-        "fixed inset-0 z-50 bg-black/30 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-sm",
-        className
-      )}
-      {...props}
-    />
-  )
 }
 
 function SheetContent({
@@ -50,7 +38,7 @@ function SheetContent({
 }) {
   return (
     <SheetPortal>
-      <SheetOverlay />
+      <DialogOverlay data-slot="sheet-overlay" className="z-50 duration-150" />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         data-side={side}
@@ -72,7 +60,7 @@ function SheetContent({
               />
             }
           >
-            <IconX />
+            <icons.control.close />
             <span className="sr-only">{closeLabel}</span>
           </SheetPrimitive.Close>
         )}

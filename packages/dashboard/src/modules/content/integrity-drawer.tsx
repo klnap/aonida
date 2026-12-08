@@ -104,10 +104,11 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
     (qualityScope === 'all' || (issue.locale ?? 'shared') === qualityScope))
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
     <Drawer.Content onCloseAutoFocus={onAfterClose}>
-      <Drawer.Header><Drawer.Title>{title}</Drawer.Title><Drawer.Description>
-        {view === 'readiness' ? t('integrity.readinessHelp') : view === 'quality' ? t('integrity.qualityHelp') : t('integrity.dependenciesHelp')}
-      </Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-y-auto">
+      <Drawer.Header><Drawer.Title>{title}</Drawer.Title></Drawer.Header>
+      <Drawer.Body className="min-h-0">
+        <Drawer.Description className="mb-4">
+          {view === 'readiness' ? t('integrity.readinessHelp') : view === 'quality' ? t('integrity.qualityHelp') : t('integrity.dependenciesHelp')}
+        </Drawer.Description>
         {result.isPending ? <Text size="small" role="status">{t('integrity.evaluating')}</Text> : result.isError ? <div className="grid gap-3">
           <InlineError error={result.error} retrying={result.isFetching} retry={() => void result.refetch()} />
         </div> : null}
@@ -217,8 +218,9 @@ export function RemovalImpactDrawer({ impact, title, onClose }: { impact: Impact
   const { t } = useTranslation('dashboard')
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
     <Drawer.Content>
-      <Drawer.Header><Drawer.Title>{title}</Drawer.Title><Drawer.Description>{t('integrity.savedImpact')}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-y-auto">
+      <Drawer.Header><Drawer.Title>{title}</Drawer.Title></Drawer.Header>
+      <Drawer.Body className="min-h-0">
+        <Drawer.Description className="mb-4">{t('integrity.savedImpact')}</Drawer.Description>
         <ImpactStatus status={impact.status} />
         <IntegrityIssues issues={impact.issues} />
         {impact.dependencies.length > 0 && <>

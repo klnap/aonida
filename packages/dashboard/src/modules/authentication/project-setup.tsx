@@ -11,6 +11,7 @@ import { useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { bootstrapKey } from '../../core/api/dashboard-queries.js'
 import { AuthLayout, AuthSubmit, PasswordField } from '../../layouts/auth-layout.js'
 import { LocalePicker } from '../localization/locale-picker.js'
+import { suggestLocaleFlag, validLocaleCode } from '../localization/locale-catalogue.js'
 
 /**
  * Protected first-run setup. A fresh installation creates the project, its first content locale and the first
@@ -30,10 +31,11 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
   const [token, setToken] = useState('')
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
+  const localeCode = validLocaleCode(locale)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || (!administratorOnly && !localeCode)) return
     if (password !== confirmation) { setError(message('auth.passwordMismatch')); return }
     setBusy(true)
     setError(undefined)
@@ -42,7 +44,10 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
     const administrator = { name: name.trim(), email: email.trim(), password }
     try {
       if (administratorOnly) await client.provisionAdministrator(administrator, credential)
-      else await client.setupInstallation({ projectName: projectName.trim(), locale: { code: locale }, administrator }, credential)
+      else if (localeCode) {
+        const flag = suggestLocaleFlag(localeCode)
+        await client.setupInstallation({ projectName: projectName.trim(), locale: { code: localeCode, ...(flag ? { flag } : {}) }, administrator }, credential)
+      }
       setPassword(''); setConfirmation('')
       await queryClient.invalidateQueries({ queryKey: bootstrapKey })
     } catch (reason) {
@@ -77,7 +82,7 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
         <p className="text-xs text-muted-foreground">{t('setup.credentialHelp')}</p>
       </Field>
       {error !== undefined && <p role="alert" className="text-sm text-destructive">{messageText(t, error)}</p>}
-      <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !locale.trim()))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
+      <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !localeCode))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
     </FieldGroup></form>}
   </AuthLayout>
 }

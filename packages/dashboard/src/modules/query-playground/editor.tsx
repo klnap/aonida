@@ -1,5 +1,6 @@
 import { basicSetup } from 'codemirror'
-import { closeHoverTooltips, EditorView, hasHoverTooltips, repositionTooltips, runScopeHandlers, tooltips } from '@codemirror/view'
+import { closeHoverTooltips, Decoration, EditorView, hasHoverTooltips, repositionTooltips, runScopeHandlers, tooltips, ViewPlugin } from '@codemirror/view'
+import type { ViewUpdate } from '@codemirror/view'
 import { EditorState, Compartment } from '@codemirror/state'
 import { syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { classHighlighter } from '@lezer/highlight'
@@ -22,6 +23,31 @@ const phrases = {
   Completions: 'completions', Diagnostics: 'diagnostics', 'No diagnostics': 'noDiagnostics',
   'Control character': 'controlCharacter', unfold: 'unfold', 'folded code': 'foldedCode', to: 'to',
 } as const
+
+const indentGuide = Decoration.mark({ class: 'cm-query-indent' })
+
+function visibleIndentGuides(view: EditorView) {
+  const ranges = []
+  let previousLine = -1
+  for (const { from, to } of view.visibleRanges) {
+    for (let position = from; position <= to;) {
+      const line = view.state.doc.lineAt(position)
+      position = line.to + 1
+      if (line.from === previousLine) continue
+      previousLine = line.from
+      const indent = /^[ \t]+/.exec(line.text)?.[0]
+      if (indent) ranges.push(indentGuide.range(line.from, line.from + indent.length))
+    }
+  }
+  return Decoration.set(ranges)
+}
+
+const indentationGuides = ViewPlugin.define(view => ({
+  decorations: visibleIndentGuides(view),
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.viewportChanged) this.decorations = visibleIndentGuides(update.view)
+  },
+}), { decorations: plugin => plugin.decorations })
 
 export interface EditorPosition { anchor: number; head: number; top: number; left: number }
 
@@ -145,7 +171,7 @@ export function QueryEditor({ source, label, schema, variables, position, change
     const parent = tooltipParent.current
     const dark = () => root.classList.contains('dark')
     const extensions = [
-      basicSetup, javascriptLanguage.configure({ top: 'SingleExpression' }), syntaxHighlighting(classHighlighter),
+      basicSetup, indentationGuides, javascriptLanguage.configure({ top: 'SingleExpression' }), syntaxHighlighting(classHighlighter),
       wrapping.current.of(wrapped ? EditorView.lineWrapping : []), mode.current.of(EditorView.darkTheme.of(dark())),
       ...(parent ? [tooltips({ parent, position: 'absolute', tooltipSpace: () => parent.getBoundingClientRect() })] : []),
       labels.current.of(labelsExtension()),
@@ -208,15 +234,16 @@ export function QueryEditor({ source, label, schema, variables, position, change
     editor.dispatch(setDiagnostics(editor.state, diagnostic ? [{ from: position, to: Math.min(position + 1, editor.state.doc.length), severity: 'error', message: diagnostic.message }] : []))
   }, [diagnostic?.position, diagnostic?.message])
   return <div dir="ltr" ref={mount} className="h-full min-h-0 min-w-0
-    [&_.cm-editor]:h-full [&_.cm-editor]:min-w-0 [&_.cm-editor]:bg-background [&_.cm-editor]:text-foreground [&_.cm-editor]:text-[13px]
-    [&_.cm-editor.cm-focused]:outline-none [&_.cm-editor:focus-within_.cm-gutters]:border-s-2 [&_.cm-editor:focus-within_.cm-gutters]:border-s-ring
-    [&_.cm-scroller]:font-['Roboto_Mono',monospace] [&_.cm-scroller]:leading-[1.65] [&_.cm-scroller]:overscroll-contain [&_.cm-scroller]:[scrollbar-width:thin]
-    [&_.cm-content]:py-[9px] [&_.cm-content]:caret-foreground [&_.cm-line]:px-2.5
-    [&_.cm-editor_.cm-gutters]:border-border [&_.cm-editor_.cm-gutters]:bg-muted [&_.cm-editor_.cm-gutters]:text-muted-foreground
+    [&_.cm-editor]:h-full [&_.cm-editor]:min-w-0 [&_.cm-editor]:bg-muted [&_.cm-editor]:text-foreground [&_.cm-editor]:text-[13px]
+    [&_.cm-editor.cm-focused]:outline-none
+    [&_.cm-scroller]:font-['Roboto_Mono',monospace] [&_.cm-scroller]:leading-[1.65] [&_.cm-scroller]:overscroll-contain
+    [&_.cm-content]:py-3 [&_.cm-content]:caret-foreground [&_.cm-line]:ps-2 [&_.cm-line]:pe-4
+    [&_.cm-query-indent]:bg-[repeating-linear-gradient(to_right,var(--border)_0_1px,transparent_1px_2ch)]
+    [&_.cm-editor_.cm-gutters]:border-transparent [&_.cm-editor_.cm-gutters]:bg-transparent [&_.cm-editor_.cm-gutters]:text-muted-foreground
     [&_.cm-editor_.cm-activeLine]:bg-transparent [&_.cm-editor_.cm-activeLineGutter]:bg-transparent
-    [&_.cm-focused_.cm-activeLine]:bg-muted [&_.cm-focused_.cm-activeLineGutter]:bg-accent [&_.cm-focused_.cm-activeLineGutter]:text-foreground
+    [&_.cm-focused_.cm-activeLine]:bg-foreground/5 [&_.cm-focused_.cm-activeLineGutter]:text-foreground
     [&_.cm-editor_.cm-cursor]:border-s-foreground [&_.cm-editor_.cm-dropCursor]:border-s-foreground
-    [&_.cm-editor_.cm-selectionBackground]:bg-accent [&_.cm-focused>.cm-scroller>.cm-selectionLayer_.cm-selectionBackground]:bg-accent [&_.cm-content_::selection]:bg-accent
+    [&_.cm-editor_.cm-selectionBackground]:bg-interactive/10 [&_.cm-focused>.cm-scroller>.cm-selectionLayer_.cm-selectionBackground]:bg-interactive/20 [&_.cm-content_::selection]:bg-interactive/20
     [&_.cm-focused_.cm-matchingBracket]:bg-accent [&_.cm-focused_.cm-matchingBracket]:outline [&_.cm-focused_.cm-matchingBracket]:outline-1 [&_.cm-focused_.cm-matchingBracket]:outline-ring
     [&_.cm-focused_.cm-nonmatchingBracket]:bg-accent [&_.cm-focused_.cm-nonmatchingBracket]:outline [&_.cm-focused_.cm-nonmatchingBracket]:outline-1 [&_.cm-focused_.cm-nonmatchingBracket]:outline-destructive
     [&_.cm-editor:not(.cm-focused)_.cm-matchingBracket]:bg-transparent [&_.cm-editor:not(.cm-focused)_.cm-matchingBracket]:outline-none
@@ -227,6 +254,6 @@ export function QueryEditor({ source, label, schema, variables, position, change
     [&_.cm-editor_.cm-textfield]:rounded-sm [&_.cm-editor_.cm-textfield]:border [&_.cm-editor_.cm-textfield]:border-border [&_.cm-editor_.cm-textfield]:bg-background [&_.cm-editor_.cm-textfield]:text-foreground
     [&_.cm-editor_.cm-button]:rounded-sm [&_.cm-editor_.cm-button]:border [&_.cm-editor_.cm-button]:border-border [&_.cm-editor_.cm-button]:bg-background [&_.cm-editor_.cm-button]:bg-none [&_.cm-editor_.cm-button]:text-foreground
     [&_.cm-editor_.cm-searchMatch]:bg-muted [&_.cm-editor_.cm-selectionMatch]:bg-muted [&_.cm-editor_.cm-searchMatch-selected]:bg-accent
-    [&_.tok-string]:text-success [&_.tok-regexp]:text-success [&_.tok-number]:text-warning [&_.tok-bool]:text-warning
-    [&_.tok-null]:text-destructive [&_.tok-invalid]:text-destructive [&_.tok-comment]:text-muted-foreground [&_.tok-variableName]:text-link [&_.tok-keyword]:text-link" />
+    [&_.tok-string]:text-success [&_.tok-regexp]:text-success [&_.tok-number]:text-warning [&_.tok-bool]:text-link [&_.tok-propertyName]:text-foreground
+    [&_.tok-null]:text-muted-foreground [&_.tok-invalid]:text-destructive [&_.tok-comment]:text-muted-foreground [&_.tok-variableName]:text-link [&_.tok-keyword]:text-link" />
 }

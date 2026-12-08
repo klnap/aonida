@@ -4,7 +4,7 @@ import { Checkbox } from "../../components/ui/checkbox.js"
 import { Select } from "../../components/ui/select.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
-import { IconLanguage as Language } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useRef, useState } from 'react'
 import { useFormContext } from 'react-hook-form'
@@ -34,12 +34,14 @@ function previewText(value: unknown): string {
  * Document-level translation. It requests a suggestion for saved content, lets the editor choose fields, and
  * applies the choice to unsaved form state only. Saving and publication remain the editor's separate actions.
  */
-export function TranslateDocumentControl({ workspace, model, client, metadata, singleLocale, readOnly, prepareValue }: {
+export function TranslateDocumentControl({ workspace, model, client, metadata, singleLocale, readOnly, prepareValue, excludedTarget, preferredSource }: {
   workspace: LocalizationWorkspace
   model: DashboardModel
   client: DashboardClient
   metadata: DashboardBootstrap['localeMetadata'] | undefined
   singleLocale: string | undefined
+  excludedTarget?: string
+  preferredSource?: string
   readOnly: boolean
   prepareValue: (field: DashboardField, value: unknown) => Promise<unknown>
 }) {
@@ -58,8 +60,12 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   const request = useRef(0)
   if (!available || readOnly || workspace.locales.length < 2) return null
 
-  const effectiveTarget = singleLocale ?? target
-  const effectiveSource = source || started.find(locale => locale !== effectiveTarget) || ''
+  const selectedTarget = singleLocale ?? target
+  const effectiveTarget = selectedTarget === excludedTarget ? '' : selectedTarget
+  const effectiveSource = source
+    || (preferredSource && preferredSource !== effectiveTarget && started.includes(preferredSource) ? preferredSource : undefined)
+    || started.find(locale => locale !== effectiveTarget)
+    || ''
   const targetStarted = started.includes(effectiveTarget)
   const reset = () => { request.current++; setSuggestion(undefined); setSelected(new Set()); setBusy(false) }
   const close = () => { reset(); setOpen(false) }
@@ -101,29 +107,29 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
     close()
   }
 
-  const localeItems = workspace.locales.map(variant => <Select.Item key={variant.locale} value={variant.locale} textValue={localeName(variant.locale, metadata)}>
-    <LocaleLabel locale={variant.locale} metadata={metadata} />
-  </Select.Item>)
+  const localeItem = (locale: string) => <Select.Item key={locale} value={locale} textValue={localeName(locale, metadata)}>
+    <LocaleLabel locale={locale} metadata={metadata} />
+  </Select.Item>
 
   return <>
-    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><Language aria-hidden="true" />{t('localization.translateDocument')}</Button>
+    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><icons.localization.translation aria-hidden="true" />{t('localization.translateDocument')}</Button>
     <FocusModal open={open} onOpenChange={next => { if (!next) close() }}>
       <FocusModal.Content>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.translateDialogTitle')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="overflow-y-auto p-6">
+        <FocusModal.Body className="p-6">
           <div className="mx-auto grid max-w-2xl gap-4">
             <FocusModal.Description>{t('localization.translateDialogDescription')}</FocusModal.Description>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="grid gap-1.5"><Label htmlFor="translate-source">{t('localization.translateSource')}</Label>
                 <Select value={effectiveSource} onValueChange={value => { setSource(value); reset() }}>
                   <Select.Trigger id="translate-source"><Select.Value /></Select.Trigger>
-                  <Select.Content>{localeItems}</Select.Content>
+                  <Select.Content>{workspace.locales.map(variant => localeItem(variant.locale))}</Select.Content>
                 </Select>
               </div>
               <div className="grid gap-1.5"><Label htmlFor="translate-target">{t('localization.translateTarget')}</Label>
                 <Select value={effectiveTarget} disabled={Boolean(singleLocale)} onValueChange={value => { setTarget(value); reset() }}>
                   <Select.Trigger id="translate-target"><Select.Value /></Select.Trigger>
-                  <Select.Content>{localeItems}</Select.Content>
+                  <Select.Content>{workspace.locales.filter(variant => variant.locale !== excludedTarget).map(variant => localeItem(variant.locale))}</Select.Content>
                 </Select>
               </div>
             </div>

@@ -1,6 +1,6 @@
 import { Separator } from '../../components/ui/separator.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
-import { message } from '../../i18n/errors.js'
+import { DashboardMessageError, message } from '../../i18n/errors.js'
 import { Shortcut } from '../../components/shortcut.js'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +23,7 @@ import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import { Textarea } from '../../components/ui/textarea.js'
-import { IconPlus as Plus, IconX as XMark } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 
 export function PlaygroundControls() {
   const { t } = useTranslation('dashboard')
@@ -40,8 +40,8 @@ export function PlaygroundControls() {
         <Button size="sm" variant="ghost" onClick={() => setLastAction('transparent')}>{label('transparent')}</Button>
         <Button variant="destructive" onClick={() => setLastAction('danger')}>{label('danger')}</Button>
         <Button loading>{label('loading')}</Button><Button disabled>{label('disabled')}</Button>
-        <Tooltip content={label('add')}><IconButton size="icon" aria-label={label('add')} onClick={() => setLastAction('add')}><Plus aria-hidden /></IconButton></Tooltip>
-        <Tooltip content={label('dismiss')}><IconButton size="icon" aria-label={label('dismiss')} variant="ghost" onClick={() => setLastAction(undefined)}><XMark aria-hidden /></IconButton></Tooltip>
+        <Tooltip content={label('add')}><IconButton size="icon" aria-label={label('add')} onClick={() => setLastAction('add')}><icons.action.create aria-hidden /></IconButton></Tooltip>
+        <Tooltip content={label('dismiss')}><IconButton size="icon" aria-label={label('dismiss')} variant="ghost" onClick={() => setLastAction(undefined)}><icons.control.close aria-hidden /></IconButton></Tooltip>
       </div>
       {lastAction && <Text role="status" size="small">{t('developer.uiPlayground.controls.actionSelected', { action: label(lastAction) })}</Text>}
       <Separator />
@@ -61,8 +61,34 @@ export function PlaygroundControls() {
           <Button size="sm" variant="secondary" onClick={() => dashboardToast.error(message('developer.uiPlayground.controls.errorToast'))}>{label('errorToast')}</Button>
           <Button size="sm" variant="ghost" onClick={() => toast.info(label('infoToast'))}>{label('nativeToast')}</Button>
           <Button size="sm" variant="ghost" onClick={() => dashboardToast.warning(message('developer.uiPlayground.controls.warningToast'))}>{label('warningToast')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => toast(label('defaultToast'), { description: label('toastDescription') })}>{label('defaultToast')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => {
+            toast.promise(new Promise<void>(resolve => window.setTimeout(resolve, 1200)), {
+              id: 'ui-playground-toast',
+              loading: label('toastLoading'),
+              success: label('successToast'),
+              error: label('errorToast'),
+            })
+          }}>{label('loadingToast')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => dashboardToast.info(message('developer.uiPlayground.controls.actionToastTitle'), {
+            description: message('developer.uiPlayground.controls.actionToastDescription'),
+            contextAction: {
+              label: message('common.actions.undo'),
+              run: () => new Promise<void>(resolve => window.setTimeout(resolve, 800)),
+              success: message('developer.uiPlayground.controls.actionToastSuccess'),
+            },
+          })}>{label('actionableToast')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => dashboardToast.error(message('developer.uiPlayground.controls.actionToastFailed'), {
+            contextAction: {
+              label: message('common.actions.retry'),
+              run: async () => {
+                await new Promise<void>(resolve => window.setTimeout(resolve, 800))
+                throw new DashboardMessageError('developer.uiPlayground.controls.actionToastFailed')
+              },
+            },
+          })}>{label('retryToast')}</Button>
           <Button size="sm" variant="ghost" aria-pressed={pending} onClick={() => setPending(value => !value)}>{label('showPending')}</Button>
-          {pending && <Button size="sm" loading aria-busy>{t('common.status.saving')}</Button>}
+          <Button size="sm" loading={pending} onClick={() => setPending(true)}>{t('common.actions.save')}</Button>
         </div>
       </div>
     </Container>

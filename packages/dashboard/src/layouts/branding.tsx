@@ -12,7 +12,7 @@ export type DashboardBranding = {
 type ResolvedBranding = { name: string; logo: ReactNode }
 const defaultBranding: ResolvedBranding = {
   name: 'aonida.',
-  logo: <Wordmark className="h-6 w-auto max-w-36" />,
+  logo: <Wordmark data-slot="dashboard-wordmark" className="h-6 w-auto max-w-36" />,
 }
 const BrandingContext = createContext<ResolvedBranding>(defaultBranding)
 

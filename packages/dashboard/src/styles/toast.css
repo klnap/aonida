@@ -1,0 +1,160 @@
+/* Toast surfaces and icon colors from Medusa UI 4.3.1 and ui-preset 2.23.1.
+   Copyright (c) 2021 Medusajs. MIT License, see ../assets/MEDUSA-LICENSE.txt. */
+.aonida-toaster[data-sonner-toaster] {
+  --toast-shadow:
+    0 0 0 1px rgb(0 0 0 / 8%),
+    0 4px 8px rgb(0 0 0 / 8%),
+    0 8px 16px rgb(0 0 0 / 8%);
+  --toast-success-icon: rgb(16 185 129);
+  --toast-error-icon: rgb(244 63 94);
+  --toast-warning-icon: rgb(249 115 22);
+  --toast-loading-icon: rgb(96 165 250);
+  width: min(440px, calc(100vw - var(--offset-left) - var(--offset-right)));
+  font-family: var(--font-sans);
+}
+
+.aonida-toaster[data-sonner-theme="dark"] {
+  --toast-shadow:
+    0 -1px 0 rgb(255 255 255 / 4%),
+    0 0 0 1px rgb(255 255 255 / 10%),
+    0 4px 8px rgb(0 0 0 / 32%),
+    0 8px 16px rgb(0 0 0 / 32%);
+  --toast-error-icon: rgb(251 113 133);
+  --toast-warning-icon: rgb(251 146 60);
+}
+
+.aonida-toaster[data-sonner-toaster] > .aonida-toast[data-sonner-toast] {
+  display: grid;
+  grid-template-columns: [icon] var(--toast-icon-column, 0px)
+    [body] auto [actions] minmax(0, 1fr) [close] var(--toast-close-column, 0px);
+  align-items: start;
+  width: max-content;
+  min-width: min(360px, 100%);
+  max-width: 100%;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--toast-shadow);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.aonida-toaster > .aonida-toast:has(> [data-icon]:not(:empty)) {
+  --toast-icon-column: 28px;
+}
+
+.aonida-toaster > .aonida-toast:has(> [data-close-button]):not([data-dismissible="false"]) {
+  --toast-close-column: 32px;
+}
+
+.aonida-toaster > .aonida-toast > [data-content] {
+  grid-area: 1 / body / auto / close;
+  min-width: 0;
+}
+
+.aonida-toaster > .aonida-toast > [data-content] > [data-title] {
+  font-weight: 500;
+}
+
+.aonida-toaster > .aonida-toast > [data-content] > [data-description] {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.aonida-toaster > .aonida-toast > [data-content] > :is([data-title], [data-description]):empty {
+  display: none;
+}
+
+.aonida-toaster > .aonida-toast > [data-icon] {
+  grid-area: 1 / icon;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+.aonida-toaster > .aonida-toast > [data-icon]:empty {
+  display: none;
+}
+
+.aonida-toaster > .aonida-toast[data-type="success"] > [data-icon] { color: var(--toast-success-icon); }
+.aonida-toaster > .aonida-toast[data-type="error"] > [data-icon] { color: var(--toast-error-icon); }
+.aonida-toaster > .aonida-toast[data-type="warning"] > [data-icon] { color: var(--toast-warning-icon); }
+.aonida-toaster > .aonida-toast .sonner-loader { color: var(--toast-loading-icon); }
+
+.aonida-toaster[data-sonner-toaster] > .aonida-toast[data-sonner-toast] > [data-close-button] {
+  grid-area: 1 / close;
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.aonida-toaster[data-sonner-toaster] > .aonida-toast[data-sonner-toast] > [data-close-button]:hover {
+  background: var(--neutral-button-hover);
+}
+
+.aonida-toaster[data-sonner-toaster] > .aonida-toast[data-sonner-toast] > [data-close-button]:active {
+  background: var(--neutral-button-pressed);
+}
+
+.aonida-toaster[data-sonner-toaster] > .aonida-toast[data-dismissible="false"] > [data-close-button] {
+  display: none;
+}
+
+.aonida-toaster > .aonida-toast > [data-button] {
+  grid-area: 2 / body;
+  justify-self: start;
+  min-width: 0;
+  margin-top: 12px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--background);
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.aonida-toaster > .aonida-toast:has(> [data-action]) > [data-cancel] {
+  grid-column: actions;
+  margin-inline-start: 8px;
+}
+
+.aonida-toaster > .aonida-toast > [data-action]:not([aria-disabled="true"]):hover {
+  background: var(--accent);
+}
+
+.aonida-toaster > .aonida-toast > [data-action][aria-disabled="true"] {
+  color: var(--muted-foreground);
+  cursor: wait;
+}
+
+.aonida-toaster > .aonida-toast:focus-visible,
+.aonida-toaster > .aonida-toast > :is([data-close-button], [data-button]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Retain Sonner's collapsed stack treatment with the unstyled toast layout. */
+.aonida-toaster > .aonida-toast[data-expanded="false"][data-front="false"] > * {
+  opacity: 0;
+}
+
+@media (max-width: 600px) {
+  .aonida-toaster[data-sonner-toaster][data-x-position="right"] {
+    left: auto;
+    width: min(440px, calc(100vw - var(--mobile-offset-left) - var(--mobile-offset-right)));
+  }
+
+  .aonida-toaster[data-sonner-toaster] > .aonida-toast[data-x-position="right"] {
+    left: auto;
+  }
+}

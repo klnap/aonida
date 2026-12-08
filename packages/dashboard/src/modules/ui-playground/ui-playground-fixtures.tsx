@@ -360,7 +360,7 @@ function EditorialFixtureContent({ client }: { client: FixtureDashboardClient })
         <Heading level="h2">{t('developer.uiPlayground.fixtures.richText')}</Heading>
         <Text size="small" id="fixture-rich-text-description" className="text-muted-foreground">{t('developer.uiPlayground.fixtures.richTextDescription')}</Text>
         <FormProvider {...form}>
-          <RichTextFieldEditor field={field} disabled={false} name="body" client={client} locale="en" focused={false} insideFieldFocus={false} focusLabel={fieldLabel} describedBy="fixture-rich-text-description" onCloseFocus={() => undefined} restoreFieldFocus={() => undefined} />
+          <RichTextFieldEditor field={field} disabled={false} name="body" client={client} locale="en" focused={false} focusLabel={fieldLabel} describedBy="fixture-rich-text-description" onCloseFocus={() => undefined} restoreFieldFocus={() => undefined} />
         </FormProvider>
       </Container>
     </div>

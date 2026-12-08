@@ -1,5 +1,5 @@
 import { workspaceAccess } from './workspace-access.js'
-import { IconKeyboard as Keyboard, IconSearch as MagnifyingGlass, IconStar as Star, IconStarFilled as StarSolid } from '@tabler/icons-react'
+import { icons as dashboardIcons } from '../../components/icons.js'
 import { useHotkeys } from '@tanstack/react-hotkeys'
 import type { UseHotkeyDefinition } from '@tanstack/react-hotkeys'
 import { useQuery } from '@tanstack/react-query'
@@ -23,9 +23,9 @@ export type WorkspaceDestination =
   | { readonly kind: 'home' | 'media' | 'health' | 'trash' | 'playground' }
   | ({ readonly kind: 'asset' } & MediaIdentity)
   | { readonly kind: 'model'; readonly model: string; readonly singleton: boolean; readonly id?: string | undefined; readonly locale?: string | undefined; readonly openMatchedLocale?: boolean }
-  | { readonly kind: 'extension' | 'page'; readonly path: string }
+  | { readonly kind: 'extension' | 'page'; readonly path: string; readonly settings?: true }
 
-export type WorkspaceNavigationEntry = Pick<CommandEntry, 'id' | 'label' | 'icon'> & {
+export type WorkspaceNavigationEntry = Pick<CommandEntry, 'id' | 'label' | 'icon' | 'detail'> & {
   readonly value: WorkspaceDestination
 }
 
@@ -143,13 +143,13 @@ export function useDashboardProductivity(options: {
     }
   }
 
-  const palette: Action = { id: 'command-palette', label: 'productivity.palette', icon: MagnifyingGlass, shortcut: 'Mod+K', run: () => show('commands') }
-  const shortcuts: Action = { id: 'keyboard-shortcuts', label: 'productivity.shortcuts', icon: Keyboard, shortcut: 'Mod+/', run: () => show('shortcuts') }
+  const palette: Action = { id: 'command-palette', label: 'productivity.palette', icon: dashboardIcons.navigation.search, shortcut: 'Mod+K', run: () => show('commands') }
+  const shortcuts: Action = { id: 'keyboard-shortcuts', label: 'productivity.shortcuts', icon: dashboardIcons.navigation.shortcuts, shortcut: 'Mod+/', run: () => show('shortcuts') }
   const favorite: Action = {
     id: 'favorite',
     contexts: ['collection', 'document'],
     label: isFavorite ? 'productivity.unfavorite' : 'productivity.favorite',
-    icon: isFavorite ? StarSolid : Star,
+    icon: isFavorite ? dashboardIcons.action.starred : dashboardIcons.action.favorite,
     available: () => Boolean(preferenceReference),
     run: () => { if (preferenceReference) preferences.toggleFavorite(preferenceReference) },
   }
@@ -319,7 +319,6 @@ export function useDashboardProductivity(options: {
       shortcuts: available.filter(action => action.shortcut || ('commandBarShortcut' in action && action.commandBarShortcut)).map(action => asEntry(action, false)),
       favorites,
       recents,
-      preferencesEnabled: Boolean(scope),
       onDocument: openDocument,
       onMedia: openMedia,
     },

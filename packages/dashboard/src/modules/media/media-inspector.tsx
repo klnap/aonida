@@ -150,10 +150,10 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
       if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
     }}>
       <Drawer.Header><Drawer.Title>{t('media.inspector')}</Drawer.Title><Drawer.Description className="sr-only">{t('media.previewInfo')}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-y-auto"><div className="grid min-w-0 gap-3">{content}</div></Drawer.Body>
+      <Drawer.Body className="min-h-0"><div className="grid min-w-0 gap-3">{content}</div></Drawer.Body>
     </Drawer.Content>
   </Drawer>
-  return <aside className="sticky top-3 grid max-h-[min(76vh,960px)] min-w-0 gap-3 overflow-y-auto rounded-lg border border-border bg-background p-3.5" aria-label={t('media.inspector')}>
+  return <aside className="sticky top-[calc(var(--workspace-header-height,0px)+0.75rem)] grid max-h-[min(76vh,960px)] min-w-0 gap-3 overflow-y-auto rounded-lg border border-border bg-background p-3.5" aria-label={t('media.inspector')}>
     <header className="flex items-center justify-between gap-2">
       <Heading level="h2">{t('media.inspector')}</Heading>
       <Button type="button" variant="ghost" size="sm" onClick={onClose}>{t('media.close')}</Button>

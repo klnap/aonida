@@ -4,6 +4,7 @@ import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { Label } from '../../components/ui/label.js'
+import { Field, FieldLabel } from '../../components/ui/field.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { Select } from "../../components/ui/select.js"
 import { Container } from '../../components/ui/surface.js'
@@ -114,13 +115,13 @@ export function AccessTokens() {
     </Alert>}
     {open && <form className="grid gap-4" onSubmit={event => void create(event)}>
       {!reviewing ? <>
-        <div className="grid gap-1.5"><Label htmlFor="token-name">{t('account.tokens.name')}</Label>
-          <Input id="token-name" required maxLength={32} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></div>
-        <div className="grid gap-1.5"><Label htmlFor="token-expiry">{t('account.tokens.expires')}</Label>
+        <Field><FieldLabel htmlFor="token-name">{t('account.tokens.name')}</FieldLabel>
+          <Input id="token-name" required maxLength={32} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></Field>
+        <Field><FieldLabel htmlFor="token-expiry">{t('account.tokens.expires')}</FieldLabel>
           <Select value={days} onValueChange={setDays}>
             <Select.Trigger id="token-expiry"><Select.Value /></Select.Trigger>
             <Select.Content>{['7', '30', '90', '365'].map(value => <Select.Item key={value} value={value}>{t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
-          </Select></div>
+          </Select></Field>
         <fieldset className="grid gap-2"><legend className="text-foreground text-sm font-medium">{t('account.tokens.capabilities')}</legend>
           {permissions.map(permission => <div key={permission} className="flex items-center gap-2">
             <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => { const next = new Set(current); if (value === true) next.add(permission); else next.delete(permission); return next })} />

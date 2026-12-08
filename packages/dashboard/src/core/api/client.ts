@@ -73,9 +73,10 @@ export class DashboardClient {
       Array.isArray(value.schema.models) && Array.isArray(value.schema.locales))
   }
 
-  updateQueryPlayground(action: Record<string, unknown>): Promise<PresetLibrary> {
-    return this.#mutation('/query-playground', 'POST', action, (value): value is PresetLibrary =>
-      isRecord(value) && Array.isArray(value.presets) && Array.isArray(value.groups))
+  updateQueryPlayground(action: Record<string, unknown>): Promise<PresetLibrary & { createdPresetId?: string }> {
+    return this.#mutation('/query-playground', 'POST', action, (value): value is PresetLibrary & { createdPresetId?: string } =>
+      isRecord(value) && Array.isArray(value.presets) && Array.isArray(value.groups) &&
+      (value.createdPresetId === undefined || isString(value.createdPresetId)))
   }
 
   commentCounts(model: string, id: string, stage: string, signal?: AbortSignal): Promise<CommentCounts> {
@@ -446,6 +447,17 @@ export class DashboardClient {
   async deleteDocument(model: string, id: string, expectedVersion?: number, impactToken?: string): Promise<boolean> {
     const result = await this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'DELETE', { expectedVersion, impactToken }, isDeleted)
     return result.deleted
+  }
+
+  moveToTrash(model: string, id: string, expectedVersion?: number, impactToken?: string) {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}`, 'DELETE',
+      { expectedVersion, impactToken, includeTrashReceipt: true },
+      (value): value is { deleted: boolean; trashReceipt?: Pick<TrashEntry, 'model' | 'id' | 'trashedAt' | 'version'> } =>
+        isRecord(value) && typeof value.deleted === 'boolean' &&
+        (value.trashReceipt === undefined || isRecord(value.trashReceipt) && value.trashReceipt.model === model &&
+          value.trashReceipt.id === id && isString(value.trashReceipt.trashedAt) &&
+          Number.isFinite(Date.parse(value.trashReceipt.trashedAt)) &&
+          (value.trashReceipt.version === undefined || isNumber(value.trashReceipt.version))))
   }
 
   async deleteLocale(model: string, id: string, locale: string, expectedVersion?: number): Promise<boolean> {

@@ -13,7 +13,7 @@ export { parseMessages, resolveConfiguredLanguage, resolveDashboardI18n, resolve
 export type { DashboardI18nConfig, DashboardI18nResources, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 export { isDocumentId } from './identity.js'
 export type { DocumentId } from './identity.js'
-export { defaultLocaleLabel, inferDirection } from './localization.js'
+export { canonicalLocaleCode, defaultLocaleLabel, inferDirection } from './localization.js'
 export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from './localization.js'
 export type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from './management.js'
 export { mediaKinds, mediaSorts } from './media/catalog.js'

@@ -176,6 +176,17 @@ export function dashboardErrorReason(t: TFunction<'dashboard'>, reason?: Operati
     return typeof limit === 'number' && Number.isFinite(limit) && limit >= 0
       ? t('errors.reasons.uploadTooLarge', { limit }) : t('errors.uploadLimit')
   }
+  if (reason === 'localeSelectedByModel') {
+    const { locale, model } = params ?? {}
+    return typeof locale === 'string' && typeof model === 'string'
+      ? t('errors.reasons.localeSelectedByModel', { locale, model }) : t('settings.locales.protectedDeleteBlocker')
+  }
+  if (reason === 'localeTranslationSourceProtected' || reason === 'localeDefaultCannotDelete' ||
+      reason === 'localeFinalCannotDelete' || reason === 'localeHasProtectedUsage') {
+    const locale = params?.locale
+    return typeof locale === 'string'
+      ? t(`errors.reasons.${reason}`, { locale }) : t('settings.locales.protectedDeleteBlocker')
+  }
   return t(`errors.reasons.${reason}`)
 }
 

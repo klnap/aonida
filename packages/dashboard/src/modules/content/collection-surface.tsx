@@ -1,7 +1,7 @@
 import { editorialMenuDensity } from './editorial-components.js'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { ReactNode, Ref } from 'react'
-import { IconFilter as Funnel, IconX as XMark } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -52,7 +52,7 @@ export function CollectionToolbar({ instance, views, searchPlaceholder, refreshi
           <Tooltip content={t('collections.table.addFilter')}>
             <DropdownMenu.Trigger asChild>
               <IconButton ref={addTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.addFilter')} disabled={available.length === 0}>
-                <Funnel aria-hidden="true" />
+                <icons.action.filter aria-hidden="true" />
               </IconButton>
             </DropdownMenu.Trigger>
           </Tooltip>
@@ -72,14 +72,14 @@ export function CollectionToolbar({ instance, views, searchPlaceholder, refreshi
           <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.table.clearAllFilters')} onClick={() => {
             cleared.current = true
             instance.clearFilters()
-          }}><XMark aria-hidden="true" /></IconButton>
+          }}><icons.control.close aria-hidden="true" /></IconButton>
         </Tooltip>}
         {views}
       </div>}
     </div>
     {/* Hide the native bar's duplicate Clear all control. */}
     {hasFilters && (filterRow ?? <div role="region" aria-label={t('collections.table.activeFilters')} tabIndex={0}
-      className="mt-2 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30 [scrollbar-width:thin] [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ring">
+      className="mt-3 max-w-full overflow-x-auto overscroll-x-contain outline-hidden focus-visible:ring-3 focus-visible:ring-ring/30 [&>div]:w-max [&>div]:min-w-full [&>div]:justify-end [&>div]:overflow-visible [&>div]:border-t-0 [&>div]:px-0 [&>div]:py-1 [&>div>div:first-child]:flex-nowrap [&>div>div:first-child]:whitespace-nowrap [&>div>div:first-child>button]:hidden [&>div>div:first-child>div>button:focus-visible]:outline-1 [&>div>div:first-child>div>button:focus-visible]:-outline-offset-2 [&>div>div:first-child>div>button:focus-visible]:outline-ring">
       <DataTable.FilterBar />
     </div>)}
   </div>
@@ -95,7 +95,7 @@ export function CollectionSurface({ title, children, stickyHeaders, ref }: {
   </Container>
 }
 
-/** Keeps the real Medusa header in its horizontal scrollport and follows the outer sticky toolbar. */
+/** Keeps the table header in its horizontal scrollport and follows the outer sticky toolbar. */
 export function CollectionLayout({ heading, toolbar, beforeTable, children, tableSurface = true }: {
   heading: ReactNode; toolbar?: ReactNode; beforeTable?: ReactNode; children: ReactNode; tableSurface?: boolean
 }) {
@@ -109,14 +109,16 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
     const surface = surfaceRef.current
     if (!layout || !surface) return
     const scrollContainer = layout.closest('[data-scroll-restoration-id="dashboard-main"]')
+    const topbar = scrollContainer?.querySelector('[data-slot="workspace-topbar"]')
     const scrollOwner = scrollContainer ?? window
     let frame = 0
     let previousOffset = -1
     const update = () => {
       const scrollport = surface.querySelector('table')?.parentElement
       if (!scrollport) return
-      // Sticky top is relative to Medusa's scrollport, even when only the Dashboard main scrolls vertically.
-      const boundary = toolbarElement?.getBoundingClientRect().bottom ?? scrollContainer?.getBoundingClientRect().top ?? 0
+      // Sticky top is relative to the table's scrollport, even when only the Dashboard main scrolls vertically.
+      const boundary = toolbarElement?.getBoundingClientRect().bottom
+        ?? topbar?.getBoundingClientRect().bottom ?? scrollContainer?.getBoundingClientRect().top ?? 0
       const offset = Math.max(0, boundary - scrollport.getBoundingClientRect().top - scrollport.clientTop)
       if (offset === previousOffset) return
       previousOffset = offset
@@ -128,6 +130,7 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
     const resize = new ResizeObserver(update)
     resize.observe(layout)
     if (toolbarElement) resize.observe(toolbarElement)
+    if (topbar) resize.observe(topbar)
     resize.observe(surface)
     scrollOwner.addEventListener('scroll', schedule, { passive: true })
     update()
@@ -139,9 +142,9 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
     }
   }, [hasToolbar, tableSurface])
 
-  return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-3">
+  return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-4 sm:gap-y-5">
     {heading}
-    {toolbar && <div ref={toolbarRef} className="sticky top-0 z-10 min-w-0 border-b border-b-transparent bg-background py-4 after:pointer-events-none after:absolute after:-bottom-px after:left-1/2 after:w-[100cqw] after:-translate-x-1/2 after:border-b after:border-border">{toolbar}</div>}
+    {toolbar && <div ref={toolbarRef} className="sticky top-[var(--workspace-header-height,0px)] z-10 min-w-0 border-b border-b-transparent bg-background py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border">{toolbar}</div>}
     {beforeTable}
     {tableSurface ? <CollectionSurface ref={surfaceRef} stickyHeaders>{children}</CollectionSurface> : children}
   </div>

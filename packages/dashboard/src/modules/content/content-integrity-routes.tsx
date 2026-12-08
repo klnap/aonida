@@ -7,7 +7,7 @@ import { DashboardMessageError, message, messageText } from '../../i18n/errors.j
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useRef, useState } from 'react'
-import { IconDots as EllipsisHorizontal, IconEye as Eye, IconTrash as Trash } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { StatusBadge } from '../../components/status-badge.js'
@@ -24,6 +24,7 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 import { Drawer } from '../../components/ui/drawer.js'
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
+import { LocaleFlag } from '../../components/locale-flag.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
 import { supportsTrash } from '@aonida/backend/dashboard-contract'
 import { ErrorPanel, InlineError } from '../../components/dashboard-states.js'
@@ -110,7 +111,7 @@ export function ContentHealthRoute() {
             {model && model.localization !== 'none' && <Select size="small" value={scope.selection ?? 'all'} onValueChange={locale => void navigate({ search: { ...search, locale, page: 1 } })}>
               <Select.Trigger className="w-auto max-w-48" aria-label={t('localization.locale')}><Select.Value /></Select.Trigger>
               <Select.Content>
-                <Select.Item value="all">{t('localization.allLocales')}</Select.Item>
+                <Select.Item value="all" textValue={t('localization.allLocales')}><span className="inline-flex items-center gap-2"><LocaleFlag />{t('localization.allLocales')}</span></Select.Item>
                 {(model.effectiveLocales ?? bootstrap?.locales ?? []).map(code => <Select.Item key={code} value={code} textValue={localeName(code, bootstrap?.localeMetadata)}>
                   <LocaleLabel locale={code} metadata={bootstrap?.localeMetadata} />
                 </Select.Item>)}
@@ -145,8 +146,9 @@ export function ContentHealthRoute() {
         event.preventDefault()
         target.focus({ preventScroll: true })
       }}>
-        <Drawer.Header><Drawer.Title className="wrap-anywhere">{shown.title || shown.id}</Drawer.Title><Drawer.Description>{t('integrity.health.findings')}</Drawer.Description></Drawer.Header>
-        <Drawer.Body className="min-h-0 overflow-y-auto overscroll-contain">
+        <Drawer.Header><Drawer.Title className="wrap-anywhere">{shown.title || shown.id}</Drawer.Title></Drawer.Header>
+        <Drawer.Body className="min-h-0">
+          <Drawer.Description className="mb-4">{t('integrity.health.findings')}</Drawer.Description>
           {shown.unavailable ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status">{t('integrity.health.refresh')}</Text>
             <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}>{t('common.actions.retry')}</Button>
@@ -235,7 +237,16 @@ export function TrashRoute() {
         queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model, id] }),
         queryClient.invalidateQueries({ queryKey: ['dashboard', 'content-health', model] }),
       ])
-      dashboardToast.success(message('trash.restored'))
+      const locale = selectedModel && selectedModel.localization !== 'none'
+        ? selected.locales[0] ?? (selectedModel.effectiveLocales ? selectedModel.effectiveLocales[0] : bootstrap?.locales[0])
+        : undefined
+      dashboardToast.success(message('trash.restored'), {
+        contextAction: {
+          label: message('common.actions.openDocument'),
+          run: () => navigate({ to: dashboardRoutes.document, params: { model, id },
+            search: { stage: 'draft', ...(locale ? { locale } : {}) } }),
+        },
+      })
     } catch (reason) {
       setError(reason instanceof DashboardRequestError || reason instanceof DashboardMessageError ? reason : message('trash.restoreFailed'))
       if (!isUnavailableResource(reason)) void impact.refetch()
@@ -330,9 +341,9 @@ export function TrashRoute() {
       }}>
         <Drawer.Header>
           <Drawer.Title className="wrap-anywhere">{selected.title}</Drawer.Title>
-          <Drawer.Description>{purging ? t('trash.deletionPreview') : t('trash.restorePreview')}</Drawer.Description>
         </Drawer.Header>
-        <Drawer.Body className="grid min-h-0 content-start gap-4 overflow-y-auto overscroll-contain">
+        <Drawer.Body className="grid min-h-0 content-start gap-4">
+          <Drawer.Description>{purging ? t('trash.deletionPreview') : t('trash.restorePreview')}</Drawer.Description>
           <div className="justify-self-start"><StatusBadge color="grey">{t('trash.inTrash')}</StatusBadge></div>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-sm [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere">
             <dt>{t('common.content.collection')}</dt><dd>{modelLabel(selected.model)}</dd>
@@ -411,7 +422,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
   }
   return <DropdownMenu>
     <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('trash.documentActions', { document: entry.title })}>
-      <EllipsisHorizontal aria-hidden="true" />
+      <icons.control.menu aria-hidden="true" />
     </IconButton></DropdownMenu.Trigger>
     <DropdownMenu.Content align="end" className="overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
       onCloseAutoFocus={event => {
@@ -419,10 +430,10 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
         openingDrawer.current = false
         event.preventDefault()
       }}>
-      <DropdownMenu.Item onSelect={() => inspect('restore')}><Eye className="me-2 shrink-0" aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => inspect('restore')}><icons.action.preview className="me-2 shrink-0" aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
       {purgeAllowed && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item className="text-destructive" onSelect={() => inspect('purge')}><Trash className="me-2 shrink-0" aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
+        <DropdownMenu.Item className="text-destructive" onSelect={() => inspect('purge')}><icons.action.delete className="me-2 shrink-0" aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

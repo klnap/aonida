@@ -1,11 +1,13 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { IconX } from "@tabler/icons-react";
+import { icons } from '../icons.js'
 import { cn } from "cn";
 import { isValidElement } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./button.js";
 import { Kbd } from "./kbd.js";
+import { ScrollArea } from "./scroll-area.js";
+import { Dialog as ShadcnDialog, DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from "./dialog.js";
 
 type FocusLifecycleHandler = (event: Event) => void;
 type KeyLifecycleHandler = (event: React.KeyboardEvent<HTMLDivElement>) => void;
@@ -29,7 +31,7 @@ function focusEventHandler(
 }
 
 function FocusModalRoot(props: ComponentProps<typeof Dialog.Root>) {
-  return <Dialog.Root modal {...props} />;
+  return <ShadcnDialog modal {...props} />;
 }
 
 function FocusModalContent({
@@ -44,8 +46,8 @@ function FocusModalContent({
   ...props
 }: FocusModalContentProps) {
   return (
-    <Dialog.Portal>
-      <Dialog.Backdrop className="fixed inset-0 isolate z-[60] backdrop-blur-sm duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0" />
+    <DialogPortal>
+      <DialogOverlay />
       <Dialog.Viewport className="rhea fixed inset-0 z-[61] grid grid-cols-1 grid-rows-1 overflow-hidden [--focus-modal-inset:0px] sm:[--focus-modal-inset:0.5rem]
         pt-[max(var(--focus-modal-inset),env(safe-area-inset-top))]
         pr-[max(var(--focus-modal-inset),env(safe-area-inset-right))]
@@ -73,14 +75,14 @@ function FocusModalContent({
             }
           }}
           className={cn(
-            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-foreground/5 duration-100 outline-none sm:rounded-[min(var(--radius-4xl),24px)] dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background text-sm text-foreground border border-border shadow-modal duration-100 outline-none sm:rounded-xl data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
             className,
           )}
         >
           {children}
         </Dialog.Popup>
       </Dialog.Viewport>
-    </Dialog.Portal>
+    </DialogPortal>
   );
 }
 
@@ -95,12 +97,14 @@ function FocusModalHeader({
       {...props}
       data-slot="focus-modal-header"
       className={cn(
-        "flex shrink-0 items-center justify-between gap-4 border-b border-border bg-popover px-4 py-2",
+        "flex shrink-0 items-center justify-between gap-4 border-b border-border bg-background px-4 py-2 rtl:flex-row-reverse",
         className,
       )}
     >
-      <div className="flex shrink-0 items-center gap-2">
-        <Dialog.Close
+      <div className="min-w-0 flex-1 text-left">{children}</div>
+      <div className="flex shrink-0 items-center gap-2 rtl:flex-row-reverse">
+        <Kbd aria-hidden="true">{t("productivity.escapeKey")}</Kbd>
+        <DialogClose
           render={
             <Button
               type="button"
@@ -111,11 +115,9 @@ function FocusModalHeader({
             />
           }
         >
-          <IconX aria-hidden="true" />
-        </Dialog.Close>
-        <Kbd aria-hidden="true">{t("productivity.escapeKey")}</Kbd>
+          <icons.control.close aria-hidden="true" />
+        </DialogClose>
       </div>
-      <div className="min-w-0 flex-1 text-end">{children}</div>
     </header>
   );
 }
@@ -126,7 +128,7 @@ function FocusModalTitle({
   ...props
 }: ComponentProps<typeof Dialog.Title> & { asChild?: boolean }) {
   return (
-    <Dialog.Title
+    <DialogTitle
       {...props}
       data-slot="dialog-title"
       {...(asChild && isValidElement(children)
@@ -134,7 +136,7 @@ function FocusModalTitle({
         : {})}
     >
       {asChild ? undefined : children}
-    </Dialog.Title>
+    </DialogTitle>
   );
 }
 
@@ -144,33 +146,34 @@ function FocusModalDescription({
   ...props
 }: ComponentProps<typeof Dialog.Description> & { asChild?: boolean }) {
   return (
-    <Dialog.Description
+    <DialogDescription
       {...props}
       {...(asChild && isValidElement(children)
         ? { render: children as ReactElement }
         : {})}
     >
       {asChild ? undefined : children}
-    </Dialog.Description>
+    </DialogDescription>
   );
 }
 
 function FocusModalBody({
   children,
   className,
+  scrollArea = true,
   ...props
-}: ComponentProps<"div">) {
+}: ComponentProps<"div"> & { scrollArea?: boolean }) {
+  if (!scrollArea) {
+    return <div {...props} data-slot="focus-modal-body"
+      className={cn("min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain", className)}>{children}</div>;
+  }
   return (
-    <div
-      {...props}
-      data-slot="focus-modal-body"
-      className={cn(
-        "min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain",
-        className,
-      )}
+    <ScrollArea {...props} data-slot="focus-modal-body" className="flex-1"
+      viewportProps={{ className: "overscroll-contain" }}
+      contentClassName={cn("min-h-full", className)}
     >
       {children}
-    </div>
+    </ScrollArea>
   );
 }
 
@@ -184,7 +187,7 @@ function FocusModalFooter({
       {...props}
       data-slot="focus-modal-footer"
       className={cn(
-        "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-popover p-4",
+        "flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-background p-4",
         className,
       )}
     >
@@ -203,14 +206,14 @@ function FocusModalTrigger({
   ...props
 }: AsChildButtonProps) {
   return (
-    <Dialog.Trigger
+    <DialogTrigger
       {...props}
       {...(asChild && isValidElement(children)
         ? { render: children as ReactElement }
         : {})}
     >
       {asChild ? undefined : children}
-    </Dialog.Trigger>
+    </DialogTrigger>
   );
 }
 
@@ -220,14 +223,14 @@ type CloseProps = { asChild?: boolean; children?: ReactNode } & Omit<
 >;
 function FocusModalClose({ asChild, children, ...props }: CloseProps) {
   return (
-    <Dialog.Close
+    <DialogClose
       {...props}
       {...(asChild && isValidElement(children)
         ? { render: children as ReactElement }
         : {})}
     >
       {asChild ? undefined : children}
-    </Dialog.Close>
+    </DialogClose>
   );
 }
 

@@ -1,6 +1,7 @@
 import { createServer as createHttpServer } from 'node:http'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build, createServer } from 'vite'
 import type { InlineConfig, PluginOption } from 'vite'
 import { createDashboardOverlay } from './vite-overlay.js'
@@ -68,8 +69,8 @@ async function browserPath(root: string, host: string, path: string, key: string
   return specifier.startsWith('.') ? specifier : `./${specifier}`
 }
 
-async function dashboardConfig(project: ApplicationConfig, root: string): Promise<InlineConfig> {
-  const host = resolve(root, '.aonida/dashboard')
+async function dashboardConfig(project: ApplicationConfig, root: string, sourceDirectory?: string): Promise<InlineConfig> {
+  const host = resolve(root, sourceDirectory ? '.aonida/dashboard-source' : '.aonida/dashboard')
   const browserEntry = project.dashboard?.entry
   const stylesheet = project.dashboard?.styles
   const extension = browserEntry
@@ -97,10 +98,18 @@ async function dashboardConfig(project: ApplicationConfig, root: string): Promis
     envDir: false,
     envPrefix: ['PUBLIC_', 'TBD_PUBLIC_'],
     publicDir: false,
+    // Let Vite resolve the packaged Dashboard’s SVG asset glob before serving it.
+    optimizeDeps: { exclude: ['@aonida/cms/dashboard', '@aonida/dashboard'] },
     root: host,
     base: '/dashboard/',
-    plugins: [browserBoundary(), react(), stylesheet ? tailwindcss() : false],
-    resolve: { dedupe: ['react', 'react-dom'] },
+    plugins: [browserBoundary(), react(), stylesheet || sourceDirectory ? tailwindcss() : false],
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: sourceDirectory ? {
+        '@aonida/cms/dashboard': resolve(sourceDirectory, 'index.ts'),
+        '@aonida/cms/dashboard.css': resolve(sourceDirectory, 'styles/styles.css'),
+      } : {},
+    },
   }
 }
 
@@ -110,7 +119,10 @@ export async function buildDashboard(project: ApplicationConfig, root: string, o
 }
 
 export async function developDashboard(project: ApplicationConfig, root: string, port: number, api: URL) {
-  const config = await dashboardConfig(project, root)
+  // The Dashboard package ships dist only. Its sibling source is available in the maintainer checkout.
+  const workspaceSource = fileURLToPath(new URL('../../dashboard/src', import.meta.url))
+  const sourceDirectory = await Bun.file(resolve(workspaceSource, 'index.ts')).exists() ? workspaceSource : undefined
+  const config = await dashboardConfig(project, root, sourceDirectory)
   const proxy = { target: api.origin, changeOrigin: false }
   const proxyPaths = ['/api', '/health', '/.well-known']
   if (project.remoteMcp) proxyPaths.push(new URL(project.remoteMcp.resource).pathname)
@@ -124,7 +136,7 @@ export async function developDashboard(project: ApplicationConfig, root: string,
       middlewareMode: { server: http },
       hmr: { server: http },
       fs: {
-        allow: [root],
+        allow: sourceDirectory ? [root, sourceDirectory] : [root],
         deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
           '**/*.server.*', '**/aonida.config.*', '**/cms.config.*', '**/{.aonida,.tbd}/{build,build-*}/**'],
       },

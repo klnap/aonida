@@ -1,4 +1,4 @@
-import { dashboardBasePath, dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
+import { dashboardBasePath, dashboardMediaId, dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate, useRouter } from '@tanstack/react-router'
@@ -8,6 +8,8 @@ import { Text } from '../../components/ui/typography.js'
 import { CreateDocumentForm } from './editor.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { creationTitle } from '../../components/dashboard-format.js'
+import { useDashboardToast } from '../../components/dashboard-toast.js'
+import { message } from '../../i18n/errors.js'
 import { refreshEditorialFeed, refreshMediaQueries, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import type { ReactNode } from 'react'
@@ -23,6 +25,7 @@ export function CreateRoute(): UI {
   const bootstrap = useBootstrap()
   const client = useDashboardClient()
   const navigate = useNavigate()
+  const dashboardToast = useDashboardToast()
   const model = bootstrap.data?.models.find(candidate => candidate.id === id)
   if (!model || model.singleton) return null
 
@@ -48,7 +51,7 @@ export function CreateRoute(): UI {
   if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-auto">
+      <FocusModal.Body className="min-h-0">
         <FocusModal.Description className="mx-auto max-w-xl p-6">{t(search.stage === 'published' ? 'editor.creation.readOnly' : 'errors.methodUnavailable')}</FocusModal.Description>
       </FocusModal.Body>
     </FocusModal.Content>
@@ -57,7 +60,7 @@ export function CreateRoute(): UI {
   if (model.localization !== 'none' && !locale) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 overflow-auto">
+      <FocusModal.Body className="min-h-0">
         <FocusModal.Description className="mx-auto grid max-w-xl gap-4 p-6">{t('localization.chooseModelLocale')}
           <Button type="button" variant="secondary" onClick={dismiss}>{t('common.actions.cancel')}</Button>
         </FocusModal.Description>
@@ -65,7 +68,7 @@ export function CreateRoute(): UI {
     </FocusModal.Content>
   </FocusModal>
 
-  return <CreateDocumentForm key={JSON.stringify([id, locale])} model={model} client={client} locale={locale}
+  return <CreateDocumentForm key={JSON.stringify([id, locale])} model={model} client={client} locale={locale} localeMetadata={bootstrap.data?.localeMetadata}
     modal={{ title: creationTitle(model, t), dismiss, restoreFocus }}
     onCreated={async document => {
       void refreshEditorialFeed(queryClient)
@@ -76,7 +79,24 @@ export function CreateRoute(): UI {
         model: id, search: { ...search, locale: selection, stage: 'draft' as const }, originPage: search.page ?? 1,
         anchor: locale,
       }
-      await navigate({ to: dashboardRoutes.document, params: { model: id, id: document.id },
-        search: { locale: selection, stage: 'draft' }, replace: true, state: { collectionNavigation: origin } })
+      const target = { to: dashboardRoutes.document, params: { model: id, id: document.id },
+        search: { locale: selection, stage: 'draft' as const }, replace: true, state: { collectionNavigation: origin } } as const
+      if (model.upload) {
+        dashboardToast.success(message('media.uploadSuccessToast', { count: 1, total: 1 }), {
+          contextAction: {
+            label: message('common.actions.viewAsset'),
+            run: () => navigate({ to: dashboardRoutes.mediaDetail,
+              params: { id: dashboardMediaId(id, document.id) }, search: { stage: 'draft' }, state: { mediaOrigin: true } }),
+          },
+        })
+      } else {
+        dashboardToast.success(message('common.status.documentCreated'), {
+          contextAction: {
+            label: message('common.actions.openDocument'),
+            run: () => navigate({ ...target, replace: false, search: { ...target.search, locale: document.locale ?? locale } }),
+          },
+        })
+      }
+      await navigate(target)
     }} />
 }

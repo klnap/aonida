@@ -32,8 +32,8 @@ export function InlineError({ error, retry, retrying = false, detail }: ErrorFee
       <Text size="small" className="text-destructive">{messageText(t, error)}</Text>
       {detail !== undefined && <Text size="xsmall" className="text-muted-foreground">{messageText(t, detail)}</Text>}
     </div>
-    {retry && <Button type="button" size="sm" variant="ghost" loading={retrying} aria-busy={retrying}
-      onClick={retry}>{t(retrying ? 'common.status.retrying' : 'common.actions.retry')}</Button>}
+    {retry && <Button type="button" size="sm" variant="ghost" loading={retrying}
+      onClick={retry}>{t('common.actions.retry')}</Button>}
   </div>
 }
 export function NotFound({ title, detail }: { title: string; detail: string }): UI {

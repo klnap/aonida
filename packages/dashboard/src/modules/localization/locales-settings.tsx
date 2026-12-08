@@ -1,79 +1,155 @@
-import { message, messageText } from '../../i18n/errors.js'
-import { Alert } from '../../components/ui/alert.js'
+import { icons as dashboardIcons } from '../../components/icons.js'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import type { ColumnSort } from '@tanstack/react-table'
+import { useTranslation } from 'react-i18next'
+import { inferDirection } from '@aonida/backend/browser'
+import type { ContentLocale, ContentLocaleInput, ModelLocalePolicy } from '@aonida/backend/browser'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import { isDashboardMessage, message, messageText } from '../../i18n/errors.js'
+import type { DashboardMessage } from '../../i18n/errors.js'
+import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert.js'
 import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
-import { Label } from '../../components/ui/label.js'
-import { Checkbox } from "../../components/ui/checkbox.js"
-import { RadioGroup } from "../../components/ui/radio-group.js"
-import { Select } from "../../components/ui/select.js"
-import { Container } from '../../components/ui/surface.js'
-import { Heading } from '../../components/ui/typography.js'
-import { Text } from '../../components/ui/typography.js'
-import { Skeleton } from '../../components/ui/skeleton.js'
+import { Checkbox } from '../../components/ui/checkbox.js'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
 import { Drawer } from '../../components/ui/drawer.js'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import type { FormEvent } from 'react'
-import { useTranslation } from 'react-i18next'
-import type { ContentLocale, ModelLocalePolicy } from '@aonida/backend/browser'
-import { defaultLocaleLabel, inferDirection } from '@aonida/backend/browser'
-import type { ContentLocaleInput } from '@aonida/backend/browser'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import { bootstrapKey, useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../components/ui/field.js'
+import { Input } from '../../components/ui/input.js'
+import { RadioGroup } from '../../components/ui/radio-group.js'
+import { Select } from '../../components/ui/select.js'
+import { Text } from '../../components/ui/typography.js'
+import { Popover } from '../../components/ui/popover.js'
+import { ScrollArea } from '../../components/ui/scroll-area.js'
+import { Tabs } from '../../components/ui/tabs.js'
+import { createDataTableColumnHelper, DataTable, useDataTable } from '../../components/data-table.js'
+import type { DataTableRowData, DataTableRowSelectionState, UseDataTableReturn } from '../../components/data-table.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
-import { localeIdentityKey, LocalePicker, suggestedLocaleCode } from './locale-picker.js'
-import { LocaleLabel } from '../../components/locale-label.js'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
-import { useBootstrap } from '../../core/api/dashboard-queries.js'
+import { useDashboardToast } from '../../components/dashboard-toast.js'
+import { LocaleFlag } from '../../components/locale-flag.js'
+import { localeName } from '../../components/locale-label.js'
+import { bootstrapKey, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { dashboardModelIcon, DashboardModelIconsContext } from '../../core/extensions/dashboard-actions.js'
+import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
+import { Page, Section } from '../../layouts/page.js'
+import { TableSelectionCommandBar } from '../content/selection-command-bar.js'
+import { FlagPicker } from './flag-picker.js'
+import { LocalePicker } from './locale-picker.js'
+import { localeIdentityKey, searchKey, suggestLocaleFlag, validLocaleCode } from './locale-catalogue.js'
 
 const projectLocalizationKey = ['dashboard', 'project-localization'] as const
+const allLocales = { mode: 'all' } as const
+const noLocales: readonly ContentLocale[] = []
+const noModels: DashboardModel[] = []
+const localeColumn = createDataTableColumnHelper<ContentLocale>()
+const modelColumn = createDataTableColumnHelper<DashboardModel>()
+const localeRowId = (locale: ContentLocale) => locale.code
+const modelRowId = (model: DashboardModel) => model.id
+
+type LocalizationEditor =
+  | { kind: 'add' }
+  | { kind: 'edit'; locale: ContentLocale }
+  | { kind: 'policy'; model: DashboardModel; revision: number }
 
 export function LocalesSettings() {
   const { t } = useTranslation('dashboard')
+  const search = useSearch({ from: dashboardRoutes.settings })
+  const navigate = useNavigate({ from: dashboardRoutes.settings })
+  const tab = search.tab ?? 'locales'
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const confirm = useDashboardPrompt()
+  const toast = useDashboardToast()
   const bootstrap = useBootstrap()
+  const icons = useContext(DashboardModelIconsContext)
+  const settingsId = useId()
   const query = useQuery({ queryKey: projectLocalizationKey, queryFn: ({ signal }) => client.getProjectLocalization(signal), staleTime: 30_000 })
-  const [dialog, setDialog] = useState<'add' | ContentLocale>()
-  const [modelDialog, setModelDialog] = useState<DashboardModel>()
+  const [editor, setEditor] = useState<LocalizationEditor>()
   const [modelPolicyStale, setModelPolicyStale] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>()
-  const [notice, setNotice] = useState<ReturnType<typeof message>>()
+  const [error, setError] = useState<DashboardMessage | DashboardRequestError>()
+  const mutating = useRef(false)
+  const openerId = useRef<string | undefined>(undefined)
+  const addButton = useRef<HTMLButtonElement>(null)
 
-  async function refresh() {
+  const state = query.data
+  const locales = state?.locales ?? noLocales
+  const defaultLocale = state?.defaultLocale
+  const canEdit = state?.initialized === true && bootstrap.data?.mutationsAllowed === true
+  const localeRows = useMemo(() => [
+    ...locales.filter(locale => locale.code === defaultLocale),
+    ...locales.filter(locale => locale.code !== defaultLocale),
+  ], [locales, defaultLocale])
+  const models = useMemo(() => bootstrap.data?.models.filter(model => model.localization !== 'none') ?? noModels, [bootstrap.data?.models])
+  const localeByCode = useMemo(() => state
+    ? new Map(locales.map(locale => [locale.code, locale]))
+    : new Map(Object.entries(bootstrap.data?.localeMetadata ?? {})), [state, locales, bootstrap.data?.localeMetadata])
+  const policyUses = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const selection of state?.modelLocaleSelections ?? []) {
+      for (const code of selection.locales) counts.set(code, (counts.get(code) ?? 0) + 1)
+    }
+    return counts
+  }, [state?.modelLocaleSelections])
+
+  function deletionBlocker(locale: ContentLocale): DashboardMessage | undefined {
+    if (locale.code === defaultLocale) return message('settings.locales.defaultDeleteBlocker')
+    if (locales.length <= 1) return message('settings.locales.lastDeleteBlocker')
+    const count = policyUses.get(locale.code)
+    if (count) return message('settings.locales.policyDeleteBlocker', { count })
+  }
+
+  function showEditor(next: LocalizationEditor, triggerId?: string) {
+    if (!canEdit || mutating.current) return
+    openerId.current = triggerId
+    setError(undefined)
+    setModelPolicyStale(false)
+    setEditor(next)
+  }
+
+  function closeEditor() {
+    if (!mutating.current) setEditor(undefined)
+  }
+
+  async function refresh(invalidateContent = true) {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: projectLocalizationKey }),
       queryClient.invalidateQueries({ queryKey: bootstrapKey }),
-      ...['collection', 'document', 'singleton', 'translations', 'global-search', 'search-references', 'content-health', 'integrity']
-        .map(scope => queryClient.invalidateQueries({ queryKey: ['dashboard', scope], refetchType: 'none' })),
+      ...(invalidateContent ? ['collection', 'document', 'singleton', 'translations', 'global-search', 'search-references', 'content-health', 'integrity']
+        .map(scope => queryClient.invalidateQueries({ queryKey: ['dashboard', scope], refetchType: 'none' })) : []),
     ])
   }
 
-  async function mutate(operation: () => Promise<unknown>, success: ReturnType<typeof message>) {
+  async function mutate(operation: () => Promise<unknown>, success: DashboardMessage, invalidateContent = true) {
+    if (!canEdit || mutating.current) return
+    mutating.current = true
     setBusy(true)
     setError(undefined)
-    setNotice(undefined)
     try {
       await operation()
-      setNotice(success)
-      setDialog(undefined)
-      await refresh()
+      toast.success(success)
+      await refresh(invalidateContent)
+      setEditor(undefined)
     } catch (reason) {
+      const failure = reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message('settings.locales.saveFailed')
       if (reason instanceof DashboardRequestError && reason.code === 'CONCURRENCY_CONFLICT') {
+        if (editor?.kind === 'policy') setModelPolicyStale(true)
         await refresh()
-        if (modelDialog) setModelPolicyStale(true)
       }
-      setError(reason instanceof DashboardRequestError ? reason : message('settings.locales.saveFailed'))
+      if (editor) setError(failure)
+      toast.error(failure)
     } finally {
+      mutating.current = false
       setBusy(false)
     }
   }
 
   async function changeDefault(locale: ContentLocale) {
-    if (!await confirm(() => ({
+    if (!await confirm(t => ({
       title: t('settings.locales.defaultTitle'),
       description: t('settings.locales.defaultDescription', { locale: `${locale.label} (${locale.code})` }),
       confirmText: t('settings.locales.setDefault'),
@@ -83,193 +159,534 @@ export function LocalesSettings() {
   }
 
   async function deleteLocale(locale: ContentLocale) {
-    if (!await confirm(() => ({
+    const blocker = deletionBlocker(locale)
+    if (blocker) {
+      toast.error(blocker)
+      return
+    }
+    if (!await confirm(t => ({
       title: t('settings.locales.deleteTitle', { locale: locale.label }),
       description: t('settings.locales.deleteDescription'),
       confirmText: t('settings.locales.delete'),
       cancelText: t('settings.locales.cancel'),
       variant: 'danger',
     }))) return
-    await mutate(() => client.deleteRegisteredLocale(locale.code), message('settings.locales.deleteSuccess', { locale: locale.label }))
+    await mutate(async () => {
+      try {
+        await client.deleteRegisteredLocale(locale.code)
+      } catch (reason) {
+        if (reason instanceof DashboardRequestError && !reason.errorReason) {
+          if (reason.code === 'LOCALE_IN_USE') throw message('settings.locales.protectedDeleteBlocker')
+          if (reason.code === 'DEFAULT_LOCALE_REQUIRED') throw message('settings.locales.defaultDeleteBlocker')
+        }
+        throw reason
+      }
+    }, message('settings.locales.deleteSuccess', { locale: locale.label }))
   }
 
-  const state = query.data
-  return <Container className="grid min-w-0 gap-4 p-0">
-    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-4">
-      <div className="grid gap-1">
-        <Heading level="h1">{t('settings.locales.title')}</Heading>
-        <Text size="small" className="text-muted-foreground">{t('settings.locales.description', { project: state?.projectName ?? t('settings.locales.thisProject') })}</Text>
-      </div>
-      <Button type="button" onClick={() => { setError(undefined); setNotice(undefined); setDialog('add') }} disabled={!state?.initialized}>
-        {t('settings.locales.add')}
-      </Button>
-    </header>
-    <div className="grid gap-3 px-4 pb-4">
-      {notice && <Text role="status" size="small" className="text-link">{messageText(t, notice)}</Text>}
-      {error !== undefined && <Alert variant="destructive"><Text role="alert" size="small">{messageText(t, error)}</Text></Alert>}
-      {query.isPending
-        ? <div className="grid gap-2">{[0, 1].map(item => <Skeleton className="h-16 w-full" key={item} />)}</div>
-        : query.isError
-          ? <Alert variant="destructive"><div className="flex flex-wrap items-center justify-between gap-2">
-            <Text role="alert" size="small">{messageText(t, query.error instanceof DashboardRequestError ? query.error : message('settings.locales.loadFailed'))}</Text>
-            <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>{t('common.actions.retry')}</Button>
-          </div></Alert>
-          : !state?.initialized
-            ? <Alert variant="destructive"><Text size="small">{t('settings.locales.initializeRequired')}</Text></Alert>
-            : <ul className="divide-y divide-border rounded-md border border-border">
-              {state.locales.map(locale => <li key={locale.code} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground" aria-hidden="true">{locale.direction === 'rtl' ? '↤' : '↦'}</span>
-                  <div className="grid min-w-0 gap-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="wrap-anywhere"><LocaleLabel locale={locale.code} metadata={{ [locale.code]: locale }} /></strong>
-                      {locale.code === state.defaultLocale && <Badge color="blue">{t('settings.locales.default')}</Badge>}
-                    </div>
-                    <Text size="small" className="text-muted-foreground">{locale.code} · {locale.direction.toUpperCase()}{locale.flag ? ` · ${locale.flag}` : ''}</Text>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setError(undefined); setNotice(undefined); setDialog(locale) }}>{t('settings.locales.edit')}</Button>
-                  {locale.code !== state.defaultLocale && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void changeDefault(locale)}>{t('settings.locales.setDefault')}</Button>}
-                  {locale.code !== state.defaultLocale && state.locales.length > 1 && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => void deleteLocale(locale)}>{t('settings.locales.delete')}</Button>}
-                </div>
-              </li>)}
-            </ul>}
-      <Text size="xsmall" className="text-muted-foreground">{t('settings.locales.contentHelp')}</Text>
-      <section className="grid gap-3 border-t border-border pt-4" aria-labelledby="model-locales-heading">
-        <div className="grid gap-1"><Heading level="h2" id="model-locales-heading">{t('settings.modelLocales.title')}</Heading>
-          <Text size="small" className="text-muted-foreground">{t('settings.modelLocales.description')}</Text></div>
-        {bootstrap.isPending ? <div className="grid gap-2">{[0, 1].map(item => <Skeleton className="h-16 w-full" key={item} />)}</div>
-          : bootstrap.isError ? <Alert variant="destructive"><Text role="alert" size="small">{t('settings.modelLocales.loadFailed')}</Text></Alert>
-            : <ul className="divide-y divide-border rounded-md border border-border">
-              {(bootstrap.data?.models ?? []).filter(model => model.localization !== 'none').map(model => {
-                const policy = model.localePolicy ?? { mode: 'all' as const }
-                const locales = model.effectiveLocales ?? state?.locales.map(locale => locale.code) ?? []
-                return <li key={model.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                  <div className="grid min-w-0 gap-1"><strong>{model.label}</strong><Text size="xsmall" className="text-muted-foreground">{model.id} · {policy.mode === 'all' ? t('settings.modelLocales.all') : t('settings.modelLocales.selected')} · {locales.map(code => state?.locales.find(locale => locale.code === code)?.label ?? code).join(', ')}</Text></div>
-                  <Button size="sm" variant="secondary" disabled={busy || !state?.initialized} onClick={() => { setError(undefined); setModelDialog(model) }}>{t('settings.modelLocales.edit')}</Button>
-                </li>
-              })}
-            </ul>}
-      </section>
-    </div>
-    <Drawer open={dialog !== undefined} onOpenChange={open => { if (!open && !busy) setDialog(undefined) }}>
-      <Drawer.Content>
+  const policyLabel = (model: DashboardModel) => t(model.localePolicy?.mode === 'selected' ? 'settings.modelLocales.selected' : 'settings.modelLocales.all')
+  const modelLabel = (model: DashboardModel) => model.labels?.plural ?? model.label
+  const localePage = useLocalizationTablePage(localeRows, localeRowId, locale => [locale.label, locale.code],
+    (locale, column) => column === 'code' ? locale.code : locale.label)
+  const modelPage = useLocalizationTablePage(models, modelRowId, model => [modelLabel(model), model.label, policyLabel(model)],
+    (model, column) => column === 'policy' ? policyLabel(model) : modelLabel(model))
+
+  const localeTable = useDataTable({
+    ...localePage,
+    getRowId: localeRowId,
+    isLoading: query.isPending,
+    columns: [
+      localeColumn.select(),
+      localeColumn.accessor('label', {
+        enableSorting: true,
+        header: t('settings.locales.language'),
+        cell: ({ row: { original: locale } }) => <div className="flex items-center gap-2.5">
+          <LocaleFlag flag={locale.flag} size={20} />
+          <bdi className="font-medium">{locale.label}</bdi>
+          {locale.code === defaultLocale && <Badge color="grey">{t('settings.locales.default')}</Badge>}
+        </div>,
+      }),
+      localeColumn.accessor('code', {
+        enableSorting: true,
+        header: t('settings.locales.codeColumn'),
+        cell: ({ getValue }) => <code dir="ltr" className="text-sm text-muted-foreground">{getValue()}</code>,
+      }),
+      localeColumn.display({
+        id: 'actions', size: 96,
+        header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
+        cell: ({ row: { original: locale } }) => {
+          if (!canEdit) return null
+          const triggerId = `${settingsId}-locale-${locale.code}`
+          const blocker = deletionBlocker(locale)
+          return <LocalizationActions id={triggerId} label={locale.label} disabled={busy}>
+            {afterClose => <>
+              <DropdownMenu.Item onSelect={() => afterClose(() => showEditor({ kind: 'edit', locale }, triggerId))}>
+                <dashboardIcons.action.edit />{t('settings.locales.edit')}
+              </DropdownMenu.Item>
+              {locale.code !== defaultLocale && <DropdownMenu.Item onSelect={() => afterClose(() => void changeDefault(locale))}>
+                <dashboardIcons.action.favorite />{t('settings.locales.setDefault')}
+              </DropdownMenu.Item>}
+              <DropdownMenu.Separator />
+              <DropdownMenu.Group>
+                {blocker && <DropdownMenu.Label className="max-w-64 whitespace-normal">{messageText(t, blocker)}</DropdownMenu.Label>}
+                <DropdownMenu.Item variant="destructive" disabled={Boolean(blocker)}
+                  onSelect={() => afterClose(() => void deleteLocale(locale))}>
+                  <dashboardIcons.action.delete />{t('settings.locales.delete')}
+                </DropdownMenu.Item>
+              </DropdownMenu.Group>
+            </>}
+          </LocalizationActions>
+        },
+      }),
+    ],
+  })
+
+  const modelTable = useDataTable({
+    ...modelPage,
+    getRowId: modelRowId,
+    isLoading: bootstrap.isPending,
+    columns: [
+      modelColumn.select(),
+      modelColumn.accessor(modelLabel, {
+        id: 'label', enableSorting: true,
+        header: t('settings.modelLocales.model'),
+        cell: ({ row: { original: model } }) => {
+          const Icon = dashboardModelIcon(model, icons)
+          return <div className="flex items-center gap-2.5">
+            <Icon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden={true} />
+            <bdi className="font-medium">{model.labels?.plural ?? model.label}</bdi>
+          </div>
+        },
+      }),
+      modelColumn.accessor(policyLabel, {
+        id: 'policy', enableSorting: true,
+        header: t('settings.modelLocales.policy'),
+        cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span>,
+      }),
+      modelColumn.display({
+        id: 'locales', header: t('settings.locales.listTitle'),
+        cell: ({ row: { original: model } }) => <ModelLocaleFlags model={model.labels?.plural ?? model.label}
+          codes={model.effectiveLocales ?? (
+            model.localePolicy?.mode === 'selected' ? model.localePolicy.locales : (state ? locales.map(locale => locale.code) : bootstrap.data?.locales ?? [])
+          )} locales={localeByCode} />,
+      }),
+      modelColumn.display({
+        id: 'actions', size: 96,
+        header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
+        cell: ({ row: { original: model } }) => {
+          if (!canEdit) return null
+          const triggerId = `${settingsId}-model-${model.id}`
+          return <LocalizationActions id={triggerId} label={model.labels?.plural ?? model.label} disabled={busy}>
+            {afterClose => <DropdownMenu.Item onSelect={() => afterClose(() => showEditor({ kind: 'policy', model, revision: 0 }, triggerId))}>
+              <dashboardIcons.action.edit />{t('settings.modelLocales.edit')}
+            </DropdownMenu.Item>}
+          </LocalizationActions>
+        },
+      }),
+    ],
+  })
+
+  const title = editor?.kind === 'policy'
+    ? t('settings.modelLocales.editTitle', { model: editor.model.label })
+    : editor?.kind === 'edit' ? t('settings.locales.editTitle', { locale: editor.locale.label }) : t('settings.locales.add')
+
+  return <Page>
+    <Page.Header title={t('settings.locales.title')}
+      subtitle={t('settings.locales.description', {
+        project: state?.projectName || t('settings.locales.thisProject', { defaultValue: 'this project' }),
+        defaultValue: 'Manage content languages and localization policies.',
+      })}
+      actions={tab === 'locales' && <Button ref={addButton} type="button" disabled={!canEdit || busy}
+        onClick={() => showEditor({ kind: 'add' })}>{t('settings.locales.add')}</Button>} />
+    <Page.Body>
+      <Tabs value={tab} onValueChange={value => {
+        if (value !== 'locales' && value !== 'model-policies') return
+        void navigate({ search: (previous: typeof search) => ({ ...previous, tab: value === 'model-policies' ? value : undefined }),
+          resetScroll: false, state: true })
+      }} className="gap-4">
+        <Tabs.List variant="line" aria-label={t('settings.locales.title')}
+          className="w-full justify-start gap-4 border-b border-border p-0 group-data-horizontal/tabs:h-10">
+          <Tabs.Trigger value="locales" className="flex-none rounded-sm px-2 group-data-horizontal/tabs:after:-bottom-px">
+            {t('settings.locales.listTitle')}
+          </Tabs.Trigger>
+          <Tabs.Trigger value="model-policies" className="flex-none rounded-sm px-2 group-data-horizontal/tabs:after:-bottom-px">
+            {t('settings.modelLocales.tab')}
+          </Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="locales">
+          {query.isError ? <Section><SettingsLoadError title={t('settings.locales.loadFailed')} error={query.error}
+            retrying={query.isFetching} retry={() => void query.refetch()} /></Section>
+            : <LocalizationTable instance={localeTable} searchLabel={t('settings.locales.search')}
+              empty={t(state?.initialized === false ? 'settings.locales.initializeRequired' : 'settings.locales.empty')} />}
+        </Tabs.Content>
+        <Tabs.Content value="model-policies">
+          {bootstrap.isError ? <Section><SettingsLoadError title={t('settings.modelLocales.loadFailed')} error={bootstrap.error}
+            retrying={bootstrap.isFetching} retry={() => void bootstrap.refetch()} /></Section>
+            : <LocalizationTable instance={modelTable} searchLabel={t('settings.modelLocales.search')}
+              empty={t('settings.modelLocales.empty')} />}
+        </Tabs.Content>
+      </Tabs>
+    </Page.Body>
+    <Drawer open={editor !== undefined} onOpenChange={open => { if (!open) closeEditor() }}>
+      <Drawer.Content finalFocus={() => {
+        const id = openerId.current
+        return (id && document.getElementById(id)) || addButton.current
+      }}>
         <Drawer.Header>
-          <Drawer.Title>{dialog === 'add' ? t('settings.locales.addTitle') : t('settings.locales.editTitle', { locale: dialog?.label ?? t('settings.locales.title') })}</Drawer.Title>
-          <Drawer.Description>{dialog === 'add' ? t('settings.locales.addDescription') : t('settings.locales.editDescription')}</Drawer.Description>
+          <Drawer.Title>{title}</Drawer.Title>
+          {editor?.kind === 'edit' && <Drawer.Description className="sr-only">{t('settings.locales.editDescription')}</Drawer.Description>}
         </Drawer.Header>
-        {dialog !== undefined && <LocaleForm
-          key={dialog === 'add' ? 'add' : dialog.code}
-          existing={state?.locales ?? []}
-          {...(dialog === 'add' ? {} : { initial: dialog })}
-          isAdd={dialog === 'add'}
-          busy={busy}
-          onCancel={() => setDialog(undefined)}
-          onSave={input => void mutate(
-            () => dialog === 'add' ? client.registerLocale(input) : client.updateLocale(input),
-            dialog === 'add' ? message('settings.locales.registered') : message('settings.locales.updated'),
-          )}
-        />}
+        {editor?.kind === 'policy' && <ModelLocalePolicyForm key={`${editor.model.id}:${editor.revision}`} model={editor.model} locales={locales}
+          defaultLocale={defaultLocale} busy={busy} stale={modelPolicyStale} error={error}
+          onCancel={closeEditor} onReload={() => {
+            const model = models.find(model => model.id === editor.model.id)
+            if (!model) { closeEditor(); return }
+            setEditor({ ...editor, model, revision: editor.revision + 1 })
+            setModelPolicyStale(false)
+            setError(undefined)
+          }} onSave={policy => {
+            const model = editor.model
+            void mutate(() => policy.mode === 'all'
+              ? client.resetModelLocalePolicy(model.id, model.localePolicy ?? allLocales)
+              : client.setModelLocalePolicy(model.id, policy, model.localePolicy ?? allLocales),
+            message('settings.modelLocales.saved', { model: model.label }))
+          }} />}
+        {editor && editor.kind !== 'policy' && <LocaleForm
+          key={editor.kind === 'edit' ? `edit:${editor.locale.code}` : 'add'}
+          existing={locales} initial={editor.kind === 'edit' ? editor.locale : undefined} busy={busy} error={error}
+          onCancel={closeEditor} onSave={input => {
+            const initial = editor.kind === 'edit' ? editor.locale : undefined
+            void mutate(
+              () => initial ? client.updateLocale(input) : client.registerLocale(input),
+              message(initial ? 'settings.locales.updated' : 'settings.locales.registered'),
+              !initial || input.label !== undefined || input.direction !== undefined,
+            )
+          }} />}
       </Drawer.Content>
     </Drawer>
-    <Drawer open={modelDialog !== undefined} onOpenChange={open => { if (!open && !busy) { setModelDialog(undefined); setModelPolicyStale(false) } }}>
-      <Drawer.Content>
-        <Drawer.Header><Drawer.Title>{t('settings.modelLocales.editTitle', { model: modelDialog?.label ?? '' })}</Drawer.Title>
-          <Drawer.Description>{t('settings.modelLocales.editDescription')}</Drawer.Description></Drawer.Header>
-        {modelDialog && <ModelLocalePolicyForm key={modelDialog.id} model={modelDialog} locales={state?.locales ?? []}
-          {...(state?.defaultLocale === undefined ? {} : { defaultLocale: state.defaultLocale })} busy={busy} stale={modelPolicyStale}
-          onCancel={() => { setModelDialog(undefined); setModelPolicyStale(false) }} onReload={() => { setModelDialog(undefined); setModelPolicyStale(false) }} onSave={policy => void mutate(
-            () => policy.mode === 'all'
-              ? client.resetModelLocalePolicy(modelDialog.id, modelDialog.localePolicy ?? { mode: 'all' })
-              : client.setModelLocalePolicy(modelDialog.id, policy, modelDialog.localePolicy ?? { mode: 'all' }),
-            message('settings.modelLocales.saved', { model: modelDialog.label }),
-          )} />}
-      </Drawer.Content>
-    </Drawer>
-  </Container>
+  </Page>
 }
 
-function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, onCancel, onReload, onSave }: {
+function LocalizationActions({ id, label, disabled, children }: {
+  id: string
+  label: string
+  disabled: boolean
+  children(afterClose: (action: () => void) => void): ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const trigger = useRef<HTMLButtonElement>(null)
+  const pending = useRef<(() => void) | undefined>(undefined)
+  return <div className="flex justify-end">
+    <DropdownMenu>
+      <DropdownMenu.Trigger id={id} ref={trigger} disabled={disabled}
+        render={<Button type="button" variant="ghost" size="icon-sm" aria-label={t('settings.locales.actionsFor', { label })} />}>
+        <dashboardIcons.control.menu aria-hidden="true" />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" onCloseAutoFocus={event => {
+        const action = pending.current
+        pending.current = undefined
+        if (!action) return
+        event.preventDefault()
+        trigger.current?.focus({ preventScroll: true })
+        action()
+      }}>{children(action => { pending.current = action })}</DropdownMenu.Content>
+    </DropdownMenu>
+  </div>
+}
+
+const settingsPageSize = 20
+
+function useLocalizationTablePage<T>(
+  rows: readonly T[],
+  getRowId: (row: T) => string,
+  searchValues: (row: T) => string[],
+  sortValue: (row: T, column: string) => string,
+) {
+  const { t, i18n } = useTranslation('dashboard')
+  const [query, setQuery] = useState('')
+  const [requestedPage, setPageIndex] = useState(0)
+  const [sort, setSort] = useState<ColumnSort | null>(null)
+  const [selection, setSelection] = useState<DataTableRowSelectionState>({})
+  const collator = useMemo(() => new Intl.Collator(i18n.language, { sensitivity: 'base', numeric: true }), [i18n.language])
+  const ids = useMemo(() => new Set(rows.map(getRowId)), [rows, getRowId])
+  const existingSelection = useMemo(() => Object.fromEntries(
+    Object.entries(selection).filter(([id, selected]) => selected && ids.has(id)),
+  ), [ids, selection])
+  const term = searchKey(query.trim())
+  const filtered = term ? rows.filter(row => searchValues(row).some(value => searchKey(value).includes(term))) : rows
+  const ordered = sort ? [...filtered].sort((a, b) => {
+    const comparison = collator.compare(sortValue(a, sort.id), sortValue(b, sort.id))
+    return sort.desc ? -comparison : comparison
+  }) : filtered
+  const pageIndex = Math.min(requestedPage, Math.max(0, Math.ceil(ordered.length / settingsPageSize) - 1))
+  const start = pageIndex * settingsPageSize
+
+  useEffect(() => {
+    if (requestedPage !== pageIndex) setPageIndex(pageIndex)
+  }, [pageIndex, requestedPage])
+  useEffect(() => {
+    if (Object.keys(existingSelection).length !== Object.keys(selection).length) setSelection(existingSelection)
+  }, [selection, existingSelection])
+
+  return {
+    data: ordered.slice(start, start + settingsPageSize),
+    rowCount: ordered.length,
+    search: { state: query, debounce: 0, onSearchChange: setQuery },
+    sorting: { state: sort, onSortingChange: setSort },
+    rowSelection: { state: existingSelection, onRowSelectionChange: setSelection },
+    commands: [{ label: t('collections.selection.deselect'), shortcut: 'Escape', action: () => setSelection({}) }],
+    pagination: {
+      state: { pageIndex, pageSize: settingsPageSize },
+      onPaginationChange: (page: { pageIndex: number }) => setPageIndex(page.pageIndex),
+    },
+  }
+}
+
+function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, empty }: {
+  instance: UseDataTableReturn<T>
+  searchLabel: string
+  empty: string
+}) {
+  const { t } = useTranslation('dashboard')
+  return <Section aria-busy={instance.options.isLoading} className="overflow-hidden">
+    <DataTable instance={instance}>
+      <Section.Header>
+        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} placeholder={searchLabel} /></div>
+      </Section.Header>
+      <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
+      {!instance.options.isLoading && <DataTable.Pagination translations={{
+        of: t('collections.table.pagination.of'),
+        results: t('collections.table.pagination.results'),
+        pages: t('collections.table.pagination.pages'),
+        prev: t('collections.table.pagination.previous'),
+        next: t('collections.table.pagination.next'),
+      }} />}
+    </DataTable>
+    <TableSelectionCommandBar instance={instance} selectedLabel={count => t('collections.selection.selected', { count })} />
+  </Section>
+}
+
+function ModelLocaleFlags({ model, codes, locales }: {
+  model: string
+  codes: readonly string[]
+  locales: ReadonlyMap<string, { label?: string; flag?: string }>
+}) {
+  const { t } = useTranslation('dashboard')
+  if (!codes.length) return <span className="text-muted-foreground">{t('settings.modelLocales.noLocales')}</span>
+  const visible = codes.slice(0, 3)
+  const remaining = codes.length - visible.length
+  return <Popover>
+    <Popover.Trigger asChild>
+      <Button type="button" variant="ghost" size="sm" className="-ms-2 gap-1.5 px-2"
+        aria-label={t('settings.modelLocales.viewLocales', { model })}>
+        <span className="flex -space-x-1 rtl:space-x-reverse">
+          {visible.map(code => <span key={code} className="flex rounded-full bg-card ring-1 ring-card">
+            <LocaleFlag flag={locales.get(code)?.flag} size={18} />
+          </span>)}
+        </span>
+        {remaining > 0 && <span className="text-xs tabular-nums text-muted-foreground">+{remaining}</span>}
+      </Button>
+    </Popover.Trigger>
+    <Popover.Content align="start" className="max-w-(--available-width) gap-3">
+      <Popover.Title>{t('settings.modelLocales.viewLocales', { model })}</Popover.Title>
+      <ScrollArea className="max-h-[min(16rem,calc(var(--available-height)-4rem))]"
+        viewportProps={{ tabIndex: 0, 'aria-label': t('settings.locales.listTitle') }}>
+        <ul className="grid gap-2">
+          {codes.map(code => <li key={code} className="flex items-center gap-2">
+            <LocaleFlag flag={locales.get(code)?.flag} size={18} />
+            <bdi className="min-w-0 flex-1 wrap-anywhere">{locales.get(code)?.label ?? code}</bdi>
+            <code dir="ltr" className="text-xs text-muted-foreground">{code}</code>
+          </li>)}
+        </ul>
+      </ScrollArea>
+    </Popover.Content>
+  </Popover>
+}
+
+function SettingsLoadError({ title, error, retry, retrying }: { title: string; error: unknown; retry(): void; retrying: boolean }) {
+  const { t } = useTranslation('dashboard')
+  return <div className="p-4 sm:px-6">
+    <Alert variant="destructive">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-1">
+          <AlertTitle>{title}</AlertTitle>
+          {error instanceof DashboardRequestError && <AlertDescription>{messageText(t, error)}</AlertDescription>}
+        </div>
+        <Button type="button" variant="secondary" size="sm" onClick={retry} loading={retrying}>{t('common.actions.retry')}</Button>
+      </div>
+    </Alert>
+  </div>
+}
+
+function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, error, onCancel, onReload, onSave }: {
   model: DashboardModel
   locales: readonly ContentLocale[]
-  defaultLocale?: string
+  defaultLocale: string | undefined
   busy: boolean
   stale: boolean
+  error: DashboardMessage | DashboardRequestError | undefined
   onCancel(): void
   onReload(): void
   onSave(policy: ModelLocalePolicy): void
 }) {
   const { t } = useTranslation('dashboard')
-  const initial = model.localePolicy ?? { mode: 'all' as const }
-  const [mode, setMode] = useState<'all' | 'selected'>(initial.mode)
-  const [selected, setSelected] = useState<string[]>(initial.mode === 'selected' ? [...initial.locales] : [])
-  const toggle = (code: string, checked: boolean) => setSelected(current => checked
-    ? [...new Set([...current, code])].sort()
-    : current.filter(locale => locale !== code))
-  const defaultExcluded = mode === 'selected' && defaultLocale !== undefined && !selected.includes(defaultLocale)
-  return <form className="grid gap-4 px-6 py-4" onSubmit={event => { event.preventDefault(); onSave(mode === 'all' ? { mode: 'all' } : { mode: 'selected', locales: [...selected].sort() }) }}>
-    <RadioGroup aria-label={t('settings.modelLocales.policy')} value={mode} onValueChange={value => { if (value === 'all' || value === 'selected') setMode(value) }}>
-      <div className="grid gap-2 rounded-md border border-border p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-all" value="all" /><Label htmlFor="model-locales-all">{t('settings.modelLocales.all')}</Label></div>
-        <Text size="xsmall" className="ps-6 text-muted-foreground">{t('settings.modelLocales.allHelp')}</Text></div>
-      <div className="grid gap-2 rounded-md border border-border p-3"><div className="flex items-center gap-2"><RadioGroup.Item id="model-locales-selected" value="selected" /><Label htmlFor="model-locales-selected">{t('settings.modelLocales.selected')}</Label></div>
-        <Text size="xsmall" className="ps-6 text-muted-foreground">{t('settings.modelLocales.selectedHelp')}</Text></div>
-    </RadioGroup>
-    {mode === 'selected' && <fieldset className="grid gap-2" disabled={busy}>
-      <legend className="text-sm font-medium">{t('settings.modelLocales.choose')}</legend>
-      {locales.map(locale => <label key={locale.code} className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted">
-        <Checkbox checked={selected.includes(locale.code)} onCheckedChange={checked => toggle(locale.code, checked === true)} />
-        <LocaleLabel locale={locale.code} metadata={{ [locale.code]: locale }} />
-      </label>)}
-      {!selected.length && <Text role="alert" size="small" className="text-destructive">{t('settings.modelLocales.selectAtLeastOne')}</Text>}
-    </fieldset>}
-    {defaultExcluded && <Alert variant="warning"><Text size="small">{t('settings.modelLocales.defaultExcluded')}</Text></Alert>}
-    {mode === 'selected' && <Alert variant="warning"><Text size="small">{t('settings.modelLocales.restrictionWarning')}</Text></Alert>}
-    {stale && <Alert variant="warning"><div className="grid gap-2"><Text role="alert" size="small">{t('settings.modelLocales.stale')}</Text>
-      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onReload}>{t('settings.modelLocales.reload')}</Button></div></Alert>}
-    <Drawer.Footer><Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
-      <Button type="submit" loading={busy} disabled={busy || stale || mode === 'selected' && selected.length === 0}>{t('settings.locales.save')}</Button></Drawer.Footer>
-  </form>
-}
-
-function LocaleForm({ existing, initial, isAdd, busy, onCancel, onSave }: {
-  existing: readonly ContentLocale[]
-  initial?: ContentLocale
-  isAdd: boolean
-  busy: boolean
-  onCancel(): void
-  onSave(input: ContentLocaleInput): void
-}) {
-  const { t } = useTranslation('dashboard')
-  const [code, setCode] = useState(initial?.code ?? suggestedLocaleCode(existing.map(item => item.code)))
-  const [label, setLabel] = useState(initial?.label ?? '')
-  const [direction, setDirection] = useState<'ltr' | 'rtl'>(initial?.direction ?? inferDirection('en'))
-  const [directionCustomized, setDirectionCustomized] = useState(initial !== undefined)
-  const [flag, setFlag] = useState(initial?.flag ?? '')
-  const duplicate = isAdd && existing.some(item => localeIdentityKey(item.code) === localeIdentityKey(code))
-  const onCodeChange = (next: string) => {
-    setCode(next)
-    if (!directionCustomized) setDirection(inferDirection(next))
-  }
+  const id = useId()
+  const initial = model.localePolicy ?? allLocales
+  const [mode, setMode] = useState<ModelLocalePolicy['mode']>(initial.mode)
+  const [selected, setSelected] = useState(() => new Set(initial.mode === 'selected' ? initial.locales : []))
+  const selectedCodes = locales.filter(locale => selected.has(locale.code)).map(locale => locale.code)
+  const defaultExcluded = mode === 'selected' && defaultLocale !== undefined && !selectedCodes.includes(defaultLocale)
+  const invalid = mode === 'selected' && selectedCodes.length === 0
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    onSave({ code, label: label.trim() || defaultLocaleLabel(code), direction, flag: flag.trim() ? flag.trim().toUpperCase() : null })
+    if (busy || stale || invalid) return
+    onSave(mode === 'all' ? allLocales : { mode: 'selected', locales: selectedCodes.sort() })
   }
 
-  return <form className="grid gap-4 px-6 py-4" onSubmit={submit}>
-    {isAdd
-      ? <LocalePicker code={code} registered={existing.map(item => item.code)} disabled={busy} onChange={onCodeChange} />
-      : <div className="grid gap-1"><Label htmlFor="locale-code">{t('settings.locales.immutableCode')}</Label><Input id="locale-code" value={code} readOnly disabled /></div>}
-    {duplicate && <Text role="alert" size="small" className="text-destructive">{t('settings.locales.alreadyExists')}</Text>}
-    <div className="grid gap-1"><Label htmlFor="locale-label">{t('settings.locales.label')}</Label><Input id="locale-label" value={label} maxLength={120} disabled={busy} onChange={event => setLabel(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} /></div>
-    <div className="grid gap-1"><Label htmlFor="locale-direction">{t('settings.locales.direction')}</Label><Select value={direction} onValueChange={value => { setDirection(value as 'ltr' | 'rtl'); setDirectionCustomized(true) }} disabled={busy}>
-      <Select.Trigger id="locale-direction"><Select.Value /></Select.Trigger><Select.Content><Select.Item value="ltr">{t('settings.locales.leftToRight')}</Select.Item><Select.Item value="rtl">{t('settings.locales.rightToLeft')}</Select.Item></Select.Content>
-    </Select></div>
-    <div className="grid gap-1"><Label htmlFor="locale-flag">{t('settings.locales.flag')}</Label><Input id="locale-flag" value={flag} maxLength={2} disabled={busy} onChange={event => setFlag(event.target.value.toUpperCase())} placeholder={t('settings.locales.flagExample')} /></div>
+  return <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
+    <Drawer.Body className="grid content-start gap-5">
+      <Drawer.Description>{t('settings.modelLocales.editDescription')}</Drawer.Description>
+      <RadioGroup aria-label={t('settings.modelLocales.policy')} disabled={busy || stale} value={mode}
+        onValueChange={value => { if (value === 'all' || value === 'selected') setMode(value) }}>
+        {(['all', 'selected'] as const).map(policy => <FieldLabel key={policy} htmlFor={`${id}-${policy}`}>
+          <Field orientation="horizontal" className="rounded-lg border border-border py-3 [&:has([data-checked])]:bg-accent">
+            <RadioGroup.Item id={`${id}-${policy}`} value={policy} aria-labelledby={`${id}-${policy}-label`} aria-describedby={`${id}-${policy}-help`} />
+            <FieldContent>
+              <span id={`${id}-${policy}-label`}>{t(`settings.modelLocales.${policy}`)}</span>
+              <FieldDescription id={`${id}-${policy}-help`}>{t(`settings.modelLocales.${policy}Help`)}</FieldDescription>
+            </FieldContent>
+          </Field>
+        </FieldLabel>)}
+      </RadioGroup>
+      {mode === 'selected' && <FieldSet disabled={busy || stale} className="gap-1">
+        <FieldLegend variant="label">{t('settings.modelLocales.choose')}</FieldLegend>
+        {locales.map(locale => <FieldLabel key={locale.code} className="w-full cursor-pointer items-center rounded-md px-2 py-2 hover:bg-muted">
+          <Checkbox checked={selected.has(locale.code)} disabled={busy || stale} onCheckedChange={checked => {
+            setSelected(current => {
+              const next = new Set(current)
+              if (checked === true) next.add(locale.code)
+              else next.delete(locale.code)
+              return next
+            })
+          }} />
+          <LocaleFlag flag={locale.flag} size={18} />
+          <bdi className="min-w-0 flex-1 wrap-anywhere">{locale.label}</bdi>
+          <code dir="ltr" className="shrink-0 text-xs font-normal text-muted-foreground">{locale.code}</code>
+        </FieldLabel>)}
+        {invalid && <FieldDescription role="alert">{t('settings.modelLocales.selectAtLeastOne')}</FieldDescription>}
+      </FieldSet>}
+      {defaultExcluded && <Alert variant="warning"><Text size="small">{t('settings.modelLocales.defaultExcluded')}</Text></Alert>}
+      {mode === 'selected' && <FieldDescription>{t('settings.modelLocales.restrictionWarning')}</FieldDescription>}
+      {error && <Alert variant="destructive" role="status"><Text size="small">{messageText(t, error)}</Text></Alert>}
+      {stale && <Alert variant="warning"><div className="grid gap-2">
+        <Text role="alert" size="small">{t('settings.modelLocales.stale')}</Text>
+        <Button type="button" size="sm" variant="secondary" onClick={onReload}>{t('settings.modelLocales.reload')}</Button>
+      </div></Alert>}
+    </Drawer.Body>
     <Drawer.Footer>
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
-      <Button type="submit" loading={busy} disabled={busy || duplicate || !code.trim() || Boolean(label && !label.trim())}>{t('settings.locales.save')}</Button>
+      <Button type="submit" loading={busy} disabled={stale || invalid}>{t('settings.modelLocales.save')}</Button>
+    </Drawer.Footer>
+  </form>
+}
+
+function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
+  existing: readonly ContentLocale[]
+  initial: ContentLocale | undefined
+  busy: boolean
+  error: DashboardMessage | DashboardRequestError | undefined
+  onCancel(): void
+  onSave(input: ContentLocaleInput): void
+}) {
+  const { t, i18n } = useTranslation('dashboard')
+  const id = useId()
+  const [preset, setPreset] = useState<string | null>(null)
+  const [codeOverride, setCodeOverride] = useState<string>()
+  const [labelOverride, setLabelOverride] = useState<string>()
+  const [direction, setDirection] = useState(initial?.direction)
+  const [flagOverride, setFlagOverride] = useState<string | null>()
+  const code = initial?.code ?? codeOverride ?? preset ?? ''
+  const canonical = initial ? code : validLocaleCode(code)
+  const duplicate = !initial && canonical !== undefined && existing.some(item => localeIdentityKey(item.code) === localeIdentityKey(canonical))
+  const codeError = duplicate ? t('settings.locales.alreadyExists') : undefined
+  const label = labelOverride ?? initial?.label ?? (canonical ? localeName(canonical, undefined, i18n.language) : '')
+  const flag = flagOverride !== undefined ? flagOverride : initial ? initial.flag ?? null : suggestLocaleFlag(canonical ?? '')
+  const savedLabel = label.trim()
+  const labelError = labelOverride !== undefined && !savedLabel
+    ? t('settings.locales.displayNameRequired', { defaultValue: 'Enter a display name.' }) : undefined
+  const valid = (initial !== undefined || preset !== null) && canonical !== undefined &&
+    !duplicate && savedLabel.length > 0 && savedLabel.length <= 120
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !valid || !canonical) return
+    const savedDirection = direction ?? inferDirection(canonical)
+    onSave(initial ? {
+      code: canonical,
+      ...(savedLabel !== initial.label && { label: savedLabel }),
+      ...(savedDirection !== initial.direction && { direction: savedDirection }),
+      ...(flagOverride !== undefined && { flag }),
+    } : { code: canonical, label: savedLabel, direction: savedDirection, flag })
+  }
+
+  const metadataFields = <>
+    <Field className="gap-2" data-invalid={Boolean(labelError)}>
+      <FieldLabel htmlFor={`${id}-label`}>{t('settings.locales.label')}</FieldLabel>
+      <Input id={`${id}-label`} value={label} maxLength={120} disabled={busy} dir="auto"
+        aria-invalid={Boolean(labelError)} aria-describedby={labelError ? `${id}-label-error` : undefined}
+        onChange={event => setLabelOverride(event.target.value)} placeholder={t('settings.locales.defaultLabelExample')} />
+      {labelError && <FieldError id={`${id}-label-error`}>{labelError}</FieldError>}
+    </Field>
+    <FlagPicker flag={flag} disabled={busy} onChange={setFlagOverride} />
+  </>
+
+  return <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
+    <Drawer.Body>
+      {!initial && <Drawer.Description className="sr-only">{t('settings.locales.addDescription')}</Drawer.Description>}
+      <FieldGroup className="gap-5">
+        {initial ? <>
+          <Field className="gap-2">
+            <FieldLabel htmlFor={`${id}-code`}>{t('settings.locales.code')}</FieldLabel>
+            <Input id={`${id}-code`} value={code} readOnly dir="ltr" />
+          </Field>
+          {metadataFields}
+        </> : <LocalePicker code={code} registered={existing.map(item => item.code)} disabled={busy}
+          error={codeError} preset={{ selection: preset, onSelect: setPreset }}
+          onChange={value => setCodeOverride(value === preset ? undefined : value)}>
+          {metadataFields}
+        </LocalePicker>}
+        {initial && <Collapsible>
+          <CollapsibleTrigger render={<Button type="button" variant="ghost" className="group -ms-2 gap-2 px-2 text-muted-foreground" />}>
+            <dashboardIcons.control.down className="group-data-panel-open:rotate-180" aria-hidden="true" />
+            {t('settings.locales.advanced')}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <Field className="mt-2 gap-2">
+              <FieldLabel htmlFor={`${id}-direction`}>{t('settings.locales.direction')}</FieldLabel>
+              <Select value={direction ?? initial.direction} onValueChange={value => {
+                if (value === 'ltr' || value === 'rtl') setDirection(value)
+              }} disabled={busy}>
+                <Select.Trigger id={`${id}-direction`} aria-describedby={`${id}-direction-help`}>
+                  <Select.Value>{t((direction ?? initial.direction) === 'rtl' ? 'settings.locales.rightToLeft' : 'settings.locales.leftToRight')}</Select.Value>
+                </Select.Trigger>
+                <Select.Content>
+                  <Select.Item value="ltr">{t('settings.locales.leftToRight')}</Select.Item>
+                  <Select.Item value="rtl">{t('settings.locales.rightToLeft')}</Select.Item>
+                </Select.Content>
+              </Select>
+              <FieldDescription id={`${id}-direction-help`}>{t('settings.locales.directionHelp')}</FieldDescription>
+            </Field>
+          </CollapsibleContent>
+        </Collapsible>}
+        {error && <Alert variant="destructive" role="status"><Text size="small">{messageText(t, error)}</Text></Alert>}
+      </FieldGroup>
+    </Drawer.Body>
+    <Drawer.Footer>
+      <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
+      <Button type="submit" loading={busy} disabled={!valid}>
+        {t(initial ? 'settings.locales.save' : 'settings.locales.add')}
+      </Button>
     </Drawer.Footer>
   </form>
 }

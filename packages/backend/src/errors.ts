@@ -71,6 +71,11 @@ export const operationErrorReasons = [
   'commentMentionUnavailable',
   'commentContentUnsupported',
   'commentFieldUnavailable',
+  'localeTranslationSourceProtected',
+  'localeDefaultCannotDelete',
+  'localeFinalCannotDelete',
+  'localeSelectedByModel',
+  'localeHasProtectedUsage',
 ] as const
 export type OperationErrorReason = typeof operationErrorReasons[number]
 

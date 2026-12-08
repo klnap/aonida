@@ -1,6 +1,6 @@
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
-import { Label } from '../../components/ui/label.js'
+import { Field, FieldDescription, FieldLabel } from '../../components/ui/field.js'
 import { Container } from '../../components/ui/surface.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
@@ -58,11 +58,11 @@ export function ConnectedApplications() {
     {applications.isError ? <Text size="small" className="text-destructive">{t('account.apps.loadFailed')}</Text> : remote && !remote.enabled ? <Text size="small" className="text-muted-foreground">{t('account.apps.disabled')}</Text> : <>
       {remote?.resource && <Text size="xsmall" className="text-muted-foreground">{t('account.apps.endpoint')}: <code>{remote.resource}</code></Text>}
       {open && <form className="grid gap-4" onSubmit={event => void register(event)}>
-        <div className="grid gap-1.5"><Label htmlFor="app-name">{t('account.apps.name')}</Label>
-          <Input id="app-name" required maxLength={64} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></div>
-        <div className="grid gap-1.5"><Label htmlFor="app-uris">{t('account.apps.redirectUris')}</Label>
+        <Field><FieldLabel htmlFor="app-name">{t('account.apps.name')}</FieldLabel>
+          <Input id="app-name" required maxLength={64} value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></Field>
+        <Field><FieldLabel htmlFor="app-uris">{t('account.apps.redirectUris')}</FieldLabel>
           <Textarea id="app-uris" required rows={3} spellCheck={false} value={uris} onChange={event => setUris(event.target.value)} aria-describedby="app-uris-help" />
-          <Text id="app-uris-help" size="xsmall" className="text-muted-foreground">{t('account.apps.redirectUrisHelp')}</Text></div>
+          <FieldDescription id="app-uris-help">{t('account.apps.redirectUrisHelp')}</FieldDescription></Field>
         {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
         <div className="flex gap-2">
           <Button type="submit" loading={busy} disabled={busy || !name.trim() || redirectUris.length === 0 || redirectUris.length > 5}>{t('account.apps.registerAction')}</Button>

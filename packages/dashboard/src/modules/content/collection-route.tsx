@@ -5,7 +5,8 @@ import { SpreadsheetCell, useSpreadsheet } from './spreadsheet-editing.js'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate, useParams, useRouter, useRouterState, useSearch } from '@tanstack/react-router'
-import { IconAdjustmentsHorizontal as Adjustments, IconMenu2 as BarsThree, IconChevronDown as ChevronDownMini, IconChevronUp as ChevronUpMini, IconDots as EllipsisHorizontal, IconSearch as MagnifyingGlass, IconEdit as PencilSquare, IconTrash as Trash } from '@tabler/icons-react'
+import { IconMenu2 as BarsThree } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -229,16 +230,18 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
     <Tooltip content={t('collections.columns.configure')}>
       <DropdownMenu.Trigger asChild>
         <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.columns.configure')}>
-          <Adjustments aria-hidden="true" />
+          <icons.action.configure aria-hidden="true" />
         </IconButton>
       </DropdownMenu.Trigger>
     </Tooltip>
     <DropdownMenu.Content align="end" className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
-      <DropdownMenu.Label className="px-2 py-1 text-muted-foreground">{t('collections.columns.show')}</DropdownMenu.Label>
-      {columns.map(column => <DropdownMenu.CheckboxItem key={column.id} checked={visibility[column.id] !== false}
-        disabled={!column.hideable} onCheckedChange={checked => onVisibility(column.id, checked === true)}>
-        <span className="max-w-56 truncate">{column.label}</span>
-      </DropdownMenu.CheckboxItem>)}
+      <DropdownMenu.Group>
+        <DropdownMenu.Label className="px-2 py-1 text-muted-foreground">{t('collections.columns.show')}</DropdownMenu.Label>
+        {columns.map(column => <DropdownMenu.CheckboxItem key={column.id} checked={visibility[column.id] !== false}
+          disabled={!column.hideable} onCheckedChange={checked => onVisibility(column.id, checked === true)}>
+          <span className="max-w-56 truncate">{column.label}</span>
+        </DropdownMenu.CheckboxItem>)}
+      </DropdownMenu.Group>
       <DropdownMenu.Separator />
       <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger>{t('collections.columns.reorder')}</DropdownMenu.SubMenuTrigger>
@@ -250,10 +253,10 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
               <DropdownMenu.SubMenuTrigger><span className="max-w-48 truncate">{column.label}</span></DropdownMenu.SubMenuTrigger>
               <DropdownMenu.SubMenuContent className="p-1.5 [&_[role^=menuitem]]:min-h-9">
                 <DropdownMenu.Item disabled={index === 0} onSelect={() => move(id, -1)}>
-                  <ChevronUpMini className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveUp', { column: column.label })}
+                  <icons.control.up className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveUp', { column: column.label })}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item disabled={index === order.length - 1} onSelect={() => move(id, 1)}>
-                  <ChevronDownMini className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveDown', { column: column.label })}
+                  <icons.control.down className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveDown', { column: column.label })}
                 </DropdownMenu.Item>
               </DropdownMenu.SubMenuContent>
             </DropdownMenu.SubMenu>
@@ -452,9 +455,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
             event.dataTransfer.setData('text/plain', document.id); event.dataTransfer.effectAllowed = 'move'; setDragged(document.id)
           }} onDragEnd={() => setDragged(undefined)}><BarsThree /></span>
         <Tooltip content={t('collections.ordering.moveUp')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentUp', { document: title })}
-          disabled={requestPending || !before} onClick={() => void move(document, before)}><ChevronUpMini aria-hidden="true" /></IconButton></Tooltip>
+          disabled={requestPending || !before} onClick={() => void move(document, before)}><icons.control.up aria-hidden="true" /></IconButton></Tooltip>
         <Tooltip content={t('collections.ordering.moveDown')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentDown', { document: title })}
-          disabled={requestPending || !after} onClick={() => void move(document, after)}><ChevronDownMini aria-hidden="true" /></IconButton></Tooltip></div>
+          disabled={requestPending || !after} onClick={() => void move(document, after)}><icons.control.down aria-hidden="true" /></IconButton></Tooltip></div>
     },
   }
   const columns = useMemo(() => {
@@ -553,14 +556,14 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     action()
   }
   const [editCells, replaceMatching, bulkAction, replaceSelection, deselect] = usePageActions([
-    { id: 'collection-edit-cells', label: 'collections.actions.editCells', icon: PencilSquare,
+    { id: 'collection-edit-cells', label: 'collections.actions.editCells', icon: icons.action.edit,
       enabled: canEditCells && !actionBlocked && result.docs.length > 0, requires: 'write', run: () => setEditing(true) },
-    { id: 'collection-replace-matching', label: 'collections.actions.findReplace', icon: MagnifyingGlass,
+    { id: 'collection-replace-matching', label: 'collections.actions.findReplace', icon: icons.navigation.search,
       enabled: canReplace && !actionBlocked && result.totalDocs > 0, requires: 'write', run: () => openMatching('replace') },
-    { id: 'collection-bulk-edit', commandBarShortcut: 'B', label: 'collections.bulk.title', icon: PencilSquare,
+    { id: 'collection-bulk-edit', commandBarShortcut: 'B', label: 'collections.bulk.title', icon: icons.action.edit,
       enabled: writable && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'bulk', ids: selectedIds, scope: 'selection' }) },
-    { id: 'collection-replace-selection', commandBarShortcut: 'R', label: 'collections.findReplace.selectedAction', icon: MagnifyingGlass,
+    { id: 'collection-replace-selection', commandBarShortcut: 'R', label: 'collections.findReplace.selectedAction', icon: icons.navigation.search,
       enabled: canReplace && !actionBlocked && selectedIds.length > 0, requires: 'write',
       run: () => setOperation({ mode: 'replace', ids: selectedIds, scope: 'selection' }) },
     { id: 'collection-deselect', commandBarShortcut: 'D', label: 'collections.selection.deselect',
@@ -676,7 +679,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   const titleActions = hasCollectionActions && <DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton ref={actionsTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
-        <EllipsisHorizontal aria-hidden="true" />
+        <icons.control.menu aria-hidden="true" />
       </IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
@@ -687,7 +690,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       </DropdownMenu.Item>}
       {showTrash && <DropdownMenu.Item asChild>
         <Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id }} state={{ collectionNavigation: navigation }}>
-          <Trash className="me-2 shrink-0" aria-hidden="true" /> {t('collections.actions.viewTrash')}
+          <icons.action.delete className="me-2 shrink-0" aria-hidden="true" /> {t('collections.actions.viewTrash')}
         </Link>
       </DropdownMenu.Item>}
       {otherSorts.length > 0 && <DropdownMenu.SubMenu>
@@ -730,7 +733,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout
         heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions} actions={createAction} />}
-        toolbar={(model.titleField || filterable.length > 0 || columnMenu || updating) && <CollectionToolbar instance={instance} views={<div className="flex flex-wrap items-center justify-end gap-1">
+        toolbar={(model.titleField || filterable.length > 0 || columnMenu || updating) && <CollectionToolbar instance={instance} views={<div className="flex flex-wrap items-center justify-end gap-2">
           {collectionLayout.editor}{orderedToolbarControls}
         </div>}
           searchPlaceholder={model.titleField ? t('collections.table.searchDocuments') : undefined} refreshing={updating && !editing} />}
@@ -766,7 +769,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
         requestAnimationFrame(() => cell?.querySelector<HTMLElement>('[data-cell-trigger]')?.focus())
       }}>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('collections.editCells.title')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">
+        <FocusModal.Body className="min-h-0">
           <DataTable instance={spreadsheet} className="[&_table]:w-max [&_table]:min-w-full">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
               <FocusModal.Description ref={spreadsheetTitle} tabIndex={-1} className="text-sm text-muted-foreground">{model.label}</FocusModal.Description>
@@ -809,7 +812,7 @@ function TranslationCount({ model, id, count, locale, stage }: { model: Dashboar
   const available = new Set(details.data?.translations.map(item => item.locale) ?? [])
   const lifecycle = new Map(details.data?.lifecycle?.locales.map(item => [item.locale, item]) ?? [])
   const visible = locales.filter(code => `${code} ${localeName(code, bootstrap.data?.localeMetadata)}`.toLowerCase().includes(filter.toLowerCase()))
-  return <Popover open={open} onOpenChange={setOpen}><Popover.Trigger asChild><Button size="sm" variant="secondary" className="tabular-nums" aria-label={t('collections.translationCount.label', { count, total: locales.length })}>{t('collections.translationCount.fraction', { available: count, configured: locales.length })}</Button></Popover.Trigger><Popover.Content align="start" className="w-[min(310px,calc(100vw-24px))]"><div className="mb-3 grid gap-1 text-sm [&>span]:text-muted-foreground"><strong>{t('collections.translationCount.title')}</strong><span>{t('collections.translationCount.summary', { available: count, configured: locales.length })}</span></div><div className="mb-2 flex items-center gap-2 text-muted-foreground [&>svg]:shrink-0"><MagnifyingGlass /><Input aria-label={t('collections.translationCount.searchLanguages')} placeholder={t('collections.translationCount.searchPlaceholder')} value={filter} onChange={event => setFilter(event.target.value)} /></div>{details.isError ? <InlineError error={details.error} retry={() => void details.refetch()} /> : !details.data ? <div className="grid gap-2"><Skeleton className="h-8 w-full" /><Skeleton className="h-8 w-full" /></div> : <div className="max-h-[min(380px,55vh)] overflow-auto overscroll-contain">{visible.map(code => { const status = stage === 'published' ? lifecycle.get(code)?.published ? 'published' : 'missing' : lifecycle.get(code)?.status ?? (available.has(code) ? 'draft' : 'missing'); return <Link key={code} to={dashboardRoutes.document} params={{ model: model.id, id }} search={{ locale: code, stage }} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted data-[current=true]:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 [&>span:first-child]:grid [&_small]:text-muted-foreground" data-current={code === locale} onClick={() => setOpen(false)}><span><strong><LocaleLabel locale={code} metadata={bootstrap.data?.localeMetadata} /></strong><small>{code}</small></span><span className="text-xs text-muted-foreground data-[status=published]:text-success data-[status=modified]:text-link" data-status={status}>{t(`collections.translationCount.status.${status}`)}</span></Link> })}</div>}</Popover.Content></Popover>
+  return <Popover open={open} onOpenChange={setOpen}><Popover.Trigger asChild><Button size="sm" variant="secondary" className="tabular-nums" aria-label={t('collections.translationCount.label', { count, total: locales.length })}>{t('collections.translationCount.fraction', { available: count, configured: locales.length })}</Button></Popover.Trigger><Popover.Content align="start" className="w-[min(310px,calc(100vw-24px))]"><div className="mb-3 grid gap-1 text-sm [&>span]:text-muted-foreground"><strong>{t('collections.translationCount.title')}</strong><span>{t('collections.translationCount.summary', { available: count, configured: locales.length })}</span></div><div className="mb-2 flex items-center gap-2 text-muted-foreground [&>svg]:shrink-0"><icons.navigation.search /><Input aria-label={t('collections.translationCount.searchLanguages')} placeholder={t('collections.translationCount.searchPlaceholder')} value={filter} onChange={event => setFilter(event.target.value)} /></div>{details.isError ? <InlineError error={details.error} retry={() => void details.refetch()} /> : !details.data ? <div className="grid gap-2"><Skeleton className="h-8 w-full" /><Skeleton className="h-8 w-full" /></div> : <div className="max-h-[min(380px,55vh)] overflow-auto overscroll-contain">{visible.map(code => { const status = stage === 'published' ? lifecycle.get(code)?.published ? 'published' : 'missing' : lifecycle.get(code)?.status ?? (available.has(code) ? 'draft' : 'missing'); return <Link key={code} to={dashboardRoutes.document} params={{ model: model.id, id }} search={{ locale: code, stage }} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted data-[current=true]:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 [&>span:first-child]:grid [&_small]:text-muted-foreground" data-current={code === locale} onClick={() => setOpen(false)}><span><strong><LocaleLabel locale={code} metadata={bootstrap.data?.localeMetadata} /></strong><small>{code}</small></span><span className="text-xs text-muted-foreground data-[status=published]:text-success data-[status=modified]:text-link" data-status={status}>{t(`collections.translationCount.status.${status}`)}</span></Link> })}</div>}</Popover.Content></Popover>
 }
 
 function formatCell(value: unknown, t: ReturnType<typeof useTranslation<'dashboard'>>['t'], language: string, field?: DashboardField): UI {

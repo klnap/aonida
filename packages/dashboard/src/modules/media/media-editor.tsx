@@ -56,7 +56,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const [caption, setCaption] = useState(initialUsage?.caption ?? '')
   const initial = useRef({ framing, poster, posterModel, posterFrame, alt, caption })
   const confirmingClose = useRef(false)
-  const [busy, setBusy] = useState(false)
+  const [operation, setOperation] = useState<'save' | 'export' | 'poster'>()
+  const busy = operation !== undefined
   const [error, setError] = useState<unknown>()
   const retainError = (reason: unknown, fallback: StandaloneMessageKey) =>
     reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message(fallback)
@@ -104,7 +105,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     })
   }
   const save = async () => {
-    setBusy(true); setError(undefined)
+    setOperation('save'); setError(undefined)
     try {
       const savedFraming = normalizeMediaFraming(framing)
       if (onUsageSave) {
@@ -128,12 +129,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       if (!saved.document) { setError(message('media.errors.saveAsset')); return }
       onSaved?.(saved.document)
     } catch (reason) { setError(retainError(reason, 'media.errors.saveSettings')) }
-    finally { setBusy(false) }
+    finally { setOperation(undefined) }
   }
   const queryClient = useQueryClient()
   const uploadPoster = async (file?: File) => {
     if (!file || !destination) return
-    setBusy(true); setError(undefined)
+    setOperation('poster'); setError(undefined)
     try {
       const result = await client.uploadAsset(destination, file, 'image')
       if (!result.document) { setError(message('media.errors.posterUploadMissing')); return }
@@ -143,12 +144,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       setPosterModel(destination)
       setPosterFrame({})
     } catch (reason) { setError(retainError(reason, 'media.errors.posterUploadFailed')) }
-    finally { setBusy(false); if (fileRef.current) fileRef.current.value = '' }
+    finally { setOperation(undefined); if (fileRef.current) fileRef.current.value = '' }
   }
   const captureFrame = async () => {
     const video = videoRef.current
     if (!video || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) { setError(message('media.errors.frameUnavailable')); return }
-    setBusy(true); setError(undefined)
+    setOperation('poster'); setError(undefined)
     try {
       if (video.videoWidth * video.videoHeight > 16_777_216) { setError(message('media.errors.frameTooLarge')); return }
       let blob: Blob
@@ -169,7 +170,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       const file = new File([blob], `${metadata.filename.replace(/\.[^.]+$/, '')}-poster.png`, { type: 'image/png' })
       await uploadPoster(file)
     } catch (error) { setError(error instanceof DashboardMessageError ? error : message('media.errors.frameCapture')) }
-    finally { setBusy(false) }
+    finally { setOperation(undefined) }
   }
   const editPoster = async () => {
     if (!poster) return
@@ -219,7 +220,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const mediaStyle = geometry.imageStyle
   const exportCroppedImage = async () => {
     if (isVideo || metadata.size > 25 * 1024 * 1024) return
-    setBusy(true); setError(undefined)
+    setOperation('export'); setError(undefined)
     try {
       const response = await fetch(mediaURL, { credentials: 'same-origin' })
       if (!response.ok) { setError(message('media.errors.originalDownload', { status: response.status })); return }
@@ -233,7 +234,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       anchor.click()
       window.setTimeout(() => URL.revokeObjectURL(objectURL), 1000)
     } catch (error) { setError(error instanceof OperationError ? error : message('media.errors.cropExport')) }
-    finally { setBusy(false) }
+    finally { setOperation(undefined) }
   }
 
   const dirty = !equalContent(initial.current, { framing, poster, posterModel, posterFrame, alt, caption })
@@ -257,7 +258,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus({ preventScroll: true }) }
       }}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('media.edit', { kind: kindLabel })}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="grid min-h-0 flex-1 grid-rows-[minmax(240px,45dvh)_auto] overflow-auto overscroll-contain md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:grid-rows-[minmax(0,1fr)]">
+      <FocusModal.Body scrollArea={false} className="grid min-h-0 flex-1 grid-rows-[minmax(240px,45dvh)_auto] overflow-auto overscroll-contain md:grid-cols-[minmax(0,1fr)_minmax(260px,340px)] md:grid-rows-[minmax(0,1fr)]">
         <FocusModal.Description id={descriptionId} className="sr-only">{t('media.framingDescription')}</FocusModal.Description>
         <section className="flex min-h-0 min-w-0 flex-col p-3 md:px-6 md:pt-4 md:pb-6" aria-label={t('media.framingWorkspace', { kind: kindLabel })}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 [&>div]:flex [&>div]:flex-wrap [&>div]:items-center [&>div]:gap-2"><div role="group" aria-label={t('media.editingMode')}>{(['preview', 'crop', 'focal'] as const).map(item => <Button key={item} type="button" size="sm" variant={mode === item ? "secondary" : "ghost"} aria-pressed={mode === item} onClick={() => setMode(item)}>{t(`media.modes.${item}`)}</Button>)}</div><div><Button variant="secondary" size="sm" aria-label={t('media.zoomOut')} onClick={() => setZoom(value => Math.max(.5, value - .25))}>−</Button><span>{new Intl.NumberFormat(i18n.language, { style: 'percent' }).format(zoom)}</span><Button variant="secondary" size="sm" aria-label={t('media.zoomIn')} onClick={() => setZoom(value => Math.min(2, value + .25))}>+</Button><Button variant="ghost" size="sm" onClick={() => setZoom(1)}>{t('media.fit')}</Button></div></div>
@@ -294,7 +295,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
                     }} />)}
                 </div>
               </>}
-              {mode === 'focal' && <button type="button" className="absolute z-1 grid size-6 -translate-1/2 cursor-grab place-items-center rounded-full border-2 border-primary-foreground bg-link text-primary-foreground shadow-xs" aria-label={t('media.moveFocal')} style={{ left: `${focal.x * 100}%`, top: `${focal.y * 100}%` }} onKeyDown={event => { const step = event.shiftKey ? .05 : .01; const shifts: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }; const shift = shifts[event.key]; if (!shift) return; event.preventDefault(); const point = focal; setFraming(current => ({ ...current, focalPoint: { x: clamp(point.x + shift[0], focalBounds.x, focalBounds.x + focalBounds.width), y: clamp(point.y + shift[1], focalBounds.y, focalBounds.y + focalBounds.height) } })) }}><span aria-hidden="true">+</span></button>}
+              {mode === 'focal' && <button type="button" className="absolute z-1 grid size-6 -translate-1/2 cursor-grab place-items-center rounded-full border-2 border-on-color bg-interactive text-interactive-foreground shadow-xs" aria-label={t('media.moveFocal')} style={{ left: `${focal.x * 100}%`, top: `${focal.y * 100}%` }} onKeyDown={event => { const step = event.shiftKey ? .05 : .01; const shifts: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }; const shift = shifts[event.key]; if (!shift) return; event.preventDefault(); const point = focal; setFraming(current => ({ ...current, focalPoint: { x: clamp(point.x + shift[0], focalBounds.x, focalBounds.x + focalBounds.width), y: clamp(point.y + shift[1], focalBounds.y, focalBounds.y + focalBounds.height) } })) }}><span aria-hidden="true">+</span></button>}
             </div>
           </div></div>
         </section>
@@ -307,7 +308,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y', 'width', 'height'] as const).map(key => <label key={key}>{key === 'x' || key === 'y' ? key.toUpperCase() : t(key === 'width' ? 'media.cropSize.width' : 'media.cropSize.height')}<Input type="number" min="0" max="100" step="1" value={Math.round(crop[key] * 100)} onChange={event => { const value = Number(event.target.value); if (!Number.isFinite(value)) return; const unit = clamp(value / 100); const next = { ...crop, [key]: unit }; if (key === 'x') next.width = Math.min(next.width, 1 - unit); if (key === 'y') next.height = Math.min(next.height, 1 - unit); if (key === 'width') next.x = Math.min(next.x, 1 - unit); if (key === 'height') next.y = Math.min(next.y, 1 - unit); updateCrop(next) }} /></label>)}</div>
             <div className="grid grid-cols-2 gap-2 [&>label]:flex [&>label]:items-center [&>label]:justify-between [&>label]:gap-2 [&>label]:text-sm [&>label]:text-muted-foreground [&_input]:max-w-20">{(['x', 'y'] as const).map(axis => <label key={axis}>{t('media.focalAxis', { axis: axis.toUpperCase() })}<Input aria-label={t('media.focalPercent', { axis: axis.toUpperCase() })} type="number" min="0" max="100" value={Math.round(focal[axis] * 100)} onChange={event => { const unit = clamp(Number(event.target.value) / 100); const point = focal; setFraming(current => ({ ...current, focalPoint: { ...point, [axis]: clamp(unit, focalBounds[axis], focalBounds[axis] + focalBounds[axis === 'x' ? 'width' : 'height']) } })) }} /></label>)}</div>
             <Button variant="ghost" size="sm" onClick={() => { setFraming({}); setZoom(1) }}>{t('media.resetFraming')}</Button>
-            {!isVideo && <Button variant="secondary" size="sm" disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}>{busy ? t('media.processing') : t('media.downloadCrop')}</Button>}
+            {!isVideo && <Button variant="secondary" size="sm" loading={operation === 'export'} disabled={busy || metadata.size > 25 * 1024 * 1024} onClick={() => void exportCroppedImage()}>{t('media.downloadCrop')}</Button>}
           </section>
           {isVideo && (initialUsage || target) && <section>
             <h3>{t('media.poster')}</h3>
@@ -337,7 +338,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       </FocusModal.Body>
       <FocusModal.Footer>
         <FocusModal.Close asChild><Button type="button" variant="secondary" size="sm" disabled={busy}>{t('media.cancel')}</Button></FocusModal.Close>
-        <Button type="button" size="sm" loading={busy} disabled={busy} onClick={() => void save()}>{busy ? t('common.status.saving') : t('media.save')}</Button>
+        <Button type="button" size="sm" loading={operation === 'save'} disabled={busy} onClick={() => void save()}>{t('media.save')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
     {pickingPoster && <ChooseAssetModal client={client} model={initialUsage ? undefined : target} kind="image" initialSelection={poster ? [{ model: posterModel, id: poster }] : undefined} onClose={() => setPickingPoster(false)} onSelect={choice => {

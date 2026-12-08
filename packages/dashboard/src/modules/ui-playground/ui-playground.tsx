@@ -12,7 +12,7 @@ import { RadioGroup } from '../../components/ui/radio-group.js'
 import { Select } from '../../components/ui/select.js'
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '../../components/ui/table.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
-import { IconDots as EllipsisHorizontal } from '@tabler/icons-react'
+import { icons as dashboardIcons } from '../../components/icons.js'
 import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -42,6 +42,8 @@ import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { PlaygroundControls, PlaygroundForms } from './ui-playground-controls.js'
 import { PlaygroundNavigation, PlaygroundOverlays } from './ui-playground-interactions.js'
 import { EditorialFixturePatterns } from './ui-playground-fixtures.js'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../components/ui/empty.js'
+import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../../components/ui/item.js'
 
 type Icon = ElementType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
 const panels = ['foundations', 'components', 'forms', 'dataDisplay', 'navigation', 'overlays', 'patterns'] as const
@@ -56,9 +58,9 @@ type PatternRow = { id: string; title: string; slug: string; summary: string; to
 
 const examples = {
   foundations: ['Container', 'Heading', 'Text'],
-  components: ['Alert', 'Avatar', 'Badge', 'Button', 'Code', 'CodeBlock', 'Copy', 'Separator', 'IconButton', 'Kbd', 'Skeleton', 'StatusBadge', 'Tooltip'],
+  components: ['Alert', 'Avatar', 'Badge', 'Button', 'Code', 'CodeBlock', 'Copy', 'Empty', 'Item', 'Separator', 'IconButton', 'Kbd', 'Skeleton', 'StatusBadge', 'Tooltip'],
   forms: ['Checkbox', 'Input', 'Label', 'RadioGroup', 'Select', 'Switch', 'Textarea'],
-  dataDisplay: ['CommandBar', 'DataTable', 'Table', 'createDataTableColumnHelper', 'useDataTable'],
+  dataDisplay: ['ButtonGroup', 'CommandBar', 'DataTable', 'Pagination', 'Table', 'createDataTableColumnHelper', 'useDataTable'],
   navigation: ['Tabs'],
   overlays: ['Command', 'Drawer', 'DropdownMenu', 'FocusModal', 'Popover', 'Prompt', 'toast'],
   patterns: [],
@@ -92,7 +94,7 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
         <FoundationPanel />
         <ExportInventory onOpen={next => { selectPanel(next); triggers.current[next]?.focus() }} />
       </Tabs.Content>
-      <Tabs.Content value="components" className="grid min-w-0 gap-6 pt-6"><PlaygroundControls /></Tabs.Content>
+      <Tabs.Content value="components" className="grid min-w-0 gap-6 pt-6"><PlaygroundControls /><ResourcePrimitives /></Tabs.Content>
       <Tabs.Content value="forms" className="grid min-w-0 gap-6 pt-6"><PlaygroundForms /></Tabs.Content>
       <Tabs.Content value="dataDisplay" className="grid min-w-0 gap-6 pt-6"><CollectionPatterns storageScope={preference} /><DisplayTable /></Tabs.Content>
       <Tabs.Content value="navigation" className="grid min-w-0 gap-6 pt-6"><PlaygroundNavigation /></Tabs.Content>
@@ -332,7 +334,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
       <CollectionLayout heading={<PageHeading title={t('developer.uiPlayground.articles')} subtitle={t('developer.uiPlayground.editorialContent')} titleActions={
         <DropdownMenu>
           <DropdownMenu.Trigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
-            <EllipsisHorizontal aria-hidden="true" />
+            <dashboardIcons.control.menu aria-hidden="true" />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
             <DropdownMenu.Item onSelect={() => {
@@ -390,6 +392,28 @@ function DisplayTable() {
         <TableHeader><TableRow><TableHead>{t('developer.uiPlayground.titleField')}</TableHead><TableHead>{t('developer.uiPlayground.statusLabel')}</TableHead></TableRow></TableHeader>
         <TableBody><TableRow><TableCell>{t('developer.uiPlayground.summerCampaign')}</TableCell><TableCell><DocumentStatus status="published" /></TableCell></TableRow></TableBody>
       </Table>
+    </div>
+  </Container>
+}
+
+function ResourcePrimitives() {
+  const { t } = useTranslation('dashboard')
+  return <Container className="grid min-w-0 gap-4">
+    <Heading level="h2">{t('developer.uiPlayground.dataDisplay')}</Heading>
+    <div className="grid gap-6 md:grid-cols-2">
+      <Empty className="min-h-36 rounded-lg border border-border p-6">
+        <EmptyHeader>
+          <EmptyTitle className="text-base tracking-normal">{t('developer.uiPlayground.noArticles')}</EmptyTitle>
+          <EmptyDescription>{t('developer.uiPlayground.noArticlesDescription')}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+      <Item variant="outline" size="sm">
+        <ItemMedia variant="icon"><dashboardIcons.content.document aria-hidden="true" /></ItemMedia>
+        <ItemContent>
+          <ItemTitle>{t('developer.uiPlayground.summerCampaign')}</ItemTitle>
+          <ItemDescription>{t('developer.uiPlayground.articles')}</ItemDescription>
+        </ItemContent>
+      </Item>
     </div>
   </Container>
 }
@@ -518,7 +542,7 @@ function FocusModalPatterns() {
     {example === 'form' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-key-description">
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.createKey')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">
+        <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8">
             <Text as="p" id="pattern-key-description" size="small">{t('developer.uiPlayground.keyDescription')}</Text>
             <form className="grid gap-4" id="pattern-key-form" onSubmit={submit}>
@@ -537,7 +561,7 @@ function FocusModalPatterns() {
     {example === 'wide' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-wide-description">
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.revisionExample')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">
+        <FocusModal.Body className="min-h-0">
           <div className="grid gap-3 p-4 sm:p-6">
             <Text as="p" id="pattern-wide-description" size="small">{t('developer.uiPlayground.wideDescription')}</Text>
             {Array.from({ length: 18 }, (_, index) => <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-2.5 max-sm:[&>:nth-child(2)]:col-span-full max-sm:[&>:nth-child(2)]:row-start-2 sm:grid-cols-[minmax(100px,1fr)_minmax(160px,2fr)_auto] sm:gap-4" key={index}><Text size="small">{t('developer.uiPlayground.numberedField', { number: index + 1 })}</Text><Text size="small">{t('developer.uiPlayground.comparisonValue')}</Text><Badge color={index % 2 ? 'grey' : 'green'}>{index % 2 ? t('developer.uiPlayground.unchanged') : t('developer.uiPlayground.changed')}</Badge></div>)}
@@ -552,7 +576,7 @@ function FocusModalPatterns() {
     {example === 'read-only' && <FocusModal open onOpenChange={open => { if (!open) setExample(null) }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus} aria-describedby="pattern-readonly-description">
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.readonlyDocument')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">
+        <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8">
             <Text as="p" id="pattern-readonly-description" size="small">{t('developer.uiPlayground.readOnlyDescription')}</Text>
             <FieldLayout id="pattern-published-title" label={t('developer.uiPlayground.titleField')}><Input id="pattern-published-title" value={t('developer.uiPlayground.summerCampaign')} disabled /></FieldLayout>
@@ -566,7 +590,7 @@ function FocusModalPatterns() {
     {example === 'nested' && <FocusModal open onOpenChange={open => { if (!open) { setNestedOpen(false); setExample(null) } }}>
       <FocusModal.Content onCloseAutoFocus={restoreFocus}>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.videoExample')}</Heading></FocusModal.Title></FocusModal.Header>
-        <FocusModal.Body className="min-h-0 overflow-auto">
+        <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="text-sm">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
         </FocusModal.Body>
         <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}>{t('common.actions.save')}</Button></FocusModal.Footer>
@@ -578,7 +602,7 @@ function FocusModalPatterns() {
           nestedOpener.current.focus({ preventScroll: true })
         }}>
           <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('developer.uiPlayground.selectPoster')}</Heading></FocusModal.Title></FocusModal.Header>
-          <FocusModal.Body className="min-h-0 overflow-auto"><div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><Text as="p" id="pattern-nested-description" size="small">{t('developer.uiPlayground.posterDescription')}</Text>
+          <FocusModal.Body className="min-h-0"><div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><Text as="p" id="pattern-nested-description" size="small">{t('developer.uiPlayground.posterDescription')}</Text>
             <RadioGroup value={selectedPoster} onValueChange={setSelectedPoster} aria-label={t('developer.uiPlayground.selectPoster')}>
               <div className="flex items-center gap-2"><RadioGroup.Item id="fixture-poster-one" value="still-life" /><Label htmlFor="fixture-poster-one">{t('developer.uiPlayground.fixtures.fixtureImage')}</Label></div>
               <div className="flex items-center gap-2"><RadioGroup.Item id="fixture-poster-two" value="botanical" /><Label htmlFor="fixture-poster-two">{t('developer.uiPlayground.fixtures.fixtureImageTwo')}</Label></div>
@@ -653,7 +677,7 @@ function LocalizationPatternForm({ client, workspace, singleLocale, readOnly }: 
   const [filters, setFilters] = useState<WorkspaceFilters>({ filter: 'all', hiddenLocales: new Set() })
   const [activeTab, setActiveTab] = useState(model.admin?.tabs?.[0]?.id ?? '__general')
   return <FormProvider {...form}>
-    <DocumentToolbar className="static" tools={<TranslationsModal workspace={workspace} selectedLocale={singleLocale}
+    <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} selectedLocale={singleLocale}
       filters={singleLocale ? undefined : filters} onFiltersChange={setFilters} />} />
     <LocalizationFields workspace={workspace} model={model} client={client} singleLocale={singleLocale} readOnly={readOnly} filters={filters}
       activeTab={activeTab} onTabChange={setActiveTab} />

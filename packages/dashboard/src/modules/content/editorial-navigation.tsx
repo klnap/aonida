@@ -16,8 +16,9 @@ import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
-import { IconChevronDown as ChevronDownMini, IconChevronRight as ChevronRightMini, IconCopy as SquareTwoStack, IconX as XMark } from '@tabler/icons-react'
+import { icons } from '../../components/icons.js'
 import { Drawer } from '../../components/ui/drawer.js'
+import { ScrollArea } from '../../components/ui/scroll-area.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { message } from '../../i18n/errors.js'
 import { InspectorExtensionsContext } from '../../core/extensions/inspector-extensions.js'
@@ -183,7 +184,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     return <li key={node.key} className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
         {hasChildren && !keywords.length ? <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
-          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <ChevronDownMini aria-hidden="true" /> : <ChevronRightMini aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
+          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <icons.control.down aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
         <Button type="button" size="sm" variant="ghost" aria-current={node.key === active ? 'location' : undefined}
           className="h-auto min-w-0 flex-1 justify-start whitespace-normal" onClick={() => onReveal(node.key, desktop)}>
           <span className="min-w-0 text-start wrap-anywhere">{node.label}</span>
@@ -193,6 +194,11 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       {hasChildren && open && <ul className={`ms-3 grid gap-1 border-s border-border ps-2 ${depth > 4 ? 'ms-1' : ''}`}>{treeContent(node.children, depth + 1)}</ul>}
     </li>
   })
+  const outlineLabel = t('editor.document.outline.fields')
+  const outlineResults = <>
+    <ul className="grid gap-1">{treeContent(results)}</ul>
+    {!results.length && <Text size="small" className="text-muted-foreground">{t('editor.document.outline.noMatches')}</Text>}
+  </>
   const content = inspecting ? <DocumentInspector {...inspector} /> : <div className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-3">
     <Input type="search" aria-label={t('editor.document.outline.find')} placeholder={t('editor.document.outline.search')} value={query}
       onChange={event => setQuery(event.target.value)} onKeyDown={event => {
@@ -218,30 +224,30 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}>{t('editor.document.outline.expand')}</Button>
       <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}>{t('editor.document.outline.collapse')}</Button>
     </div>
-    <nav ref={resultsList} aria-label={t('editor.document.outline.fields')} className="min-h-0 overflow-y-auto">
-      <ul className="grid gap-1">{treeContent(results)}</ul>
-      {!results.length && <Text size="small" className="text-muted-foreground">{t('editor.document.outline.noMatches')}</Text>}
-    </nav>
+    {desktop
+      ? <ScrollArea viewportProps={{ render: <nav ref={resultsList} aria-label={outlineLabel} /> }}>{outlineResults}</ScrollArea>
+      : <nav ref={resultsList} aria-label={outlineLabel}>{outlineResults}</nav>}
   </div>
   const switchPane = <Button type="button" size="sm" variant="ghost" onClick={() => setInspecting(value => !value)}>
     {inspecting ? t('editor.document.outline.back') : t('editor.document.inspector.title')}
   </Button>
-  const heading = <div className="flex items-start justify-between gap-2">
+  const heading = <div className="flex items-start justify-between gap-2 rtl:flex-row-reverse">
     <div className="min-w-0"><Heading level="h3">{inspecting ? t('editor.document.inspector.title') : t('editor.document.outline.title')}</Heading>
       <Text size="xsmall" className="text-muted-foreground">{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Text></div>
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-1 rtl:flex-row-reverse">
       {switchPane}
-      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><XMark aria-hidden="true" /></IconButton></Tooltip>
+      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><icons.control.close aria-hidden="true" /></IconButton></Tooltip>
     </div>
   </div>
-  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-2 grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-hidden rounded-xl border border-border bg-background p-3">
-    {heading}{content}
+  if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-[calc(var(--workspace-header-height,0px)+0.5rem)] grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-xl border border-border bg-background p-4">
+    {heading}{inspecting ? <ScrollArea>{content}</ScrollArea> : content}
   </aside>
   return <Drawer open onOpenChange={open => { if (!open) onClose() }}>
     <Drawer.Content>
-      <Drawer.Header><Drawer.Title>{inspecting ? t('editor.document.inspector.title') : t('editor.document.outline.title')}</Drawer.Title><Drawer.Description>{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Drawer.Description></Drawer.Header>
-      <Drawer.Body className="min-h-0 overflow-auto px-4 py-3">
-        <div className="grid min-h-0 gap-3"><div className="flex justify-end">{switchPane}</div>{content}</div>
+      <Drawer.Header><Drawer.Title>{inspecting ? t('editor.document.inspector.title') : t('editor.document.outline.title')}</Drawer.Title></Drawer.Header>
+      <Drawer.Body>
+        <Drawer.Description className="mb-4">{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Drawer.Description>
+        <div className="grid min-h-0 gap-4"><div className="flex justify-end">{switchPane}</div>{content}</div>
       </Drawer.Body>
     </Drawer.Content>
   </Drawer>
@@ -284,7 +290,7 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
         () => toast.success(message('developer.inspector.copied')),
         () => toast.error(message('developer.inspector.copyFailed')),
       )
-    }}><SquareTwoStack aria-hidden="true" /></IconButton>
+    }}><icons.action.copy aria-hidden="true" /></IconButton>
   </Tooltip>
   const copyTechnical = (value: string, kind: string) => copyIdentifier(value, t('developer.inspector.copyIdentifier', { kind }))
   const bootstrap = useBootstrap().data
@@ -308,9 +314,9 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     id: 'content.document.inspector', zones: [{ id: 'details' }],
     entries: rows.map(row => ({ id: row.id, zone: 'details', ...(row.required ? { required: true } : { hideable: true }) })),
   }, bootstrap?.workspaceIdentity, bootstrap?.recoveryIdentity, entry => byId.get(entry.id)!.label)
-  return <div className="min-h-0 overflow-y-auto">
+  return <div className="min-h-0">
     {layout.editor}
-    <dl className="grid gap-3 text-sm [&_dt]:text-muted-foreground">
+    <dl className="grid gap-4 text-sm [&_dt]:text-muted-foreground [&_dd]:mt-0.5">
       {layout.resolved.zones.details?.map(entry => {
         const row = byId.get(entry.id)!
         return row.value !== undefined ? <div key={row.id}><dt>{row.label}</dt><dd>{row.value}</dd></div> : null

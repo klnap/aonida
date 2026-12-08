@@ -89,6 +89,8 @@ Routes and Home widgets belong to the registered server module. Set `extensions[
 
 See [Playground’s Dashboard configuration](apps/playground/dashboard/config.tsx) for registered routes, navigation sections, and a lazy Rich Text extension.
 
+Media and CMS Settings are pinned below the editorial navigation. Automatic navigation groups upload collections under Media Library. Applications can still place a specific upload collection in their custom navigation. The account menu opens personal settings and the sidebar layout editor. CMS Settings opens a dedicated navigation context in the same workspace. To place a registered page or extension route there, set `settings: { group: "general" }`. Other groups are `access`, `integrations`, and `system`. Set `settings.order` to position the page within its group.
+
 Collection columns can show a thumbnail beside a value or in a dedicated column. Set `thumbnail` to an unconditional root `assetUsage` field to place it beside a scalar column. Add the asset field itself to show it as a separate column.
 
 ```ts
@@ -101,6 +103,8 @@ admin: {
 ```
 
 Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Trusted application scripts can open the same PostgreSQL runtime with `createApplicationRuntime(config)` and close it in a `finally` block.
+
+In **Settings → Localization**, pick a language preset or enter a custom BCP 47 code. aonida suggests a display name and a local Circle Flag. Administrators can change or clear the flag independently of the content locale. The workspace locale and publication perspective are separate controls.
 
 To populate a migrated and initialized local Playground database, pass its URL explicitly and run from the repository root.
 
@@ -162,7 +166,7 @@ The default starter keeps server environment validation in `src/env.server.ts` w
 
 Register `src/dashboard/global.css` as `dashboard.styles`. Import `@aonida/cms/dashboard.css` first for the built-in Dashboard, then add application styles and Tailwind utility sources. The framework supplies the Vite and Tailwind pipeline. Keep custom styles in the application and use explicit `@source` entries when extension code lives outside its Dashboard directory.
 
-Dashboard extensions can compose `Page` and `Section` from `@aonida/cms/dashboard`. Use the shared semantic tokens such as `--background`, `--primary`, `--ring`, and `--radius` in application styles. The Dashboard uses the Base UI Rhea preset `b1au696eW` with its `0.45rem` base radius and the official `sidebar-08` inset layout. [shadcn preset](https://ui.shadcn.com/create?preset=b1au696eW) · [sidebar-08](https://ui.shadcn.com/blocks/sidebar#sidebar-08)
+Dashboard extensions can compose `Page` and `Section` from `@aonida/cms/dashboard`. The Dashboard uses the Base UI Rhea preset `b1au696eW`, the official `sidebar-08` inset layout, and the light and dark colors from Medusa v2.23.1. Override semantic tokens in your global CSS. Field fills use `--field-background` and field borders use `--input`. The Dashboard uses standard rounded corners based on `--radius: 0.6rem` and the preset’s derived radius tokens. [shadcn preset](https://ui.shadcn.com/create?preset=b1au696eW) · [sidebar-08](https://ui.shadcn.com/blocks/sidebar#sidebar-08) · [Medusa color tokens](https://github.com/medusajs/medusa/blob/c2e715d7ee2aafae72bf7d4866b8795536e968c5/packages/design-system/ui-preset/src/theme/tokens/colors.ts)
 
 Set `branding: { name, logo }` in the browser-side Dashboard config to supply the application identity. Both properties are optional. A name by itself replaces the default logo with the application name. Set `dashboard.favicon` in `aonida.config.ts` to an application SVG, PNG or ICO file. The default wordmark uses outlined Chillax Medium glyphs by Indian Type Foundry, and the interface uses Inter. [Chillax on Fontshare](https://www.fontshare.com/fonts/chillax)
 
