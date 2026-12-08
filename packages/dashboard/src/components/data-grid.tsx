@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent, ReactNode } from 'react'
 import { cn } from 'cn'
+import { focusGridCoordinate, gridCellSurfaceClassName } from './data-grid-primitives.js'
 import { ScrollArea } from './ui/scroll-area.js'
 
 export interface DataGridColumn<Row> {
@@ -44,7 +45,7 @@ export function DataGrid<Row extends { readonly id: string }>({ label, rows, col
     if (!rows.length || !columns.length) return
     const next = { row: Math.max(0, Math.min(rows.length - 1, row)), column: Math.max(0, Math.min(columns.length - 1, column)) }
     setSelection(undefined)
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-grid-row="${next.row}"][data-grid-column="${next.column}"] input, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] textarea, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] select, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] button`)?.focus())
+    focusGridCoordinate(root.current, next.row, next.column)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
     if (onCellKeyDown?.(event)) return
@@ -78,7 +79,7 @@ export function DataGrid<Row extends { readonly id: string }>({ label, rows, col
     const next = { row: Math.max(0, Math.min(rows.length - 1, destination.row)), column: Math.max(0, Math.min(columns.length - 1, destination.column)) }
     const end = { rowId: rows[next.row]!.id, columnId: columns[next.column]!.id }
     setSelection(previous => ({ start: previous?.start ?? { rowId: rows[row]!.id, columnId: columns[column]!.id }, end }))
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-grid-row="${next.row}"][data-grid-column="${next.column}"] input, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] textarea, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] select, [data-grid-row="${next.row}"][data-grid-column="${next.column}"] button`)?.focus())
+    focusGridCoordinate(root.current, next.row, next.column)
   }
   const onCopy = (event: ClipboardEvent<HTMLTableElement>) => {
     const target = event.target
@@ -118,13 +119,14 @@ export function DataGrid<Row extends { readonly id: string }>({ label, rows, col
         {columns.map((column, columnPosition) => {
           const selected = range && rowIndex >= range.top && rowIndex <= range.bottom && columnPosition >= range.left && columnPosition <= range.right
           return <td key={column.id} role="gridcell" aria-colindex={columnPosition + 1} headers={`${id}-column-${column.id}`} data-grid-row={rowIndex} data-grid-column={columnPosition}
+            aria-selected={selected || undefined}
             onClick={event => {
               const cell = { rowId: row.id, columnId: column.id }
               setSelection(previous => event.shiftKey && previous && findRowIndex(previous.start.rowId) >= 0 && findColumnIndex(previous.start.columnId) >= 0
                 ? { ...previous, end: cell }
                 : { start: cell, end: cell })
             }}
-            className={cn('min-w-32 border-b border-e border-border p-0 last:border-e-0', selected && 'bg-selection/50 outline outline-1 -outline-offset-1 outline-ring/60')}>
+            className={cn(gridCellSurfaceClassName, 'min-w-32 border-b border-e border-border p-0 last:border-e-0', selected && 'bg-selection/50 outline outline-1 -outline-offset-1 outline-ring/60')}>
             {column.renderCell(row, rowIndex, columnPosition)}
           </td>
         })}

@@ -173,7 +173,8 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
           {allowedTypes.map(type => <option key={type} value={type}>{t(`editor.fields.table.types.${type}`)}</option>)}
         </select>
         <label className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Checkbox checked={column.required === true} disabled={disabled} onCheckedChange={checked => updateColumn(column.id, { required: checked === true })} aria-label={t('editor.fields.table.requiredColumn')} />
+          <Checkbox checked={column.required === true} disabled={disabled} onCheckedChange={checked => updateColumn(column.id, { required: checked === true })}
+            aria-label={t('editor.fields.table.requiredColumn', { column: column.label })} />
           {t('editor.fields.table.required')}
         </label>
         <DropdownMenu>
@@ -199,7 +200,7 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
         </DropdownMenu>
       </div>}
     </div>,
-    renderCell: (row, rowIndex, gridColumn) => <TableCellEditor key={`${row.id}:${column.id}`} column={column} value={row.cells[column.id]} disabled={disabled}
+    renderCell: (row, rowIndex, gridColumn) => <TableCellEditor key={`${row.id}:${column.id}`} column={column} ariaLabel={t('editor.fields.table.cellLabel', { row: rowIndex + 1, column: column.label })} value={row.cells[column.id]} disabled={disabled}
       onCommit={value => updateCell(row.id, column.id, value)} />,
     copyCell: row => cellText(row.cells[column.id]),
   }))
@@ -319,7 +320,7 @@ function isTableShape(value: unknown, dynamic: boolean): boolean {
   return rowsValid && columnsValid
 }
 
-function TableCellEditor({ column, value, disabled, onCommit }: { column: TableColumn; value: JsonValue | undefined; disabled: boolean; onCommit(value: JsonValue | undefined): void }) {
+function TableCellEditor({ column, ariaLabel, value, disabled, onCommit }: { column: TableColumn; ariaLabel: string; value: JsonValue | undefined; disabled: boolean; onCommit(value: JsonValue | undefined): void }) {
   const [draft, setDraft] = useState(value === undefined || value === null ? '' : String(value))
   const [invalid, setInvalid] = useState(false)
   const start = useRef(draft)
@@ -332,19 +333,19 @@ function TableCellEditor({ column, value, disabled, onCommit }: { column: TableC
     start.current = draft
   }
   const inputProps = { disabled, value: draft, onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value),
-    onBlur: commit, 'aria-invalid': invalid || undefined, onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-      if (event.key === 'Escape') { setDraft(start.current); setInvalid(false); event.currentTarget.blur(); return }
+    onBlur: commit, 'aria-label': ariaLabel, 'aria-invalid': invalid || undefined, onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (event.key === 'Escape') { event.preventDefault(); setDraft(start.current); setInvalid(false); return }
     }, className: 'h-9 w-full min-w-32 rounded-none border-0 bg-transparent px-2 py-1 text-[13px] focus-visible:bg-background focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring' }
   if (disabled) return <div className="min-h-9 min-w-32 px-2 py-2 text-[13px]">{draft || <span className="text-muted-foreground">—</span>}</div>
-  if (column.type === 'checkbox') return <div className="flex h-9 min-w-32 items-center justify-center"><Checkbox checked={value === true} onCheckedChange={checked => onCommit(checked === true)} aria-label={column.label} /></div>
+  if (column.type === 'checkbox') return <div className="flex h-9 min-w-32 items-center justify-center"><Checkbox checked={value === true} onCheckedChange={checked => onCommit(checked === true)} aria-label={ariaLabel} /></div>
   if (column.type === 'select') return <select value={draft} disabled={disabled} onChange={event => { setDraft(event.target.value); const parsed = parseCell(column, event.target.value); if (parsed.ok) onCommit(parsed.value) }} onBlur={commit}
-    aria-label={column.label} aria-invalid={invalid || undefined}
+    aria-label={ariaLabel} aria-invalid={invalid || undefined}
     className="h-9 min-w-32 rounded-none border-0 bg-transparent px-2 py-1 text-[13px] focus-visible:bg-background focus-visible:outline-2 focus-visible:outline-ring">
     <option value="">—</option>{(column.options ?? []).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
   </select>
-  if (column.type === 'textarea') return <textarea {...inputProps} aria-label={column.label} minLength={column.minLength} maxLength={column.maxLength} rows={1} className={`${inputProps.className} min-h-9 resize-y`} />
+  if (column.type === 'textarea') return <textarea {...inputProps} minLength={column.minLength} maxLength={column.maxLength} rows={1} className={`${inputProps.className} min-h-9 resize-y`} />
   const type = column.type === 'number' ? 'number' : column.type === 'date' ? 'date' : column.type === 'datetime' ? 'datetime-local' : 'text'
-  return <Input {...inputProps} value={column.type === 'datetime' ? toLocalDateTime(draft) : draft} type={type} min={column.min} max={column.max} minLength={column.minLength} maxLength={column.maxLength} aria-label={column.label}
+  return <Input {...inputProps} value={column.type === 'datetime' ? toLocalDateTime(draft) : draft} type={type} min={column.min} max={column.max} minLength={column.minLength} maxLength={column.maxLength}
     onChange={event => { const next = event.target.value; setDraft(column.type === 'datetime' && next ? new Date(next).toISOString() : next) }} />
 }
 
