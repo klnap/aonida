@@ -108,7 +108,8 @@ export class DashboardClient {
 
   mentionSuggestions(model: string, id: string, stage: string, anchor: CommentAnchor, q: string, signal?: AbortSignal): Promise<readonly CommentIdentity[]> {
     return this.#request(commentPath(model, id, { stage, view: 'mentions', anchor: JSON.stringify(anchor), q }), signal,
-      (value): value is readonly CommentIdentity[] => Array.isArray(value) && value.every(isCommentIdentity))
+      (value): value is { people: readonly CommentIdentity[] } =>
+        isRecord(value) && Array.isArray(value.people) && value.people.every(isCommentIdentity)).then(result => result.people)
   }
 
   changeComment(model: string, id: string, stage: string, mutation: CommentMutation): Promise<CommentMutationResult> {
