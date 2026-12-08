@@ -299,7 +299,7 @@ function compileField(
     })
   }
   if (field.type === 'table' && 'columns' in field && field.columns) {
-    compiledColumns = field.columns.map(column => ({ ...compileField(column, modelId, path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks), localized: field.localized ?? false }))
+    compiledColumns = field.columns.map(column => ({ ...compileField(column, modelId, path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks), localized }))
   }
   activeFields.delete(field)
   const rendererModule = fieldTypes.dashboardRendererOwner(field.type)

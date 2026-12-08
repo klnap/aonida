@@ -1,3 +1,4 @@
+import { table } from '@aonida/cms'
 import type { Block, Collection, LocalAPI, Module } from '@aonida/cms'
 import { CalloutFeature } from './rich-text.js'
 export { CalloutFeature, CalloutNode } from './rich-text.js'
@@ -27,7 +28,10 @@ export const Example: Module = {
   fields: [{ type: 'color', dataType: 'string', referenceFree: true }],
   blocks: [Hero],
   richTextFeatures: [CalloutFeature],
-  extensions: [{ model: 'articles', fields: [{ name: 'subtitle', type: 'text', localized: true, trackChanges: false }] }],
+  extensions: [{ model: 'articles', fields: [
+    { name: 'subtitle', type: 'text', localized: true, trackChanges: false },
+    table({ name: 'moduleTable', columns: [{ name: 'amount', type: 'number', label: 'Amount' }] }),
+  ] }],
   hooks: [{
     model: 'articles',
     beforeCreate({ data }) {

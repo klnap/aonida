@@ -20,7 +20,9 @@ table({
 })
 ```
 
-Fixed values are `{ rows: [{ id, cells }] }`. `cells` is keyed by the fixed column names. A field definition change follows the normal model migration lifecycle.
+Fixed values are `{ rows: [{ id, cells }] }`. `cells` is keyed by the fixed column names. Native scalar `defaultValue` is applied to missing fixed cells when the existing document lifecycle applies defaults and when an editor adds a row. Localized document creation follows the existing localization lifecycle and does not apply localized field defaults. Changing a default affects newly initialized cells only. A field definition change follows the normal model migration lifecycle.
+
+Treat each fixed column `name` as a stable identifier; changing its label or order is safe. Adding optional columns is safe. Removing or renaming a column, changing its native type, tightening constraints, or making it required can make existing values invalid or unreachable. Aonida does not infer a table migration from these schema edits. Use the application's ordinary developer-owned migration to transform persisted JSONB before deploying the new schema, while leaving historical revision snapshots unchanged. Do not use a label edit as a rename signal.
 
 ## Editor-defined columns
 
@@ -36,7 +38,7 @@ table({
 })
 ```
 
-The stored and public value is `{ columns: [{ id, label, type, ...constraints }], rows: [{ id, cells }] }`. Cell keys use the stable column ID, not its editable label. Column type changes keep the ID and are blocked in the editor when existing non-empty values do not fit. Removing a column requires confirmation because it removes that column's current cells. Revisions retain earlier schemas and values.
+The stored and public value is `{ columns: [{ id, label, type, ...constraints }], rows: [{ id, cells }] }`. Cell keys use the stable column ID, not its editable label. Column type changes keep the ID and are blocked in the editor when existing non-empty values do not fit. Removing a column requires confirmation because it removes that column's current cells. Revisions retain earlier schemas and values. Dynamic column defaults are not supported.
 
 ## Supported column types and limits
 

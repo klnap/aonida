@@ -58,7 +58,11 @@ export class FieldRegistry {
     validateFieldConfiguration(field, definition, path)
     definition.validate?.(field)
     if (isGroupField(field) || isArrayField(field)) validateNestedFields(field.fields, modelId, `${path}.${field.name}`, active, this)
-    if (field.type === 'table' && 'columns' in field && field.columns) for (const column of field.columns) this.validate(column, modelId, `${path}.${field.name}.columns`, active)
+    if (field.type === 'table' && 'columns' in field && field.columns) for (const column of field.columns) {
+      const columnPath = `${path}.${field.name}.columns`
+      this.validate(column, modelId, columnPath, active)
+      validateTableColumnDefault(column, columnPath)
+    }
     if (isBlocksField(field)) {
       const blockIds = new Set<string>()
       for (const block of field.blocks) {
@@ -442,9 +446,25 @@ function validateTableField(field: import('./types.js').TableField, path: string
     if (!column.label || typeof column.label !== 'string' && !Object.values(column.label).some(value => typeof value === 'string' && value.trim())) {
       fail('INVALID_FIELD', `Table column "${column.name}" at "${columnPath}" requires a non-empty label.`)
     }
-    for (const key of Object.keys(column)) if (!['name', 'type', 'label', 'description', 'required', 'min', 'max', 'minLength', 'maxLength', 'options'].includes(key)) {
+    for (const key of Object.keys(column)) if (!['name', 'type', 'label', 'description', 'required', 'defaultValue', 'min', 'max', 'minLength', 'maxLength', 'options'].includes(key)) {
       fail('INVALID_FIELD', `Table column option "${key}" is not supported at "${columnPath}.${column.name}".`)
     }
+  }
+}
+
+function validateTableColumnDefault(column: Field, path: string): void {
+  if (column.defaultValue === undefined) return
+  const minimum = 'min' in column ? column.min : undefined
+  const maximum = 'max' in column ? column.max : undefined
+  const minimumLength = 'minLength' in column ? column.minLength : undefined
+  const maximumLength = 'maxLength' in column ? column.maxLength : undefined
+  if (column.type === 'number' && typeof column.defaultValue === 'number' &&
+      (minimum !== undefined && column.defaultValue < minimum || maximum !== undefined && column.defaultValue > maximum)) {
+    fail('INVALID_FIELD', `Table column defaultValue is outside its numeric constraints at "${path}.${column.name}".`)
+  }
+  if ((column.type === 'text' || column.type === 'textarea') && typeof column.defaultValue === 'string' &&
+      (minimumLength !== undefined && column.defaultValue.length < minimumLength || maximumLength !== undefined && column.defaultValue.length > maximumLength)) {
+    fail('INVALID_FIELD', `Table column defaultValue is outside its text constraints at "${path}.${column.name}".`)
   }
 }
 

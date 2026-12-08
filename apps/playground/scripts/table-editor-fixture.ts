@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
-import { createCMS, localStorage } from '@aonida/cms'
+import { createCMS, createTableColumnId, localStorage } from '@aonida/cms'
 import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import { postgres } from '@aonida/database-postgres'
 import { createAdminAPI } from '@aonida/http'
@@ -9,16 +9,28 @@ import { withIsolatedFixture } from './isolated-fixture.js'
 
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
+  const [material, notes, percentage, certified, origin, verified, changed, source, ...additional] = Array.from({ length: 12 }, () => createTableColumnId())
   const id = (await cms.api.create({ model: 'products', locale: 'pl', data: {
     title: 'Structured table browser fixture', slug: `structured-table-${Date.now().toString(36)}`, price: 18,
     sizeChart: { rows: [{ cells: { size: 'M', width: 42, length: 60 } }] },
+    materialComposition: { rows: [{ cells: { material: 'Cotton', percentage: 80 } }] },
     specifications: {
       columns: [
-        { label: 'Material', type: 'text' },
-        { label: 'Percentage', type: 'number', min: 0, max: 100 },
-        { label: 'Origin', type: 'select', options: [{ value: 'pl', label: 'Poland' }, { value: 'it', label: 'Italy' }] },
+        { id: material!, label: 'Material', type: 'text' },
+        { id: notes!, label: 'Notes', type: 'textarea' },
+        { id: percentage!, label: 'Percentage', type: 'number', min: 0, max: 100 },
+        { id: certified!, label: 'Certified', type: 'checkbox' },
+        { id: origin!, label: 'Origin', type: 'select', options: [{ value: 'pl', label: 'Poland' }, { value: 'it', label: 'Italy' }] },
+        { id: verified!, label: 'Verified', type: 'date' },
+        { id: changed!, label: 'Last checked', type: 'datetime' },
+        { id: source!, label: 'Source', type: 'link' },
+        ...additional.map((id, index) => ({ id, label: `Property ${index + 1}`, type: 'text' })),
       ],
-      rows: [{ cells: {} }, { cells: {} }],
+      rows: Array.from({ length: 100 }, (_, index) => ({ cells: {
+        [material!]: `Cotton ${index + 1}`, [notes!]: 'Natural fiber', [percentage!]: 80, [certified!]: index % 2 === 0,
+        [origin!]: index % 2 === 0 ? 'pl' : 'it', [verified!]: '2026-12-01', [changed!]: '2026-12-01T10:30:00.000Z',
+        [source!]: 'https://example.test/materials/cotton', ...Object.fromEntries(additional.map((id, extraIndex) => [id, `Value ${index + 1}-${extraIndex + 1}`])),
+      } })),
     },
   } })).id
   const fixtureAuthentication = {

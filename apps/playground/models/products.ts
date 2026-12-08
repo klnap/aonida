@@ -26,13 +26,22 @@ export const Products: Collection = {
       columns: [
         { name: 'size', type: 'text', required: true, label: 'Size' },
         { name: 'width', type: 'number', min: 0, label: 'Width (cm)' },
-        { name: 'length', type: 'number', min: 0, label: 'Length (cm)' },
+        { name: 'length', type: 'number', min: 0, defaultValue: 60, label: 'Length (cm)' },
+      ],
+      maxRows: 100,
+    }),
+    table({
+      name: 'materialComposition', label: 'Material composition', content: { public: true },
+      columns: [
+        { name: 'material', type: 'text', required: true, label: 'Material' },
+        { name: 'percentage', type: 'number', min: 0, max: 100, label: 'Percentage' },
+        { name: 'origin', type: 'text', defaultValue: 'Unknown', label: 'Origin' },
       ],
       maxRows: 100,
     }),
     table({
       name: 'specifications', label: 'Specifications', content: { public: true },
-      allowedColumnTypes: ['text', 'number', 'checkbox', 'select'],
+      allowedColumnTypes: ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'],
       maxColumns: 12,
       maxRows: 100,
     }),

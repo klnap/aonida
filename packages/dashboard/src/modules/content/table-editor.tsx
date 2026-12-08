@@ -24,6 +24,7 @@ type TableColumn = {
   label: string
   type: TableColumnType
   required?: boolean
+  defaultValue?: JsonValue
   min?: number
   max?: number
   minLength?: number
@@ -70,14 +71,15 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
   })
   const addRow = () => {
     const id = createTableRowId()
-    commit({ ...normalized, rows: [...normalized.rows, { id, cells: {} }] })
-    requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-grid-row-id="${id}"] input, [data-grid-row-id="${id}"] textarea`)?.focus())
+    const cells = defaultCells(columns)
+    commit({ ...normalized, rows: [...normalized.rows, { id, cells }] })
+    requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-grid-row-id="${id}"] input, [data-grid-row-id="${id}"] textarea, [data-grid-row-id="${id}"] select, [data-grid-row-id="${id}"] [role="checkbox"]`)?.focus())
   }
   const removeRow = async (row: TableRow) => {
     if (!await prompt(t => ({ title: t('editor.fields.table.removeRowTitle'), description: t('editor.fields.table.removeRowDescription'), confirmText: t('common.actions.remove'), confirmIcon: icons.action.delete, cancelText: t('common.actions.cancel') }))) return
     const index = normalized.rows.findIndex(candidate => candidate.id === row.id)
     commit({ ...normalized, rows: normalized.rows.filter(candidate => candidate.id !== row.id) })
-    requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-grid-row="${Math.max(0, index - 1)}"] input, [data-grid-row="${Math.max(0, index - 1)}"] textarea`)?.focus())
+    requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-grid-row="${Math.max(0, index - 1)}"] input, [data-grid-row="${Math.max(0, index - 1)}"] textarea, [data-grid-row="${Math.max(0, index - 1)}"] select, [data-grid-row="${Math.max(0, index - 1)}"] button`)?.focus())
   }
   const duplicateRow = (row: TableRow) => {
     const index = normalized.rows.findIndex(candidate => candidate.id === row.id)
@@ -85,6 +87,18 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
     const rows = [...normalized.rows]
     rows.splice(index + 1, 0, copy)
     commit({ ...normalized, rows })
+  }
+  const duplicateColumn = (columnIndex: number) => {
+    if (!dynamic || !canAddColumn) return
+    const source = columns[columnIndex]
+    if (!source) return
+    const copy = { ...structuredClone(source), id: createTableColumnId(), label: t('editor.fields.table.duplicateColumnLabel', { label: source.label }) }
+    const nextColumns = [...columns]
+    nextColumns.splice(columnIndex + 1, 0, copy)
+    const rows = normalized.rows.map(row => ({ ...row, cells: Object.hasOwn(row.cells, source.id)
+      ? { ...row.cells, [copy.id]: row.cells[source.id]! }
+      : { ...row.cells } }))
+    commit({ ...normalized, columns: nextColumns, rows })
   }
   const moveRow = (from: number, to: number) => commit({ ...normalized, rows: moveListItem(normalized.rows, from, to) })
   const addColumn = () => {
@@ -129,6 +143,12 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
       const cells = { ...row.cells }; delete cells[column.id]; return { ...row, cells }
     }) }
     commit(next)
+    const targetColumn = Math.min(normalized.columns?.findIndex(candidate => candidate.id === column.id) ?? 0, columns.length - 2)
+    requestAnimationFrame(() => {
+      const target = targetColumn >= 0 ? grid.current?.querySelector<HTMLElement>(`[data-grid-row="0"][data-grid-column="${targetColumn}"] input, [data-grid-row="0"][data-grid-column="${targetColumn}"] textarea, [data-grid-row="0"][data-grid-column="${targetColumn}"] select, [data-grid-row="0"][data-grid-column="${targetColumn}"] button`) : null
+      const focusTarget = target ?? grid.current?.querySelector<HTMLElement>('button')
+      focusTarget?.focus()
+    })
   }
   const moveColumn = (from: number, to: number) => {
     if (dynamic) commit({ ...normalized, columns: moveListItem(columns, from, to) })
@@ -139,6 +159,7 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
     onChange(structuredClone(direction === 'undo' ? edit.before : edit.after))
     return true
   })
+  const canAddColumn = dynamic && columns.length < (field.maxColumns ?? 100) && normalized.rows.length * (columns.length + 1) <= 10_000
   const gridColumns: DataGridColumn<TableRow>[] = columns.map((column, columnIndex) => ({
     id: column.id,
     label: column.label,
@@ -159,18 +180,19 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
           <DropdownMenu.Trigger asChild><Button type="button" size="icon-xs" variant="ghost" aria-label={t('editor.fields.table.columnActions', { column: column.label })}><Icon icon={icons.control.menu} size={14} /></Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start" className="grid w-72 gap-2 p-2">
             {column.type === 'number' && <div className="flex gap-2">
-              <ColumnNumberInput key={`${column.id}-min`} ariaLabel={t('editor.fields.table.minimum')} value={column.min} disabled={disabled} placeholder="Min" onCommit={min => updateColumn(column.id, { min })} />
-              <ColumnNumberInput key={`${column.id}-max`} ariaLabel={t('editor.fields.table.maximum')} value={column.max} disabled={disabled} placeholder="Max" onCommit={max => updateColumn(column.id, { max })} />
+              <ColumnNumberInput key={`${column.id}-min`} ariaLabel={t('editor.fields.table.minimum')} value={column.min} disabled={disabled} placeholder={t('editor.fields.table.minimumPlaceholder')} onCommit={min => updateColumn(column.id, { min })} />
+              <ColumnNumberInput key={`${column.id}-max`} ariaLabel={t('editor.fields.table.maximum')} value={column.max} disabled={disabled} placeholder={t('editor.fields.table.maximumPlaceholder')} onCommit={max => updateColumn(column.id, { max })} />
             </div>}
             {(column.type === 'text' || column.type === 'textarea') && <div className="flex gap-2">
-              <ColumnNumberInput key={`${column.id}-min-length`} ariaLabel={t('editor.fields.table.minimumLength')} value={column.minLength} disabled={disabled} placeholder="Min length" onCommit={minLength => updateColumn(column.id, { minLength })} />
-              <ColumnNumberInput key={`${column.id}-max-length`} ariaLabel={t('editor.fields.table.maximumLength')} value={column.maxLength} disabled={disabled} placeholder="Max length" onCommit={maxLength => updateColumn(column.id, { maxLength })} />
+              <ColumnNumberInput key={`${column.id}-min-length`} ariaLabel={t('editor.fields.table.minimumLength')} value={column.minLength} disabled={disabled} placeholder={t('editor.fields.table.minimumLengthPlaceholder')} onCommit={minLength => updateColumn(column.id, { minLength })} />
+              <ColumnNumberInput key={`${column.id}-max-length`} ariaLabel={t('editor.fields.table.maximumLength')} value={column.maxLength} disabled={disabled} placeholder={t('editor.fields.table.maximumLengthPlaceholder')} onCommit={maxLength => updateColumn(column.id, { maxLength })} />
             </div>}
             {column.type === 'select' && <ColumnOptionsInput key={column.id} value={column.options ?? []} disabled={disabled} ariaLabel={t('editor.fields.table.selectOptions')}
               onCommit={options => updateColumn(column.id, { options })} onInvalid={() => toast.error(uiMessage('editor.fields.table.invalidOptions'))} />}
             <div className="flex gap-1">
               <Button type="button" size="sm" variant="outline" disabled={disabled || columnIndex === 0} onClick={() => moveColumn(columnIndex, columnIndex - 1)}><Icon icon={icons.control.moveUp} size={14} />{t('editor.fields.table.moveColumnLeft')}</Button>
               <Button type="button" size="sm" variant="outline" disabled={disabled || columnIndex === columns.length - 1} onClick={() => moveColumn(columnIndex, columnIndex + 1)}><Icon icon={icons.control.moveDown} size={14} />{t('editor.fields.table.moveColumnRight')}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={disabled || !canAddColumn} onClick={() => duplicateColumn(columnIndex)}><Icon icon={icons.action.duplicate} size={14} />{t('editor.fields.table.duplicateColumn')}</Button>
               <Button type="button" size="sm" variant="destructive" disabled={disabled} onClick={() => void removeColumn(column)}><Icon icon={icons.action.delete} size={14} />{t('common.actions.remove')}</Button>
             </div>
           </DropdownMenu.Content>
@@ -190,7 +212,7 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
     const additions: TableRow[] = []
     for (let y = 0; y < values.length; y++) {
       let row = rows[rowIndex + y]
-      if (!row) { row = { id: createTableRowId(), cells: {} }; additions.push(row) }
+      if (!row) { row = { id: createTableRowId(), cells: defaultCells(columns) }; additions.push(row) }
       for (let x = 0; x < values[y]!.length; x++) {
         const column = columns[columnIndex + x]
         if (!column) { toast.error(uiMessage('editor.fields.table.pasteOutOfBounds')); return }
@@ -203,10 +225,9 @@ export function TableEditor({ field, value, disabled: fieldDisabled, onChange, e
     commit({ ...normalized, rows: [...rows, ...additions] })
   }
   const canAddRow = normalized.rows.length < (field.maxRows ?? 1000) && (normalized.rows.length + 1) * columns.length <= 10_000
-  const canAddColumn = dynamic && columns.length < (field.maxColumns ?? 100) && normalized.rows.length * (columns.length + 1) <= 10_000
   return <div ref={grid} className="grid min-w-0 gap-2" data-editorial-control>
     {malformed && <p role="alert" className="text-xs text-destructive">{t('editor.fields.table.invalidStructure')}</p>}
-    <DataGrid label={field.label ?? field.name} rows={normalized.rows} columns={gridColumns} onPaste={paste}
+    <DataGrid label={field.label ?? field.name} rows={normalized.rows} columns={gridColumns} rowActionsLabel={t('editor.fields.table.rowActions')} onPaste={paste}
       onClipboardLimit={() => toast.error(uiMessage('editor.fields.table.clipboardLimit'))}
       rowActions={(row, index) => <div className="flex items-center gap-0.5">
         <Button type="button" size="icon-xs" variant="ghost" aria-label={t('editor.fields.table.moveRowUp')} disabled={disabled || index === 0} onClick={() => moveRow(index, index - 1)}><Icon icon={icons.control.moveUp} size={14} /></Button>
@@ -352,6 +373,7 @@ function fixedTableColumns(field: DashboardField): TableColumn[] {
   return (field.columns ?? []).map(column => ({
     id: column.name, label: column.label ?? column.name, type: column.type as TableColumnType,
     ...(column.required ? { required: true } : {}),
+    ...(column.defaultValue !== undefined ? { defaultValue: column.defaultValue } : {}),
     ...(column.min !== undefined ? { min: column.min } : {}), ...(column.max !== undefined ? { max: column.max } : {}),
     ...(column.minLength !== undefined ? { minLength: column.minLength } : {}), ...(column.maxLength !== undefined ? { maxLength: column.maxLength } : {}),
     ...(column.options ? { options: column.options.map(option => ({ value: option.value, label: option.label })) } : {}),
@@ -388,6 +410,9 @@ function parseOptions(value: string): { value: string; label: string }[] | undef
   return options as { value: string; label: string }[]
 }
 function stable(value: unknown) { return JSON.stringify(value) }
+function defaultCells(columns: readonly TableColumn[]): Record<string, JsonValue> {
+  return Object.fromEntries(columns.flatMap(column => column.defaultValue === undefined ? [] : [[column.id, column.defaultValue]]))
+}
 function isCalendarDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const date = new Date(`${value}T00:00:00Z`)

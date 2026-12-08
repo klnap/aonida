@@ -242,12 +242,14 @@ function validateTableValue(field: CompiledField, value: unknown, path: string, 
     const cells: Record<string, JsonValue> = {}
     for (const column of columns) {
       const cellPath = `${rowPath}.cells.${column.name}`
-      const cell = rawCells[column.name]
+      const cell = rawCells[column.name] === undefined && options.defaults && !dynamic
+        ? column.defaultValue
+        : rawCells[column.name]
       if (cell === undefined) {
-        if (options.complete && column.required) throw invalid(cellPath, 'required cell value is missing', { reason: 'required' })
+        if (column.required) throw invalid(cellPath, 'required cell value is missing', { reason: 'required' })
         continue
       }
-      if (cell === null && options.complete && column.required) throw invalid(cellPath, 'required cell value cannot be null', { reason: 'required' })
+      if (cell === null && column.required) throw invalid(cellPath, 'required cell value cannot be null', { reason: 'required' })
       cells[column.name] = validateValue(column, cell, cellPath, options)
     }
     return { id, cells }
