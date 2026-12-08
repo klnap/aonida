@@ -134,9 +134,9 @@ export function validateMediaRecipe(value: unknown): MediaRecipe {
       ...(gainValue !== undefined ? { gain: gainValue } : {}),
       ...(fadeIn !== undefined ? { fadeIn } : {}),
       ...(fadeOut !== undefined ? { fadeOut } : {}),
-      ...(output.quality !== undefined ? { quality: number(output.quality, 0, 1, 'output.quality') } : {}),
-      ...(output.bitrate !== undefined ? { bitrate: integer(output.bitrate, 8_000, 100_000_000, 'output.bitrate') } : {}),
     }
+    const quality = output.quality === undefined ? undefined : number(output.quality, 0, 1, 'output.quality')
+    const bitrate = output.bitrate === undefined ? undefined : integer(output.bitrate, 8_000, 100_000_000, 'output.bitrate')
     if (kind === 'audio') {
       const format = choice(output.format, ['audio/mpeg', 'audio/mp4', 'audio/webm', 'audio/wav'] as const, 'output.format')
       return {
@@ -145,8 +145,8 @@ export function validateMediaRecipe(value: unknown): MediaRecipe {
         ...(input.normalizeLoudness !== undefined ? { normalizeLoudness: number(input.normalizeLoudness, -36, -5, 'normalizeLoudness') } : {}),
         output: {
           format,
-          ...(base.quality !== undefined ? { quality: base.quality } : {}),
-          ...(base.bitrate !== undefined ? { bitrate: base.bitrate } : {}),
+          ...(quality !== undefined ? { quality } : {}),
+          ...(bitrate !== undefined ? { bitrate } : {}),
           ...(output.sampleRate !== undefined ? { sampleRate: integer(output.sampleRate, 8_000, 384_000, 'output.sampleRate') } : {}),
           ...(output.channels !== undefined ? { channels: integer(output.channels, 1, 32, 'output.channels') } : {}),
         },
@@ -163,8 +163,8 @@ export function validateMediaRecipe(value: unknown): MediaRecipe {
       ...adjustments(input),
       output: {
         format,
-        ...(base.quality !== undefined ? { quality: base.quality } : {}),
-        ...(base.bitrate !== undefined ? { bitrate: base.bitrate } : {}),
+        ...(quality !== undefined ? { quality } : {}),
+        ...(bitrate !== undefined ? { bitrate } : {}),
         ...(output.frameRate !== undefined ? { frameRate: number(output.frameRate, 1, 240, 'output.frameRate') } : {}),
         ...(output.width !== undefined ? { width: integer(output.width, 1, 16_384, 'output.width') } : {}),
         ...(output.height !== undefined ? { height: integer(output.height, 1, 16_384, 'output.height') } : {}),

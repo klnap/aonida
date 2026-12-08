@@ -59,7 +59,7 @@ export function createServerMediaProcessor(options: ServerMediaProcessingOptions
         await writeFile(input, new Uint8Array(await source.arrayBuffer()), { flag: 'wx', mode: 0o600 })
         const probe = parseProbe(await run(ffprobePath, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height:stream_tags=rotate:stream_side_data=rotation', '-of', 'json', input], control.signal))
         if (!probe.hasVideo || !Number.isFinite(probe.duration) || time > probe.duration) throw new RangeError('Poster capture time exceeds the supported video source.')
-        await run(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', String(time), '-i', input, '-frames:v', '1', '-vf', 'scale=1280:1280:force_original_aspect_ratio=decrease', '-fs', '50000000', output], control.signal)
+        await run(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', String(time), '-i', input, '-frames:v', '1', '-vf', "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease", '-fs', '50000000', output], control.signal)
         return await readBoundedOutput(output, 'image/jpeg')
         } finally { await rm(directory, { recursive: true, force: true }) }
       })
@@ -104,7 +104,6 @@ async function processImage(source: Blob, recipe: Extract<MediaRecipe, { kind: '
     const targetHeight = recipe.resize.height ?? (recipe.resize.width ? Math.round(height * recipe.resize.width / width) : undefined)
     bytes = await sharp(bytes, options).resize(targetWidth, targetHeight, {
       fit: recipe.resize.fit === 'cover' ? 'cover' : 'contain',
-      withoutEnlargement: true,
     }).toBuffer()
   }
   throwIfAborted(control.signal)
@@ -149,7 +148,11 @@ async function processAudioVideo(source: Blob, recipe: Extract<MediaRecipe, { ki
     const end = recipe.trim?.end ?? probe.duration
     if (end > probe.duration + .05) throw new RangeError('The selected trim range exceeds the source duration.')
     control.onProgress?.(.12)
-    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', input, '-ss', String(start), '-t', String(end - start)]
+    // Input-side accurate seeking resets the selected segment's timeline to zero,
+    // so trim-relative fades have the same meaning for audio and muxed video.
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
+    if (start > 0) args.push('-ss', String(start))
+    args.push('-i', input, '-t', String(end - start))
     if (recipe.kind === 'video') {
       const filters = videoFilters(recipe, probe.width, probe.height)
       const sourceWidth = probe.width ?? 0, sourceHeight = probe.height ?? 0
