@@ -1,6 +1,38 @@
 import type { HierarchyPlacement } from '@aonida/backend/dashboard-contract'
 
 export type HierarchyDropPosition = 'before' | 'after' | 'on'
+export type HierarchyRow = { id: string; depth: number }
+export type HierarchyMove = { parentId: string | null; rank: number }
+export type HierarchySlot = HierarchyMove & { depth: number }
+
+export function projectHierarchySlot(
+  nodes: readonly HierarchyPlacement[],
+  rows: readonly HierarchyRow[],
+  sourceIndex: number,
+  slot: number,
+  depthChange: number,
+): HierarchySlot {
+  const source = rows[sourceIndex]!
+  const rowAt = (index: number) => index < 0 ? undefined : rows[index < sourceIndex ? index : index + 1]
+  const before = rowAt(slot - 1)
+  const after = rowAt(slot)
+  const maxDepth = before ? before.depth + 1 : 0
+  const depth = Math.max(after?.depth ?? 0, Math.min(maxDepth, source.depth + depthChange))
+  let parentId: string | null = null
+  if (depth > 0) {
+    for (let index = slot - 1; index >= 0; index--) {
+      const row = rowAt(index)
+      if (row?.depth === depth - 1) {
+        parentId = row.id
+        break
+      }
+    }
+  }
+  const siblings = nodes.filter(node => node.parentId === parentId && node.id !== source.id)
+    .sort((left, right) => left.rank - right.rank || left.id.localeCompare(right.id))
+  const nextRank = after?.depth === depth ? siblings.findIndex(node => node.id === after.id) : -1
+  return { parentId, rank: nextRank === -1 ? siblings.length : nextRank, depth }
+}
 
 export function placeHierarchyNode<T extends HierarchyPlacement>(
   nodes: readonly T[], id: string, parentId: string | null, rank: number,
@@ -37,7 +69,7 @@ export function projectHierarchyMove(
   horizontalOffset: number,
   indentWidth: number,
   expanded?: ReadonlySet<string>,
-): { parentId: string | null; rank: number } | null {
+): HierarchyMove | null {
   const byId = new Map(nodes.map(node => [node.id, node]))
   const dragged = byId.get(draggedId)
   const target = byId.get(targetId)

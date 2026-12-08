@@ -53,6 +53,12 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
     if (await close()) onOpenDocument(id)
   }
   const place = (id: string, parentId: string | null, rank: number) => {
+    const node = nodes.find(node => node.id === id)
+    if (!node) return
+    if (node.parentId === parentId) {
+      const currentRank = nodes.filter(sibling => sibling.parentId === parentId && precedes(sibling, node)).length
+      if (currentRank === rank) return
+    }
     setNodes(current => placeHierarchyNode(current, id, parentId, rank))
     setMoved(current => new Set([...current, id]))
     setConflicts(new Set())
@@ -85,11 +91,9 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
   return <FocusModal open={open} onOpenChange={next => { if (!next) void close() }}>
     <FocusModal.Content>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title></FocusModal.Header>
-      <FocusModal.Body className="min-h-0 p-0">
-        <div className="flex min-h-0 flex-1 flex-col">
-          {error && <Text role="alert" size="small" className="border-b border-destructive/30 bg-destructive/10 px-4 py-2">{error}</Text>}
-          <HierarchyTree nodes={nodes} label={label} onOpen={id => { void openDocument(id) }} onMove={move} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />
-        </div>
+      <FocusModal.Body scrollArea={false} className="flex flex-col overflow-hidden">
+        {error && <Text role="alert" size="small" className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2">{error}</Text>}
+        <HierarchyTree organizer nodes={nodes} label={label} onOpen={id => { void openDocument(id) }} onMove={move} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />
       </FocusModal.Body>
       <FocusModal.Footer><Button type="button" variant="secondary" onClick={() => void close()} disabled={saving}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void persist()} disabled={!dirty || saving}>{saving ? t('common.status.saving') : t('common.actions.save')}</Button></FocusModal.Footer>
     </FocusModal.Content>
@@ -120,9 +124,13 @@ function changedNodes(before: readonly HierarchyNode[], after: readonly Hierarch
     const reordered = before.some(sibling => {
       if (sibling.id === id || sibling.parentId !== old.parentId) return false
       const updated = current.get(sibling.id)
-      return updated?.parentId === next.parentId && (sibling.rank < old.rank) !== (updated.rank < next.rank)
+      return updated?.parentId === next.parentId && precedes(sibling, old) !== precedes(updated, next)
     })
     if (reordered) changed.add(id)
   }
   return changed
+}
+
+function precedes(left: HierarchyNode, right: HierarchyNode): boolean {
+  return (left.rank - right.rank || left.id.localeCompare(right.id)) < 0
 }
