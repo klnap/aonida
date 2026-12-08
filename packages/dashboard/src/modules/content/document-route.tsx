@@ -53,7 +53,6 @@ import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
 import { TreePicker } from './hierarchy-components.js'
-import { HierarchyIcon } from './hierarchy-icon.js'
 import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 import { RecordNavigator } from './record-navigator.js'
 import { HierarchyRelatedDocuments, RelatedDocuments } from './relationship-picker.js'
@@ -429,7 +428,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     {tree && hierarchyNode && <section className="grid gap-3 border-t border-border py-5">
       <div className="flex items-center justify-between gap-3">
         <Heading level="h2" className="text-sm">{t('hierarchy.details')}</Heading>
-        <HierarchyIcon name={hierarchyNode.icon} />
+        <icons.content.folder aria-hidden="true" />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Text size="small" className="text-muted-foreground">{t('hierarchy.parent')}</Text>
@@ -451,7 +450,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           {tree.nodes.filter(node => node.parentId === hierarchyNode.id).sort((a, b) => a.rank - b.rank)
             .map(node => <li key={node.id}><Link to={dashboardRoutes.document} params={{ model: model.id, id: node.id }}
               search={{ locale: activeTreeLocale, stage }} className="inline-flex items-center gap-1.5 text-sm hover:underline">
-              <HierarchyIcon name={node.icon} />{node.title}
+              <icons.content.folder aria-hidden="true" />{node.title}
             </Link></li>)}
         </ul>
       </div>}

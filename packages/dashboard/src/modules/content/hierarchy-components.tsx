@@ -14,7 +14,6 @@ import type { HierarchyNode } from '@aonida/backend/dashboard-contract'
 import { placeHierarchyNode, projectHierarchyMove } from './hierarchy-projection.js'
 import type { HierarchyDropPosition, HierarchyMove, HierarchyRow } from './hierarchy-projection.js'
 import { useHierarchyPointerDrag } from './hierarchy-pointer-drag.js'
-import { defaultHierarchyIcon, HierarchyIcon } from './hierarchy-icon.js'
 
 export type HierarchyItem = HierarchyNode & { children: HierarchyItem[] }
 export function hierarchyItems(nodes: readonly HierarchyNode[]): HierarchyItem[] {
@@ -122,7 +121,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
     getItems: keys => Array.from(keys, key => {
       const item = nodes.find(node => node.id === String(key))
       const count = item ? subtreeCount(nodes, item.id) : 1
-      return { 'text/plain': item?.title ?? String(key), 'application/x-aonida-icon': item?.icon ?? defaultHierarchyIcon, 'application/x-aonida-count': String(count) }
+      return { 'text/plain': item?.title ?? String(key), 'application/x-aonida-count': String(count) }
     }),
     onMove: event => {
       clearKeyboardDrag()
@@ -133,7 +132,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
     },
     renderDropIndicator: target => <DropIndicator target={target} className={organizer ? 'h-px opacity-0' : 'h-px data-[drop-target]:bg-interactive'} />,
     pointerDragSource: 'handle',
-    renderDragPreview: items => <HierarchyDragPreview title={items[0]?.['text/plain'] ?? ''} icon={items[0]?.['application/x-aonida-icon'] ?? null} count={Number(items[0]?.['application/x-aonida-count'])} />,
+    renderDragPreview: items => <HierarchyDragPreview title={items[0]?.['text/plain'] ?? ''} count={Number(items[0]?.['application/x-aonida-count'])} />,
   })
   const pointerNode = pointer.activeId ? nodes.find(node => node.id === pointer.activeId) : undefined
   const handleClass = `flex shrink-0 items-center justify-center ${organizer ? 'size-7' : 'size-5'}`
@@ -141,6 +140,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
   const renderItem = (item: HierarchyItem): ReactElement => <TreeItem id={item.id} textValue={item.title}
     className="outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
     <TreeItemContent>{({ isExpanded, hasChildItems, level }) => {
+      const Folder = hasChildItems && isExpanded ? icons.content.folderOpen : icons.content.folder
       const layout = rowLayout?.get(item.id)
       const depth = layout?.depth ?? level - 1
       const color = conflictIds?.has(item.id) ? 'bg-[color-mix(in_oklab,var(--destructive)_17%,var(--card))]'
@@ -170,7 +170,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
           <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
-        <span className={`${handleClass} [&>[data-slot=hierarchy-folder]]:size-7 [&>[data-slot=hierarchy-folder]]:p-1.5`}><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
+        <span className={handleClass}><Folder className="size-7 p-1.5" aria-hidden="true" /></span>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         {!organizer && item.path && <span className="hidden max-w-[40%] truncate text-xs text-muted-foreground md:block">{item.path}</span>}
         {onMoveTo && <AriaButton className="rounded-md p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"
@@ -206,15 +206,15 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
       </Tree>
     </Virtualizer>
     {pointerNode && <div ref={pointer.previewRef} aria-hidden="true" className="pointer-events-none invisible fixed top-0 left-0 z-10">
-      <HierarchyDragPreview title={pointerNode.title} icon={pointerNode.icon} count={subtreeCount(nodes, pointerNode.id)} />
+      <HierarchyDragPreview title={pointerNode.title} count={subtreeCount(nodes, pointerNode.id)} />
     </div>}
   </div>
 }
 
-function HierarchyDragPreview({ title, icon, count }: { title: string; icon: string | null; count: number }) {
+function HierarchyDragPreview({ title, count }: { title: string; count: number }) {
   return <div className="relative flex h-[49px] items-center gap-3 rounded-lg border border-border bg-popover px-5 text-[13px] font-normal text-muted-foreground shadow-lg">
     <icons.control.drag className="size-4" aria-hidden="true" />
-    <HierarchyIcon name={icon} />
+    <icons.content.folder aria-hidden="true" />
     <span className="max-w-64 truncate">{title}</span>
     {count > 1 && <span className="absolute -end-1.5 -top-1.5 min-w-4 rounded-full bg-selection px-1 text-center text-xs text-interactive">{count}</span>}
   </div>
