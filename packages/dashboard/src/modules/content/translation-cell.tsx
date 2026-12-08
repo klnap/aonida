@@ -8,6 +8,8 @@ import { Textarea } from '../../components/ui/textarea.js'
 import { icons } from '../../components/icons.js'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
+const cellInputClass = 'rounded-none bg-transparent p-0 shadow-none'
+
 export function TranslationCell({ field, name, label, readOnly, preview, onFocus, onCopySource }: {
   field: DashboardField
   name: string
@@ -25,15 +27,30 @@ export function TranslationCell({ field, name, label, readOnly, preview, onFocus
   const clear = () => setValue(name, field.type === 'checkbox' ? false : '', { shouldDirty: true, shouldValidate: true })
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (readOnly || complex || event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus() }
+    if (event.key === 'Enter' && event.target === event.currentTarget) {
+      event.preventDefault()
+      event.currentTarget.querySelector<HTMLElement>('input, textarea')?.focus()
+    }
     if (event.key === 'Escape' && event.target instanceof HTMLInputElement) { event.preventDefault(); event.target.blur() }
   }
-  const input = field.type === 'textarea' ? <Textarea aria-label={label} className="min-h-10 resize-y" disabled={readOnly} value={value ?? ''} onChange={event => setValue(name,event.target.value,{shouldDirty:true,shouldValidate:true})} />
-    : <Input aria-label={label} type={field.type==='number'?'number':'text'} disabled={readOnly} value={value ?? ''} onChange={event=>setValue(name,event.target.value,{shouldDirty:true,shouldValidate:true})} />
-  return <div tabIndex={0} onKeyDown={keys} className="group min-w-56 rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-    {complex ? <Button variant="ghost" className="w-full justify-start" onClick={edit} disabled={readOnly}>{preview}</Button>
-      : <label className="block">{!readOnly && field.type!=='checkbox' && input}{readOnly || field.type==='checkbox' ? preview : null}{field.type==='checkbox'&&!readOnly&&<input aria-label={label} type="checkbox" checked={Boolean(value)} onChange={event=>setValue(name,event.target.checked,{shouldDirty:true,shouldValidate:true})}/>}</label>}
-    {!readOnly && <DropdownMenu><DropdownMenu.Trigger asChild><Button variant="ghost" size="icon-sm" aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
+  const update = (next: string | boolean) => setValue(name, next, { shouldDirty: true, shouldValidate: true })
+  return <div tabIndex={0} onKeyDown={keys} className="flex min-w-0 items-center gap-2 outline-hidden">
+    <div className="min-w-0 flex-1">
+      {readOnly ? <span className="whitespace-pre-wrap wrap-anywhere">{preview}</span>
+        : complex ? <Button type="button" variant="ghost" className="h-auto min-h-5 w-full justify-start rounded-none p-0 text-[13px] leading-5 font-normal hover:bg-transparent"
+          onClick={edit}><span className="min-w-0 text-start whitespace-pre-wrap wrap-anywhere">{preview}</span></Button>
+        : field.type === 'checkbox' ? <label className="flex min-w-0 items-center gap-2">
+          {preview}
+          <input aria-label={label} type="checkbox" checked={Boolean(value)} onChange={event => update(event.target.checked)} />
+        </label>
+        : field.type === 'textarea' ? <Textarea aria-label={label} className={`min-h-5 overflow-hidden wrap-anywhere ${cellInputClass}`}
+          value={value ?? ''} onChange={event => update(event.target.value)} />
+        : <Input aria-label={label} type={field.type === 'number' ? 'number' : 'text'} className={`h-5 ${cellInputClass}`}
+          value={value ?? ''} onChange={event => update(event.target.value)} />}
+    </div>
+    {!readOnly && <DropdownMenu><DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon-sm"
+      className="[@media(hover:hover)]:opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
+      aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu aria-hidden="true" /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
       <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
       {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
       <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>

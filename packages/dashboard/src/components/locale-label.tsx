@@ -12,7 +12,7 @@ export function localeName(code: string, metadata?: DashboardBootstrap['localeMe
 }
 
 export function LocaleLabel({ locale, metadata, wrap = false, label, size }: {
-  locale: string; metadata?: DashboardBootstrap['localeMetadata']; wrap?: boolean; label?: string; size?: 16 | 18
+  locale: string; metadata?: DashboardBootstrap['localeMetadata']; wrap?: boolean; label?: string; size?: 16 | 18 | 20
 }) {
   const { i18n } = useTranslation('dashboard')
   return <span className="inline-flex min-w-0 max-w-full items-center gap-2">

@@ -34,7 +34,6 @@ import { TableSelectionCommandBar } from '../content/selection-command-bar.js'
 import { SavedViews } from '../content/saved-views.js'
 import { FormProvider, useForm } from 'react-hook-form'
 import { FieldFocusModal, LocalizationFields, TranslationsModal } from '../content/editor.js'
-import type { WorkspaceFilters } from '../content/editor.js'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 import type { LocalizationWorkspace } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
@@ -675,12 +674,10 @@ function LocalizationPatternForm({ client, workspace, singleLocale, readOnly }: 
     shared: workspace.shared ?? {},
     translations: Object.fromEntries(workspace.locales.map((item, index) => [`l${index}`, item.values ?? {}])),
   } })
-  const [filters, setFilters] = useState<WorkspaceFilters>({ filter: 'all', hiddenLocales: new Set() })
   const [activeTab, setActiveTab] = useState(model.admin?.tabs?.[0]?.id ?? '__general')
   return <FormProvider {...form}>
-    <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} selectedLocale={singleLocale}
-      filters={singleLocale ? undefined : filters} onFiltersChange={setFilters} />} />
-    <LocalizationFields workspace={workspace} model={model} client={client} singleLocale={singleLocale} readOnly={readOnly} filters={filters}
+    <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} />} />
+    <LocalizationFields workspace={workspace} model={model} client={client} singleLocale={singleLocale} readOnly={readOnly}
       activeTab={activeTab} onTabChange={setActiveTab} />
   </FormProvider>
 }

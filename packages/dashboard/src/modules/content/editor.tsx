@@ -59,7 +59,6 @@ import type { FieldIssue } from '@aonida/backend/browser'
 import { matchesCondition } from '@aonida/backend/browser'
 import { EditorialGrid } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
-import { Kbd } from '../../components/ui/kbd.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
 import { DocumentNavigation, EditorialFields, editorialField, revealEditorialField } from './editorial-navigation.js'
@@ -1162,8 +1161,7 @@ export function DocumentEditor(props: {
             finally { applyingIdentity.current = false }
             setState('saved')
             return { values: structuredClone(dataAt(acknowledged.current, path)), version: version.current }
-          }}
-          selectedLocale={props.locale} filters={props.allLocales ? filters : undefined} onFiltersChange={setFilters} />}
+          }} />}
         {props.commentsEnabled && <Tooltip content={t('editor.document.comments')}>
           <IconButton type="button" size="icon-sm" variant="ghost"
             aria-label={t('editor.document.comments')} aria-haspopup="dialog"
@@ -1466,9 +1464,6 @@ type TranslationModalProps = {
   client: DashboardClient
   readOnly: boolean
   metadata?: DashboardBootstrap['localeMetadata']
-  selectedLocale?: string | undefined
-  filters?: WorkspaceFilters | undefined
-  onFiltersChange(next: WorkspaceFilters): void
   prepare?(): Promise<TranslationSnapshot>
   persist?(locale: string, values: EditorData, expected: number, order: string[]): Promise<TranslationSnapshot>
   preview?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined
@@ -1508,7 +1503,7 @@ export function TranslationsModal(props: TranslationModalProps) {
   </>
 }
 
-function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, selectedLocale, persist, preview, filters, onFiltersChange }: TranslationModalProps & {
+function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, persist, preview }: TranslationModalProps & {
   initial: TranslationSnapshot; dismiss(): void; restore(): void
 }) {
   const { t } = useTranslation('dashboard')
@@ -1517,21 +1512,16 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const values = useWatch({ control: form.control })
   const baseline = useRef(structuredClone(initial))
   const [order] = useState(() => workspace.locales.map(item => item.locale))
-  const initialSource = workspace.sourceLocale ?? order.find(code => workspace.locales.find(item => item.locale === code)?.started) ?? order[0] ?? ''
-  const defaults = () => [...new Set([initialSource, selectedLocale !== initialSource && selectedLocale || order.find(code => code !== initialSource)].filter((code): code is string => !!code))]
-  const [source, setSource] = useState(initialSource)
-  const [visible, setVisible] = useState(defaults)
+  const source = workspace.sourceLocale && order.includes(workspace.sourceLocale)
+    ? workspace.sourceLocale : workspace.locales.find(item => item.started)?.locale ?? order[0]
   const [detail, setDetail] = useState<{ row: string; code: string }>()
-  const [help, setHelp] = useState(false)
-  const [commitAction, setCommitAction] = useState<'save' | 'saveClose'>()
-  const busy = commitAction !== undefined
+  const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [failure, setFailure] = useState('')
   const features = useRichTextFeatures()
   const loadFeatures = useRichTextFeatureLoader()
   const prepareValue = async (field: DashboardField, value: unknown) => withTemporaryStructureIds(field, await prepareEditorialValue(field, value, { features, loadFeatures }))
   const rows = useMemo(() => translationRows(model.fields), [model.fields])
-  const codes = [source, ...order.filter(code => code !== source && visible.includes(code))].filter(Boolean)
   const pathFor = (code: string) => 'translations.l' + order.indexOf(code)
   const changed = order.filter(code => Object.keys(scopePatch(model.fields, dataAt(baseline.current.values, pathFor(code)), dataAt(values, pathFor(code)), true)).length)
   const dirty = Boolean(changed.length || hasUnparsedField(form.formState.errors))
@@ -1541,10 +1531,10 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   })))
   useBlocker({ shouldBlockFn: async () => !(await mayLeave()), enableBeforeUnload: () => dirty || locked.current })
   const close = async () => { if (await mayLeave()) dismiss() }
-  const commit = async (andClose: boolean) => {
+  const commit = async () => {
     if (readOnly || locked.current) return
     locked.current = true
-    setCommitAction(andClose ? 'saveClose' : 'save')
+    setBusy(true)
     setFailure('')
     let saving = ''
     try {
@@ -1559,10 +1549,9 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         form.setValue(path, structuredClone(ack.values))
       }
       form.reset(structuredClone(baseline.current.values))
-      if (andClose) dismiss()
     } catch (error) {
       setFailure([saving && localeName(saving, metadata), dashboardErrorMessage(t, error)].filter(Boolean).join(' · '))
-    } finally { locked.current = false; setCommitAction(undefined) }
+    } finally { locked.current = false; setBusy(false) }
   }
   const variants = new Map(workspace.locales.map(item => [item.locale, item]))
   const detailRow = rows.find(row => row.id === detail?.row)
@@ -1570,34 +1559,12 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   return <FormProvider {...form}><FocusModal open onOpenChange={open => { if (!open) void close() }}>
     <FocusModal.Content onCloseAutoFocus={event => { event.preventDefault(); restore() }} onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.target instanceof Element && event.target.closest('[role=dialog]') !== event.currentTarget) return
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void commit(false) }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); void commit() }
     }}>
       <FocusModal.Header><FocusModal.Title>{label}</FocusModal.Title></FocusModal.Header>
       <FocusModal.Description className="sr-only">{t('localization.grid.description')}</FocusModal.Description>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
-        <Select value={source} onValueChange={code => { setVisible(codes); setSource(code) }}>
-          <Select.Trigger aria-label={t('localization.grid.source')}><Select.Value>{t('localization.grid.source')} · {localeName(source, metadata)}</Select.Value></Select.Trigger>
-          <Select.Content>{order.map(code => <Select.Item key={code} value={code}><LocaleLabel locale={code} metadata={metadata} /></Select.Item>)}</Select.Content>
-        </Select>
-        <DropdownMenu><DropdownMenu.Trigger asChild><Button variant="secondary" size="sm">{t('localization.grid.languages')} ({codes.length})</Button></DropdownMenu.Trigger>
-          <DropdownMenu.Content>
-            <DropdownMenu.Item onSelect={() => setVisible(order)}>{t('localization.allLocales')}</DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => { setSource(initialSource); setVisible(defaults()) }}>{t('localization.grid.reset')}</DropdownMenu.Item>
-            <DropdownMenu.Separator />
-            {order.map(code => <DropdownMenu.CheckboxItem key={code} checked={codes.includes(code)} disabled={source === code}
-              onCheckedChange={on => setVisible(previous => on ? [...previous, code] : previous.filter(item => item !== code))}><LocaleLabel locale={code} metadata={metadata} /></DropdownMenu.CheckboxItem>)}
-          </DropdownMenu.Content>
-        </DropdownMenu>
-        {filters && <Select value={filters.filter} onValueChange={filter => onFiltersChange({ ...filters, filter: filter as WorkspaceFilter })}>
-          <Select.Trigger aria-label={t('editor.document.translationFilters')}><Select.Value>{t(filterLabels[filters.filter])}</Select.Value></Select.Trigger>
-          <Select.Content>{Object.entries(filterLabels).map(([id,key]) => <Select.Item key={id} value={id}>{t(key)}</Select.Item>)}</Select.Content></Select>}
-        {!busy && <TranslateDocumentControl workspace={workspace} model={model} client={client} metadata={metadata} singleLocale={undefined} readOnly={readOnly} prepareValue={prepareValue} excludedTarget={source} preferredSource={source} />}
-        <Button size="sm" variant="secondary" className="ms-auto" onClick={() => setHelp(!help)} aria-expanded={help}>{t('productivity.shortcuts')}</Button>
-      </div>
-      {help && <div className="flex flex-wrap items-center gap-3 border-b px-4 py-2 text-xs"><span><Kbd>{t('localization.grid.arrowKeys')}</Kbd> {t('localization.grid.navigate')}</span><span><Kbd>{t('localization.grid.enterKey')}</Kbd> {t('localization.grid.edit')}</span><span><Kbd>{t('localization.grid.escapeKey')}</Kbd> {t('common.actions.cancel')}</span><span><Kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} S</Kbd> {t('common.actions.save')}</span></div>}
-      <EditorialGrid label={label} rows={rows} columns={codes.map(code => ({ id: code, header: <div className="flex items-center gap-2">
-        <LocaleLabel locale={code} metadata={metadata} size={18} />{code === source && <Badge>{t('localization.grid.source')}</Badge>}
-        <DocumentStatus status={variants.get(code)?.status ?? 'missing'} /></div> }))}
+      {failure && <Text role="alert" size="small" className="shrink-0 border-b border-border bg-danger-surface px-4 py-2 text-danger">{failure}</Text>}
+      <EditorialGrid label={label} rows={rows} columns={order.map(code => ({ id: code, header: <LocaleLabel locale={code} metadata={metadata} size={20} /> }))}
         renderCell={(id, code) => {
           const row = rows.find(item => item.id === id)!
           const name = pathFor(code) + '.' + id
@@ -1607,33 +1574,30 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
             return !matchesCondition(local === undefined ? valueAt(values, 'shared.' + key) : local, condition)
           })
           const value = valueAt(values, name)
-          const src = valueAt(values, pathFor(source) + '.' + id)
+          const src = source && source !== code ? valueAt(values, pathFor(source) + '.' + id) : undefined
           return disabled ? <span aria-label={t('errors.methodUnavailable')}>—</span> : <TranslationCell field={row.field} name={name} label={row.label + ' — ' + localeName(code, metadata)}
-            readOnly={readOnly || busy || code === source} preview={typeof value === 'object' && value !== null ? (Array.isArray(value) ? t('localization.grid.items', { count: value.length }) : displayValue(value, t)) : displayValue(value,t)}
-            onFocus={() => setDetail({ row: id, code })} {...(src == null || readOnly || busy || code === source ? {} : { onCopySource: async () => {
+            readOnly={readOnly || busy} preview={Array.isArray(value) ? t('localization.grid.items', { count: value.length }) : displayValue(value, t)}
+            onFocus={() => setDetail({ row: id, code })} {...(!source || src == null || readOnly || busy ? {} : { onCopySource: async () => {
               if (value != null && !await prompt(t => ({ title: t('localization.copyOverwriteTitle', { field: row.label }), description: t('localization.copyOverwriteDescription', { source: localeName(source, metadata), target: localeName(code, metadata) }), confirmText: t('localization.copyValue'), cancelText: t('common.actions.cancel') }))) return
               try { form.setValue(name, await prepareValue(row.field, src), { shouldDirty: true }) } catch(error) { setFailure(dashboardErrorMessage(t,error)) }
             } })} />
         }} />
-      <FocusModal.Footer><Text role="status" size="small" className="me-auto">{failure || (busy ? t('common.status.saving') : changed.length ? t('localization.grid.pending', { languages: changed.map(code => localeName(code, metadata)).join(', ') }) : t('common.status.saved'))}</Text>
-        <Button variant="secondary" disabled={busy} onClick={() => void close()}>{t('common.actions.cancel')}</Button>
-        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={commitAction === 'save'} onClick={() => void commit(false)}>{t('common.actions.saveChanges')}</Button>
-          <Button disabled={busy} loading={commitAction === 'saveClose'} onClick={() => void commit(true)}>{t('localization.grid.saveClose')}</Button></>}
-      </FocusModal.Footer>
+      {!readOnly && <FocusModal.Footer>
+        <Button type="button" disabled={!dirty} loading={busy} onClick={() => void commit()}>{t('common.actions.saveChanges')}</Button>
+      </FocusModal.Footer>}
     </FocusModal.Content>
-    {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || source === detail.code}
-      canClose={() => !hasUnparsedField(form.formState.errors)} onClose={() => setDetail(undefined)} restoreFocus={() => document.querySelector<HTMLElement>('[data-grid-row]:focus-within')?.focus()}>
+    {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || busy}
+      canClose={() => !hasUnparsedField(form.formState.errors)} onClose={() => setDetail(undefined)} restoreFocus={() => {
+        const row = rows.indexOf(detailRow)
+        const column = order.indexOf(detail.code)
+        document.querySelector<HTMLElement>(`[data-slot="editorial-grid"] [data-grid-row="${row}"][data-grid-column="${column}"]`)?.focus()
+      }}>
       <LocalizedField field={detailRow.field} name={pathFor(detail.code) + '.' + detail.row} path={detail.row} conditions={detailRow.conditions}
         workspace={workspace} variant={variants.get(detail.code)!} hidden={false} filter="all" single model={model} client={client} metadata={metadata}
-        readOnly={readOnly || source === detail.code} renderValue={preview} />
+        readOnly={readOnly || busy} renderValue={preview} />
     </FieldFocusModal>}
   </FocusModal></FormProvider>
 }
-
-const filterLabels = {
-  all: 'editor.document.allLocalizedFields', missing: 'editor.document.missingTranslations', incomplete: 'editor.document.incompleteTranslations',
-  'review-needed': 'editor.document.translationReviewNeeded', 'not-reviewed': 'editor.document.translationNotReviewed',
-} as const
 
 export function LocalizationFields({ workspace, filters = defaultWorkspaceFilters, referenceLocale, singleLocale, onFieldHistory, model, client, metadata, readOnly, disabled, renderValue, flush, onReview, comments, activeTab, onTabChange }: {
   workspace: LocalizationWorkspace
