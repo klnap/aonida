@@ -26,6 +26,7 @@ import {
   IconClock,
   IconCode,
   IconCopy,
+  IconCornerDownRight,
   IconDots,
   IconExclamationCircleFilled,
   IconExternalLink,
@@ -127,6 +128,7 @@ export const icons = {
   },
   control: {
     selector: SelectorIcon,
+    conditionOperator: IconCornerDownRight,
     menu: IconDots,
     close: IconX,
     expand: IconArrowsDiagonal,

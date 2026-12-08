@@ -219,11 +219,14 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
                     const nextOperators = operators(fieldsById.get(id))
                     update(condition.key, { field: id, operator: nextOperators.length === 1 ? nextOperators[0]! : '', value: '', join: supportsExpression(id) ? condition.join : undefined })
                   }} />
-                <ConditionSelect label={t('collections.filterBuilder.operator')} value={condition.operator} disabled={!field}
-                  options={operatorOptions.map(operator => ({ value: operator, label: t(`collections.filterBuilder.operators.${operator}`) }))}
-                  onChange={operator => update(condition.key, {
-                    operator, value: filterOperandKind(operator) === operandKind ? condition.value : '',
-                  })} />
+                <div className="grid grid-cols-[2rem_minmax(0,1fr)] items-center">
+                  <icons.control.conditionOperator aria-hidden="true" stroke={1.5} className="size-4 justify-self-center text-muted-foreground" />
+                  <ConditionSelect label={t('collections.filterBuilder.operator')} value={condition.operator} disabled={!field}
+                    options={operatorOptions.map(operator => ({ value: operator, label: t(`collections.filterBuilder.operators.${operator}`) }))}
+                    onChange={operator => update(condition.key, {
+                      operator, value: filterOperandKind(operator) === operandKind ? condition.value : '',
+                    })} />
+                </div>
                 {advanced && operandKind === 'range' ? <>
                   {(['from', 'to'] as const).map((bound, position) => <ValueEditor key={bound} label={t(`collections.filterBuilder.${bound}`)}
                     field={field} disabled={false} value={range[position] ?? ''} onChange={value => {
