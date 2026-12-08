@@ -391,17 +391,17 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   const titleField = model.titleField ?? 'id'
   const configuredColumns = useMemo(() => new Map((model.admin?.columns ?? []).map(column => [column.field, column])), [model.admin?.columns])
   const fields = useMemo(() => {
-    const scalar = model.fields.filter(field => !field.admin?.condition &&
+    const available = model.fields.filter(field => !field.admin?.condition)
+    const scalar = available.filter(field =>
       ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
-    const configured = model.admin?.columns
-      ? model.admin.columns.flatMap(column => {
-        const field = model.fields.find(candidate => candidate.name === column.field &&
-          !candidate.admin?.condition && (candidate.type === 'assetUsage' || scalar.includes(candidate)))
-        return field ? [field] : []
-      })
-      : []
+    const media = available.filter(field => field.type === 'assetUsage')
+    const eligible = [...scalar, ...media]
+    const configured = (model.admin?.columns ?? []).flatMap(column => {
+      const field = eligible.find(candidate => candidate.name === column.field)
+      return field ? [field] : []
+    })
     const configuredNames = new Set(configured.map(field => field.name))
-    const ordered = [...configured, ...scalar.filter(field => !configuredNames.has(field.name))]
+    const ordered = [...configured, ...eligible.filter(field => !configuredNames.has(field.name))]
     return ordered.filter(field => field.name !== titleField).slice(0, 64)
   }, [model, titleField])
   const columnIds = useMemo(() => [...new Set([titleField, ...fields.map(field => field.name),
@@ -411,7 +411,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     const visibility: Record<string, boolean> = { [titleField]: true }
     for (const [index, field] of fields.entries()) {
       const configured = configuredColumns.get(field.name)
-      visibility[field.name] = configured?.visible ?? (model.admin?.columns ? false : index < 3)
+      const defaultVisible = field.type === 'assetUsage' ? field.name === 'cover' : !model.admin?.columns && index < 3
+      visibility[field.name] = configured?.visible ?? defaultVisible
     }
     if (model.localization !== 'none') visibility.translations = true
     if (model.publishing && !allLocales) visibility['publication-status'] = true
