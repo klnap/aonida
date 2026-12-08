@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { Separator } from '../../components/ui/separator.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { DashboardMessageError, message } from '../../i18n/errors.js'
@@ -40,10 +41,10 @@ export function PlaygroundControls() {
         <Button size="lg" onClick={() => setLastAction('primary')}>{label('primary')}</Button>
         <Button variant="secondary" onClick={() => setLastAction('secondary')}>{label('secondary')}</Button>
         <Button size="sm" variant="ghost" onClick={() => setLastAction('transparent')}>{label('transparent')}</Button>
-        <Button variant="destructive" onClick={() => setLastAction('danger')}><icons.action.delete aria-hidden />{label('danger')}</Button>
+        <Button variant="destructive" onClick={() => setLastAction('danger')}><Icon icon={icons.action.delete} />{label('danger')}</Button>
         <Button loading>{label('loading')}</Button><Button disabled>{label('disabled')}</Button>
-        <Tooltip content={label('add')}><IconButton size="icon" aria-label={label('add')} onClick={() => setLastAction('add')}><icons.action.create aria-hidden /></IconButton></Tooltip>
-        <Tooltip content={label('dismiss')}><IconButton size="icon" aria-label={label('dismiss')} variant="ghost" onClick={() => setLastAction(undefined)}><icons.control.close aria-hidden /></IconButton></Tooltip>
+        <Tooltip content={label('add')}><IconButton size="icon" aria-label={label('add')} onClick={() => setLastAction('add')}><Icon icon={icons.action.create} /></IconButton></Tooltip>
+        <Tooltip content={label('dismiss')}><IconButton size="icon" aria-label={label('dismiss')} variant="ghost" onClick={() => setLastAction(undefined)}><Icon icon={icons.control.close} /></IconButton></Tooltip>
       </div>
       {lastAction && <Text role="status" size="small">{t('developer.uiPlayground.controls.actionSelected', { action: label(lastAction) })}</Text>}
       <Separator />
@@ -90,7 +91,7 @@ export function PlaygroundControls() {
             },
           })}>{label('retryToast')}</Button>
           <Button size="sm" variant="ghost" aria-pressed={pending} onClick={() => setPending(value => !value)}>{label('showPending')}</Button>
-          <Button size="sm" loading={pending} onClick={() => setPending(true)}><icons.action.save aria-hidden />{t('common.actions.save')}</Button>
+          <Button size="sm" loading={pending} onClick={() => setPending(true)}><Icon icon={icons.action.save} />{t('common.actions.save')}</Button>
         </div>
       </div>
     </Container>

@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import type { FilterCondition, FilterExpression } from '@aonida/backend/dashboard-contract'
 import { editorialMenuDensity } from '../content/editorial-components.js'
 import { MediaGalleryLayout } from './media-gallery-layout.js'
@@ -274,9 +275,9 @@ export function MediaWorkspace(props: Props) {
           : <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm text-muted-foreground [&>div]:flex [&>div]:items-center [&>div]:gap-2">
           <span>{docs.length ? t('media.assetRange', { from: (catalog.page - 1) * limit + 1, to: (catalog.page - 1) * limit + docs.length, count: total }) : t('media.assetCount', { count: total })}</span>
           <div>
-            <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.previousPage')} disabled={page <= 1 || !rowsCurrent} onClick={() => update('page', page - 1)}><icons.control.left /></IconButton>
+            <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.previousPage')} disabled={page <= 1 || !rowsCurrent} onClick={() => update('page', page - 1)}><Icon icon={icons.control.left} /></IconButton>
             <span>{t('media.page', { page: catalog.page, total: maxPage })}</span>
-            <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.nextPage')} disabled={page >= maxPage || !rowsCurrent} onClick={() => update('page', page + 1)}><icons.control.right /></IconButton>
+            <IconButton type="button" size="icon-sm" variant="default" aria-label={t('media.nextPage')} disabled={page >= maxPage || !rowsCurrent} onClick={() => update('page', page + 1)}><Icon icon={icons.control.right} /></IconButton>
           </div>
         </div>)}
       </div>
@@ -292,9 +293,9 @@ export function MediaWorkspace(props: Props) {
         <Select.Content>{sorts.map(([value, name]) => <Select.Item key={value} value={value}>{t(`media.sortOptions.${name}`)}</Select.Item>)}</Select.Content>
       </Select>}
       <div className="flex items-center gap-1" role="group" aria-label={t('media.view')}>
-        <IconButton type="button" size="icon-sm" variant={!state.view || state.view === 'justified' ? 'default' : 'ghost'} aria-label={t('media.justifiedView')} aria-pressed={!state.view || state.view === 'justified'} onClick={() => update('view', undefined)}><icons.control.justifiedView /></IconButton>
-        <IconButton type="button" size="icon-sm" variant={state.view === 'grid' ? 'default' : 'ghost'} aria-label={t('media.gridView')} aria-pressed={state.view === 'grid'} onClick={() => update('view', 'grid')}><icons.control.gridView aria-hidden /></IconButton>
-        <IconButton type="button" size="icon-sm" variant={table ? 'default' : 'ghost'} aria-label={t('media.listView')} aria-pressed={table} onClick={() => update('view', 'list')}><icons.control.listView /></IconButton>
+        <IconButton type="button" size="icon-sm" variant={!state.view || state.view === 'justified' ? 'default' : 'ghost'} aria-label={t('media.justifiedView')} aria-pressed={!state.view || state.view === 'justified'} onClick={() => update('view', undefined)}><Icon icon={icons.control.justifiedView} /></IconButton>
+        <IconButton type="button" size="icon-sm" variant={state.view === 'grid' ? 'default' : 'ghost'} aria-label={t('media.gridView')} aria-pressed={state.view === 'grid'} onClick={() => update('view', 'grid')}><Icon icon={icons.control.gridView} /></IconButton>
+        <IconButton type="button" size="icon-sm" variant={table ? 'default' : 'ghost'} aria-label={t('media.listView')} aria-pressed={table} onClick={() => update('view', 'list')}><Icon icon={icons.control.listView} /></IconButton>
       </div>
       <MediaUploadAction client={client} models={uploadModels} enabled={writable}
         collection={uploadModels.some(model => model.id === collection) ? collection : undefined}
@@ -313,9 +314,9 @@ export function MediaWorkspace(props: Props) {
           const selected = selection.get(mediaKey(item))
           if (entry) inspect(entry)
           else if (selected) inspect({ ...selected, filename: selected.filename ?? selected.id, file: null, kind: null, createdAt: '' })
-        }}><icons.action.preview aria-hidden />{t('media.viewUsage')}</Button>}
+        }}><Icon icon={icons.action.preview} />{t('media.viewUsage')}</Button>}
       </li>)}</ul>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setResults([])}><icons.control.close aria-hidden />{t('media.dismiss')}</Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setResults([])}><Icon icon={icons.control.close} />{t('media.dismiss')}</Button>
     </div>}
   </>
   return <section className="grid min-w-0 content-start gap-3" aria-label={t('media.workspace')}>
@@ -339,7 +340,7 @@ export function MediaWorkspace(props: Props) {
         label: command.label, icon: command.icon, destructive: command.destructive, shortcut: command.commandBarShortcut, disabled: command.disabled, action: command.run,
       }))} />
     {mode === 'multiple' && !!selection.size && <p role="status">{outside ? t('media.selectedOffPage', { count: selection.size, offPage: outside }) : t('media.selected', { count: selection.size })}{' '}
-      <Button type="button" size="sm" variant="ghost" onClick={() => onSelectionChange(new Map())}><icons.action.remove aria-hidden />{t('media.clearSelection')}</Button></p>}
+      <Button type="button" size="sm" variant="ghost" onClick={() => onSelectionChange(new Map())}><Icon icon={icons.action.remove} />{t('media.clearSelection')}</Button></p>}
     <AlertDialog open={pendingDeletion.length > 0} onOpenChange={open => { if (!open && !deleting) setPendingDeletion([]) }}>
       <AlertDialogContent onKeyDown={event => {
         if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
@@ -352,9 +353,9 @@ export function MediaWorkspace(props: Props) {
           <AlertDialogDescription>{t('media.deleteDescription')}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel type="button" disabled={deleting}><icons.control.close aria-hidden />{t('media.cancel')}</AlertDialogCancel>
+          <AlertDialogCancel type="button" disabled={deleting}><Icon icon={icons.control.close} />{t('media.cancel')}</AlertDialogCancel>
           <AlertDialogAction type="button" variant="destructive" loading={deleting} disabled={!rowsCurrent} onClick={() => void remove()}>
-            <icons.action.delete aria-hidden />{t('media.deleteAvailable')}
+            <Icon icon={icons.action.delete} />{t('media.deleteAvailable')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -365,12 +366,12 @@ export function MediaWorkspace(props: Props) {
 function MediaRowActions({ asset, activate, onDelete }: { asset: MediaCatalogEntry; activate(asset: MediaCatalogEntry): void; onDelete?: (() => void) | undefined }) {
   const { t } = useTranslation('dashboard')
   return <DropdownMenu>
-    <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('media.actionsFor', { filename: asset.filename })}><icons.control.menu aria-hidden="true" /></IconButton></DropdownMenu.Trigger>
+    <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('media.actionsFor', { filename: asset.filename })}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger>
     <DropdownMenu.Content className={editorialMenuDensity}>
-      <DropdownMenu.Item onSelect={() => activate(asset)}><icons.action.openExternal aria-hidden="true" />{t('media.openRecord')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => activate(asset)}><Icon icon={icons.action.openExternal} />{t('media.openRecord')}</DropdownMenu.Item>
       {onDelete && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item variant="destructive" onSelect={onDelete}><icons.action.delete aria-hidden="true" />{t('media.deleteAsset')}</DropdownMenu.Item>
+        <DropdownMenu.Item variant="destructive" onSelect={onDelete}><Icon icon={icons.action.delete} />{t('media.deleteAsset')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

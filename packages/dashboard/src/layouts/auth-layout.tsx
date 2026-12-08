@@ -1,3 +1,4 @@
+import { Icon } from '../components/ui/icon.js'
 import { icons } from '../components/icons.js'
 import { useId, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
@@ -42,7 +43,7 @@ export function PasswordField({ label, value, onChange, autoComplete, disabled, 
   const { t } = useTranslation('dashboard')
   const id = useId()
   const [visible, setVisible] = useState(false)
-  const Icon = visible ? icons.control.hide : icons.action.preview
+  const Glyph = visible ? icons.control.hide : icons.action.preview
   return <Field>
     <FieldLabel htmlFor={id}>{label}</FieldLabel>
     <InputGroup>
@@ -52,7 +53,7 @@ export function PasswordField({ label, value, onChange, autoComplete, disabled, 
       <InputGroupAddon align="inline-end">
         <InputGroupButton size="icon-xs"
           aria-label={visible ? t('auth.hidePassword') : t('auth.showPassword')} aria-pressed={visible} disabled={disabled}
-          onClick={() => setVisible(current => !current)}><Icon aria-hidden="true" /></InputGroupButton>
+          onClick={() => setVisible(current => !current)}><Icon icon={Glyph} /></InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
     {help && <FieldDescription id={`${id}-help`}>{help}</FieldDescription>}

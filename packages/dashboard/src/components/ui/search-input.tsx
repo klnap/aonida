@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import type { ComponentProps, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from 'cn'
@@ -11,7 +12,7 @@ export function SearchField({ className, children }: {
 }) {
   const { t } = useTranslation('dashboard')
   return <InputGroup className={cn('[&>input]:h-full', className)}>
-    <InputGroupAddon className="px-0 ps-2 text-field-placeholder"><icons.navigation.search aria-hidden="true" className="size-4 shrink-0" /></InputGroupAddon>
+    <InputGroupAddon className="px-0 ps-2 text-field-placeholder"><Icon icon={icons.navigation.search} /></InputGroupAddon>
     {children(t('common.actions.search'))}
   </InputGroup>
 }

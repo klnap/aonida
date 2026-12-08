@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { Suspense, useState } from 'react'
@@ -43,9 +44,9 @@ export function AssetUsageControl({ client, model, usage, kind, disabled, crossC
   return <div className="grid gap-3">
     {usage && <AssetUsagePreview usage={usage} client={client} />}
     {!disabled && <div className="flex flex-wrap gap-1">
-      <Button type="button" variant="secondary" size="sm" onClick={() => setPicking(true)}>{usage ? <icons.action.replace aria-hidden /> : <icons.navigation.media aria-hidden />}{usage ? t('media.replaceAsset') : t('media.chooseAsset')}</Button>
-      {usage && <Button type="button" variant="secondary" size="sm" disabled={!metadata.data} onClick={() => setEditing(true)}><icons.action.edit aria-hidden />{t('media.editFraming')}</Button>}
-      {usage && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}><icons.action.remove aria-hidden />{t('media.removeAsset')}</Button>}
+      <Button type="button" variant="secondary" size="sm" onClick={() => setPicking(true)}>{usage ? <Icon icon={icons.action.replace} /> : <Icon icon={icons.navigation.media} />}{usage ? t('media.replaceAsset') : t('media.chooseAsset')}</Button>
+      {usage && <Button type="button" variant="secondary" size="sm" disabled={!metadata.data} onClick={() => setEditing(true)}><Icon icon={icons.action.edit} />{t('media.editFraming')}</Button>}
+      {usage && <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}><Icon icon={icons.action.remove} />{t('media.removeAsset')}</Button>}
     </div>}
     {picking && <ChooseAssetModal client={client} model={crossCollection ? undefined : model} kind={kind} initialSelection={usage ? [{ model: usage.model, id: usage.assetId }] : undefined} onClose={() => setPicking(false)} onSelect={choice => {
       if (usage?.model !== choice.model || usage.assetId !== choice.document.id) onChange(defaultUsage(choice))

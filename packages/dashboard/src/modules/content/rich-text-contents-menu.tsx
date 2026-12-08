@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -21,7 +22,7 @@ export function RichTextContentsMenu({ items, onNavigate, onOpenChange }: {
   return <DropdownMenu {...(onOpenChange ? { onOpenChange } : {})}>
     <Tooltip content={label}>
       <DropdownMenu.Trigger asChild>
-        <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label}><icons.editor.outline aria-hidden="true" /></IconButton>
+        <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label}><Icon icon={icons.editor.outline} /></IconButton>
       </DropdownMenu.Trigger>
     </Tooltip>
     <DropdownMenu.Content align="start" className="max-h-[min(50dvh,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" aria-label={label}
@@ -35,7 +36,7 @@ export function RichTextContentsMenu({ items, onNavigate, onOpenChange }: {
         {items.map(item => <DropdownMenu.Item key={item.id} textValue={item.text}
           aria-label={t('editor.richText.contentsHeading', { level: item.level, text: item.text })}
           className={indent[item.level - shallowest]} onSelect={() => { picked.current = item.id }}>
-          <icons.content.heading aria-hidden />
+          <Icon icon={icons.content.heading} />
           <span className="min-w-0 wrap-anywhere">{item.text}</span>
         </DropdownMenu.Item>)}
       </DropdownMenu.Group>

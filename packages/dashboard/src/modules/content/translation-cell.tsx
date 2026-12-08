@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useTranslation } from 'react-i18next'
 import { useFormContext, useWatch } from 'react-hook-form'
 import { useCallback, useRef, useState } from 'react'
@@ -88,14 +89,14 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
       </div>
       {(!readOnly || information.item) && <DropdownMenu><DropdownMenu.Trigger asChild><Button ref={actionsTrigger} type="button" variant="ghost" size="icon-sm"
         className="[@media(hover:hover)]:opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
-        aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu aria-hidden="true" /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
+        aria-label={t('localization.grid.fieldActions', { field: label })}><Icon icon={icons.control.menu} /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
         {information.item}
         {!readOnly && <>
-          <DropdownMenu.Item onSelect={onFocus}><icons.control.expand aria-hidden />{t('editor.fields.focus')}</DropdownMenu.Item>
-          {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy aria-hidden />{t('localization.grid.copySource')}</DropdownMenu.Item>}
-          <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy aria-hidden />{t('editor.fields.copyValue')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={paste}><icons.action.paste aria-hidden />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
-          <DropdownMenu.Item variant="destructive" onSelect={clear}><icons.action.clear aria-hidden />{t('localization.grid.clearValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={onFocus}><Icon icon={icons.control.expand} />{t('editor.fields.focus')}</DropdownMenu.Item>
+          {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><Icon icon={icons.action.copy} />{t('localization.grid.copySource')}</DropdownMenu.Item>}
+          <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><Icon icon={icons.action.copy} />{t('editor.fields.copyValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={paste}><Icon icon={icons.action.paste} />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item variant="destructive" onSelect={clear}><Icon icon={icons.action.clear} />{t('localization.grid.clearValue')}</DropdownMenu.Item>
         </>}
       </DropdownMenu.Content></DropdownMenu>}
       {information.dialog}

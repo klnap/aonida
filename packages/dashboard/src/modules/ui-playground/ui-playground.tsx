@@ -1,8 +1,10 @@
+import { Icon } from '../../components/ui/icon.js'
+import type { DashboardActionIcon } from '../../core/extensions/dashboard-actions.js'
 import { message } from '../../i18n/errors.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ElementType, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { ColumnSort } from '@tanstack/react-table'
 import type { DataTableRowSelectionState } from '../../components/data-table.js'
 import { Switch } from '../../components/ui/switch.js'
@@ -46,7 +48,6 @@ import { EditorialFixturePatterns } from './ui-playground-fixtures.js'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../components/ui/empty.js'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../../components/ui/item.js'
 
-type Icon = ElementType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
 const panels = ['foundations', 'components', 'forms', 'dataDisplay', 'navigation', 'overlays', 'patterns'] as const
 const foundations = ['typography', 'colors', 'effects', 'icons'] as const
 const spacingExamples = [
@@ -145,7 +146,7 @@ function FoundationPanel() {
   const toast = useDashboardToast()
   const [view, setView] = useState<Foundation>('typography')
   const [query, setQuery] = useState('')
-  const [icons, setIcons] = useState<Record<string, Icon>>()
+  const [icons, setIcons] = useState<Record<string, DashboardActionIcon>>()
   const [iconsError, setIconsError] = useState(false)
   const [shown, setShown] = useState(96)
   const [fonts, setFonts] = useState<{ inter: boolean; mono: boolean }>()
@@ -158,7 +159,7 @@ function FoundationPanel() {
     if (view !== 'icons' || icons) return
     let alive = true
     void import('../../assets/icon-catalog.generated.js').then(module => {
-      if (alive) setIcons(module.iconCatalog as unknown as Record<string, Icon>)
+      if (alive) setIcons(module.iconCatalog)
     }).catch(() => { if (alive) setIconsError(true) })
     return () => { alive = false }
   }, [view, icons])
@@ -235,7 +236,7 @@ function FoundationPanel() {
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-2">
           {filteredIcons.slice(0, shown).map(([name, IconView]) => <li key={name}>
             <Button type="button" variant="secondary" className="h-auto min-h-18 w-full flex-col gap-2 p-2" onClick={() => void copy(name)}>
-              <IconView aria-hidden="true" /><span className="w-full wrap-anywhere font-mono text-xs">{name}</span>
+              <Icon icon={IconView} /><span className="w-full wrap-anywhere font-mono text-xs">{name}</span>
             </Button>
           </li>)}
         </ul>
@@ -346,14 +347,14 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
       <CollectionLayout heading={<PageHeading title={t('developer.uiPlayground.articles')} subtitle={t('developer.uiPlayground.editorialContent')} titleActions={
         <DropdownMenu>
           <DropdownMenu.Trigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
-            <dashboardIcons.control.menu aria-hidden="true" />
+            <Icon icon={dashboardIcons.control.menu} />
           </Button></DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
             <DropdownMenu.Item onSelect={() => {
               setDisplay('ready'); setQuery(''); reset()
               setExpression([{ field: '$publication', operator: 'eq', value: campaign.status },
                 ...textFields.map(({ id }) => ({ field: id, operator: 'contains' as const, value: campaign[id] }))])
-            }}><dashboardIcons.action.filter aria-hidden />{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
+            }}><Icon icon={dashboardIcons.action.filter} />{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
             <DropdownMenu.Separator />
             <DropdownMenu.RadioGroup value={display} onValueChange={value => {
               setDisplay(value)
@@ -366,7 +367,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
           </DropdownMenu.Content>
         </DropdownMenu>} actions={<Button type="button" size="sm" onClick={() => {
           setDisplay('ready'); setAddedRows(count => count + 1)
-        }}><dashboardIcons.action.create aria-hidden />{t('common.actions.create')}</Button>} />}
+        }}><Icon icon={dashboardIcons.action.create} />{t('common.actions.create')}</Button>} />}
         toolbar={<CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
           translationAvailable={false} selected={selectedView}
           value={{ q: query, filterExpression: expression, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
@@ -423,7 +424,7 @@ function ResourcePrimitives() {
         </EmptyHeader>
       </Empty>
       <Item variant="outline" size="sm">
-        <ItemMedia variant="icon"><dashboardIcons.content.document aria-hidden="true" /></ItemMedia>
+        <ItemMedia variant="icon"><Icon icon={dashboardIcons.content.document} /></ItemMedia>
         <ItemContent>
           <ItemTitle>{t('developer.uiPlayground.summerCampaign')}</ItemTitle>
           <ItemDescription>{t('developer.uiPlayground.articles')}</ItemDescription>
@@ -569,7 +570,7 @@ function FocusModalPatterns() {
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close>
-          <Button type="submit" form="pattern-key-form"><dashboardIcons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button>
+          <Button type="submit" form="pattern-key-form"><Icon icon={dashboardIcons.action.save} />{t('common.actions.saveChanges')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -584,7 +585,7 @@ function FocusModalPatterns() {
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close>
-          <Button type="button" onClick={() => setExample(null)}><dashboardIcons.control.selected aria-hidden />{t('common.actions.apply')}</Button>
+          <Button type="button" onClick={() => setExample(null)}><Icon icon={dashboardIcons.control.selected} />{t('common.actions.apply')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -598,7 +599,7 @@ function FocusModalPatterns() {
           </div>
         </FocusModal.Body>
         <FocusModal.Footer>
-          <FocusModal.Close asChild><Button type="button" variant="secondary"><dashboardIcons.control.close aria-hidden />{t('common.actions.close')}</Button></FocusModal.Close>
+          <FocusModal.Close asChild><Button type="button" variant="secondary"><Icon icon={dashboardIcons.control.close} />{t('common.actions.close')}</Button></FocusModal.Close>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -608,7 +609,7 @@ function FocusModalPatterns() {
         <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="text-sm">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
         </FocusModal.Body>
-        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}><dashboardIcons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
+        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}><Icon icon={dashboardIcons.action.save} />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
       </FocusModal.Content>
       {nestedOpen && <FocusModal open onOpenChange={open => { if (!open) setNestedOpen(false) }}>
         <FocusModal.Content aria-describedby="pattern-nested-description" onCloseAutoFocus={event => {

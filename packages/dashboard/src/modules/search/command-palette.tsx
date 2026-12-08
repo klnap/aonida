@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { Shortcut } from '../../components/shortcut.js'
 // Adapted from Medusa v2.23.1 dashboard/src/components/search/search.tsx
 // and packages/dashboard/src/components/layout/user-menu/user-menu.tsx.
@@ -186,24 +187,24 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
             {query && <IconButton type="button" size="icon-xs" variant="ghost" aria-label={t('productivity.clearSearch')} onClick={() => {
               changeQuery('')
               inputRef.current?.focus()
-            }}><dashboardIcons.control.close aria-hidden="true" /></IconButton>}
+            }}><Icon icon={dashboardIcons.control.close} /></IconButton>}
             {scope !== 'all' && <IconButton type="button" size="icon-xs" variant="ghost" aria-label={t('productivity.allAreas')} onClick={() => {
               setScope('all')
               inputRef.current?.focus()
-            }}><dashboardIcons.navigation.back aria-hidden="true" /></IconButton>}
+            }}><Icon icon={dashboardIcons.navigation.back} /></IconButton>}
             <DropdownMenu dir={i18n.dir()}>
               <DropdownMenu.Trigger asChild>
                 <Button type="button" size="sm" variant="outline" className="min-w-0 max-w-[38%] gap-1.5 bg-transparent px-2 text-xs sm:max-w-44 sm:px-2.5"
                   aria-label={t('productivity.searchArea', { area: selectedArea.label })}>
                   <span className="min-w-0 truncate">{selectedArea.label}</span>
-                  <dashboardIcons.control.selector className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <Icon icon={dashboardIcons.control.selector} className="text-muted-foreground" />
                 </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="end" sideOffset={6} className="w-48 min-w-0"
                 onKeyDown={event => event.stopPropagation()} onCloseAutoFocus={event => { event.preventDefault(); inputRef.current?.focus() }}>
                 <DropdownMenu.RadioGroup value={selectedArea.id} onValueChange={setScope}>
                   {areas.map(option => <Fragment key={option.id}>
-                    <DropdownMenu.RadioItem value={option.id} textValue={option.label}><option.icon aria-hidden /><span className="wrap-anywhere">{option.label}</span></DropdownMenu.RadioItem>
+                    <DropdownMenu.RadioItem value={option.id} textValue={option.label}><Icon icon={option.icon} /><span className="wrap-anywhere">{option.label}</span></DropdownMenu.RadioItem>
                     {option.id === 'all' && areas.length > 1 && <DropdownMenu.Separator />}
                   </Fragment>)}
                 </DropdownMenu.RadioGroup>
@@ -221,7 +222,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               data-slot="command-group" className="overflow-hidden pb-3 text-foreground **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:text-muted-foreground">
               {group.rows.map(entry => <CommandItem key={entry.id} value={entry.id} onSelect={entry.run}
                 variant={entry.destructive ? "destructive" : "default"} className="min-h-9 cursor-pointer px-3 py-2">
-                {entry.icon && <entry.icon aria-hidden />}
+                {entry.icon && <Icon icon={entry.icon} />}
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>
                 {entry.detail && <span className="max-w-1/3 truncate text-muted-foreground">{entry.detail}</span>}
                 <Shortcut shortcut={entry.shortcut} commandBarShortcut={entry.commandBarShortcut} className="flex shrink-0 items-center gap-1" />
@@ -232,7 +233,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               {pending && !failed && <Text size="small" className={hasRows ? 'sr-only' : 'px-2 pt-3 text-muted-foreground'}>{t('productivity.searching')}</Text>}
               {!pending && !failed && !hasRows && <Empty className="min-h-32 gap-2 rounded-none border-0 p-6 text-muted-foreground sm:min-h-[236px]">
                 <EmptyHeader>
-                  <EmptyMedia><dashboardIcons.navigation.search className="size-5" aria-hidden="true" /></EmptyMedia>
+                  <EmptyMedia><Icon icon={dashboardIcons.navigation.search} size={20} /></EmptyMedia>
                   <EmptyTitle className="text-sm tracking-normal text-foreground">{t(term ? 'productivity.noMatches' : 'productivity.searchPrompt')}</EmptyTitle>
                 </EmptyHeader>
                 {term && <EmptyDescription>{t('productivity.searchDescription')}</EmptyDescription>}

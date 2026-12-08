@@ -2,6 +2,7 @@
 
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 
+import { Icon } from './icon.js'
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { icons } from '../icons.js'
@@ -111,7 +112,7 @@ function CommandItem({
       {...props}
     >
       {children}
-      <icons.control.selected aria-hidden="true" className="ms-auto hidden group-data-[checked=true]/command-item:block" />
+      <Icon icon={icons.control.selected} className="ms-auto hidden group-data-[checked=true]/command-item:block" />
     </CommandPrimitive.Item>
   )
 }

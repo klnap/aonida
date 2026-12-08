@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Shortcut } from '../../components/shortcut.js'
@@ -136,7 +137,7 @@ export default function QueryPlayground({ scope, holder, client, onClose, restor
         </FocusModal.Header>
         <FocusModal.Body className="grid place-items-center" aria-busy={!loadError}>
           {loadError ? <div role="alert" className="grid justify-items-center gap-2"><Text>{t('developer.queryPlayground.unavailable')}</Text>
-            <Button onClick={() => setRetry(value => value + 1)}><icons.action.refresh aria-hidden />{t('developer.queryPlayground.retry')}</Button></div> : <Text role="status">{t('developer.queryPlayground.loading')}</Text>}
+            <Button onClick={() => setRetry(value => value + 1)}><Icon icon={icons.action.refresh} />{t('developer.queryPlayground.retry')}</Button></div> : <Text role="status">{t('developer.queryPlayground.loading')}</Text>}
         </FocusModal.Body></>}
     </FocusModal.Content>
   </FocusModal>
@@ -490,20 +491,20 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
           className={clx(libraryRow, 'flex-1')} onClick={() => { if (active !== item.id) select(item.id) }}><span className="truncate">{item.name}</span></Button>
       </ContextActions>
       <DropdownMenu>
-        <Tooltip content={actionsLabel}><DropdownMenu.Trigger asChild><IconButton disabled={busy} size="icon-sm" variant="ghost" aria-label={actionsLabel}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
+        <Tooltip content={actionsLabel}><DropdownMenu.Trigger asChild><IconButton disabled={busy} size="icon-sm" variant="ghost" aria-label={actionsLabel}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger></Tooltip>
         <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-          <DropdownMenu.Item onSelect={() => enterName({ action: 'renamePreset', id: item.id, version: item.version, initial: item.name })}><icons.action.edit aria-hidden />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => enterName({ action: 'duplicatePreset', id: item.id, version: item.version, initial: item.name })}><icons.action.duplicate aria-hidden />{t('developer.queryPlayground.presets.duplicate')}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => changeProperty('favoritePreset', { isFavorite: !item.isFavorite })}>{item.isFavorite ? <icons.action.starred aria-hidden /> : <icons.action.favorite aria-hidden />}{t(item.isFavorite ? 'developer.queryPlayground.presets.unfavorite' : 'developer.queryPlayground.presets.favorite')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => enterName({ action: 'renamePreset', id: item.id, version: item.version, initial: item.name })}><Icon icon={icons.action.edit} />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => enterName({ action: 'duplicatePreset', id: item.id, version: item.version, initial: item.name })}><Icon icon={icons.action.duplicate} />{t('developer.queryPlayground.presets.duplicate')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => changeProperty('favoritePreset', { isFavorite: !item.isFavorite })}>{item.isFavorite ? <Icon icon={icons.action.starred} /> : <Icon icon={icons.action.favorite} />}{t(item.isFavorite ? 'developer.queryPlayground.presets.unfavorite' : 'developer.queryPlayground.presets.favorite')}</DropdownMenu.Item>
           {(data.groups.length > 0 || item.groupId) && <DropdownMenu.SubMenu>
-            <DropdownMenu.SubMenuTrigger><icons.action.move aria-hidden />{t('developer.queryPlayground.presets.move')}</DropdownMenu.SubMenuTrigger>
+            <DropdownMenu.SubMenuTrigger><Icon icon={icons.action.move} />{t('developer.queryPlayground.presets.move')}</DropdownMenu.SubMenuTrigger>
             <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-              {item.groupId && <DropdownMenu.Item onSelect={() => changeProperty('movePreset', { groupId: null })}><icons.action.unlink aria-hidden />{t('developer.queryPlayground.presets.ungrouped')}</DropdownMenu.Item>}
-              {data.groups.filter(group => group.id !== item.groupId).map(group => <DropdownMenu.Item key={group.id} onSelect={() => changeProperty('movePreset', { groupId: group.id })}><icons.content.folder aria-hidden />{group.name}</DropdownMenu.Item>)}
+              {item.groupId && <DropdownMenu.Item onSelect={() => changeProperty('movePreset', { groupId: null })}><Icon icon={icons.action.unlink} />{t('developer.queryPlayground.presets.ungrouped')}</DropdownMenu.Item>}
+              {data.groups.filter(group => group.id !== item.groupId).map(group => <DropdownMenu.Item key={group.id} onSelect={() => changeProperty('movePreset', { groupId: group.id })}><Icon icon={icons.content.folder} />{group.name}</DropdownMenu.Item>)}
             </DropdownMenu.SubMenuContent>
           </DropdownMenu.SubMenu>}
           <DropdownMenu.Separator />
-          <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deletePreset', item)}><icons.action.delete aria-hidden />{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
+          <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deletePreset', item)}><Icon icon={icons.action.delete} />{t('developer.queryPlayground.presets.delete')}</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu>
     </li>
@@ -538,7 +539,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
     size: formatFileSize(completed.sizeBytes, i18n.language),
   } : undefined
   const formatAction = (kind: 'query' | 'variables') => <Tooltip content={formatLabel}>
-    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={formatLabel} onClick={() => format(kind)}><icons.content.json aria-hidden /></IconButton>
+    <IconButton type="button" size="icon-sm" variant="ghost" aria-label={formatLabel} onClick={() => format(kind)}><Icon icon={icons.content.json} /></IconButton>
   </Tooltip>
 
   return <>
@@ -553,39 +554,39 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
             <Tooltip content={sidebarLabel}>
               <IconButton type="button" size="icon-sm" className={layout.sidebarOpen ? 'shrink-0 bg-foreground/5 text-foreground' : 'shrink-0'} variant="ghost"
                 aria-label={sidebarLabel} aria-expanded={layout.sidebarOpen} aria-controls={sidebarId}
-                onClick={() => setLayout(value => ({ ...value, sidebarOpen: !value.sidebarOpen }))}><icons.control.sidebar aria-hidden /></IconButton>
+                onClick={() => setLayout(value => ({ ...value, sidebarOpen: !value.sidebarOpen }))}><Icon icon={icons.control.sidebar} /></IconButton>
             </Tooltip>
             <Text className="min-w-0 truncate" title={preset?.name ?? copy.name}>{preset?.name ?? copy.name}</Text>
             <Text size="xsmall" className="shrink-0 text-muted-foreground">{t(dirty ? 'developer.queryPlayground.presets.unsaved' : 'developer.queryPlayground.presets.saved')}</Text>
             <DropdownMenu>
               <Tooltip content={t('developer.queryPlayground.presets.presetActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" className="shrink-0" variant="ghost"
-                aria-label={t('developer.queryPlayground.presets.presetActions')}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
+                aria-label={t('developer.queryPlayground.presets.presetActions')}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger></Tooltip>
               <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                {!layout.sidebarOpen && <DropdownMenu.Item onSelect={() => start()}><icons.action.create aria-hidden />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>}
-                <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createPreset', initial: preset?.name ?? copy.name })}><icons.action.save aria-hidden />{t('developer.queryPlayground.presets.saveAs')}</DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void copySource(copy.querySource)}><icons.action.copy aria-hidden />{t('developer.queryPlayground.copyQuery')}</DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void copySource(copy.variablesSource)}><icons.action.copy aria-hidden />{t('developer.queryPlayground.copyVariables')}</DropdownMenu.Item>
-                {dirty && <DropdownMenu.Item variant="destructive" onSelect={() => void discard()}>{conflict && preset ? <icons.action.refresh aria-hidden /> : <icons.action.discard aria-hidden />}{t(conflict && preset ? 'developer.queryPlayground.presets.loadLatest' : 'developer.queryPlayground.discard')}</DropdownMenu.Item>}
+                {!layout.sidebarOpen && <DropdownMenu.Item onSelect={() => start()}><Icon icon={icons.action.create} />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>}
+                <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createPreset', initial: preset?.name ?? copy.name })}><Icon icon={icons.action.save} />{t('developer.queryPlayground.presets.saveAs')}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void copySource(copy.querySource)}><Icon icon={icons.action.copy} />{t('developer.queryPlayground.copyQuery')}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void copySource(copy.variablesSource)}><Icon icon={icons.action.copy} />{t('developer.queryPlayground.copyVariables')}</DropdownMenu.Item>
+                {dirty && <DropdownMenu.Item variant="destructive" onSelect={() => void discard()}>{conflict && preset ? <Icon icon={icons.action.refresh} /> : <Icon icon={icons.action.discard} />}{t(conflict && preset ? 'developer.queryPlayground.presets.loadLatest' : 'developer.queryPlayground.discard')}</DropdownMenu.Item>}
               </DropdownMenu.Content>
             </DropdownMenu>
           </div>
           <div className="ms-auto flex shrink-0 items-center gap-2">
             <DropdownMenu>
               <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost" disabled={!starters.length}>
-                {t('developer.queryPlayground.examples')}<icons.control.caretDown aria-hidden />
+                {t('developer.queryPlayground.examples')}<Icon icon={icons.control.caretDown} />
               </Button></DropdownMenu.Trigger>
               <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">{(['basic', 'refine', 'pagination', 'composition'] as const).map(group => {
                 const items = starters.filter(item => item.group === group)
                 if (!items.length) return null
                 return <DropdownMenu.Group key={group}>
                   <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t(`developer.queryPlayground.exampleGroup.${group}`)}</DropdownMenu.Label>
-                  {items.map(item => <DropdownMenu.Item key={item.name} onSelect={() => start(item.source, item.variables)}><icons.navigation.query aria-hidden />{t(`developer.queryPlayground.example.${item.name}`)}</DropdownMenu.Item>)}
+                  {items.map(item => <DropdownMenu.Item key={item.name} onSelect={() => start(item.source, item.variables)}><Icon icon={icons.navigation.query} />{t(`developer.queryPlayground.example.${item.name}`)}</DropdownMenu.Item>)}
                 </DropdownMenu.Group>
               })}</DropdownMenu.Content>
             </DropdownMenu>
             <Tooltip content={t('productivity.shortcuts')}>
               <IconButton ref={shortcutButton} type="button" size="icon-sm" variant="ghost" aria-label={t('productivity.shortcuts')}
-                aria-haspopup="dialog" onClick={() => setShowShortcuts(true)}><icons.navigation.shortcuts aria-hidden /></IconButton>
+                aria-haspopup="dialog" onClick={() => setShowShortcuts(true)}><Icon icon={icons.navigation.shortcuts} /></IconButton>
             </Tooltip>
             {showShortcuts && <ShortcutsDialog open entries={shortcutEntries} onClose={() => setShowShortcuts(false)} restoreFocus={() => shortcutButton.current ?? undefined} />}
           </div>
@@ -593,7 +594,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-popover px-4 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
           <label className="text-sm" htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label>
           <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} />
-          <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}><icons.control.selected aria-hidden />{t('common.actions.apply')}</Button>
+          <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}><Icon icon={icons.control.selected} />{t('common.actions.apply')}</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
         </form>}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:flex-row lg:overflow-visible"
@@ -605,10 +606,10 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 <div className="flex items-center justify-between gap-2">
                   <Heading level="h3" className="min-w-0 truncate text-sm">{t('developer.queryPlayground.presets.savedQueries')}</Heading>
                   <DropdownMenu>
-                    <Tooltip content={t('developer.queryPlayground.presets.createActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('developer.queryPlayground.presets.createActions')}><icons.action.create aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
+                    <Tooltip content={t('developer.queryPlayground.presets.createActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('developer.queryPlayground.presets.createActions')}><Icon icon={icons.action.create} /></IconButton></DropdownMenu.Trigger></Tooltip>
                     <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                      <DropdownMenu.Item onSelect={() => start()}><icons.action.create aria-hidden />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>
-                      <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createGroup', initial: '' })}><icons.action.folderCreate aria-hidden />{t('developer.queryPlayground.presets.createGroup')}</DropdownMenu.Item>
+                      <DropdownMenu.Item onSelect={() => start()}><Icon icon={icons.action.create} />{t('developer.queryPlayground.newQuery')}</DropdownMenu.Item>
+                      <DropdownMenu.Item disabled={busy} onSelect={() => enterName({ action: 'createGroup', initial: '' })}><Icon icon={icons.action.folderCreate} />{t('developer.queryPlayground.presets.createGroup')}</DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu>
                 </div>
@@ -643,14 +644,14 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                             className={clx(libraryRow, 'flex-1')} onClick={() => {
                               if (filter) setCollapsedMatches(value => expanded ? [...value, group.id] : value.filter(id => id !== group.id))
                               else setLayout(value => ({ ...value, expandedGroups: expanded ? (value.expandedGroups ?? []).filter(id => id !== group.id) : [...(value.expandedGroups ?? []), group.id] }))
-                            }}><icons.control.caretDown aria-hidden className={clx('shrink-0 text-muted-foreground', !expanded && '-rotate-90')} /><icons.content.folderOutline aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
+                            }}><Icon icon={icons.control.caretDown} className={clx('shrink-0 text-muted-foreground', !expanded && '-rotate-90')} /><Icon icon={icons.content.folderOutline} className="text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
                         </ContextActions>
                         <DropdownMenu>
                           <Tooltip content={t('developer.queryPlayground.presets.groupActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" disabled={busy} variant="ghost"
-                            aria-label={t('developer.queryPlayground.presets.groupActions')}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger></Tooltip>
+                            aria-label={t('developer.queryPlayground.presets.groupActions')}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger></Tooltip>
                           <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                            <DropdownMenu.Item onSelect={() => enterName({ action: 'renameGroup', id: group.id, version: group.version, initial: group.name })}><icons.action.edit aria-hidden />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
-                            <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deleteGroup', group)}><icons.action.delete aria-hidden />{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
+                            <DropdownMenu.Item onSelect={() => enterName({ action: 'renameGroup', id: group.id, version: group.version, initial: group.name })}><Icon icon={icons.action.edit} />{t('developer.queryPlayground.presets.rename')}</DropdownMenu.Item>
+                            <DropdownMenu.Item variant="destructive" onSelect={() => void remove('deleteGroup', group)}><Icon icon={icons.action.delete} />{t('developer.queryPlayground.presets.deleteGroup')}</DropdownMenu.Item>
                           </DropdownMenu.Content>
                         </DropdownMenu>
                       </div>
@@ -682,7 +683,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                     <WordWrap wrapped={layout.queryWrap} onChange={queryWrap => setLayout(value => ({ ...value, queryWrap }))} />
                     {formatAction('query')}
                     <Tooltip content={t('developer.queryPlayground.copyQuery')}><IconButton type="button" size="icon-sm" variant="ghost"
-                      aria-label={t('developer.queryPlayground.copyQuery')} onClick={() => void copySource(copy.querySource)}><icons.action.copy aria-hidden /></IconButton></Tooltip>
+                      aria-label={t('developer.queryPlayground.copyQuery')} onClick={() => void copySource(copy.querySource)}><Icon icon={icons.action.copy} /></IconButton></Tooltip>
                   </div>
                 </header>
                 <div className="min-h-0 flex-1">
@@ -701,7 +702,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 'h-[clamp(80px,var(--query-variables-height),min(420px,55%))]' : 'border-t border-border')}>
                 <header className={clx(queryPanelHeader, !layout.variablesOpen && 'min-h-9 border-b-0 py-1')}>
                   <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />} className="-ms-2 gap-2 px-2">
-                    <icons.control.caretDown aria-hidden className={clx('text-muted-foreground', !layout.variablesOpen && '-rotate-90 rtl:rotate-90')} />{t('developer.queryPlayground.variables')}
+                    <Icon icon={icons.control.caretDown} className={clx('text-muted-foreground', !layout.variablesOpen && '-rotate-90 rtl:rotate-90')} />{t('developer.queryPlayground.variables')}
                   </CollapsibleTrigger>
                   {layout.variablesOpen && <div className="flex items-center gap-1">
                     <WordWrap wrapped={layout.variablesWrap} onChange={variablesWrap => setLayout(value => ({ ...value, variablesWrap }))} />
@@ -748,11 +749,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
       </div>
       <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         <Button type="button" size="sm" variant="secondary" loading={pendingMutation === 'updatePreset'}
-          disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}><icons.action.save aria-hidden />{t('developer.queryPlayground.presets.save')}</Button>
+          disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}><Icon icon={icons.action.save} />{t('developer.queryPlayground.presets.save')}</Button>
         <Button type="button" size="sm" variant="secondary" className={status === 'running' ? undefined : 'invisible'}
-          disabled={status !== 'running'} onClick={cancel}><icons.control.close aria-hidden />{t('developer.queryPlayground.execution.cancelQuery')}</Button>
+          disabled={status !== 'running'} onClick={cancel}><Icon icon={icons.control.close} />{t('developer.queryPlayground.execution.cancelQuery')}</Button>
         <Button type="button" size="sm" loading={status === 'running'} onClick={() => void run()}>
-          <icons.action.run data-icon="inline-start" aria-hidden="true" />
+          <Icon icon={icons.action.run} data-icon="inline-start" />
           {t('developer.queryPlayground.execution.run')}
           <Shortcut shortcut={runShortcut} className="ms-1 hidden shrink-0 items-center gap-0.5 sm:inline-flex [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:border [&_kbd]:border-current/30 [&_kbd]:bg-transparent [&_kbd]:text-primary-foreground" />
         </Button>

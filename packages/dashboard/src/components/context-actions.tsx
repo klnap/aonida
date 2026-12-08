@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu.js'
 import { useState } from 'react'
 import type { ReactElement } from 'react'
@@ -13,7 +14,7 @@ export function ContextActions({ children, actions }: {
     {actions.length > 0 && <ContextMenuContent>
       {actions.map(action => <ContextMenuItem key={action.label}
         variant={action.danger ? 'destructive' : 'default'} onClick={action.run}>
-        <action.icon aria-hidden />{action.label}</ContextMenuItem>)}
+        <Icon icon={action.icon} />{action.label}</ContextMenuItem>)}
     </ContextMenuContent>}
   </ContextMenu>
 }

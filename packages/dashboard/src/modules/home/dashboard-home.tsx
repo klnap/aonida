@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useContext, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -240,7 +241,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
       <Button type="button" size="sm" variant="secondary" disabled={!canEdit} onClick={() => {
         setError(undefined)
         setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
-      }}><dashboardIcons.action.configure aria-hidden />{t('navigation.home.customizeLayout')}</Button>
+      }}><Icon icon={dashboardIcons.action.configure} />{t('navigation.home.customizeLayout')}</Button>
     </div>}
     {layouts.isError && <InlineError error={message('navigation.home.layoutUnavailable')} retry={() => void layouts.refetch()} />}
     {error !== undefined && <InlineError error={error} />}
@@ -262,12 +263,12 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
                 <Text className="truncate">{name}</Text></div>
               <div className="flex flex-wrap items-center gap-1">
                 <Button size="sm" variant="secondary" disabled={saving || index === 0}
-                  onClick={() => moveEntryWithinZone(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}><dashboardIcons.control.moveUp aria-hidden /></Button>
+                  onClick={() => moveEntryWithinZone(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}><Icon icon={dashboardIcons.control.moveUp} /></Button>
                 <Button size="sm" variant="secondary" disabled={saving || index === (resolved.zones[zone]?.length ?? 0) - 1}
-                  onClick={() => moveEntryWithinZone(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}><dashboardIcons.control.moveDown aria-hidden /></Button>
+                  onClick={() => moveEntryWithinZone(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}><Icon icon={dashboardIcons.control.moveDown} /></Button>
                 {targets.map(target => <Button key={target} size="sm" variant="secondary" disabled={saving}
                   onClick={() => moveEntry(entry, target)} aria-label={t('navigation.home.moveToZone', { name, zone: zoneLabel(target) })}>
-                  <dashboardIcons.action.move aria-hidden />{t('navigation.home.moveToZoneShort', { zone: zoneLabel(target) })}</Button>)}
+                  <Icon icon={dashboardIcons.action.move} />{t('navigation.home.moveToZoneShort', { zone: zoneLabel(target) })}</Button>)}
                 <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
                   onClick={() => changeEntry(entry)} aria-label={t('navigation.home.hideWidgetName', { name })}>
                   {t('navigation.home.hideWidget')}
@@ -292,14 +293,14 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" loading={layoutAction === 'savePersonal'} disabled={!canEdit || saving}
           onClick={() => void persist('savePersonal', () => client.savePersonalLayout(homeLayout.id, draft.preference))}>
-          <dashboardIcons.action.save aria-hidden />{t('navigation.home.savePersonal')}
+          <Icon icon={dashboardIcons.action.save} />{t('navigation.home.savePersonal')}
         </Button>
         <Button size="sm" variant="secondary" loading={layoutAction === 'saveProject'} disabled={!canEdit || saving}
-          onClick={() => void updateProject(draft)}><dashboardIcons.action.save aria-hidden />{t('navigation.home.saveProject')}</Button>
+          onClick={() => void updateProject(draft)}><Icon icon={dashboardIcons.action.save} />{t('navigation.home.saveProject')}</Button>
         {state?.personal && <Button size="sm" variant="ghost" loading={layoutAction === 'resetPersonal'} disabled={!canEdit || saving}
-          onClick={() => void persist('resetPersonal', () => client.resetPersonalLayout(homeLayout.id))}><dashboardIcons.action.restore aria-hidden />{t('navigation.home.resetPersonal')}</Button>}
+          onClick={() => void persist('resetPersonal', () => client.resetPersonalLayout(homeLayout.id))}><Icon icon={dashboardIcons.action.restore} />{t('navigation.home.resetPersonal')}</Button>}
         {state?.project && <Button size="sm" variant="ghost" loading={layoutAction === 'resetProject'} disabled={!canEdit || saving}
-          onClick={() => void updateProject(draft, true)}><dashboardIcons.action.restore aria-hidden />{t('navigation.home.resetProject')}</Button>}
+          onClick={() => void updateProject(draft, true)}><Icon icon={dashboardIcons.action.restore} />{t('navigation.home.resetProject')}</Button>}
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
       </div>
     </Container>}
@@ -380,11 +381,11 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
       {entries.map(entry => {
         const model = bootstrap.models.find(item => item.id === entry.model)
         if (!model) return null
-        const Icon = dashboardModelIcon(model, icons)
+        const Glyph = dashboardModelIcon(model, icons)
         return <li key={JSON.stringify([entry.model, entry.id])} className="px-2 py-1">
           <button type="button" onClick={() => onOpen(entry, model.singleton, mode)}
             className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
-            <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />
+            <Icon icon={Glyph} className="text-muted-foreground" />
             <span className="grid min-w-0 flex-1 gap-0.5">
               <Text as="span" size="small" className="truncate">{model.singleton ? model.label : entry.title ?? t('collections.table.document')}</Text>
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -394,7 +395,7 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
               </span>
             </span>
             {entry.status && <DocumentStatus status={entry.status} />}
-            <dashboardIcons.control.right aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+            <Icon icon={dashboardIcons.control.right} className="text-muted-foreground rtl:rotate-180" />
           </button>
         </li>
       })}
@@ -426,7 +427,7 @@ function CreatePicker({ models, destinations, onSelect }: {
   }
 
   return <Popover open={open} onOpenChange={changeOpen}>
-    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<dashboardIcons.control.caretDown aria-hidden="true" /></Button></Popover.Trigger>
+    <Popover.Trigger asChild><Button type="button" size="sm">{t('common.actions.create')}<Icon icon={dashboardIcons.control.caretDown} /></Button></Popover.Trigger>
     <Popover.Content align="end" aria-label={t('navigation.home.createCollection')}
       className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
       initialFocus={() => input.current}>
@@ -436,10 +437,10 @@ function CreatePicker({ models, destinations, onSelect }: {
             aria-label={t('navigation.home.searchCollections')} />
         </div>
         <CommandList label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
-          {items.length ? items.map(({ id, label, icon: Icon }) => <CommandItem key={id} value={id}
+          {items.length ? items.map(({ id, label, icon: Glyph }) => <CommandItem key={id} value={id}
             className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md p-2 text-sm outline-hidden hover:bg-muted aria-selected:bg-muted"
             onSelect={() => { changeOpen(false); onSelect(id) }}>
-            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
+            {Glyph && <Icon icon={Glyph} className="text-muted-foreground" />}
             <span className="truncate">{label}</span>
           </CommandItem>) : <Text role="status" size="small" className="px-2 py-3 text-muted-foreground">
             {t(models.length ? 'navigation.home.noMatchingCollections' : 'navigation.home.noCreateCollections')}
@@ -475,20 +476,20 @@ function PreferenceRows({ entries, status = 'ready', empty, emptyDescription, sc
       {t('navigation.home.preferencesUnavailable')}
     </Text>}
     <ul className={`divide-y divide-border overflow-y-auto overscroll-y-contain border-t border-border ${scrollClass}`}>
-      {entries.map(({ id, icon: Icon, label, detail, remove, run }) => <li key={id} className="flex min-w-0 items-center gap-1 px-2 py-1">
+      {entries.map(({ id, icon: Glyph, label, detail, remove, run }) => <li key={id} className="flex min-w-0 items-center gap-1 px-2 py-1">
         <button type="button" onClick={run}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
-            {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
+            {Glyph && <Icon icon={Glyph} className="text-muted-foreground" />}
           <span className="grid min-w-0 flex-1 gap-0.5">
             <Text as="span" size="small" className="truncate">{label}</Text>
             {detail && <Text as="span" size="xsmall" className="truncate text-muted-foreground">{detail}</Text>}
           </span>
-          <dashboardIcons.control.right aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
+          <Icon icon={dashboardIcons.control.right} className="text-muted-foreground rtl:rotate-180" />
         </button>
         {remove && <Tooltip content={t('productivity.unfavorite')}>
           <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0"
             aria-label={t('navigation.home.removeFavorite', { label })} onClick={remove}>
-            <dashboardIcons.action.starred aria-hidden="true" />
+            <Icon icon={dashboardIcons.action.starred} />
           </IconButton>
         </Tooltip>}
       </li>)}
@@ -588,6 +589,6 @@ function RecoveryNotice({ bootstrap, recents, actor, locale }: {
       <Text size="small" className="mt-1 truncate text-muted-foreground">{entry.label}</Text>
     </div>
     <StatusBadge color="orange">{t('navigation.home.recoveryAvailable')}</StatusBadge>
-    <Button size="sm" variant="secondary" onClick={entry.run}><dashboardIcons.action.edit aria-hidden />{t('navigation.home.resumeEditing')}</Button>
+    <Button size="sm" variant="secondary" onClick={entry.run}><Icon icon={dashboardIcons.action.edit} />{t('navigation.home.resumeEditing')}</Button>
   </Container>
 }

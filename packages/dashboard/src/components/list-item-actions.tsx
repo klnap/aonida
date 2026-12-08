@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import { icons } from './icons.js'
 import { DropdownMenu } from "./ui/dropdown-menu.js"
 import { createContext, useState } from 'react'
@@ -61,12 +62,12 @@ export function ListMoveItems({ index, total, disabled, onMove }: {
   const { t } = useTranslation('dashboard')
   return <>
     {index > 0 && <>
-      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(0)}><icons.control.moveUp aria-hidden />{t('editor.fields.array.moveFirst')}</DropdownMenu.Item>
-      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(index - 1)}><icons.control.moveUp aria-hidden />{t('editor.fields.array.moveUp')}</DropdownMenu.Item>
+      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(0)}><Icon icon={icons.control.moveUp} />{t('editor.fields.array.moveFirst')}</DropdownMenu.Item>
+      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(index - 1)}><Icon icon={icons.control.moveUp} />{t('editor.fields.array.moveUp')}</DropdownMenu.Item>
     </>}
     {index < total - 1 && <>
-      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(index + 1)}><icons.control.moveDown aria-hidden />{t('editor.fields.array.moveDown')}</DropdownMenu.Item>
-      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(total - 1)}><icons.control.moveDown aria-hidden />{t('editor.fields.array.moveLast')}</DropdownMenu.Item>
+      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(index + 1)}><Icon icon={icons.control.moveDown} />{t('editor.fields.array.moveDown')}</DropdownMenu.Item>
+      <DropdownMenu.Item disabled={disabled} onSelect={() => onMove(total - 1)}><Icon icon={icons.control.moveDown} />{t('editor.fields.array.moveLast')}</DropdownMenu.Item>
     </>}
   </>
 }

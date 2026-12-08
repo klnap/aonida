@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import { DropdownMenu } from "./ui/dropdown-menu.js"
 import { Shortcut } from './shortcut.js'
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
@@ -59,7 +60,7 @@ export function usePageActions(actions: readonly PageAction[], exposeInPalette =
 /** Adds registered actions to an existing native overflow menu. */
 export function WorkspaceMenuItems({ actions, disabled }: { actions: readonly CommandEntry[]; disabled?: boolean }) {
   return actions.map(action => <DropdownMenu.Item key={action.id} variant={action.destructive ? "destructive" : "default"} disabled={disabled || action.disabled || false} onSelect={action.run}>
-    {action.icon && <action.icon aria-hidden />}
+    {action.icon && <Icon icon={action.icon} />}
     <span className="min-w-0 flex-1 truncate">{action.label}</span>
     {action.shortcut && <Shortcut shortcut={action.shortcut} />}
   </DropdownMenu.Item>)

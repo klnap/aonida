@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { queryOptions, useQuery } from '@tanstack/react-query'
@@ -18,12 +19,12 @@ export function MediaThumbnail({ asset, client, compact = false, fill = false }:
   const { t } = useTranslation('dashboard')
   const visual = asset.kind === 'image' && asset.file ? { ...asset, file: asset.file } : asset.poster
   if (compact) return <DataTable.Thumbnail src={visual ? client.assetThumbnailURL(visual.model, visual.id) : undefined}
-    fallback={!asset.file ? <icons.status.unavailable /> : asset.kind === 'video' ? <icons.content.video /> : asset.kind === 'image' ? <icons.content.image /> : <icons.content.file />} />
+    fallback={!asset.file ? <Icon icon={icons.status.unavailable} /> : asset.kind === 'video' ? <Icon icon={icons.content.video} /> : asset.kind === 'image' ? <Icon icon={icons.content.image} /> : <Icon icon={icons.content.file} />} />
   return <div className="relative grid h-32 content-center justify-items-center gap-1 overflow-hidden rounded-t-md bg-muted text-muted-foreground [container-type:size] data-[fill=true]:h-full data-[fill=true]:rounded-md" data-fill={fill}>
     {visual ? <ThumbnailImage key={`${visual.model}/${visual.id}`} source={visual} url={client.assetDeliveryURL(visual.model, visual.id)} /> :
-      !asset.file ? <><icons.status.unavailable /><small>{t('media.fileUnavailable')}</small></> :
-        asset.kind === 'video' ? <icons.content.video /> : asset.kind === 'audio' ? <icons.content.file /> : <><icons.content.file /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
-    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><icons.content.video /></span>}
+      !asset.file ? <><Icon icon={icons.status.unavailable} /><small>{t('media.fileUnavailable')}</small></> :
+        asset.kind === 'video' ? <Icon icon={icons.content.video} /> : asset.kind === 'audio' ? <Icon icon={icons.content.file} /> : <><Icon icon={icons.content.file} /><small>{extension(asset.filename) ?? t('media.fileLabel')}</small></>}
+    {asset.kind === 'video' && visual && <span className="absolute end-1.5 bottom-1.5 rounded-md bg-background p-1" aria-hidden="true"><Icon icon={icons.content.video} /></span>}
   </div>
 }
 
@@ -35,7 +36,7 @@ function ThumbnailImage({ source, url }: {
   const [failed, setFailed] = useState(false)
   const { width, height } = source.file
   const geometry = width && height ? mediaGeometry(width, height, source.framing) : undefined
-  if (failed) return <><icons.content.image /><small>{t('media.thumbnailUnavailable')}</small></>
+  if (failed) return <><Icon icon={icons.content.image} /><small>{t('media.thumbnailUnavailable')}</small></>
   return <div className="relative max-h-full max-w-full overflow-hidden" style={geometry && {
     aspectRatio: geometry.aspectRatio,
     width: `min(100cqw, ${geometry.aspectRatio * 100}cqh)`,
@@ -87,7 +88,7 @@ export function AssetUsagePreview({ usage, client, metadata: knownMetadata, onDu
     <Button type="button" size="sm" variant="ghost" onClick={() => {
       setFailedSource(undefined)
       if (!knownMetadata && metadata.isError) void metadata.refetch()
-    }}><icons.action.refresh aria-hidden />{t('media.retry')}</Button>
+    }}><Icon icon={icons.action.refresh} />{t('media.retry')}</Button>
   </div>
   if (!file) return <Text size="small" role="status" className="text-muted-foreground">{t('media.loading')}</Text>
   const dimensions = natural?.key === key ? natural : file

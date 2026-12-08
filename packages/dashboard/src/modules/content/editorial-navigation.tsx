@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
 import { useTranslation } from 'react-i18next'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -184,7 +185,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     return <li key={node.key} className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
         {hasChildren && !keywords.length ? <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
-          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <icons.control.caretDown aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
+          aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <Icon icon={icons.control.caretDown} /> : <Icon icon={icons.control.right} />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
         <Button type="button" size="sm" variant="ghost" aria-current={node.key === active ? 'location' : undefined}
           className="h-auto min-w-0 flex-1 justify-start whitespace-normal" onClick={() => onReveal(node.key, desktop)}>
           <span className="min-w-0 text-start wrap-anywhere">{node.label}</span>
@@ -220,9 +221,9 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
         <Select.Content>{editorialFilters.filter(([id]) => id === 'modified' ? !inspector.readOnly && inspector.model.publishing
           : id === 'unsaved' ? !inspector.readOnly : true).map(([id, title]) => <Select.Item key={id} value={id}>{t(title)}</Select.Item>)}</Select.Content>
       </Select>
-      {filter !== 'all' && <Button type="button" size="sm" variant="ghost" onClick={() => onFilter('all')}><icons.action.restore aria-hidden />{t('editor.document.outline.reset')}</Button>}
-      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}><icons.control.expand aria-hidden />{t('editor.document.outline.expand')}</Button>
-      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}><icons.control.collapse aria-hidden />{t('editor.document.outline.collapse')}</Button>
+      {filter !== 'all' && <Button type="button" size="sm" variant="ghost" onClick={() => onFilter('all')}><Icon icon={icons.action.restore} />{t('editor.document.outline.reset')}</Button>}
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(true)}><Icon icon={icons.control.expand} />{t('editor.document.outline.expand')}</Button>
+      <Button type="button" size="sm" variant="secondary" disabled={keywords.length > 0} onClick={() => changeExpanded(false)}><Icon icon={icons.control.collapse} />{t('editor.document.outline.collapse')}</Button>
     </div>
     {desktop
       ? <ScrollArea viewportProps={{ render: <nav ref={resultsList} aria-label={outlineLabel} /> }}>{outlineResults}</ScrollArea>
@@ -236,7 +237,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       <Text size="xsmall" className="text-muted-foreground">{inspecting ? t('editor.document.inspector.metadata') : t('editor.document.outline.filterDescription')}</Text></div>
     <div className="flex shrink-0 items-center gap-1 rtl:flex-row-reverse">
       {switchPane}
-      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><icons.control.close aria-hidden="true" /></IconButton></Tooltip>
+      <Tooltip content={t('common.actions.close')}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('common.actions.close')} onClick={onClose}><Icon icon={icons.control.close} /></IconButton></Tooltip>
     </div>
   </div>
   if (desktop) return <aside aria-label={t('editor.document.outline.title')} className="sticky top-[calc(var(--workspace-header-height,0px)+0.5rem)] grid max-h-[calc(100vh-12rem)] min-h-64 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-lg border border-border bg-background p-4">
@@ -290,7 +291,7 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
         () => toast.success(message('developer.inspector.copied')),
         () => toast.error(message('developer.inspector.copyFailed')),
       )
-    }}><icons.action.copy aria-hidden="true" /></IconButton>
+    }}><Icon icon={icons.action.copy} /></IconButton>
   </Tooltip>
   const copyTechnical = (value: string, kind: string) => copyIdentifier(value, t('developer.inspector.copyIdentifier', { kind }))
   const bootstrap = useBootstrap().data
@@ -330,7 +331,7 @@ function DocumentInspector({ client, model, document, locale, coverage, readOnly
     {uiPlayground && <div>
       <dt>{t('developer.inspector.title')}</dt>
       <dd className="grid gap-2"><Button type="button" size="sm" variant="ghost" className="w-fit" aria-expanded={showDeveloperDetails}
-        onClick={() => setShowDeveloperDetails(value => !value)}>{showDeveloperDetails ? <icons.control.hide aria-hidden /> : <icons.action.preview aria-hidden />}{t(showDeveloperDetails ? 'developer.inspector.hide' : 'developer.inspector.show')}</Button>
+        onClick={() => setShowDeveloperDetails(value => !value)}>{showDeveloperDetails ? <Icon icon={icons.control.hide} /> : <Icon icon={icons.action.preview} />}{t(showDeveloperDetails ? 'developer.inspector.hide' : 'developer.inspector.show')}</Button>
         {showDeveloperDetails && <dl className="grid gap-2">
           <div><dt>{t('developer.inspector.modelId')}</dt><dd className="flex items-center gap-2"><code className="wrap-anywhere">{model.id}</code>{copyTechnical(model.id, t('developer.inspector.modelId'))}</dd></div>
           <div><dt>{t('developer.inspector.localeScope')}</dt><dd>{model.localization === 'none' ? t('developer.inspector.sharedScope') : locale ?? t('localization.allLocales')}</dd></div>

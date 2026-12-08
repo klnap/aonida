@@ -4,6 +4,7 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme static {
+  --dashboard-icon-stroke-width: 1.5;
   --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;
@@ -443,6 +444,13 @@
   }
   html {
     @apply font-sans font-normal;
+  }
+}
+
+@utility dashboard-icon {
+  @apply inline-block size-4 shrink-0 align-middle text-current;
+  &.tabler-icon[stroke="currentColor"] {
+    stroke-width: var(--dashboard-icon-stroke-width);
   }
 }
 

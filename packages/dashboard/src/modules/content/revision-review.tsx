@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
@@ -119,7 +120,7 @@ export function RevisionValue({ value, field }: { value: unknown; field?: Dashbo
     <Collapsible>
       <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
         className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
-        <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+        <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
         {t('history.values.richTextStructure')}
       </CollapsibleTrigger>
       <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
@@ -130,7 +131,7 @@ export function RevisionValue({ value, field }: { value: unknown; field?: Dashbo
   return <Collapsible>
     <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
       className="group w-fit justify-start gap-1 px-1 text-sm">
-      <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+      <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
       {Array.isArray(value) ? t('history.values.items', { count: value.length }) : t('history.values.structuredValue')}
     </CollapsibleTrigger>
     <CollapsibleContent keepMounted><pre className="mt-2 whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
@@ -215,7 +216,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
       {change.details.some(item => item.path.length > change.path.length) && <Collapsible>
         <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
           className="group w-fit justify-start gap-1 px-1 text-sm text-muted-foreground">
-          <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+          <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
           {t('history.values.structuredChanges')}
         </CollapsibleTrigger>
         <CollapsibleContent keepMounted><ul className="mt-1 grid gap-1 text-xs text-muted-foreground">{change.details.map((item, i) =>
@@ -256,7 +257,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
         <div className="mx-auto max-w-[920px] px-6 py-5">
           <FocusModal.Description className="text-muted-foreground">{t('conflicts.description')}</FocusModal.Description>
           {blocked && <div className="mt-3 flex items-center gap-2"><Text role="alert" size="small" className="text-destructive">{blocked}</Text>
-            {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}><icons.action.refresh aria-hidden />{t('conflicts.retry')}</Button>}</div>}
+            {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}><Icon icon={icons.action.refresh} />{t('conflicts.retry')}</Button>}</div>}
           {recoveryVersion !== undefined && latestVersion !== undefined && <Text size="small" className="mt-3 text-muted-foreground">
             {recoveryVersion === latestVersion ? t('conflicts.recoveryMatchesVersion', { version: latestVersion }) : t('conflicts.recoveryStartedAtVersion', { recoveryVersion, latestVersion })}
           </Text>}
@@ -264,7 +265,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
           {remoteOnly.length > 0 && <Collapsible className="mt-3">
             <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
               className="group w-fit justify-start gap-1 px-1 text-sm">
-              <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+              <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
               {t('conflicts.serverOnlyFields', { count: remoteOnly.length })}
             </CollapsibleTrigger>
             <CollapsibleContent keepMounted><RevisionChangeList changes={remoteOnly} metadata={metadata} before={t('history.values.earlierSaved')} after={t('history.values.latestSaved')} /></CollapsibleContent>
@@ -280,7 +281,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
                 {remoteChanged && !change.redacted && <Collapsible>
                   <CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
                     className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground">
-                    <icons.control.caretDown aria-hidden="true" className="size-3.5 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+                    <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                     {t('history.values.earlierSaved')}
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted><RevisionValue value={historicalPresentation(change.field, original.before)} field={change.field} /></CollapsibleContent>
@@ -291,7 +292,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
                 <Select.Content><Select.Item value="latest">{t('conflicts.useLatest')}</Select.Item>
                   <Select.Item value="keep" disabled={!authorize(change)}>{t('conflicts.keepMine')}</Select.Item></Select.Content>
               </Select>
-              {onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onManual(change)}><icons.action.edit aria-hidden />{t('conflicts.editManually')}</Button>}
+              {onManual && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onManual(change)}><Icon icon={icons.action.edit} />{t('conflicts.editManually')}</Button>}
             </div>
           }} />
           {error !== undefined && <Text role="alert" size="small" className="text-destructive">{messageText(t, error)}</Text>}
@@ -304,7 +305,7 @@ export function ConflictResolution({ changes, remote, remoteOnly, metadata, auth
             try { await onResolve(new Set(visible.filter(change => choiceFor(change) === 'keep').map(change => change.key))) }
             catch (cause) { setError(cause) }
             finally { setBusy(false) }
-          }}>{recoveryVersion !== undefined ? <icons.action.restore aria-hidden /> : <icons.control.selected aria-hidden />}{recoveryVersion !== undefined ? t('conflicts.restoreDraft') : t('conflicts.applyResolution')}</Button>
+          }}>{recoveryVersion !== undefined ? <Icon icon={icons.action.restore} /> : <Icon icon={icons.control.selected} />}{recoveryVersion !== undefined ? t('conflicts.restoreDraft') : t('conflicts.applyResolution')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal>

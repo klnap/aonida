@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Editor } from '@tiptap/core'
@@ -92,7 +93,7 @@ export function RichTextBlockMenu({ editor, surface, selected }: {
       <Tooltip content={label} side="left">
         <DropdownMenu.Trigger asChild>
           <Button type="button" variant="ghost" size="icon-sm" aria-label={label} onMouseDown={event => event.preventDefault()}>
-            <icons.control.menu aria-hidden="true" />
+            <Icon icon={icons.control.menu} />
           </Button>
         </DropdownMenu.Trigger>
       </Tooltip>
@@ -139,23 +140,23 @@ export function RichTextBlockActions({ editor, position, onAction }: {
   return <>
     <DropdownMenu.Item disabled={!canInsert(index)} onSelect={() => {
       if (paragraph) apply(tr => tr.insert(position, paragraph), position + 1)
-    }}><icons.action.insertBefore aria-hidden />{t('editor.richText.insertBefore')}</DropdownMenu.Item>
+    }}><Icon icon={icons.action.insertBefore} />{t('editor.richText.insertBefore')}</DropdownMenu.Item>
     <DropdownMenu.Item disabled={!canInsert(index + 1)} onSelect={() => {
       if (paragraph) apply(tr => tr.insert(end, paragraph), end + 1)
-    }}><icons.action.insertAfter aria-hidden />{t('editor.richText.insertAfter')}</DropdownMenu.Item>
+    }}><Icon icon={icons.action.insertAfter} />{t('editor.richText.insertAfter')}</DropdownMenu.Item>
     <DropdownMenu.Item disabled={!parent.canReplace(index + 1, index + 1, Fragment.from(node))}
-      onSelect={() => apply(tr => tr.insert(end, node), end)}><icons.action.duplicate aria-hidden />{t('editor.richText.duplicateBlock')}</DropdownMenu.Item>
+      onSelect={() => apply(tr => tr.insert(end, node), end)}><Icon icon={icons.action.duplicate} />{t('editor.richText.duplicateBlock')}</DropdownMenu.Item>
     <DropdownMenu.Separator />
     <DropdownMenu.Item disabled={!previous || !parent.canReplace(index - 1, index + 1, Fragment.fromArray([node, previous]))} onSelect={() => {
       if (previous) apply(tr => tr.replaceWith(position - previous.nodeSize, end, [node, previous]), position - previous.nodeSize)
-    }}><icons.control.moveUp aria-hidden />{t('editor.richText.moveBlockUp')}</DropdownMenu.Item>
+    }}><Icon icon={icons.control.moveUp} />{t('editor.richText.moveBlockUp')}</DropdownMenu.Item>
     <DropdownMenu.Item disabled={!next || !parent.canReplace(index, index + 2, Fragment.fromArray([next, node]))} onSelect={() => {
       if (next) apply(tr => tr.replaceWith(position, end + next.nodeSize, [next, node]), position + next.nodeSize)
-    }}><icons.control.moveDown aria-hidden />{t('editor.richText.moveBlockDown')}</DropdownMenu.Item>
+    }}><Icon icon={icons.control.moveDown} />{t('editor.richText.moveBlockDown')}</DropdownMenu.Item>
     <DropdownMenu.Separator />
     <DropdownMenu.Item variant="destructive" disabled={!canRemove && !canReplaceWithParagraph} onSelect={() => {
       if (canRemove) apply(tr => tr.delete(position, end), position)
       else if (paragraph) apply(tr => tr.replaceWith(position, end, paragraph), position + 1)
-    }}><icons.action.delete aria-hidden />{t('editor.richText.deleteBlock')}</DropdownMenu.Item>
+    }}><Icon icon={icons.action.delete} />{t('editor.richText.deleteBlock')}</DropdownMenu.Item>
   </>
 }

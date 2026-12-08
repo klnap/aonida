@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { Button } from '../../components/ui/button.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
@@ -112,7 +113,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
   </Select.Item>
 
   return <>
-    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><icons.localization.translation aria-hidden="true" />{t('localization.translateDocument')}</Button>
+    <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}><Icon icon={icons.localization.translation} />{t('localization.translateDocument')}</Button>
     <FocusModal open={open} onOpenChange={next => { if (!next) close() }}>
       <FocusModal.Content>
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('localization.translateDialogTitle')}</Heading></FocusModal.Title></FocusModal.Header>
@@ -138,7 +139,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
               <Label htmlFor="translate-replace">{t('localization.translateReplace')}</Label>
             </div>
             {!targetStarted && effectiveTarget && <Text size="small" className="text-muted-foreground">{t('localization.translateTargetMissing')}</Text>}
-            <div><Button type="button" onClick={() => { void run() }} loading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}><icons.localization.translation aria-hidden />{t('localization.translateRequest')}</Button></div>
+            <div><Button type="button" onClick={() => { void run() }} loading={busy} disabled={busy || !effectiveSource || !effectiveTarget || effectiveSource === effectiveTarget || !targetStarted}><Icon icon={icons.localization.translation} />{t('localization.translateRequest')}</Button></div>
             <div aria-live="polite" className="grid gap-4">
               {suggestion && proposed.length === 0 && <Text size="small">{t('localization.translateNoProposals')}</Text>}
               {proposed.map(item => {
@@ -162,7 +163,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
         </FocusModal.Body>
         <FocusModal.Footer>
           <Button type="button" variant="secondary" onClick={close}>{t('common.actions.cancel')}</Button>
-          <Button type="button" onClick={() => { void apply() }} disabled={!selected.size}><icons.control.selected aria-hidden />{t('localization.translateApply')}</Button>
+          <Button type="button" onClick={() => { void apply() }} disabled={!selected.size}><Icon icon={icons.control.selected} />{t('localization.translateApply')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>

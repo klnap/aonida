@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../../core/workspace/workspace-access.js'
@@ -379,7 +380,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} metadata={localeMetadata} />}
       onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale}
       onOpenCreatedTranslation={targetLocale => openWorkingDocument(displayedDocument.id, targetLocale)} />
-  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
+  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
     refreshMediaQueries(queryClient, !!model.upload)
     onDocument(created)
     void onRefresh()
@@ -388,7 +389,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       run: () => openWorkingDocument(created.id, created.locale ?? locale),
     } })
     void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } })
-  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><icons.content.file /><strong className="font-normal">{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.viewWorking')}</Button>}</div>
+  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><Icon icon={icons.content.file} /><strong className="font-normal">{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><Icon icon={icons.content.document} />{t('editor.document.viewWorking')}</Button>}</div>
   const canWriteRelated = (id: string) => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload))
   const tree = hierarchyQuery.data
@@ -427,7 +428,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     {tree && hierarchyNode && <section className="grid gap-3 border-t border-border py-5">
       <div className="flex items-center justify-between gap-3">
         <Heading level="h2" className="text-sm">{t('hierarchy.details')}</Heading>
-        <icons.content.folder aria-hidden="true" />
+        <Icon icon={icons.content.folder} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Text size="small" className="text-muted-foreground">{t('hierarchy.parent')}</Text>
@@ -449,7 +450,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           {tree.nodes.filter(node => node.parentId === hierarchyNode.id).sort((a, b) => a.rank - b.rank)
             .map(node => <li key={node.id}><Link to={dashboardRoutes.document} params={{ model: model.id, id: node.id }}
               search={{ locale: allLocales ? allLocaleOption : locale, stage }} className="inline-flex items-center gap-1.5 text-sm hover:underline">
-              <icons.content.folder aria-hidden="true" />{node.title}
+              <Icon icon={icons.content.folder} />{node.title}
             </Link></li>)}
         </ul>
       </div>}
@@ -590,9 +591,9 @@ function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
           </> : <Text>{stage === 'published' ? t('editor.document.publishedMissing') : t('editor.document.workingMissing')}</Text>}
       </Drawer.Body>
       {document && id && <Drawer.Footer>{canEdit && <Button type="button" size="sm" disabled={!peekOpen}
-        onClick={() => { switchingToEdit.current = true; setPeekOpen(false) }}><icons.action.edit aria-hidden />{t('editor.document.relatedEditAction')}</Button>}
+        onClick={() => { switchingToEdit.current = true; setPeekOpen(false) }}><Icon icon={icons.action.edit} />{t('editor.document.relatedEditAction')}</Button>}
         <Button nativeButton={false} render={<Link to={dashboardRoutes.document} params={{ model: model.id, id }}
-          search={{ stage, locale }} />} size="sm" variant="secondary"><icons.action.openExternal aria-hidden />{t('common.actions.openDocument')}</Button>
+          search={{ stage, locale }} />} size="sm" variant="secondary"><Icon icon={icons.action.openExternal} />{t('common.actions.openDocument')}</Button>
       </Drawer.Footer>}
     </Drawer.Content>
   </Drawer>
@@ -628,7 +629,7 @@ function AssetPreview({ model, document, client, flush, onSaved, writable }: { w
   })
   const schemaSupportsEditor = model.fields.some(field => field.name === 'framing' && field.type === 'mediaFraming')
   return <Container className="my-4 overflow-hidden [&_img]:mx-auto [&_img]:max-h-[65vh] [&_img]:object-contain [&_video]:mx-auto [&_video]:max-h-[65vh] [&_video]:object-contain [&_audio]:mx-auto [&_audio]:max-w-3xl">
-    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><div><strong className="font-normal">{metadata.data.filename}</strong><span>{metadata.data.contentType} · {formatFileSize(metadata.data.size, i18n.language)}{metadata.data.width && metadata.data.height ? ` · ${t('media.pixelDimensions', { width: metadata.data.width, height: metadata.data.height })}` : ''}</span></div>{writable && visual && schemaSupportsEditor && <Button size="sm" variant="secondary" onClick={() => void (flush.current?.() ?? Promise.resolve(document)).then(setEditing).catch(() => undefined)}><icons.action.edit aria-hidden />{metadata.data.kind === 'video' ? t('editor.document.editVideo') : t('editor.document.editImage')}</Button>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><div><strong className="font-normal">{metadata.data.filename}</strong><span>{metadata.data.contentType} · {formatFileSize(metadata.data.size, i18n.language)}{metadata.data.width && metadata.data.height ? ` · ${t('media.pixelDimensions', { width: metadata.data.width, height: metadata.data.height })}` : ''}</span></div>{writable && visual && schemaSupportsEditor && <Button size="sm" variant="secondary" onClick={() => void (flush.current?.() ?? Promise.resolve(document)).then(setEditing).catch(() => undefined)}><Icon icon={icons.action.edit} />{metadata.data.kind === 'video' ? t('editor.document.editVideo') : t('editor.document.editImage')}</Button>}</div>
     {visual && usage ? <AssetUsagePreview usage={usage} client={client} /> : metadata.data.kind === 'audio' ? <MediaPlayer labels={{ playPause: t('media.player.playPause'), play: t('media.player.play'), pause: t('media.player.pause'), seek: t('media.player.seek'),
       muteUnmute: t('media.player.muteUnmute'), mute: t('media.player.mute'), unmute: t('media.player.unmute'), volume: t('media.player.volume'),
       playbackSpeed: t('media.player.playbackSpeed'), fullscreen: t('media.player.fullscreen'),
@@ -644,7 +645,7 @@ function ReadOnlyRelationships({ field, value, locale }: { field: DashboardField
   if (!editorial || !field.relationTo || !ids.length) return formatField(field, value, t, i18n.language)
   const model = field.relationTo
   return <div className="flex flex-wrap gap-2">{ids.map(id => <Button key={id} type="button" size="sm" variant="secondary"
-    onClick={event => editorial.open({ kind: 'peek', id, model, locale, opener: event.currentTarget })}><icons.action.preview aria-hidden />{t('common.actions.peek')}<code>{id}</code></Button>)}</div>
+    onClick={event => editorial.open({ kind: 'peek', id, model, locale, opener: event.currentTarget })}><Icon icon={icons.action.preview} />{t('common.actions.peek')}<code>{id}</code></Button>)}</div>
 }
 
 function FieldValue({ field, value, locale, metadata }: { field: DashboardField; value: unknown; locale?: string | undefined; metadata?: DashboardBootstrap['localeMetadata'] }): UI {
@@ -706,7 +707,7 @@ function FieldValue({ field, value, locale, metadata }: { field: DashboardField;
 
 function formatField(field: DashboardField, value: unknown, t: TFunction<'dashboard'>, language: string): UI {
   if (value === undefined || value === null) return <span className="text-muted-foreground">—</span>
-  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1">{value === true ? <><icons.control.selected />{t('editor.fields.booleanYes')}</> : <><icons.control.close />{t('editor.fields.booleanNo')}</>}</span>
+  if (field.type === 'checkbox') return <span className="inline-flex items-center gap-1">{value === true ? <><Icon icon={icons.control.selected} />{t('editor.fields.booleanYes')}</> : <><Icon icon={icons.control.close} />{t('editor.fields.booleanNo')}</>}</span>
   if (field.type === 'relationship') return Array.isArray(value) ? <span className="flex flex-wrap gap-1 [&>code]:rounded-sm [&>code]:bg-muted [&>code]:px-1">{value.map(item => <code key={String(item)}>{String(item)}</code>)}</span> : <code className="font-mono text-xs">{String(value)}</code>
   if (field.type === 'json' || field.type === 'mediaFraming') return <pre className="max-h-64 overflow-auto rounded-md border border-border bg-muted p-2.5 font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>
   if (field.type === 'textarea') return <p className="whitespace-pre-wrap">{String(value)}</p>
@@ -866,7 +867,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
       comparisonResult.scope === 'all' && scopedLocale ? [{ key: '', shared: true }, { key: '', locale: scopedLocale }] : [comparisonScope]) : []
   return <>
     <Tooltip content={t('editor.document.historyTitle')}><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.document.historyTitle')} disabled={disabled}
-      onClick={openHistory}><icons.action.history aria-hidden="true" /></IconButton></Tooltip>
+      onClick={openHistory}><Icon icon={icons.action.history} /></IconButton></Tooltip>
     {view === 'history' && <Drawer open onOpenChange={open => { if (!open) close() }}>
       <Drawer.Content onCloseAutoFocus={event => {
         event.preventDefault()
@@ -884,9 +885,9 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
             {scopedLocale && (field?.localized || !field) ? ` · ${localeName(scopedLocale, metadata)}` : field ? ` · ${t('common.status.shared')}` : ''}</Drawer.Description>
           <div className="grid gap-3">
             {!field && <div className="flex flex-wrap gap-2">
-              {model.publishing && <><Button size="sm" variant={tab === 'revisions' ? 'default' : 'secondary'} onClick={() => { setTab('revisions'); setPage(1) }}><icons.action.history aria-hidden />{t('editor.document.versionsList')}</Button>
-                <Button size="sm" variant="secondary" onClick={() => compare()}><icons.content.collection aria-hidden />{t('editor.document.compareVersions')}</Button></>}
-              <Button size="sm" variant={tab === 'activity' ? 'default' : 'secondary'} onClick={() => { setTab('activity'); setPage(1) }}><icons.action.history aria-hidden />{t('editor.document.changelog')}</Button>
+              {model.publishing && <><Button size="sm" variant={tab === 'revisions' ? 'default' : 'secondary'} onClick={() => { setTab('revisions'); setPage(1) }}><Icon icon={icons.action.history} />{t('editor.document.versionsList')}</Button>
+                <Button size="sm" variant="secondary" onClick={() => compare()}><Icon icon={icons.content.collection} />{t('editor.document.compareVersions')}</Button></>}
+              <Button size="sm" variant={tab === 'activity' ? 'default' : 'secondary'} onClick={() => { setTab('activity'); setPage(1) }}><Icon icon={icons.action.history} />{t('editor.document.changelog')}</Button>
               {workspace && <Select value={historyLocale ?? ''} onValueChange={chooseLocale}><Select.Trigger aria-label={t('editor.document.historyLocale')}><Select.Value placeholder={t('localization.language')} /></Select.Trigger>
                 <Select.Content>{workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={metadata} /></Select.Item>)}</Select.Content></Select>}
             </div>}
@@ -913,8 +914,8 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                     <Text size="xsmall" className="text-muted-foreground">{t('editor.document.revisionVersion', { version: revision.version, scope: revision.locale ? localeName(revision.locale, metadata) : revision.scope === 'shared' ? t('editor.document.sharedFields') : revision.scope })}{revision.actorId ? ` · ${revision.actorId}` : ''}</Text>
                     {revision.checkpoint && <Text size="small">{revision.checkpoint.name}</Text>}
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{revision.changedFields.join(', ')}</Text> : null}
-                    <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><icons.action.preview aria-hidden />{t('editor.document.viewRevision')}</Button>
-                      <Button size="sm" variant="ghost" onClick={() => compare(revision)}><icons.content.collection aria-hidden />{t('editor.document.compare')}</Button>
+                    <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><Icon icon={icons.action.preview} />{t('editor.document.viewRevision')}</Button>
+                      <Button size="sm" variant="ghost" onClick={() => compare(revision)}><Icon icon={icons.content.collection} />{t('editor.document.compare')}</Button>
                       {canMutate && revision.operation !== 'unpublish' && <Button size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
                         if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: revision.scope === 'shared'
                           ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
@@ -922,19 +923,19 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                         await restore(revision, revision.locale ?? scopedLocale)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })
                         setView(undefined)
-                      })}><icons.action.restore aria-hidden />{t('editor.document.restoreDraft')}</Button>}
+                      })}><Icon icon={icons.action.restore} />{t('editor.document.restoreDraft')}</Button>}
                     </div>
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-muted p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />
                       {checkpoint.isError ? <InlineError error={checkpoint.error} retrying={checkpoint.isFetching} retry={() => void checkpoint.refetch()} /> : checkpoint.data?.checkpoint && <Text size="xsmall" className="text-muted-foreground">{formatDate(checkpoint.data.checkpoint.createdAt, i18n.language)}{checkpoint.data.checkpoint.creator ? ` · ${checkpoint.data.checkpoint.creator}` : ''}</Text>}
                       {checkpoint.data && canMutate && <div className="flex flex-wrap items-center gap-2">
                         {checkpointName === undefined ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCheckpointName(checkpoint.data.checkpoint?.name ?? '')}>
-                          <icons.action.edit aria-hidden />{checkpoint.data.checkpoint ? t('editor.document.renameCheckpoint') : t('editor.document.nameCheckpoint')}</Button> : <>
+                          <Icon icon={icons.action.edit} />{checkpoint.data.checkpoint ? t('editor.document.renameCheckpoint') : t('editor.document.nameCheckpoint')}</Button> : <>
                           <Input aria-label={t('editor.document.checkpointName')} maxLength={80} value={checkpointName} onChange={event => setCheckpointName(event.target.value)} />
-                          <Button size="sm" loading={pendingAction === 'save-checkpoint'} disabled={!checkpointName.trim() || busy} onClick={() => void saveCheckpoint(checkpointName)}><icons.action.save aria-hidden />{t('editor.document.saveCheckpoint')}</Button>
+                          <Button size="sm" loading={pendingAction === 'save-checkpoint'} disabled={!checkpointName.trim() || busy} onClick={() => void saveCheckpoint(checkpointName)}><Icon icon={icons.action.save} />{t('editor.document.saveCheckpoint')}</Button>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCheckpointName(undefined)}>{t('common.actions.cancel')}</Button>
                         </>}
-                        {checkpoint.data.checkpoint && <Button size="sm" variant="destructive" loading={pendingAction === 'remove-checkpoint'} disabled={busy} onClick={() => void saveCheckpoint(null)}><icons.action.delete aria-hidden />{t('editor.document.removeCheckpoint')}</Button>}
+                        {checkpoint.data.checkpoint && <Button size="sm" variant="destructive" loading={pendingAction === 'remove-checkpoint'} disabled={busy} onClick={() => void saveCheckpoint(null)}><Icon icon={icons.action.delete} />{t('editor.document.removeCheckpoint')}</Button>}
                       </div>}
                     </div>}
                   </div>)}
@@ -947,7 +948,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                     {record.changes.length ? record.changes.map((item, index) => <ActivityChangeView key={index} value={item} />)
                       : <Text size="xsmall" className="text-muted-foreground">{t('editor.document.noFieldChanges')}</Text>}
                     {field && record.revisionReferences.length > 0 && <div className="flex flex-wrap gap-2">{record.revisionReferences.map(id => <Button key={id} size="sm" variant="secondary"
-                      onClick={() => setFieldRevision(id)}><icons.action.preview aria-hidden />{t('editor.document.inspectRevision')}{record.revisionReferences.length > 1 ? id.slice(-6) : ''}</Button>)}</div>}
+                      onClick={() => setFieldRevision(id)}><Icon icon={icons.action.preview} />{t('editor.document.inspectRevision')}{record.revisionReferences.length > 1 ? id.slice(-6) : ''}</Button>)}</div>}
                   </article>)}
                 {fieldRevision && (detail.isError ? <InlineError error={detail.error} retrying={detail.isFetching} retry={() => void detail.refetch()} /> : detail.isPending ? <Text size="small">{t('editor.document.loadingRevision')}</Text>
                   : !matchingSnapshot || !historyField || !field?.identity ? <Text size="small">{t('editor.document.fieldAbsent')}</Text>
@@ -960,13 +961,13 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                         await restoreField(field.identity!, field.localized ? scopedLocale : undefined, historicalValue)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })
                         setView(undefined)
-                      })}><icons.action.restore aria-hidden />{t('editor.document.restoreField')}</Button>}
+                      })}><Icon icon={icons.action.restore} />{t('editor.document.restoreField')}</Button>}
                   </div>)}
               </>}
           </div>
         </Drawer.Body>
-        {resultPage && resultPage.totalPages > 1 && <Drawer.Footer><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}><icons.control.left aria-hidden />{t('common.actions.previous')}</Button>
-          <Text size="small">{page} / {resultPage.totalPages}</Text><Button size="sm" variant="secondary" disabled={page >= resultPage.totalPages} onClick={() => setPage(current => current + 1)}><icons.control.right aria-hidden />{t('common.actions.next')}</Button></Drawer.Footer>}
+        {resultPage && resultPage.totalPages > 1 && <Drawer.Footer><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
+          <Text size="small">{page} / {resultPage.totalPages}</Text><Button size="sm" variant="secondary" disabled={page >= resultPage.totalPages} onClick={() => setPage(current => current + 1)}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button></Drawer.Footer>}
       </Drawer.Content>
     </Drawer>}
     {view === 'comparison' && <FocusModal open onOpenChange={open => { if (!open) setView('history') }}>
@@ -1274,7 +1275,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       <Tooltip content={t('editor.document.actions')}>
         <DropdownMenu.Trigger asChild>
           <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" disabled={disabled || busy} aria-label={t('editor.document.actions')}>
-            <icons.control.menu aria-hidden="true" />
+            <Icon icon={icons.control.menu} />
           </IconButton>
         </DropdownMenu.Trigger>
       </Tooltip>
@@ -1282,16 +1283,16 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         {!contextual && !reviewOnly && <>
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.document')}</DropdownMenu.Label>
-            {editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndContinue()}><icons.action.save aria-hidden />{t('editor.document.saveContinue')}</DropdownMenu.Item>}
-            {!model.singleton && editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndReturn()}><icons.action.save aria-hidden />{t('editor.document.saveReturn')}</DropdownMenu.Item>}
-            {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}><icons.action.save aria-hidden />{t('editor.document.saveCreateAnother')}</DropdownMenu.Item>}
-            {duplicateDraft && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}><icons.action.duplicate aria-hidden />{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
-            <DropdownMenu.Item onSelect={() => void copyDocumentLink()}><icons.action.copyLink aria-hidden />{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
+            {editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndContinue()}><Icon icon={icons.action.save} />{t('editor.document.saveContinue')}</DropdownMenu.Item>}
+            {!model.singleton && editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndReturn()}><Icon icon={icons.action.save} />{t('editor.document.saveReturn')}</DropdownMenu.Item>}
+            {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}><Icon icon={icons.action.save} />{t('editor.document.saveCreateAnother')}</DropdownMenu.Item>}
+            {duplicateDraft && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}><Icon icon={icons.action.duplicate} />{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
+            <DropdownMenu.Item onSelect={() => void copyDocumentLink()}><Icon icon={icons.action.copyLink} />{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
           </DropdownMenu.Group>
           {onCopyMissing && <>
             <DropdownMenu.Separator />
             <DropdownMenu.Group><DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.localization')}</DropdownMenu.Label>
-              <DropdownMenu.Item disabled={busy} onSelect={onCopyMissing}><icons.action.copy aria-hidden />{t('localization.copyMissingAction')}</DropdownMenu.Item>
+              <DropdownMenu.Item disabled={busy} onSelect={onCopyMissing}><Icon icon={icons.action.copy} />{t('localization.copyMissingAction')}</DropdownMenu.Item>
             </DropdownMenu.Group>
           </>}
           <DropdownMenu.Separator />
@@ -1313,30 +1314,30 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         <DropdownMenu.Group>
           <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.inspection')}</DropdownMenu.Label>
           <WorkspaceMenuItems actions={inspectionActions} />
-          {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><icons.content.json aria-hidden="true" />{t('editor.json.open')}</DropdownMenu.Item>}
+          {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><Icon icon={icons.content.json} />{t('editor.json.open')}</DropdownMenu.Item>}
         </DropdownMenu.Group>
         {canManageDraft && (canUnpublishLocales || canDiscard) && <>
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.draftAndPublication')}</DropdownMenu.Label>
             {canUnpublishLocales && <DropdownMenu.SubMenu>
-              <DropdownMenu.SubMenuTrigger><icons.action.unpublish aria-hidden />{t('publishing.unpublish')}</DropdownMenu.SubMenuTrigger>
+              <DropdownMenu.SubMenuTrigger><Icon icon={icons.action.unpublish} />{t('publishing.unpublish')}</DropdownMenu.SubMenuTrigger>
               <DropdownMenu.SubMenuContent className={`${editorialMenuDensity} max-h-[60vh]`}>
                 {publishedLocales.map(variant => <DropdownMenu.Item key={variant.locale} onSelect={() => onUnpublish(variant.locale)}>
                   <LocaleLabel locale={variant.locale} metadata={localeMetadata} />
                 </DropdownMenu.Item>)}
               </DropdownMenu.SubMenuContent>
             </DropdownMenu.SubMenu>}
-            {canDiscard && (document.status === 'published' || document.status === 'modified') && <DropdownMenu.Item onSelect={() => void run('unpublish')}><icons.action.unpublish aria-hidden />{t('publishing.unpublish')}</DropdownMenu.Item>}
-            {canDiscard && <DropdownMenu.Item variant="destructive" disabled={document.status === 'draft'} onSelect={() => void run('discard')}><icons.action.discard aria-hidden />{t('editor.document.discardDraft')}</DropdownMenu.Item>}
+            {canDiscard && (document.status === 'published' || document.status === 'modified') && <DropdownMenu.Item onSelect={() => void run('unpublish')}><Icon icon={icons.action.unpublish} />{t('publishing.unpublish')}</DropdownMenu.Item>}
+            {canDiscard && <DropdownMenu.Item variant="destructive" disabled={document.status === 'draft'} onSelect={() => void run('discard')}><Icon icon={icons.action.discard} />{t('editor.document.discardDraft')}</DropdownMenu.Item>}
           </DropdownMenu.Group>
         </>}
         {(canDeleteTranslation || canMoveToTrash) && <>
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
-            {canDeleteTranslation && <DropdownMenu.Item variant="destructive" onSelect={() => void remove(true)}><icons.action.delete aria-hidden="true" />{t('editor.document.deleteTranslation')}</DropdownMenu.Item>}
-            {canMoveToTrash && <DropdownMenu.Item variant="destructive" onSelect={() => void remove(false)}><icons.action.delete aria-hidden="true" />{t('trash.move')}</DropdownMenu.Item>}
+            {canDeleteTranslation && <DropdownMenu.Item variant="destructive" onSelect={() => void remove(true)}><Icon icon={icons.action.delete} />{t('editor.document.deleteTranslation')}</DropdownMenu.Item>}
+            {canMoveToTrash && <DropdownMenu.Item variant="destructive" onSelect={() => void remove(false)}><Icon icon={icons.action.delete} />{t('trash.move')}</DropdownMenu.Item>}
           </DropdownMenu.Group>
         </>}
       </DropdownMenu.Content>

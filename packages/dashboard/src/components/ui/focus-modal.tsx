@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import { Dialog } from "@base-ui/react/dialog";
 import { icons } from '../icons.js'
 import { cn } from "cn";
@@ -115,7 +116,7 @@ function FocusModalHeader({
             />
           }
         >
-          <icons.control.close aria-hidden="true" />
+          <Icon icon={icons.control.close} />
         </DialogClose>
       </div>
     </header>

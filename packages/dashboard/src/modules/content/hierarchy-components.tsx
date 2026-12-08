@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { Collection } from 'react-aria-components/Collection'
@@ -167,20 +168,20 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
           style={{ insetInlineStart: `var(--hierarchy-drag-separator, ${-((layout?.separator ?? 0) + stroke)}px)` }} />}
         {allowDrag && <AriaButton slot="drag" data-hierarchy-drag-handle aria-label={t('hierarchy.drag', { title: item.title })}
           className={`flex ${organizer ? 'size-8 touch-none select-none' : 'size-5'} shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:bg-accent active:cursor-grabbing`}>
-          <icons.control.drag className={organizer ? 'size-4' : 'size-3.5'} aria-hidden="true" />
+          <Icon icon={icons.control.drag} size={organizer ? 16 : 14} />
         </AriaButton>}
         {hasChildItems ? <AriaButton slot="chevron" aria-label={t(isExpanded ? 'hierarchy.collapse' : 'hierarchy.expand')}
           className={`${handleClass} rounded-md hover:bg-accent`}>
-          <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
+          <Icon icon={icons.control.caretDown} className={`text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} />
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
         <span className={handleClass}><Folder className="size-7 p-1.5" aria-hidden="true" /></span>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         {!organizer && item.path && <span className="hidden max-w-[40%] truncate text-xs text-muted-foreground md:block">{item.path}</span>}
         {onMoveTo && <AriaButton className="rounded-md p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"
-          aria-label={t('hierarchy.moveTo', { title: item.title })} onPress={() => onMoveTo(item.id)}><icons.control.menu aria-hidden="true" /></AriaButton>}
+          aria-label={t('hierarchy.moveTo', { title: item.title })} onPress={() => onMoveTo(item.id)}><Icon icon={icons.control.menu} /></AriaButton>}
         {onCreateChild && <AriaButton className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label={t('hierarchy.createChild', { title: item.title })} onPress={() => onCreateChild(item.id)}><icons.action.create aria-hidden="true" /></AriaButton>}
+          aria-label={t('hierarchy.createChild', { title: item.title })} onPress={() => onCreateChild(item.id)}><Icon icon={icons.action.create} /></AriaButton>}
       </div>
     }}</TreeItemContent>
     {item.children.length > 0 && <Collection items={item.children} dependencies={itemDependencies}>{renderItem}</Collection>}
@@ -218,8 +219,8 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
 
 function HierarchyDragPreview({ title, count }: { title: string; count: number }) {
   return <div className="relative flex h-[49px] items-center gap-3 rounded-lg border border-border bg-popover px-5 text-[13px] font-normal text-muted-foreground shadow-lg">
-    <icons.control.drag className="size-4" aria-hidden="true" />
-    <icons.content.folder aria-hidden="true" />
+    <Icon icon={icons.control.drag} />
+    <Icon icon={icons.content.folder} />
     <span className="max-w-64 truncate">{title}</span>
     {count > 1 && <span className="absolute -end-1.5 -top-1.5 min-w-4 rounded-full bg-selection px-1 text-center text-xs text-interactive">{count}</span>}
   </div>
@@ -266,7 +267,7 @@ export function TreePicker({ nodes, value, multiple = false, nonOverlapping = fa
   const cancel = () => setOpen(false)
   const confirm = () => { onChange([...selected]); setOpen(false) }
   return <Drawer open={isOpen} onOpenChange={setOpen}>
-    {!isControlled && <Drawer.Trigger render={<Button type="button" variant="outline" className="justify-between" />}>{triggerLabel ?? label}<icons.control.down aria-hidden="true" /></Drawer.Trigger>}
+    {!isControlled && <Drawer.Trigger render={<Button type="button" variant="outline" className="justify-between" />}>{triggerLabel ?? label}<Icon icon={icons.control.down} /></Drawer.Trigger>}
     <Drawer.Content className="w-full sm:w-[min(90vw,36rem)]">
       <Drawer.Header><Drawer.Title>{label}</Drawer.Title></Drawer.Header>
       <Drawer.Body className="min-h-0"><div className="grid h-full min-h-0 gap-3">
@@ -282,7 +283,7 @@ export function TreePicker({ nodes, value, multiple = false, nonOverlapping = fa
           setSelected(multiple ? allowed : new Set([...allowed].slice(-1)))
         }} searchable /></div>
       </div></Drawer.Body>
-      <Drawer.Footer><Button type="button" variant="secondary" onClick={cancel}>{t('common.actions.cancel')}</Button><Button type="button" onClick={confirm}><icons.control.selected aria-hidden />{t('common.actions.confirm')}</Button></Drawer.Footer>
+      <Drawer.Footer><Button type="button" variant="secondary" onClick={cancel}>{t('common.actions.cancel')}</Button><Button type="button" onClick={confirm}><Icon icon={icons.control.selected} />{t('common.actions.confirm')}</Button></Drawer.Footer>
     </Drawer.Content>
   </Drawer>
 }

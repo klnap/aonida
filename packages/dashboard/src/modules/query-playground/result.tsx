@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Button } from '../../components/ui/button.js'
@@ -89,14 +90,14 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
         {execution && expanded && <>
           {!raw && <>
             <Tooltip content={expandLabel}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={expandLabel}
-              onClick={expandAll}><icons.control.selector aria-hidden /></IconButton></Tooltip>
+              onClick={expandAll}><Icon icon={icons.control.selector} /></IconButton></Tooltip>
             <Tooltip content={collapseLabel}><IconButton type="button" size="icon-sm" variant="ghost" aria-label={collapseLabel}
-              onClick={() => { expanded.clear(); changePage(0); render(value => value + 1) }}><icons.control.collapse aria-hidden /></IconButton></Tooltip>
+              onClick={() => { expanded.clear(); changePage(0); render(value => value + 1) }}><Icon icon={icons.control.collapse} /></IconButton></Tooltip>
           </>}
           <Tooltip content={rawLabel}><IconButton type="button" size="icon-sm" variant="ghost"
             className={raw ? 'bg-foreground/5 text-foreground' : undefined}
             aria-label={t('developer.queryPlayground.results.raw')} aria-pressed={raw}
-            onClick={() => { execution.view = { page, raw: !raw }; setRaw(!raw) }}>{raw ? <icons.content.tree aria-hidden /> : <icons.content.json aria-hidden />}</IconButton></Tooltip>
+            onClick={() => { execution.view = { page, raw: !raw }; setRaw(!raw) }}>{raw ? <Icon icon={icons.content.tree} /> : <Icon icon={icons.content.json} />}</IconButton></Tooltip>
           <CopyValue value={execution.response} all />
         </>}
       </div>
@@ -128,7 +129,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
                 if (rows.length <= 1 && page > 0) changePage(page - 1)
                 render(value => value + 1)
               }}>
-              <icons.control.caretDown aria-hidden="true" className={clx('mt-1 size-4 shrink-0 text-muted-foreground', !open && '-rotate-90')} />
+              <Icon icon={icons.control.caretDown} className={clx('mt-1 text-muted-foreground', !open && '-rotate-90')} />
               <span className="min-w-0">{key}
                 {brackets[0]}{open ? ' ' : '…'}{brackets[1]} <span className="text-muted-foreground">· {summary}</span>
               </span>
@@ -140,8 +141,8 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
           </div>
         })}
         <div className="mt-2 flex gap-2">
-          {page > 0 && <Button size="sm" variant="secondary" onClick={() => changePage(page - 1)}><icons.control.left aria-hidden />{t('developer.queryPlayground.results.previousRows')}</Button>}
-          {rows.length > 250 && <Button size="sm" variant="secondary" onClick={() => changePage(page + 1)}><icons.control.right aria-hidden />{t('developer.queryPlayground.results.moreRows')}</Button>}
+          {page > 0 && <Button size="sm" variant="secondary" onClick={() => changePage(page - 1)}><Icon icon={icons.control.left} />{t('developer.queryPlayground.results.previousRows')}</Button>}
+          {rows.length > 250 && <Button size="sm" variant="secondary" onClick={() => changePage(page + 1)}><Icon icon={icons.control.right} />{t('developer.queryPlayground.results.moreRows')}</Button>}
         </div>
       </div>}
     </div>}
@@ -170,7 +171,7 @@ function CopyValue({ value, name, all = false }: { value: unknown; name?: string
       toast.error(message('developer.queryPlayground.copyFailed'))
     }
   }
-  const icon = copied ? <icons.control.selected aria-hidden /> : <icons.action.copy aria-hidden />
+  const icon = copied ? <Icon icon={icons.control.selected} /> : <Icon icon={icons.action.copy} />
   const copiedLabel = t('developer.queryPlayground.copied')
   return <>
     {all ? <Tooltip content={copied ? copiedLabel : label}>

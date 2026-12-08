@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -36,7 +37,7 @@ export function HierarchyScope({ mode, locale, metadata }: {
   const { t } = useTranslation('dashboard')
   return <span className="inline-flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
     {mode === 'global' ? <>
-      <icons.localization.shared className="size-4 shrink-0" aria-hidden="true" />
+      <Icon icon={icons.localization.shared} />
       {t('hierarchy.sharedScope')}
     </> : <>
       {t('hierarchy.localizedScope')}
@@ -204,7 +205,7 @@ function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scop
         {error && <Text role="alert" size="small" className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2">{error}</Text>}
         <HierarchyTree organizer nodes={nodes} label={label} onOpen={onOpenDocument} onMove={(id, placement) => place(id, placement.parentId, placement.rank)} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />
       </FocusModal.Body>
-      <FocusModal.Footer><Button type="button" variant="secondary" onClick={dismiss} disabled={saving}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void persist()} loading={saving} disabled={!dirty}><icons.action.save aria-hidden />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
+      <FocusModal.Footer><Button type="button" variant="secondary" onClick={dismiss} disabled={saving}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void persist()} loading={saving} disabled={!dirty}><Icon icon={icons.action.save} />{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
     </FocusModal.Content>
     {movingId && <TreePicker open onOpenChange={next => { if (!next) setMovingId(undefined) }} label={t('hierarchy.chooseParent')} allowRoot
       nodes={nodes.filter(node => node.id !== movingId && !isHierarchyDescendant(nodes, node.id, movingId))}

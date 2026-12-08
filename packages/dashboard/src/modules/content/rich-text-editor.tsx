@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -288,7 +289,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
           <div className="mx-auto w-full min-w-0 max-w-[70ch] text-sm">{surface}</div>
         </div>
       </FocusModal.Body>
-      <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary"><icons.control.selected aria-hidden />{t('editor.richText.done')}</Button></FocusModal.Close></FocusModal.Footer>
+      <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary"><Icon icon={icons.control.selected} />{t('editor.richText.done')}</Button></FocusModal.Close></FocusModal.Footer>
     </FocusModal.Content>
   </FocusModal> : surface
 
@@ -344,39 +345,39 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const showMarks = toolbarWidth >= 350
   const showHistory = toolbarWidth >= 520
   const marks = availableToggles(editor.schema.marks, [
-    { id: 'bold', label: t('editor.richText.bold'), icon: <icons.editor.bold aria-hidden />, active: state?.bold, disabled: !editor.schema.marks.bold || !editor.can().toggleBold(), shortcut: 'Mod+B', run: () => editor.chain().focus().toggleBold().run() },
-    { id: 'italic', label: t('editor.richText.italic'), icon: <icons.editor.italic aria-hidden />, active: state?.italic, disabled: !editor.schema.marks.italic || !editor.can().toggleItalic(), shortcut: 'Mod+I', run: () => editor.chain().focus().toggleItalic().run() },
-    { id: 'underline', label: t('editor.richText.underline'), icon: <icons.editor.underline aria-hidden />, active: state?.underline, disabled: !editor.schema.marks.underline || !editor.can().toggleUnderline(), shortcut: 'Mod+U', run: () => editor.chain().focus().toggleUnderline().run() },
+    { id: 'bold', label: t('editor.richText.bold'), icon: <Icon icon={icons.editor.bold} />, active: state?.bold, disabled: !editor.schema.marks.bold || !editor.can().toggleBold(), shortcut: 'Mod+B', run: () => editor.chain().focus().toggleBold().run() },
+    { id: 'italic', label: t('editor.richText.italic'), icon: <Icon icon={icons.editor.italic} />, active: state?.italic, disabled: !editor.schema.marks.italic || !editor.can().toggleItalic(), shortcut: 'Mod+I', run: () => editor.chain().focus().toggleItalic().run() },
+    { id: 'underline', label: t('editor.richText.underline'), icon: <Icon icon={icons.editor.underline} />, active: state?.underline, disabled: !editor.schema.marks.underline || !editor.can().toggleUnderline(), shortcut: 'Mod+U', run: () => editor.chain().focus().toggleUnderline().run() },
   ])
   const advanced = availableToggles(editor.schema.marks, [
-    { id: 'strike', label: t('editor.richText.strikethrough'), icon: <icons.editor.strikethrough aria-hidden />, active: state?.strike, disabled: !editor.schema.marks.strike || !editor.can().toggleStrike(), run: () => editor.chain().focus().toggleStrike().run() },
-    { id: 'code', label: t('editor.richText.inlineCode'), icon: <icons.editor.code aria-hidden />, active: state?.code, disabled: !editor.schema.marks.code || !editor.can().toggleCode(), run: () => editor.chain().focus().toggleCode().run() },
+    { id: 'strike', label: t('editor.richText.strikethrough'), icon: <Icon icon={icons.editor.strikethrough} />, active: state?.strike, disabled: !editor.schema.marks.strike || !editor.can().toggleStrike(), run: () => editor.chain().focus().toggleStrike().run() },
+    { id: 'code', label: t('editor.richText.inlineCode'), icon: <Icon icon={icons.editor.code} />, active: state?.code, disabled: !editor.schema.marks.code || !editor.can().toggleCode(), run: () => editor.chain().focus().toggleCode().run() },
   ])
   const listActions = availableToggles(editor.schema.nodes, [
-    { id: 'bulletList', label: t('editor.richText.bulletList'), icon: <icons.editor.bulletList aria-hidden />, active: state?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
-    { id: 'orderedList', label: t('editor.richText.orderedList'), icon: <icons.editor.orderedList aria-hidden />, active: state?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
-    { id: 'taskList', label: t('editor.richText.taskList'), icon: <icons.editor.checklist aria-hidden />, active: state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
+    { id: 'bulletList', label: t('editor.richText.bulletList'), icon: <Icon icon={icons.editor.bulletList} />, active: state?.bullet, run: () => editor.chain().focus().toggleBulletList().run() },
+    { id: 'orderedList', label: t('editor.richText.orderedList'), icon: <Icon icon={icons.editor.orderedList} />, active: state?.ordered, run: () => editor.chain().focus().toggleOrderedList().run() },
+    { id: 'taskList', label: t('editor.richText.taskList'), icon: <Icon icon={icons.editor.checklist} />, active: state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
   ])
   const history: EditorAction[] = [
-    { label: t('editor.richText.undo'), icon: <icons.editor.undo aria-hidden />, disabled: !state?.canUndo, shortcut: 'Mod+Z', run: () => editor.chain().focus().undo().run() },
-    { label: t('editor.richText.redo'), icon: <icons.editor.redo aria-hidden />, disabled: !state?.canRedo, shortcut: 'Mod+Shift+Z', run: () => editor.chain().focus().redo().run() },
+    { label: t('editor.richText.undo'), icon: <Icon icon={icons.editor.undo} />, disabled: !state?.canUndo, shortcut: 'Mod+Z', run: () => editor.chain().focus().undo().run() },
+    { label: t('editor.richText.redo'), icon: <Icon icon={icons.editor.redo} />, disabled: !state?.canRedo, shortcut: 'Mod+Shift+Z', run: () => editor.chain().focus().redo().run() },
   ]
   const insertActions: EditorAction[] = [
     ...(supportsMedia && uploads.length > 0 ? [
-      { label: t('editor.richText.insertImage'), icon: <icons.content.image aria-hidden />, run: () => setMediaKind('image') },
-      { label: t('editor.richText.insertVideo'), icon: <icons.content.video aria-hidden />, run: () => setMediaKind('video') },
+      { label: t('editor.richText.insertImage'), icon: <Icon icon={icons.content.image} />, run: () => setMediaKind('image') },
+      { label: t('editor.richText.insertVideo'), icon: <Icon icon={icons.content.video} />, run: () => setMediaKind('video') },
     ] : []),
-    ...(editor.schema.nodes.table ? [{ label: t('editor.richText.insertTable'), icon: <icons.editor.table aria-hidden />, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }] : []),
-    ...(editor.schema.nodes.codeBlock ? [{ label: t('editor.richText.codeBlock'), icon: <icons.editor.code aria-hidden />, run: () => editor.chain().focus().toggleCodeBlock().run() }] : []),
-    ...(field.richTextFeatures?.includes('example.callout') && editor.schema.nodes.callout ? [{ label: t('editor.richText.insertCallout'), icon: <icons.editor.callout aria-hidden />, run: () => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run() }] : []),
-    ...(editor.schema.nodes.horizontalRule ? [{ label: t('editor.richText.divider'), icon: <icons.editor.divider aria-hidden />, run: () => editor.chain().focus().setHorizontalRule().run() }] : []),
+    ...(editor.schema.nodes.table ? [{ label: t('editor.richText.insertTable'), icon: <Icon icon={icons.editor.table} />, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() }] : []),
+    ...(editor.schema.nodes.codeBlock ? [{ label: t('editor.richText.codeBlock'), icon: <Icon icon={icons.editor.code} />, run: () => editor.chain().focus().toggleCodeBlock().run() }] : []),
+    ...(field.richTextFeatures?.includes('example.callout') && editor.schema.nodes.callout ? [{ label: t('editor.richText.insertCallout'), icon: <Icon icon={icons.editor.callout} />, run: () => editor.chain().focus().insertContent({ type: 'callout', attrs: { variant: 'info' }, content: [{ type: 'paragraph' }] }).run() }] : []),
+    ...(editor.schema.nodes.horizontalRule ? [{ label: t('editor.richText.divider'), icon: <Icon icon={icons.editor.divider} />, run: () => editor.chain().focus().setHorizontalRule().run() }] : []),
   ]
   const tableActions: EditorAction[] = [
-    { label: t('editor.richText.addRow'), icon: <icons.action.insertAfter aria-hidden />, run: () => editor.chain().focus().addRowAfter().run() },
-    { label: t('editor.richText.deleteRow'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteRow().run() },
-    { label: t('editor.richText.addColumn'), icon: <icons.editor.insertColumn aria-hidden />, run: () => editor.chain().focus().addColumnAfter().run() },
-    { label: t('editor.richText.deleteColumn'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteColumn().run() },
-    { label: t('editor.richText.deleteTable'), icon: <icons.action.delete aria-hidden />, destructive: true, run: () => editor.chain().focus().deleteTable().run() },
+    { label: t('editor.richText.addRow'), icon: <Icon icon={icons.action.insertAfter} />, run: () => editor.chain().focus().addRowAfter().run() },
+    { label: t('editor.richText.deleteRow'), icon: <Icon icon={icons.action.delete} />, destructive: true, run: () => editor.chain().focus().deleteRow().run() },
+    { label: t('editor.richText.addColumn'), icon: <Icon icon={icons.editor.insertColumn} />, run: () => editor.chain().focus().addColumnAfter().run() },
+    { label: t('editor.richText.deleteColumn'), icon: <Icon icon={icons.action.delete} />, destructive: true, run: () => editor.chain().focus().deleteColumn().run() },
+    { label: t('editor.richText.deleteTable'), icon: <Icon icon={icons.action.delete} />, destructive: true, run: () => editor.chain().focus().deleteTable().run() },
   ]
   const pressedMarks = marks.filter(mark => mark.active).map(mark => mark.id)
   const editorSurface = <section className={clx('min-w-0', focused ? 'bg-background' : 'rounded-md')}
@@ -414,7 +415,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       {editor.schema.marks.link && <Popover open={linkOpen} onOpenChange={setLinkOpen}>
         <Tooltip content={t('editor.richText.editLink')}>
           <Popover.Trigger asChild><Button type="button" size="icon-sm" variant="ghost"
-            aria-label={t('editor.richText.editLink')} onMouseDown={event => event.preventDefault()}><icons.editor.link aria-hidden="true" /></Button></Popover.Trigger>
+            aria-label={t('editor.richText.editLink')} onMouseDown={event => event.preventDefault()}><Icon icon={icons.editor.link} /></Button></Popover.Trigger>
         </Tooltip>
         <Popover.Content className="w-[min(360px,calc(100vw-32px))]" align="start" onCloseAutoFocus={event => {
           event.preventDefault()
@@ -424,37 +425,37 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
             newTab={linkAttributes.target === '_blank'} apply={applyLink} remove={() => applyLink()} />}
         </Popover.Content>
       </Popover>}
-      {showMarks && listActions.length > 0 && <EditorMenu label={t('editor.richText.commandGroups.lists')} icon={<icons.editor.bulletList />}>
+      {showMarks && listActions.length > 0 && <EditorMenu label={t('editor.richText.commandGroups.lists')} icon={<Icon icon={icons.editor.bulletList} />}>
         {commit => <EditorMenuActions actions={listActions} commit={commit} />}
       </EditorMenu>}
-      {insertActions.length > 0 && <EditorMenu label={t('editor.richText.insert')} icon={<icons.action.create />} showLabel={toolbarWidth >= 420}>
+      {insertActions.length > 0 && <EditorMenu label={t('editor.richText.insert')} icon={<Icon icon={icons.action.create} />} showLabel={toolbarWidth >= 420}>
         {commit => <EditorMenuActions actions={insertActions} commit={commit} />}
       </EditorMenu>}
-      <EditorMenu label={t('editor.richText.moreActions')} icon={<icons.control.menu />} align="end">
+      <EditorMenu label={t('editor.richText.moreActions')} icon={<Icon icon={icons.control.menu} />} align="end">
         {commit => <>
           {(!showMarks || advanced.length > 0) && <DropdownMenu.Group>
             <DropdownMenu.Label>{t('editor.richText.textFormatting')}</DropdownMenu.Label>
             <EditorMenuActions actions={showMarks ? advanced : [...marks, ...advanced]} commit={commit} />
           </DropdownMenu.Group>}
           {!showMarks && listActions.length > 0 && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.editor.bulletList aria-hidden />{t('editor.richText.commandGroups.lists')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><Icon icon={icons.editor.bulletList} />{t('editor.richText.commandGroups.lists')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={listActions} commit={commit} /></DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.action.paste aria-hidden />{t('editor.richText.pasteAs')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><Icon icon={icons.action.paste} />{t('editor.richText.pasteAs')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max">
-              <DropdownMenu.Item onSelect={() => commit(() => void pasteText('markdown'))}><icons.editor.markdown aria-hidden />{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
-              {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => commit(() => void pasteText('table'))}><icons.editor.table aria-hidden />{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
+              <DropdownMenu.Item onSelect={() => commit(() => void pasteText('markdown'))}><Icon icon={icons.editor.markdown} />{t('editor.richText.markdownBlocks')}</DropdownMenu.Item>
+              {editor.schema.nodes.table && <DropdownMenu.Item onSelect={() => commit(() => void pasteText('table'))}><Icon icon={icons.editor.table} />{t('editor.richText.tabSeparatedTable')}</DropdownMenu.Item>}
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>
           {state?.block !== undefined && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.action.configure aria-hidden />{t('editor.richText.selectedBlockControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><Icon icon={icons.action.configure} />{t('editor.richText.selectedBlockControls')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max">
               <RichTextBlockActions editor={editor} position={state.block} onAction={commit} />
             </DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           {state?.table && <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger><icons.editor.table aria-hidden />{t('editor.richText.tableControls')}</DropdownMenu.SubTrigger>
+            <DropdownMenu.SubTrigger><Icon icon={icons.editor.table} />{t('editor.richText.tableControls')}</DropdownMenu.SubTrigger>
             <DropdownMenu.SubContent className="w-max"><EditorMenuActions actions={tableActions} commit={commit} /></DropdownMenu.SubContent>
           </DropdownMenu.Sub>}
           {!showHistory && <><DropdownMenu.Separator /><EditorMenuActions actions={history} commit={commit} /></>}
@@ -482,8 +483,8 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     }} />}
     {!disabled && (clipboardImage || uploadingImage) && <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
       <Text size="small" className="me-auto">{uploadingImage ? t('editor.richText.uploadImage') : t('editor.richText.clipboardImage')}</Text>
-      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}><icons.action.upload aria-hidden />{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
-      {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}><icons.action.discard aria-hidden />{t('editor.richText.discard')}</Button>
+      {imageTargets.map(model => <Button key={model.id} type="button" size="sm" variant="secondary" onClick={() => void insertClipboardImage(model.id)}><Icon icon={icons.action.upload} />{t('editor.richText.uploadTo', { collection: model.label })}</Button>)}
+      {!uploadingImage && <><Button type="button" size="sm" variant="ghost" onClick={() => setClipboardImage(undefined)}><Icon icon={icons.action.discard} />{t('editor.richText.discard')}</Button>
         {!imageTargets.length && <Text size="small" className="text-muted-foreground">{t('editor.richText.noWritableImageCollection')}</Text>}</>}
     </div>}
     <div ref={setContentSurface} data-focused={focused} className={clx(
@@ -506,7 +507,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
             event.preventDefault()
             slashMenu.select(item)
           }}>
-          <item.icon aria-hidden />{item.title()}
+          <Icon icon={item.icon} />{item.title()}
         </button>
       </Fragment>), slashMenu.container)}
     <footer className={clx('flex min-h-9 items-center gap-2 border-t border-border px-2 text-xs text-muted-foreground',

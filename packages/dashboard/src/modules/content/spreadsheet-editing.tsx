@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -329,7 +330,7 @@ export function SpreadsheetCell({ model, document, field, locale, referenceLocal
         <IconButton type="button" size="icon-sm" variant="ghost" className="shrink-0 text-destructive" disabled={!allowEdit || translationMissing}
           aria-label={change.review ? t('collections.editCells.latestValue') : t('collections.editCells.editCellError')} aria-describedby={issueId}
           onClick={() => { if (change.review) void sheet.review(cell); else if (active) element.current?.querySelector<HTMLElement>('input, [role=combobox]')?.focus(); else void sheet.start(cell, referenceLocale) }}>
-          <icons.status.unavailable aria-hidden="true" />
+          <Icon icon={icons.status.unavailable} />
         </IconButton>
       </Tooltip>
     </>}

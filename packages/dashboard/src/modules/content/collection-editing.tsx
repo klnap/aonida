@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { icons } from '../../components/icons.js'
 import { useId, useRef, useState } from 'react'
@@ -151,7 +152,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
             <Collapsible>
               <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
                 className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
-                <icons.control.caretDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+                <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle">
                   <span className="truncate">{record.title}</span><OutcomeBadge status={record.status} />
                 </span>
@@ -162,8 +163,8 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
                 </Text>
                 <RecordMessage record={record} />
                   {review?.change.kind === 'trash' && record.status === 'completed'
-                  ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary"><icons.navigation.trash aria-hidden />{t('collections.bulk.viewInTrash')}</Button>
-                  : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}><icons.action.openExternal aria-hidden />{t('collections.bulk.openDocument')}</Button>}
+                  ? <Button nativeButton={false} render={<Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id, q: record.id }} />} size="sm" variant="secondary"><Icon icon={icons.navigation.trash} />{t('collections.bulk.viewInTrash')}</Button>
+                  : <Button size="sm" variant="secondary" onClick={() => openDocument(record.id)}><Icon icon={icons.action.openExternal} />{t('collections.bulk.openDocument')}</Button>}
               </div></CollapsibleContent>
             </Collapsible>
           </li>)}
@@ -172,7 +173,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
       {results.some(record => record.status === 'not-processed') && results.every(record => record.status !== 'unknown' && record.status !== 'completed') && (
         <Drawer.Footer>
           <Button size="sm" onClick={() => { setResults(undefined); setReview(undefined) }}>
-            <icons.action.preview aria-hidden />{t('collections.bulk.reviewCurrent')}
+            <Icon icon={icons.action.preview} />{t('collections.bulk.reviewCurrent')}
           </Button>
         </Drawer.Footer>
       )}
@@ -204,7 +205,7 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
             {review.preview.records.map(record => <li key={record.id} className="py-2"><Collapsible>
               <CollapsibleTrigger render={<Button type="button" size="sm" variant="ghost" />}
                 className="group min-h-9 w-full justify-start gap-1 px-1 text-start text-sm">
-                <icons.control.caretDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform -rotate-90 group-data-panel-open:rotate-0" />
+                <Icon icon={icons.control.caretDown} size={14} className="transition-transform -rotate-90 group-data-panel-open:rotate-0" />
                 <span className="inline-flex max-w-full items-center gap-2 align-middle"><span className="truncate">{record.title}</span><OutcomeBadge status={record.status} /></span>
               </CollapsibleTrigger>
               <CollapsibleContent keepMounted><div className="grid gap-2 py-2">
@@ -264,10 +265,10 @@ export function CollectionOperations({ model, client, mode, initialKind, ids, sc
         </>}
       </Drawer.Body>
       <Drawer.Footer>
-        {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}><icons.navigation.back aria-hidden />{t('collections.bulk.back')}</Button>}
+        {review && <Button variant="secondary" disabled={busy} onClick={() => { setReview(undefined); setError(undefined) }}><Icon icon={icons.navigation.back} />{t('collections.bulk.back')}</Button>}
         <Button variant={review?.change.kind === 'trash' ? 'destructive' : 'default'} loading={busy} disabled={busy || overLimit || (!review && (editable && !field || requiresLocale && !locale || mode === 'replace' && !find))
           || Boolean(review && (!available || sharedImpact && !confirmShared))}
-          onClick={() => void run(Boolean(review))}>{review?.change.kind === "trash" ? <icons.action.delete aria-hidden /> : <icons.action.preview aria-hidden />}{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
+          onClick={() => void run(Boolean(review))}>{review?.change.kind === "trash" ? <Icon icon={icons.action.delete} /> : <Icon icon={icons.action.preview} />}{review ? review.change.kind === 'trash' ? t('collections.bulk.moveToTrash') : t('collections.bulk.apply', { operation: operationLabel(review.change) }) : t('collections.bulk.preview')}</Button>
       </Drawer.Footer>
     </Drawer.Content>
   </Drawer>

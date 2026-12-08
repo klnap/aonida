@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { MediaEditorSlot } from './media-editor-slot.js'
 import { icons } from '../../components/icons.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -91,7 +92,7 @@ export function GalleryItem(props: GalleryItemProps) {
         </div>}
         {(asset || !disabled) && <DropdownMenu onOpenChange={setOpen}>
           <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" className="ms-auto" data-list-item-action
-            aria-label={t('editor.fields.array.itemActions', { item: label })}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger>
+            aria-label={t('editor.fields.array.itemActions', { item: label })}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger>
           <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => {
             const next = pending.current
             pending.current = undefined
@@ -102,12 +103,12 @@ export function GalleryItem(props: GalleryItemProps) {
           }}>
             <DropdownMenu.Group>
               <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('media.gallery.media')}</DropdownMenu.Label>
-              {asset && <DropdownMenu.Item disabled={!bootstrap} onSelect={() => schedule('preview')}><icons.action.preview aria-hidden />{t('media.gallery.preview')}</DropdownMenu.Item>}
-              {!disabled && canEditFraming && <DropdownMenu.Item disabled={busy} onSelect={() => schedule('edit')}><icons.action.edit aria-hidden />{t('media.editFraming')}</DropdownMenu.Item>}
-              {!disabled && <DropdownMenu.Item disabled={busy} onSelect={() => schedule('replace')}>{usage ? <icons.action.replace aria-hidden /> : <icons.navigation.media aria-hidden />}{t(usage ? 'media.gallery.replace' : 'media.chooseAsset')}</DropdownMenu.Item>}
-              {props.onCopyLink && <DropdownMenu.Item onSelect={props.onCopyLink}><icons.action.copyLink aria-hidden />{t('editor.fields.array.copyLink')}</DropdownMenu.Item>}
-              {props.onCopy && <DropdownMenu.Item onSelect={props.onCopy}><icons.action.copy aria-hidden />{t('editor.fields.array.copy')}</DropdownMenu.Item>}
-              {props.onDuplicate && <DropdownMenu.Item disabled={busy} onSelect={props.onDuplicate}><icons.action.duplicate aria-hidden />{t('editor.fields.array.duplicate')}</DropdownMenu.Item>}
+              {asset && <DropdownMenu.Item disabled={!bootstrap} onSelect={() => schedule('preview')}><Icon icon={icons.action.preview} />{t('media.gallery.preview')}</DropdownMenu.Item>}
+              {!disabled && canEditFraming && <DropdownMenu.Item disabled={busy} onSelect={() => schedule('edit')}><Icon icon={icons.action.edit} />{t('media.editFraming')}</DropdownMenu.Item>}
+              {!disabled && <DropdownMenu.Item disabled={busy} onSelect={() => schedule('replace')}>{usage ? <Icon icon={icons.action.replace} /> : <Icon icon={icons.navigation.media} />}{t(usage ? 'media.gallery.replace' : 'media.chooseAsset')}</DropdownMenu.Item>}
+              {props.onCopyLink && <DropdownMenu.Item onSelect={props.onCopyLink}><Icon icon={icons.action.copyLink} />{t('editor.fields.array.copyLink')}</DropdownMenu.Item>}
+              {props.onCopy && <DropdownMenu.Item onSelect={props.onCopy}><Icon icon={icons.action.copy} />{t('editor.fields.array.copy')}</DropdownMenu.Item>}
+              {props.onDuplicate && <DropdownMenu.Item disabled={busy} onSelect={props.onDuplicate}><Icon icon={icons.action.duplicate} />{t('editor.fields.array.duplicate')}</DropdownMenu.Item>}
             </DropdownMenu.Group>
             {organization && <>
               <DropdownMenu.Separator />
@@ -115,9 +116,9 @@ export function GalleryItem(props: GalleryItemProps) {
                 <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.fields.array.organization')}</DropdownMenu.Label>
                 <ListMoveItems index={props.index} total={props.total} disabled={busy} onMove={props.onMove} />
                 {destinations.length > 0 && <DropdownMenu.SubMenu>
-                  <DropdownMenu.SubMenuTrigger><icons.action.move aria-hidden />{t('media.gallery.moveTo')}</DropdownMenu.SubMenuTrigger>
+                  <DropdownMenu.SubMenuTrigger><Icon icon={icons.action.move} />{t('media.gallery.moveTo')}</DropdownMenu.SubMenuTrigger>
                   <DropdownMenu.SubMenuContent className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-                    {destinations.map(destination => <DropdownMenu.Item key={destination.path} onSelect={() => props.onTransfer?.(destination.path)}><icons.action.move aria-hidden />{destination.label}</DropdownMenu.Item>)}
+                    {destinations.map(destination => <DropdownMenu.Item key={destination.path} onSelect={() => props.onTransfer?.(destination.path)}><Icon icon={icons.action.move} />{destination.label}</DropdownMenu.Item>)}
                   </DropdownMenu.SubMenuContent>
                 </DropdownMenu.SubMenu>}
               </DropdownMenu.Group>
@@ -127,7 +128,7 @@ export function GalleryItem(props: GalleryItemProps) {
               <DropdownMenu.Group>
                 <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.removal')}</DropdownMenu.Label>
                 <DropdownMenu.Item disabled={busy || !props.canRemove} onSelect={props.onRemove}>
-                  <icons.action.remove aria-hidden />{t('media.gallery.remove')}
+                  <Icon icon={icons.action.remove} />{t('media.gallery.remove')}
                 </DropdownMenu.Item>
               </DropdownMenu.Group>
             </>}

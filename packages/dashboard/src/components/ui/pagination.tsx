@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { icons } from '../icons.js'
@@ -23,19 +24,19 @@ function PaginationLink({ className, isActive, size = 'icon', ...props }: Pagina
 function PaginationPrevious({ className, text, ...props }: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   const { t } = useTranslation('dashboard')
   return <PaginationLink aria-label={t('common.pagination.previous')} size="default" className={cn('pl-1.5!', className)} {...props}>
-    <icons.control.left data-icon="inline-start" className="cn-rtl-flip" /><span className="hidden sm:block">{text ?? t('common.actions.previous')}</span>
+    <Icon icon={icons.control.left} data-icon="inline-start" className="cn-rtl-flip" /><span className="hidden sm:block">{text ?? t('common.actions.previous')}</span>
   </PaginationLink>
 }
 function PaginationNext({ className, text, ...props }: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   const { t } = useTranslation('dashboard')
   return <PaginationLink aria-label={t('common.pagination.next')} size="default" className={cn('pr-1.5!', className)} {...props}>
-    <span className="hidden sm:block">{text ?? t('common.actions.next')}</span><icons.control.right data-icon="inline-end" className="cn-rtl-flip" />
+    <span className="hidden sm:block">{text ?? t('common.actions.next')}</span><Icon icon={icons.control.right} data-icon="inline-end" className="cn-rtl-flip" />
   </PaginationLink>
 }
 function PaginationEllipsis({ className, ...props }: React.ComponentProps<'span'>) {
   const { t } = useTranslation('dashboard')
   return <span aria-hidden data-slot="pagination-ellipsis" className={cn('flex size-8 items-center justify-center [&_svg:not([class*=\'size-\'])]:size-4', className)} {...props}>
-    <icons.control.menu /><span className="sr-only">{t('common.pagination.more')}</span>
+    <Icon icon={icons.control.menu} /><span className="sr-only">{t('common.pagination.more')}</span>
   </span>
 }
 

@@ -1,3 +1,4 @@
+import { Icon } from '../components/ui/icon.js'
 import { icons } from '../components/icons.js'
 import { cn } from 'cn'
 import { useId } from 'react'
@@ -70,20 +71,20 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
   expanded: Readonly<Record<string, boolean>>
   onToggle(id: string, expanded: boolean): void
 }) {
-  const Icon = depth === 0 ? row.icon : undefined
+  const Glyph = depth === 0 ? row.icon : undefined
   const hasChildren = row.children.length > 0
   const canCollapse = hasChildren && row.collapsible !== false
   const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
   const childrenId = `${useId()}-children`
   const label = <>
-    {Icon && <Icon aria-hidden={true} />}
+    {Glyph && <Icon icon={Glyph} />}
     <span>{row.label}</span>
   </>
   const buttonClass = depth === 0 ? undefined : 'ps-3'
   const click = (event: MouseEvent<HTMLAnchorElement>) => navigateOnPlainClick(event, row.onNavigate)
   const toggle = () => onToggle(row.id, !isExpanded)
   const expandableButton = <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
-    {label}<icons.control.caretDown aria-hidden={true} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
+    {label}<Icon icon={icons.control.caretDown} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
   </button>
   const linkedButton = row.href
     ? <a href={row.href} aria-current={row.current ? 'page' : undefined} onClick={click}>{label}</a>
@@ -102,7 +103,7 @@ function NavigationTreeItem({ row, depth, expanded, onToggle }: {
     {content}
     {canCollapse && (row.href || row.onNavigate) && <SidebarMenuAction type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
       aria-expanded={isExpanded} aria-controls={childrenId} onClick={toggle}>
-      {isExpanded ? <icons.control.caretDown aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
+      {isExpanded ? <Icon icon={icons.control.caretDown} /> : <Icon icon={icons.control.right} />}
     </SidebarMenuAction>}
     {children}
   </SidebarMenuItem>
@@ -122,20 +123,20 @@ function NavigationTreeChild({ row, depth, expanded, onToggle }: {
   const canCollapse = hasChildren && row.collapsible !== false
   const isExpanded = canCollapse ? (expanded[row.id] ?? row.activeDescendant ?? false) : hasChildren
   const childrenId = `${useId()}-children`
-  const Icon = row.icon
-  const label = <>{Icon && <Icon aria-hidden={true} />}<span>{row.label}</span></>
+  const Glyph = row.icon
+  const label = <>{Glyph && <Icon icon={Glyph} />}<span>{row.label}</span></>
   const linked = row.href
     ? <a href={row.href} aria-current={row.current ? 'page' : undefined} onClick={event => navigateOnPlainClick(event, row.onNavigate)}>{label}</a>
     : row.onNavigate
       ? <button type="button" aria-current={row.current ? 'page' : undefined} onClick={row.onNavigate}>{label}</button>
       : canCollapse ? <button type="button" aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)}>
-        {label}<icons.control.caretDown aria-hidden={true} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
+        {label}<Icon icon={icons.control.caretDown} className={cn('ms-auto transition-transform', !isExpanded && '-rotate-90')} />
       </button> : <div>{label}</div>
   return <>
     <SidebarMenuSubButton render={linked} isActive={Boolean(row.current)} />
     {canCollapse && (row.href || row.onNavigate) && <button type="button" aria-label={isExpanded ? row.collapseLabel ?? row.label : row.expandLabel ?? row.label}
       aria-expanded={isExpanded} aria-controls={childrenId} onClick={() => onToggle(row.id, !isExpanded)} className="absolute end-1 top-1 flex size-5 items-center justify-center rounded-md text-sidebar-foreground hover:bg-sidebar-accent">
-      {isExpanded ? <icons.control.caretDown aria-hidden={true} /> : <icons.control.right aria-hidden={true} />}
+      {isExpanded ? <Icon icon={icons.control.caretDown} /> : <Icon icon={icons.control.right} />}
     </button>}
     {hasChildren && <SidebarMenuSub id={childrenId} hidden={!isExpanded} className={isExpanded ? undefined : "hidden"}>
       {row.children.map(child => <SidebarMenuSubItem key={child.id}><NavigationTreeChild row={child} depth={depth + 1} expanded={expanded} onToggle={onToggle} /></SidebarMenuSubItem>)}
@@ -154,12 +155,12 @@ export function NavigationRail({ label, items, horizontal }: {
     horizontal ? 'w-full overflow-x-auto border-b px-1 pb-2' : 'h-full w-[52px] flex-col overflow-y-auto border-e px-1.5 py-2',
   )}>
     {items.map(item => {
-      const Icon = item.icon
+      const Glyph = item.icon
       const className = cn(
         'flex size-9 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/70 outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
         item.current && 'bg-sidebar-accent text-sidebar-accent-foreground',
       )
-      const contents: ReactNode = <Icon aria-hidden={true} className="size-4" />
+      const contents: ReactNode = <Icon icon={Glyph} />
       return item.href ? <a key={item.id} href={item.href} aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
         onClick={event => navigateOnPlainClick(event, item.onNavigate)}>{contents}</a> : <button key={item.id} type="button" aria-label={item.label} aria-current={item.current ? 'page' : undefined} className={className}
         onClick={item.onNavigate}>{contents}</button>

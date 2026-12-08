@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 
+import { Icon } from './ui/icon.js'
 import { icons } from './icons.js'
 import { useState } from 'react'
 
@@ -25,5 +26,5 @@ export function LocaleFlag({ flag, size = 16 }: { flag?: string | null | undefin
   return url && unavailable !== url
     ? <img src={url} alt="" width={size} height={size} className={className} loading="lazy"
       onError={() => setUnavailable(url)} />
-    : <icons.localization.language size={size} className={className} aria-hidden="true" />
+    : <Icon icon={icons.localization.language} size={size} />
 }

@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -74,7 +75,7 @@ function JsonValue({ value, name, expanded = false }: { value: unknown; name?: s
       {expanded ? <span className="w-[18px] shrink-0" aria-hidden /> : <CopyJson value={value} name={name} />}
       {entries.length ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
         className="relative cursor-pointer rounded-sm ps-3 text-start focus-visible:outline-2 focus-visible:outline-ring">
-        <icons.control.caretDown aria-hidden className={`absolute start-0 top-1/2 size-3 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
+        <Icon icon={icons.control.caretDown} size={12} className={`absolute start-0 top-1/2 -translate-y-1/2 text-muted-foreground ${open ? '' : '-rotate-90'}`} />
         {summary}
       </button> : <span className="ps-3">{summary}</span>}
     </div>
@@ -95,7 +96,7 @@ function CopyJson({ value, name, all = false }: { value: unknown; name?: string 
     : name === undefined ? t('editor.json.copy')
       : t('editor.json.copyValue', { name })
   const copiedLabel = t('editor.json.copied')
-  const Icon = copied ? icons.control.selected : icons.action.copy
+  const Glyph = copied ? icons.control.selected : icons.action.copy
 
   useEffect(() => {
     if (!copied) return
@@ -115,11 +116,11 @@ function CopyJson({ value, name, all = false }: { value: unknown; name?: string 
 
   return <>
     {all ? <Button type="button" size="sm" variant="secondary" onClick={() => void copy()}>
-      <Icon aria-hidden />{copied ? copiedLabel : label}
+      <Icon icon={Glyph} />{copied ? copiedLabel : label}
     </Button> : <IconButton type="button" size="icon-sm" variant="ghost" aria-label={label} title={label}
       className={`size-[18px] shrink-0 p-0 hover:bg-accent hover:text-foreground [@media(hover:hover)]:opacity-0 group-hover/json-row:opacity-100 focus-visible:opacity-100 ${copied ? 'text-foreground' : 'text-muted-foreground'}`}
       onClick={() => void copy()}>
-      <Icon aria-hidden />
+      <Icon icon={Glyph} />
     </IconButton>}
     <span className="sr-only" role="status">{copied ? copiedLabel : ''}</span>
   </>

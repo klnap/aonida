@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import { icons } from './icons.js'
 import { useTranslation } from 'react-i18next'
 import { Component, useEffect } from 'react'
@@ -36,8 +37,8 @@ function DashboardError({ retry }: { retry: () => void }) {
     <Container className="grid gap-3">
       <Heading id="dashboard-error-title" level="h1" role="alert">{t('errors.unexpected')}</Heading>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={retry}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>
-        <Button type="button" variant="secondary" onClick={() => window.location.reload()}><icons.action.refresh aria-hidden />{t('errors.reloadPage')}</Button>
+        <Button type="button" onClick={retry}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>
+        <Button type="button" variant="secondary" onClick={() => window.location.reload()}><Icon icon={icons.action.refresh} />{t('errors.reloadPage')}</Button>
       </div>
     </Container>
   </section>

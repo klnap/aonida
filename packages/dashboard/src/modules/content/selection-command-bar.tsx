@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../../components/ui/button.js'
@@ -61,7 +62,7 @@ export function SelectionCommandBar({ open, selectedLabel, commands }: {
     {commands.map(command => <Button key={command.label} type="button" variant={command.destructive ? "destructive" : "ghost"} size="sm"
       className={command.destructive ? "gap-2" : "gap-2 hover:bg-contrast-hover active:bg-contrast-pressed"}
       disabled={command.disabled} onClick={() => void command.action()}>
-      {command.icon && <command.icon aria-hidden />}
+      {command.icon && <Icon icon={command.icon} />}
       <span>{command.label}</span>
       {command.shortcut && <Shortcut commandBarShortcut={command.shortcut} className="flex shrink-0 items-center gap-1 **:data-[slot=kbd]:bg-contrast-subtle **:data-[slot=kbd]:text-contrast-muted" />}
     </Button>)}

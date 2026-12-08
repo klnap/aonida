@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -102,11 +103,11 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
   }
 
   const entries = [...Object.values(resolved.zones).flat(), ...resolved.hidden]
-  const personal = <Button size="sm" variant={dialog ? 'default' : 'secondary'} loading={pendingAction === 'save-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal()}><icons.action.save aria-hidden />{t('navigation.home.savePersonal')}</Button>
-  const project = <Button size="sm" variant="secondary" loading={pendingAction === 'save-project'} disabled={!canEdit || saving} onClick={() => void saveProject()}><icons.action.save aria-hidden />{t('navigation.home.saveProject')}</Button>
+  const personal = <Button size="sm" variant={dialog ? 'default' : 'secondary'} loading={pendingAction === 'save-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal()}><Icon icon={icons.action.save} />{t('navigation.home.savePersonal')}</Button>
+  const project = <Button size="sm" variant="secondary" loading={pendingAction === 'save-project'} disabled={!canEdit || saving} onClick={() => void saveProject()}><Icon icon={icons.action.save} />{t('navigation.home.saveProject')}</Button>
   const secondaryActions = <>
-    {state?.personal && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal(true)}><icons.action.restore aria-hidden />{t('navigation.home.resetPersonal')}</Button>}
-    {state?.project && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-project'} disabled={!canEdit || saving} onClick={() => void saveProject(true)}><icons.action.restore aria-hidden />{t('navigation.home.resetProject')}</Button>}
+    {state?.personal && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal(true)}><Icon icon={icons.action.restore} />{t('navigation.home.resetPersonal')}</Button>}
+    {state?.project && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-project'} disabled={!canEdit || saving} onClick={() => void saveProject(true)}><Icon icon={icons.action.restore} />{t('navigation.home.resetProject')}</Button>}
     <Button size="sm" variant="ghost" disabled={saving} onClick={cancelEditing}>{t('common.actions.cancel')}</Button>
   </>
   const actions = !draft ? null : dialog
@@ -114,7 +115,7 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     : <>{personal}{project}{secondaryActions}</>
   const editor = available && <>
     {!draft ? <div className="flex justify-end"><Button type="button" size="sm" variant="secondary" disabled={!canEdit}
-      onClick={startEditing}><icons.action.configure aria-hidden />{customizationLabel ?? t('navigation.layout.customize')}</Button></div>
+      onClick={startEditing}><Icon icon={icons.action.configure} />{customizationLabel ?? t('navigation.layout.customize')}</Button></div>
       : <Container className={dialog ? 'grid gap-3 border-0 bg-transparent p-0 shadow-none' : 'grid gap-3 p-4'}>
         {!dialog && <Heading level="h2">{customizationLabel ?? t('navigation.layout.customize')}</Heading>}
         {layouts.isError && <InlineError error={layouts.error} retry={() => void layouts.refetch()} />}
@@ -124,11 +125,11 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
           const hidden = index < 0
           const name = label(entry)
           return <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2"><Text>{name}</Text><div className="flex gap-1">
-            <Button size="sm" variant="secondary" disabled={saving || hidden || index <= 0} onClick={() => change(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}><icons.control.moveUp aria-hidden /></Button>
-            <Button size="sm" variant="secondary" disabled={saving || hidden || index === (resolved.zones[entry.zone]?.length ?? 0) - 1} onClick={() => change(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}><icons.control.moveDown aria-hidden /></Button>
+            <Button size="sm" variant="secondary" disabled={saving || hidden || index <= 0} onClick={() => change(entry, 'up')} aria-label={t('navigation.home.moveUp', { name })}><Icon icon={icons.control.moveUp} /></Button>
+            <Button size="sm" variant="secondary" disabled={saving || hidden || index === (resolved.zones[entry.zone]?.length ?? 0) - 1} onClick={() => change(entry, 'down')} aria-label={t('navigation.home.moveDown', { name })}><Icon icon={icons.control.moveDown} /></Button>
             <Button size="sm" variant="secondary" disabled={saving || !entry.hideable || entry.required}
               onClick={() => change(entry, 'toggle')} aria-label={t(hidden ? 'navigation.layout.showItem' : 'navigation.layout.hideItem', { name })}>
-              {hidden ? <icons.action.preview aria-hidden /> : <icons.control.hide aria-hidden />}{t(hidden ? 'navigation.home.showWidget' : 'navigation.home.hideWidget')}
+              {hidden ? <Icon icon={icons.action.preview} /> : <Icon icon={icons.control.hide} />}{t(hidden ? 'navigation.home.showWidget' : 'navigation.home.hideWidget')}
             </Button>
           </div></li>
         })}</ul>

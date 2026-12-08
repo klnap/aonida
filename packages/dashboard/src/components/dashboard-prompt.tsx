@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import {
   createContext,
   useCallback,
@@ -152,7 +153,7 @@ function ActivePrompt({
             variant={copy.variant === "danger" ? "destructive" : "default"}
             onClick={() => close(true)}
           >
-            {copy.confirmIcon && <copy.confirmIcon aria-hidden />}
+            {copy.confirmIcon && <Icon icon={copy.confirmIcon} />}
             {copy.confirmText}
           </AlertDialogAction>
         </AlertDialogFooter>

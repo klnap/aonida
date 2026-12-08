@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { useTranslation } from 'react-i18next'
 import { useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
@@ -29,7 +30,7 @@ export function useFieldInformation(label: string, value: string | undefined, tr
   return {
     item: <DropdownMenu.Item onSelect={() => requestAnimationFrame(() => {
       if (trigger.current?.isConnected) setOpen(true)
-    })}><icons.status.info aria-hidden="true" />{t('editor.fields.aboutField')}</DropdownMenu.Item>,
+    })}><Icon icon={icons.status.info} />{t('editor.fields.aboutField')}</DropdownMenu.Item>,
     dialog: <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent finalFocus={trigger}>
         <DialogHeader><DialogTitle className="wrap-anywhere">{label}</DialogTitle></DialogHeader>
@@ -78,7 +79,7 @@ export function FieldActions({ label, description, onHistory, onReview, onUseDef
         <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost"
           className="text-field-placeholder hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground"
           aria-label={t('editor.fields.accessibleActions', { field: label })}>
-          <icons.control.menu aria-hidden="true" />
+          <Icon icon={icons.control.menu} />
         </IconButton>
       </DropdownMenu.Trigger>
     </Tooltip>
@@ -88,33 +89,33 @@ export function FieldActions({ label, description, onHistory, onReview, onUseDef
         {onComments && <DropdownMenu.Item onSelect={() => {
           const opener = trigger.current
           window.requestAnimationFrame(() => onComments(opener))
-        }}><icons.content.comments aria-hidden="true" />{t('editor.document.comments')}{Boolean(unresolvedComments) && <Text as="span" size="xsmall" className="ms-auto text-muted-foreground" aria-label={t('comments.threads.openThreadCount', { count: unresolvedComments })}>{unresolvedComments}</Text>}</DropdownMenu.Item>}
-        {onHistory && <DropdownMenu.Item onSelect={onHistory}><icons.action.history aria-hidden="true" />{t('editor.fields.viewHistory')}</DropdownMenu.Item>}
-        {onReview && <DropdownMenu.Item onSelect={onReview}><icons.localization.translation aria-hidden="true" />{t('editor.document.reviewTranslation')}</DropdownMenu.Item>}
+        }}><Icon icon={icons.content.comments} />{t('editor.document.comments')}{Boolean(unresolvedComments) && <Text as="span" size="xsmall" className="ms-auto text-muted-foreground" aria-label={t('comments.threads.openThreadCount', { count: unresolvedComments })}>{unresolvedComments}</Text>}</DropdownMenu.Item>}
+        {onHistory && <DropdownMenu.Item onSelect={onHistory}><Icon icon={icons.action.history} />{t('editor.fields.viewHistory')}</DropdownMenu.Item>}
+        {onReview && <DropdownMenu.Item onSelect={onReview}><Icon icon={icons.localization.translation} />{t('editor.document.reviewTranslation')}</DropdownMenu.Item>}
       </DropdownMenu.Group>}
       {hasReviewActions && hasFieldActions && <DropdownMenu.Separator />}
       {hasFieldActions && <DropdownMenu.Group>
         <DropdownMenu.Label>{t('editor.menus.fieldActions')}</DropdownMenu.Label>
         {information.item}
-        {onFocus && <DropdownMenu.Item onSelect={onFocus}><icons.control.expand aria-hidden="true" />{t('editor.fields.focus')}</DropdownMenu.Item>}
-        {onCopyLink && <DropdownMenu.Item onSelect={onCopyLink}><icons.action.copyLink aria-hidden="true" />{t('editor.fields.copyLink')}</DropdownMenu.Item>}
-        {onCopyValue && <DropdownMenu.Item onSelect={onCopyValue}><icons.action.copy aria-hidden="true" />{t('editor.fields.copyValue')}</DropdownMenu.Item>}
-        {paste && <DropdownMenu.Item onSelect={paste}><icons.action.paste aria-hidden="true" />{t(listActions?.paste ? 'editor.fields.array.pasteNew' : 'editor.fields.pasteValue')}</DropdownMenu.Item>}
+        {onFocus && <DropdownMenu.Item onSelect={onFocus}><Icon icon={icons.control.expand} />{t('editor.fields.focus')}</DropdownMenu.Item>}
+        {onCopyLink && <DropdownMenu.Item onSelect={onCopyLink}><Icon icon={icons.action.copyLink} />{t('editor.fields.copyLink')}</DropdownMenu.Item>}
+        {onCopyValue && <DropdownMenu.Item onSelect={onCopyValue}><Icon icon={icons.action.copy} />{t('editor.fields.copyValue')}</DropdownMenu.Item>}
+        {paste && <DropdownMenu.Item onSelect={paste}><Icon icon={icons.action.paste} />{t(listActions?.paste ? 'editor.fields.array.pasteNew' : 'editor.fields.pasteValue')}</DropdownMenu.Item>}
         {Boolean(copyFromLocales?.length) && <DropdownMenu.SubMenu>
-          <DropdownMenu.SubMenuTrigger><icons.action.copy aria-hidden />{t('localization.copyFromLocale')}</DropdownMenu.SubMenuTrigger>
+          <DropdownMenu.SubMenuTrigger><Icon icon={icons.action.copy} />{t('localization.copyFromLocale')}</DropdownMenu.SubMenuTrigger>
           <DropdownMenu.SubMenuContent>
             {copyFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}><LocaleFlag flag={source.flag} />{source.label}</DropdownMenu.Item>)}
           </DropdownMenu.SubMenuContent>
         </DropdownMenu.SubMenu>}
         {Boolean(translateFromLocales?.length) && <DropdownMenu.SubMenu>
-          <DropdownMenu.SubMenuTrigger><icons.localization.translation aria-hidden="true" />{t('localization.translateFromLocale')}</DropdownMenu.SubMenuTrigger>
+          <DropdownMenu.SubMenuTrigger><Icon icon={icons.localization.translation} />{t('localization.translateFromLocale')}</DropdownMenu.SubMenuTrigger>
           <DropdownMenu.SubMenuContent>
             {translateFromLocales?.map(source => <DropdownMenu.Item key={source.locale} onSelect={source.onSelect}><LocaleFlag flag={source.flag} />{source.label}</DropdownMenu.Item>)}
           </DropdownMenu.SubMenuContent>
         </DropdownMenu.SubMenu>}
-        {undo && <DropdownMenu.Item onSelect={undo}><icons.editor.undo aria-hidden="true" />{t(listActions?.undo ? 'editor.fields.array.undo' : 'editor.fields.undoPaste')}</DropdownMenu.Item>}
-        {redo && <DropdownMenu.Item onSelect={redo}><icons.editor.redo aria-hidden="true" />{t(listActions?.redo ? 'editor.fields.array.redo' : 'editor.fields.redoPaste')}</DropdownMenu.Item>}
-        {onUseDefault && <DropdownMenu.Item onSelect={onUseDefault}><icons.action.restore aria-hidden="true" />{t('editor.fields.useDefault')}</DropdownMenu.Item>}
+        {undo && <DropdownMenu.Item onSelect={undo}><Icon icon={icons.editor.undo} />{t(listActions?.undo ? 'editor.fields.array.undo' : 'editor.fields.undoPaste')}</DropdownMenu.Item>}
+        {redo && <DropdownMenu.Item onSelect={redo}><Icon icon={icons.editor.redo} />{t(listActions?.redo ? 'editor.fields.array.redo' : 'editor.fields.redoPaste')}</DropdownMenu.Item>}
+        {onUseDefault && <DropdownMenu.Item onSelect={onUseDefault}><Icon icon={icons.action.restore} />{t('editor.fields.useDefault')}</DropdownMenu.Item>}
       </DropdownMenu.Group>}
     </DropdownMenu.Content>
   </DropdownMenu>{information.dialog}</>
@@ -172,7 +173,7 @@ export function PublicationAction({ scope, locales, localeMetadata, publishing, 
   const reason = blockReason(scope)
   const primary = <Button type="button" size="sm" loading={publishing} disabled={Boolean(reason)}
     className={clx('min-w-0', locales && 'rounded-e-none shadow-none focus-visible:z-10 disabled:shadow-none')}
-    aria-label={accessibleName} aria-description={reason} onClick={() => onPublish(scope)}><icons.action.publish aria-hidden /><span className="truncate">{label}</span></Button>
+    aria-label={accessibleName} aria-description={reason} onClick={() => onPublish(scope)}><Icon icon={icons.action.publish} /><span className="truncate">{label}</span></Button>
   if (!locales) return primary
 
   return <ButtonGroup aria-label={t('editor.document.publication')} className="isolate inline-flex min-w-0 max-w-full rounded-md shadow-xs">
@@ -181,7 +182,7 @@ export function PublicationAction({ scope, locales, localeMetadata, publishing, 
       <DropdownMenu.Trigger asChild>
         <Button type="button" size="sm" aria-label={t('publishing.moreActions')} disabled={publishing || !mayPublish}
           className="shrink-0 rounded-s-none border-s border-border px-1.5 shadow-none focus-visible:z-10 disabled:shadow-none">
-          <icons.control.caretDown aria-hidden="true" />
+          <Icon icon={icons.control.caretDown} />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" className={`${editorialMenuDensity} max-h-(--available-height) max-w-(--available-width)`}>
@@ -205,7 +206,7 @@ export function SharedFieldIndicator() {
   return <Tooltip content={sharedFieldLabel} className="whitespace-nowrap">
     <span role="img" aria-label={sharedFieldLabel} tabIndex={0}
       className="inline-flex shrink-0 rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
-      <icons.localization.shared className="size-3.5" aria-hidden="true" />
+      <Icon icon={icons.localization.shared} size={14} />
     </span>
   </Tooltip>
 }

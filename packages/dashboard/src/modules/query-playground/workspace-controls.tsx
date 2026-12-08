@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Button as IconButton } from '../../components/ui/button.js'
@@ -12,7 +13,7 @@ export function WordWrap({ wrapped, onChange }: { wrapped: boolean; onChange(wra
   const label = t('developer.queryPlayground.layout.wordWrap')
   return <Tooltip content={t(wrapped ? 'developer.queryPlayground.layout.disableWrap' : 'developer.queryPlayground.layout.enableWrap')}>
     <IconButton type="button" size="icon-sm" variant="ghost" className={wrapped ? 'bg-foreground/5 text-foreground' : undefined}
-      aria-label={label} aria-pressed={wrapped} onClick={() => onChange(!wrapped)}><icons.control.wordWrap aria-hidden="true" /></IconButton>
+      aria-label={label} aria-pressed={wrapped} onClick={() => onChange(!wrapped)}><Icon icon={icons.control.wordWrap} /></IconButton>
   </Tooltip>
 }
 

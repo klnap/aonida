@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import * as React from "react"
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
@@ -84,7 +85,7 @@ function BreadcrumbSeparator({
       {...props}
     >
       {children ?? (
-        <icons.control.right />
+        <Icon icon={icons.control.right} />
       )}
     </li>
   )
@@ -106,8 +107,7 @@ function BreadcrumbEllipsis({
       )}
       {...props}
     >
-      <icons.control.menu
-      />
+      <Icon icon={icons.control.menu} />
       <span className="sr-only">{label}</span>
     </span>
   )

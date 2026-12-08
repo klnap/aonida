@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective, workspaceAccess } from '../../core/workspace/workspace-access.js'
@@ -151,7 +152,7 @@ export function ContentHealthRoute() {
           <Drawer.Description className="mb-4">{t('integrity.health.findings')}</Drawer.Description>
           {shown.unavailable ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status">{t('integrity.health.refresh')}</Text>
-            <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>
+            <Button type="button" size="sm" variant="secondary" loading={health.isFetching} onClick={() => void health.refetch()}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button>
           </div> : <IntegrityIssues issues={shown.issues} renderAction={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return null
@@ -164,7 +165,7 @@ export function ContentHealthRoute() {
           }} />}
         </Drawer.Body>
         {!shown.unavailable && <Drawer.Footer><Button nativeButton={false} render={model.singleton ? <Link to={dashboardRoutes.model} params={{ model: model.id }} search={{ locale: scope.selection, stage }} /> : <Link to={dashboardRoutes.document} params={{ model: model.id, id: shown.id }} search={{ locale: scope.selection, stage }} />} size="sm" variant="secondary">
-          <icons.action.openExternal aria-hidden />{t('common.actions.openDocument')}
+          <Icon icon={icons.action.openExternal} />{t('common.actions.openDocument')}
         </Button></Drawer.Footer>}
       </Drawer.Content>
     </Drawer>}
@@ -382,7 +383,7 @@ export function TrashRoute() {
                           <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{source.label} · {entry.path} · {entry.locale ? localeName(entry.locale, bootstrap?.localeMetadata) : t('common.status.shared')} · {t(entry.sourceTrashed ? 'trash.inTrash' : entry.stage === 'published' ? 'common.status.published' : 'integrity.workingScope')}</Text>
                         </> : <Text size="small">{t('integrity.unavailable')}</Text>}
                         {canOpen && <Button nativeButton={false} render={source.singleton ? <Link to={dashboardRoutes.model} params={{ model: source.id }} search={{ locale: entry.locale, stage: entry.stage }} /> : <Link to={dashboardRoutes.document} params={{ model: source.id, id: entry.sourceId }} search={{ locale: entry.locale, stage: entry.stage }} />} size="sm" variant="ghost" className="justify-self-start">
-                          <icons.action.openExternal aria-hidden />{t('common.actions.openDocument')}
+                          <Icon icon={icons.action.openExternal} />{t('common.actions.openDocument')}
                         </Button>}
                       </li>
                     })}
@@ -396,9 +397,9 @@ export function TrashRoute() {
         </Drawer.Body>
         <Drawer.Footer>{purging
           ? <Button type="button" variant="destructive" loading={busy} disabled={!canPurge(selected) || !canApply}
-            onClick={() => void performPurge()}><icons.action.delete aria-hidden />{t('trash.deletePermanently')}</Button>
+            onClick={() => void performPurge()}><Icon icon={icons.action.delete} />{t('trash.deletePermanently')}</Button>
           : <Button type="button" loading={busy} disabled={!bootstrap?.mutationsAllowed || !canApply}
-            onClick={() => void performRestore()}><icons.action.restore aria-hidden />{t(restoreAction)}</Button>}
+            onClick={() => void performRestore()}><Icon icon={icons.action.restore} />{t(restoreAction)}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer>}
@@ -419,7 +420,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
   }
   return <DropdownMenu>
     <DropdownMenu.Trigger asChild><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('trash.documentActions', { document: entry.title })}>
-      <icons.control.menu aria-hidden="true" />
+      <Icon icon={icons.control.menu} />
     </IconButton></DropdownMenu.Trigger>
     <DropdownMenu.Content align="end" className="overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
       onCloseAutoFocus={event => {
@@ -427,10 +428,10 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
         openingDrawer.current = false
         event.preventDefault()
       }}>
-      <DropdownMenu.Item onSelect={() => inspect('restore')}><icons.action.preview aria-hidden="true" />{t('trash.inspect')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => inspect('restore')}><Icon icon={icons.action.preview} />{t('trash.inspect')}</DropdownMenu.Item>
       {purgeAllowed && <>
         <DropdownMenu.Separator />
-        <DropdownMenu.Item variant="destructive" onSelect={() => inspect('purge')}><icons.action.delete aria-hidden="true" />{t('trash.deletePermanently')}</DropdownMenu.Item>
+        <DropdownMenu.Item variant="destructive" onSelect={() => inspect('purge')}><Icon icon={icons.action.delete} />{t('trash.deletePermanently')}</DropdownMenu.Item>
       </>}
     </DropdownMenu.Content>
   </DropdownMenu>

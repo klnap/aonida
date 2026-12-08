@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
 import { dashboardErrorMessage, message } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
@@ -256,17 +257,17 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
   const chosen = selected.filter(recordId => picked.has(recordId))
   const selectionTools = !disabled && chosen.length > 0 && <div role="group" aria-label={t('editor.fields.array.selectedActions')} className="flex flex-wrap items-center gap-1">
     <Text size="small">{t('editor.fields.array.selected', { count: chosen.length })}</Text>
-    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, -1))} onClick={() => reorder(moveListSelection(selected, picked, -1))}><icons.control.moveUp aria-hidden />{t('editor.fields.array.moveUp')}</Button>
-    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, 1))} onClick={() => reorder(moveListSelection(selected, picked, 1))}><icons.control.moveDown aria-hidden />{t('editor.fields.array.moveDown')}</Button>
-    <Button size="sm" variant="ghost" type="button" onClick={() => removeRecords(chosen)}>{gallery ? <icons.action.remove aria-hidden /> : <icons.action.unlink aria-hidden />}{t(gallery ? 'media.gallery.removeSelected' : 'editor.relationships.removeSelectedRecords')}</Button>
-    <Button size="sm" variant="ghost" type="button" onClick={clearSelection}><icons.action.remove aria-hidden />{t('editor.fields.array.clearSelection')}</Button>
+    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, -1))} onClick={() => reorder(moveListSelection(selected, picked, -1))}><Icon icon={icons.control.moveUp} />{t('editor.fields.array.moveUp')}</Button>
+    <Button size="sm" variant="ghost" type="button" disabled={same(selected, moveListSelection(selected, picked, 1))} onClick={() => reorder(moveListSelection(selected, picked, 1))}><Icon icon={icons.control.moveDown} />{t('editor.fields.array.moveDown')}</Button>
+    <Button size="sm" variant="ghost" type="button" onClick={() => removeRecords(chosen)}>{gallery ? <Icon icon={icons.action.remove} /> : <Icon icon={icons.action.unlink} />}{t(gallery ? 'media.gallery.removeSelected' : 'editor.relationships.removeSelectedRecords')}</Button>
+    <Button size="sm" variant="ghost" type="button" onClick={clearSelection}><Icon icon={icons.action.remove} />{t('editor.fields.array.clearSelection')}</Button>
   </div>
   const historyTools = !disabled && sortable && (history.canUndo || history.canRedo) &&
     <DropdownMenu>
-      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost"><icons.control.menu aria-hidden />{t('editor.fields.array.actions')}</Button></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger asChild><Button type="button" size="sm" variant="ghost"><Icon icon={icons.control.menu} />{t('editor.fields.array.actions')}</Button></DropdownMenu.Trigger>
       <DropdownMenu.Content className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-        <DropdownMenu.Item disabled={!history.canUndo} onSelect={() => travel('undo')}><icons.editor.undo aria-hidden />{t('editor.fields.array.undo')}</DropdownMenu.Item>
-        <DropdownMenu.Item disabled={!history.canRedo} onSelect={() => travel('redo')}><icons.editor.redo aria-hidden />{t('editor.fields.array.redo')}</DropdownMenu.Item>
+        <DropdownMenu.Item disabled={!history.canUndo} onSelect={() => travel('undo')}><Icon icon={icons.editor.undo} />{t('editor.fields.array.undo')}</DropdownMenu.Item>
+        <DropdownMenu.Item disabled={!history.canRedo} onSelect={() => travel('redo')}><Icon icon={icons.editor.redo} />{t('editor.fields.array.redo')}</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu>
   const titleOf = (recordId: string) => {
@@ -304,7 +305,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
       <Text size="small" className="text-muted-foreground">{t('editor.fields.array.itemCount', { count: selected.length })}</Text>
       {!disabled && <div className="flex gap-2">
         {historyTools}
-        <Button ref={addMediaTrigger} size="sm" variant="secondary" type="button" onClick={() => setMediaPicker({ epoch })}><icons.action.create aria-hidden />{t('media.gallery.add')}</Button>
+        <Button ref={addMediaTrigger} size="sm" variant="secondary" type="button" onClick={() => setMediaPicker({ epoch })}><Icon icon={icons.action.create} />{t('media.gallery.add')}</Button>
       </div>}
     </div>
     {selectionTools}
@@ -354,12 +355,12 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
             : <Text as="span" size="small" className="min-w-0 truncate px-1" title={title}>{title}</Text>}
           {(!disabled || canPeek) && <DropdownMenu>
             <DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" variant="ghost" className="ms-auto" data-list-item-action
-              aria-label={t('editor.fields.array.itemActions', { item: title })}><icons.control.menu aria-hidden /></IconButton></DropdownMenu.Trigger>
+              aria-label={t('editor.fields.array.itemActions', { item: title })}><Icon icon={icons.control.menu} /></IconButton></DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
               {canPeek && <DropdownMenu.Item onSelect={() => {
                 const opener = list.current?.querySelectorAll<HTMLElement>('[data-list-item-action]')[position]
                 if (opener) requestAnimationFrame(() => related?.open({ kind: 'peek', model, id: recordId, locale: targetLocale, opener }))
-              }}><icons.action.preview aria-hidden />{t('common.actions.peek')}</DropdownMenu.Item>}
+              }}><Icon icon={icons.action.preview} />{t('common.actions.peek')}</DropdownMenu.Item>}
               {!disabled && selected.length > 1 && <>
                 {canPeek && <DropdownMenu.Separator />}
                 <DropdownMenu.Group>
@@ -369,7 +370,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
               </>}
               {!disabled && <>
                 {(selected.length > 1 || canPeek) && <DropdownMenu.Separator />}
-                <DropdownMenu.Item onSelect={() => removeRecords([recordId])}><icons.action.unlink aria-hidden />{t('editor.relationships.remove')}</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => removeRecords([recordId])}><Icon icon={icons.action.unlink} />{t('editor.relationships.remove')}</DropdownMenu.Item>
               </>}
             </DropdownMenu.Content>
           </DropdownMenu>}
@@ -386,7 +387,7 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
           : <Text as="span" size="small" className="truncate px-2" title={title}>{title}</Text>}
         {!disabled && <Tooltip content={t('editor.relationships.remove')}>
           <IconButton type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label={t('editor.relationships.removeSelected', { document: title })}
-            onClick={() => remove(recordId)}><icons.control.close aria-hidden="true" /></IconButton>
+            onClick={() => remove(recordId)}><Icon icon={icons.control.close} /></IconButton>
         </Tooltip>}
       </li>
     })}</ul>}
@@ -398,13 +399,13 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
           rememberLabel(record)
           if (onCreate && !sortable) onCreate(record.id)
           else select(record)
-        } })}><icons.action.create aria-hidden />{t('editor.relationships.createAndSelect')}</Button>}</div>
+        } })}><Icon icon={icons.action.create} />{t('editor.relationships.createAndSelect')}</Button>}</div>
       {!target ? <Text size="small" className="text-muted-foreground">{t('editor.relationships.noAvailable')}</Text> : target.hierarchy && hierarchy.data
         ? <TreePicker nodes={hierarchy.data.nodes} label={label} value={selected} multiple={Boolean(multiple)} nonOverlapping={assignment === 'non-overlapping'}
           onChange={ids => change([...ids])} />
         : hierarchy.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, hierarchy.error)}</div>
         : results.isPending || target.hierarchy && hierarchy.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
-        : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" loading={results.isFetching} onClick={() => void results.refetch()}><icons.action.refresh aria-hidden />{t('common.actions.retry')}</Button></div>
+        : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" loading={results.isFetching} onClick={() => void results.refetch()}><Icon icon={icons.action.refresh} />{t('common.actions.retry')}</Button></div>
         : !rows.length ? <Text size="small" className="text-muted-foreground" role="status">{query.search ? t('editor.relationships.noMatches') : t('editor.relationships.noAvailable')}</Text>
         : multiple ? <div className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" role="group" aria-label={label}>{rows}</div>
         : <RadioGroup className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" aria-label={label} value={selected[0] ?? ''} onValueChange={recordId => {
@@ -412,9 +413,9 @@ export function RelationshipPicker({ client, model, label, locale, stage: perspe
           if (record) select(record)
         }}>{rows}</RadioGroup>}
       {results.data && results.data.totalPages > 1 && <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-        <Button type="button" variant="secondary" size="sm" disabled={query.page <= 1} onClick={() => setQuery(previous => ({ ...previous, page: previous.page - 1 }))}><icons.control.left aria-hidden />{t('common.actions.previous')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={query.page <= 1} onClick={() => setQuery(previous => ({ ...previous, page: previous.page - 1 }))}><Icon icon={icons.control.left} />{t('common.actions.previous')}</Button>
         <Text size="xsmall">{t('editor.relationships.pagination', { page: query.page, total: results.data.totalPages })}</Text>
-        <Button type="button" variant="secondary" size="sm" disabled={query.page >= results.data.totalPages} onClick={() => setQuery(previous => ({ ...previous, page: previous.page + 1 }))}><icons.control.right aria-hidden />{t('common.actions.next')}</Button>
+        <Button type="button" variant="secondary" size="sm" disabled={query.page >= results.data.totalPages} onClick={() => setQuery(previous => ({ ...previous, page: previous.page + 1 }))}><Icon icon={icons.control.right} />{t('common.actions.next')}</Button>
       </div>}
     </>}
   </div>)

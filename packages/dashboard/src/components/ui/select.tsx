@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import * as React from "react";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { icons } from '../icons.js'
@@ -75,7 +76,7 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        'flex w-fit items-center justify-between gap-1.5 rounded-md border-0 px-2 py-1.5 font-sans text-[13px] leading-5 font-normal whitespace-nowrap text-foreground outline-hidden data-popup-open:not-aria-invalid:not-data-invalid:shadow-input-focus data-disabled:cursor-not-allowed data-disabled:text-disabled-foreground data-placeholder:text-field-placeholder data-disabled:data-placeholder:text-disabled-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:py-1 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+        'flex w-fit items-center justify-between gap-1.5 rounded-md border-0 px-2 py-1.5 font-sans text-[13px] leading-5 font-normal whitespace-nowrap text-foreground outline-hidden data-popup-open:not-aria-invalid:not-data-invalid:shadow-input-focus data-disabled:cursor-not-allowed data-disabled:text-disabled-foreground data-placeholder:text-field-placeholder data-disabled:data-placeholder:text-disabled-foreground data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:py-1 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg:not(.dashboard-icon)]:shrink-0 [&_svg:not(.dashboard-icon,[class*="size-"])]:size-4',
         className,
       )}
       {...props}
@@ -83,10 +84,7 @@ function SelectTrigger({
       {children}
       <SelectPrimitive.Icon
         render={
-          <icons.control.selector
-            aria-hidden="true"
-            className="pointer-events-none size-4 text-field-placeholder"
-          />
+          <Icon icon={icons.control.selector} className="pointer-events-none text-muted-foreground in-data-disabled:text-current" />
         }
       />
     </SelectPrimitive.Trigger>
@@ -161,7 +159,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        'relative flex min-h-7 w-full items-center gap-2 rounded-md py-1.5 pe-8 ps-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2',
+        'relative flex min-h-7 w-full items-center gap-2 rounded-md py-1.5 pe-8 ps-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not(.dashboard-icon)]:shrink-0 [&_svg:not(.dashboard-icon,[class*="size-"])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2',
         className,
       )}
       label={label ?? textValue}
@@ -208,7 +206,7 @@ function SelectScrollUpButton({
       )}
       {...props}
     >
-      <icons.control.up aria-hidden="true" />
+      <Icon icon={icons.control.up} />
     </SelectPrimitive.ScrollUpArrow>
   );
 }
@@ -226,7 +224,7 @@ function SelectScrollDownButton({
       )}
       {...props}
     >
-      <icons.control.down aria-hidden="true" />
+      <Icon icon={icons.control.down} />
     </SelectPrimitive.ScrollDownArrow>
   );
 }

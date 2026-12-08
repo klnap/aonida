@@ -1,5 +1,6 @@
 "use client"
 
+import { Icon } from './icon.js'
 import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
@@ -60,7 +61,7 @@ function SheetContent({
               />
             }
           >
-            <icons.control.close />
+            <Icon icon={icons.control.close} />
             <span className="sr-only">{closeLabel}</span>
           </SheetPrimitive.Close>
         )}

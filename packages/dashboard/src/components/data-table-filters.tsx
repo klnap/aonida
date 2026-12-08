@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import { Fragment, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -94,7 +95,7 @@ function ValueEditor({ label, field, value, disabled, multiple, onChange }: {
     return <DropdownMenu>
       <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={choice ? `${label}: ${choice}` : label} disabled={disabled}
         className="w-full min-w-0 justify-between gap-1.5 px-2 text-[13px] leading-5 font-normal">
-        <span className={choice ? 'truncate' : 'truncate text-field-placeholder'}>{choice || label}</span><icons.control.selector aria-hidden className="text-field-placeholder" />
+        <span className={choice ? 'truncate' : 'truncate text-field-placeholder'}>{choice || label}</span><Icon icon={icons.control.selector} className="text-muted-foreground" />
       </Button></DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" className="max-h-72 overflow-y-auto">
         {field.options.map(option => <DropdownMenu.CheckboxItem key={option.value} disabled={option.disabled ?? false}
@@ -183,7 +184,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
     <Tooltip content={t('collections.filterBuilder.title')}>
       <Drawer.Trigger render={<Button ref={triggerRef} type="button" size="icon-sm" variant="ghost" className="relative"
         aria-label={count ? t('collections.filterBuilder.active', { count }) : t('collections.filterBuilder.title')} />}>
-        <icons.action.filter aria-hidden="true" />
+        <Icon icon={icons.action.filter} />
         {count > 0 && <span aria-hidden="true" className="pointer-events-none absolute -end-1 -top-1 min-w-3.5 rounded-full bg-information-surface px-0.5 text-center text-[10px] leading-3.5 text-information tabular-nums">{count}</span>}
       </Drawer.Trigger>
     </Tooltip>
@@ -220,7 +221,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
                     update(condition.key, { field: id, operator: nextOperators.length === 1 ? nextOperators[0]! : '', value: '', join: supportsExpression(id) ? condition.join : undefined })
                   }} />
                 <div className="grid grid-cols-[2rem_minmax(0,1fr)] items-center">
-                  <icons.control.conditionOperator aria-hidden="true" stroke={1.5} className="size-4 justify-self-center text-muted-foreground" />
+                  <Icon icon={icons.control.conditionOperator} className="justify-self-center text-muted-foreground" />
                   <ConditionSelect label={t('collections.filterBuilder.operator')} value={condition.operator} disabled={!field}
                     options={operatorOptions.map(operator => ({ value: operator, label: t(`collections.filterBuilder.operators.${operator}`) }))}
                     onChange={operator => update(condition.key, {
@@ -240,7 +241,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
               </div>
               <Button type="button" size="icon-sm" variant="ghost" className="text-muted-foreground"
                 aria-label={t('collections.filterBuilder.remove', { number: index + 1 })}
-                onClick={() => setConditions(current => current.filter(item => item.key !== condition.key))}><icons.control.close aria-hidden="true" /></Button>
+                onClick={() => setConditions(current => current.filter(item => item.key !== condition.key))}><Icon icon={icons.control.close} /></Button>
             </div>
           </Fragment>
         })}
@@ -253,9 +254,9 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
             onClick={() => {
               const key = nextKey.current++
               setConditions(current => [...current, { key, ...missing }])
-            }}><icons.action.create aria-hidden />{t('collections.filterBuilder.add')}</Button>
+            }}><Icon icon={icons.action.create} />{t('collections.filterBuilder.add')}</Button>
           <Button type="button" variant="ghost" className="text-muted-foreground" disabled={!conditions.length}
-            onClick={() => setConditions([])}><icons.action.remove aria-hidden />{t('collections.filterBuilder.clear')}</Button>
+            onClick={() => setConditions([])}><Icon icon={icons.action.remove} />{t('collections.filterBuilder.clear')}</Button>
         </div>
       </Drawer.Body>
       <Drawer.Footer>
@@ -263,7 +264,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
         <Button type="button" disabled={incomplete || Boolean(error)} onClick={() => {
           if (!equalContent(applied, pending) || !equalContent(expression ?? [], nextExpression)) onApply(pending, nextExpression)
           setOpen(false)
-        }}><icons.control.selected aria-hidden />{t('collections.filterBuilder.apply')}</Button>
+        }}><Icon icon={icons.control.selected} />{t('collections.filterBuilder.apply')}</Button>
       </Drawer.Footer>
     </Drawer.Content>
   </Drawer>

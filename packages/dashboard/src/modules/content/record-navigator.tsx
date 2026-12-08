@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -77,11 +78,11 @@ export function RecordNavigator({ model, id, locale, allLocales, stage }: {
   }
   return <div className="flex shrink-0 items-center gap-1">
     <Tooltip content={previousLabel}><IconButton size="icon-sm" variant="ghost" aria-label={previousLabel} loading={pendingDirection === 'previous'} disabled={!before || busy} onClick={() => before && void navigateRecord(before, 'previous')}>
-      <icons.control.left aria-hidden="true" /></IconButton></Tooltip>
+      <Icon icon={icons.control.left} /></IconButton></Tooltip>
     <Text size="xsmall" className="whitespace-nowrap tabular-nums text-muted-foreground" aria-live="polite">
       {recordPosition ?? <><span className="sr-only">{current.isFetching || previous.isFetching || next.isFetching ? t('collections.navigator.findingPosition') : t('collections.navigator.positionUnavailable')}</span><span aria-hidden="true">—</span></>}
     </Text>
     <Tooltip content={nextLabel}><IconButton size="icon-sm" variant="ghost" aria-label={nextLabel} loading={pendingDirection === 'next'} disabled={!after || busy} onClick={() => after && void navigateRecord(after, 'next')}>
-      <icons.control.right aria-hidden="true" /></IconButton></Tooltip>
+      <Icon icon={icons.control.right} /></IconButton></Tooltip>
   </div>
 }

@@ -2,6 +2,7 @@
 
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 
+import { Icon } from './icon.js'
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
@@ -98,7 +99,7 @@ function DialogHeader({
             <Button type="button" variant="ghost" size="icon-sm"
               aria-label={t("common.actions.close")} aria-keyshortcuts="Escape" />
           }>
-            <icons.control.close aria-hidden="true" />
+            <Icon icon={icons.control.close} />
           </DialogClose>
         </div>
       </div>

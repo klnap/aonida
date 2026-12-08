@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import type { FilterCondition } from '@aonida/backend/dashboard-contract'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
@@ -70,7 +71,7 @@ function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, lab
     <Popover.Trigger asChild><Button type="button" variant="outline" aria-label={selected ? `${label}: ${selected}` : label}
       className="w-full min-w-0 justify-between gap-1.5 px-2 text-[13px] leading-5">
       <span className={selected ? 'truncate' : 'truncate text-field-placeholder'}>{selected || placeholder}</span>
-      <icons.control.selector aria-hidden className="text-field-placeholder" />
+      <Icon icon={icons.control.selector} className="text-muted-foreground" />
     </Button></Popover.Trigger>
     <Popover.Content align="end" className="w-[min(22rem,var(--available-width))] max-h-(--available-height) overflow-y-auto">
       <RelationshipPicker client={client} model={model} locale={locale} stage={stage} label={fieldLabel} value={value || null} multiple={multiple} linkOnly
@@ -173,7 +174,7 @@ export function CollectionRoute(): UI {
     if (router.history.location.href !== router.state.location.publicHref || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search, resetScroll: false,
       state: { collectionCreateFrom: router.state.location.pathname, collectionNavigation } })
-  }} disabled={model.localization !== 'none' && !locale}><icons.action.create aria-hidden />{creationTitle(model, t)}</Button>
+  }} disabled={model.localization !== 'none' && !locale}><Icon icon={icons.action.create} />{creationTitle(model, t)}</Button>
   const createChild = (parentId: string) => {
     if (stage !== 'draft' || bootstrap.data?.mutationsAllowed !== true || model.localization !== 'none' && !locale || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search: { ...search, parent: parentId }, resetScroll: false,
@@ -193,7 +194,7 @@ export function CollectionRoute(): UI {
           {listError}
           {(search.q || search.filters || search.filterExpression?.length || search.publication || search.translation || search.sort) && <div className="px-6 py-3">
             <Button size="sm" variant="secondary" onClick={() => setSearch({ q: undefined, filters: undefined, filterExpression: undefined, publication: undefined, translation: undefined, sort: undefined })}>
-              <icons.action.filter aria-hidden />{t('collections.filters.reset')}
+              <Icon icon={icons.action.filter} />{t('collections.filters.reset')}
             </Button>
           </div>}
         </> : <CollectionSkeleton />}
@@ -265,12 +266,12 @@ function RowActionsCell({ document, title }: { document: DashboardDocument; titl
   return <div className="flex justify-end"><DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.row', { document: title })}>
-        <icons.control.menu aria-hidden="true" />
+        <Icon icon={icons.control.menu} />
       </IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="end">
       {actions?.map(action => <DropdownMenu.Item key={action.label} variant={action.danger ? 'destructive' : 'default'} onSelect={action.run}>
-        <action.icon aria-hidden />{action.label}
+        <Icon icon={action.icon} />{action.label}
       </DropdownMenu.Item>)}
     </DropdownMenu.Content>
   </DropdownMenu></div>
@@ -297,7 +298,7 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
     <Tooltip content={t('collections.columns.configure')}>
       <DropdownMenu.Trigger asChild>
         <Button type="button" size="sm" variant="ghost">
-          <icons.navigation.settings aria-hidden />
+          <Icon icon={icons.navigation.settings} />
           {t('navigation.settings')}
         </Button>
       </DropdownMenu.Trigger>
@@ -307,25 +308,25 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
         <DropdownMenu.Label className="px-2 py-1 text-muted-foreground">{t('collections.columns.show')}</DropdownMenu.Label>
         {columns.map(column => <DropdownMenu.CheckboxItem key={column.id} checked={visibility[column.id] !== false}
           disabled={!column.hideable} onCheckedChange={checked => onVisibility(column.id, checked === true)}>
-          {visibility[column.id] === false ? <icons.control.hide aria-hidden /> : <icons.action.preview aria-hidden />}
+          {visibility[column.id] === false ? <Icon icon={icons.control.hide} /> : <Icon icon={icons.action.preview} />}
           <span className="max-w-56 truncate">{column.label}</span>
         </DropdownMenu.CheckboxItem>)}
       </DropdownMenu.Group>
       <DropdownMenu.Separator />
       <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><icons.control.sort aria-hidden />{t('collections.columns.reorder')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><Icon icon={icons.control.sort} />{t('collections.columns.reorder')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
           {order.map((id, index) => {
             const column = columns.find(item => item.id === id)
             if (!column) return null
             return <DropdownMenu.SubMenu key={id}>
-              <DropdownMenu.SubMenuTrigger><icons.control.columns aria-hidden /><span className="max-w-48 truncate">{column.label}</span></DropdownMenu.SubMenuTrigger>
+              <DropdownMenu.SubMenuTrigger><Icon icon={icons.control.columns} /><span className="max-w-48 truncate">{column.label}</span></DropdownMenu.SubMenuTrigger>
               <DropdownMenu.SubMenuContent className="p-1.5 [&_[role^=menuitem]]:min-h-9">
                 <DropdownMenu.Item disabled={index === 0} onSelect={() => move(id, -1)}>
-                  <icons.control.moveUp aria-hidden="true" />{t('collections.columns.moveUp', { column: column.label })}
+                  <Icon icon={icons.control.moveUp} />{t('collections.columns.moveUp', { column: column.label })}
                 </DropdownMenu.Item>
                 <DropdownMenu.Item disabled={index === order.length - 1} onSelect={() => move(id, 1)}>
-                  <icons.control.moveDown aria-hidden="true" />{t('collections.columns.moveDown', { column: column.label })}
+                  <Icon icon={icons.control.moveDown} />{t('collections.columns.moveDown', { column: column.label })}
                 </DropdownMenu.Item>
               </DropdownMenu.SubMenuContent>
             </DropdownMenu.SubMenu>
@@ -333,7 +334,7 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>
       <DropdownMenu.Separator />
-      <DropdownMenu.Item onSelect={onRestoreDefaults}><icons.action.restore aria-hidden />{t('collections.columns.restoreDefaults')}</DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={onRestoreDefaults}><Icon icon={icons.action.restore} />{t('collections.columns.restoreDefaults')}</DropdownMenu.Item>
     </DropdownMenu.Content>
   </DropdownMenu>
 }
@@ -526,11 +527,11 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         <span draggable={canOrder && !requestPending} title={t('collections.ordering.dragAdjacent')} aria-hidden="true"
           className={`px-1 text-muted-foreground ${requestPending ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}`} onDragStart={event => {
             event.dataTransfer.setData('text/plain', document.id); event.dataTransfer.effectAllowed = 'move'; setDragged(document.id)
-          }} onDragEnd={() => setDragged(undefined)}><icons.control.drag className="size-4" aria-hidden /></span>
+          }} onDragEnd={() => setDragged(undefined)}><Icon icon={icons.control.drag} /></span>
         <Tooltip content={t('collections.ordering.moveUp')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentUp', { document: title })}
-          disabled={requestPending || !before} onClick={() => void move(document, before)}><icons.control.moveUp aria-hidden /></IconButton></Tooltip>
+          disabled={requestPending || !before} onClick={() => void move(document, before)}><Icon icon={icons.control.moveUp} /></IconButton></Tooltip>
         <Tooltip content={t('collections.ordering.moveDown')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.ordering.moveDocumentDown', { document: title })}
-          disabled={requestPending || !after} onClick={() => void move(document, after)}><icons.control.moveDown aria-hidden /></IconButton></Tooltip></div>
+          disabled={requestPending || !after} onClick={() => void move(document, after)}><Icon icon={icons.control.moveDown} /></IconButton></Tooltip></div>
     },
     actions: actionsForRow,
   }
@@ -735,11 +736,11 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     value={[hierarchyView ? 'tree' : 'table']} aria-label={t('hierarchy.viewMode')} onValueChange={([view]) => {
       if (view === 'tree' || view === 'table') onViewChange(view === 'tree' ? view : undefined)
     }}>
-    <ToggleGroupItem type="button" value="table"><icons.editor.table aria-hidden />{t('hierarchy.table')}</ToggleGroupItem>
-    <ToggleGroupItem type="button" value="tree"><icons.content.tree aria-hidden />{t('hierarchy.tree')}</ToggleGroupItem>
+    <ToggleGroupItem type="button" value="table"><Icon icon={icons.editor.table} />{t('hierarchy.table')}</ToggleGroupItem>
+    <ToggleGroupItem type="button" value="tree"><Icon icon={icons.content.tree} />{t('hierarchy.tree')}</ToggleGroupItem>
   </ToggleGroup>
   const organizeAction = canOrganize && <Button id="collection-organize-trigger" type="button" size="sm" variant="secondary" onClick={onOrganize}
-    disabled={!hierarchy || needsHierarchyLocale}><icons.action.configure aria-hidden />{t('hierarchy.organizeAction')}</Button>
+    disabled={!hierarchy || needsHierarchyLocale}><Icon icon={icons.action.configure} />{t('hierarchy.organizeAction')}</Button>
   const toolbarControls = new Map<string, ReactNode>([
     ['views', <span key="views">{savedViews}</span>],
     ['columns', <span key="columns">{columnMenu}</span>],
@@ -759,37 +760,37 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const titleActions = hasCollectionActions && <DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton ref={actionsTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
-        <icons.control.menu aria-hidden="true" />
+        <Icon icon={icons.control.menu} />
       </IconButton>
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
       <WorkspaceMenuItems actions={[...workspaceActions, ...(!hierarchyView && canEditCells ? [editCells!] : []), ...(!hierarchyView && canReplace ? [replaceMatching!] : [])]} disabled={pageBusy} />
       {customizeLayout && <DropdownMenu.Item disabled={!collectionLayout.canEdit || collectionLayout.editing} onSelect={collectionLayout.startEditing}>
-        <icons.action.configure aria-hidden="true" />{t('navigation.layout.customize')}
+        <Icon icon={icons.action.configure} />{t('navigation.layout.customize')}
       </DropdownMenu.Item>}
       {model.hierarchy && <DropdownMenu.Item disabled={!canManageHierarchy || !hierarchy} onSelect={() => setHierarchySettings(true)}>
-        <icons.navigation.settings aria-hidden="true" />{t('hierarchy.settings.title')}
+        <Icon icon={icons.navigation.settings} />{t('hierarchy.settings.title')}
       </DropdownMenu.Item>}
       {!hierarchyView && writable && model.manualOrderField && <DropdownMenu.Item disabled={actionBlocked}
         onSelect={() => onSort(manual ? '-updatedAt' : model.manualOrderField!)}>
-        <icons.control.sort aria-hidden /> {manual ? t('collections.actions.sortUpdated') : t('collections.actions.manualOrder')}
+        <Icon icon={icons.control.sort} /> {manual ? t('collections.actions.sortUpdated') : t('collections.actions.manualOrder')}
       </DropdownMenu.Item>}
       {showTrash && <DropdownMenu.Item asChild>
         <Link to={dashboardRoutes.trash} search={{ stage: 'draft', model: model.id }} state={{ collectionNavigation: navigation }}>
-          <icons.action.delete aria-hidden="true" /> {t('collections.actions.viewTrash')}
+          <Icon icon={icons.action.delete} /> {t('collections.actions.viewTrash')}
         </Link>
       </DropdownMenu.Item>}
       {!hierarchyView && otherSorts.length > 0 && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger disabled={creating || editing}><icons.control.sort aria-hidden />{t('collections.table.sortOtherFields')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger disabled={creating || editing}><Icon icon={icons.control.sort} />{t('collections.table.sortOtherFields')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={`p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5 max-h-[var(--available-height)]`}>
           <DropdownMenu.RadioGroup value={sortingByOtherField ? sorting.id : ''} onValueChange={id => instance.setSorting({ id, desc: sorting.desc })}>
-            {otherSorts.map(field => <DropdownMenu.RadioItem key={field.id} value={field.id}><icons.control.sort aria-hidden />{field.label}</DropdownMenu.RadioItem>)}
+            {otherSorts.map(field => <DropdownMenu.RadioItem key={field.id} value={field.id}><Icon icon={icons.control.sort} />{field.label}</DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
           {sortingByOtherField && <>
             <DropdownMenu.Separator />
             <DropdownMenu.RadioGroup value={sorting.desc ? 'desc' : 'asc'} onValueChange={value => instance.setSorting({ id: sorting.id, desc: value === 'desc' })}>
-              <DropdownMenu.RadioItem value="asc"><icons.control.sortAscending aria-hidden />{t('collections.table.ascending')}</DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem value="desc"><icons.control.sortDescending aria-hidden />{t('collections.table.descending')}</DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="asc"><Icon icon={icons.control.sortAscending} />{t('collections.table.ascending')}</DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem value="desc"><Icon icon={icons.control.sortDescending} />{t('collections.table.descending')}</DropdownMenu.RadioItem>
             </DropdownMenu.RadioGroup>
           </>}
         </DropdownMenu.SubMenuContent>

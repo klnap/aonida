@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import * as React from "react";
 import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
@@ -208,7 +209,7 @@ function DropdownMenuSubMenuTrigger({
       {...props}
     >
       {children}
-      <icons.control.right aria-hidden="true" className="ms-auto rtl:rotate-180" />
+      <Icon icon={icons.control.right} className="ms-auto rtl:rotate-180" />
     </Menu.SubmenuTrigger>
   );
 }

@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import { icons as dashboardIcons } from '../icons.js'
 import { Toaster as Sonner } from 'sonner'
 import type { ToasterProps } from 'sonner'
@@ -20,12 +21,12 @@ export function Toaster({ theme = 'system' }: Pick<ToasterProps, 'theme'>) {
       classNames: { toast: 'aonida-toast' },
     }}
     icons={{
-      info: <dashboardIcons.status.info size={20} aria-hidden="true" />,
-      success: <dashboardIcons.status.success size={20} aria-hidden="true" />,
-      error: <dashboardIcons.status.error size={20} aria-hidden="true" />,
-      warning: <dashboardIcons.status.warning size={20} aria-hidden="true" />,
-      loading: <Spinner className="size-5" />,
-      close: <dashboardIcons.control.close size={16} aria-hidden="true" />,
+      info: <Icon icon={dashboardIcons.status.info} size={20} />,
+      success: <Icon icon={dashboardIcons.status.success} size={20} />,
+      error: <Icon icon={dashboardIcons.status.error} size={20} />,
+      warning: <Icon icon={dashboardIcons.status.warning} size={20} />,
+      loading: <Spinner size={20} />,
+      close: <Icon icon={dashboardIcons.control.close} />,
     }}
   />
 }

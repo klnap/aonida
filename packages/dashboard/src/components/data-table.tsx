@@ -1,3 +1,4 @@
+import { Icon } from './ui/icon.js'
 import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -166,7 +167,7 @@ function Search({ compact = true, ...props }: Pick<ComponentProps<typeof SearchI
   return <SearchInput {...props} className={compact ? 'h-7 [&>input]:py-1 [&>input]:ps-1' : undefined}
     value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
-function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
+function Thumbnail({ src, alt = '', fallback = <Icon icon={icons.content.image} /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
   const [failedSource, setFailedSource] = useState<string>()
   return <span className="inline-grid size-8 shrink-0 place-items-center overflow-hidden rounded-sm bg-muted align-middle text-muted-foreground">
     {src && failedSource !== src
@@ -199,7 +200,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
             {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()}
               className={grid ? '-ms-2' : 'max-w-full gap-1 px-0 text-[13px] leading-5 hover:bg-transparent'}>
-              {grid ? label : <span className="min-w-0 max-w-64 truncate">{label}</span>}<SortIcon aria-hidden="true" />
+              {grid ? label : <span className="min-w-0 max-w-64 truncate">{label}</span>}<Icon icon={SortIcon} />
             </Button> : grid || header.column.id === 'select' ? label : <div className="max-w-64 truncate">{label}</div>}
           </TableHead>
         })}
@@ -242,8 +243,8 @@ function PaginationFooter({ results, pages, prev, next, canPrevious, canNext, on
     <PaginationNav className="mx-0 w-auto justify-end"><PaginationContent className="flex-wrap gap-x-2 gap-y-1">
       <PaginationItem><span className="inline-block px-3 py-[5px]">{pages}</span></PaginationItem>
       <PaginationItem className="flex items-center gap-x-2">
-        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}><icons.control.left aria-hidden />{prev}</Button>
-        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}><icons.control.right aria-hidden />{next}</Button>
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canPrevious} onClick={onPrevious}><Icon icon={icons.control.left} />{prev}</Button>
+        <Button type="button" variant="ghost" size="sm" className={buttonClass} disabled={!canNext} onClick={onNext}><Icon icon={icons.control.right} />{next}</Button>
       </PaginationItem>
     </PaginationContent></PaginationNav>
   </div>
@@ -263,8 +264,8 @@ function Pagination({ translations, appearance = 'table' }: { translations: { of
       <PaginationContent className="gap-3">
         <PaginationItem><span>{pages}</span></PaginationItem>
         <PaginationItem><ButtonGroup>
-          <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}><icons.control.left aria-hidden />{translations.prev}</Button>
-          <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}><icons.control.right aria-hidden />{translations.next}</Button>
+          <Button variant="outline" size="sm" disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}><Icon icon={icons.control.left} />{translations.prev}</Button>
+          <Button variant="outline" size="sm" disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}><Icon icon={icons.control.right} />{translations.next}</Button>
         </ButtonGroup></PaginationItem>
       </PaginationContent>
     </PaginationNav>

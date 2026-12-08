@@ -1,3 +1,4 @@
+import { Icon } from './icon.js'
 import { Combobox as Primitive } from '@base-ui/react/combobox'
 import { icons } from '../icons.js'
 import { cn } from 'cn'
@@ -11,7 +12,7 @@ function Trigger({ className, children, ...props }: Primitive.Trigger.Props) {
     className={cn('flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border-0 px-2 py-1.5 text-start font-sans text-[13px] leading-5 font-normal text-foreground outline-hidden data-disabled:cursor-not-allowed data-disabled:text-disabled-foreground', className)}
     {...props}>
     {children}
-    <icons.control.selector aria-hidden="true" className="size-4 shrink-0 text-field-placeholder" />
+    <Icon icon={icons.control.selector} className="text-muted-foreground in-data-disabled:text-current" />
   </Primitive.Trigger>
 }
 

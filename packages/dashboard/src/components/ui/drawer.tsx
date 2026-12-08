@@ -2,6 +2,7 @@
 
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 
+import { Icon } from './icon.js'
 import * as React from "react"
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
 import { cn } from "cn"
@@ -233,7 +234,7 @@ function DrawerHeader({
             />
           }
         >
-          <icons.control.close aria-hidden="true" />
+          <Icon icon={icons.control.close} />
         </DrawerClose>
       </div>
     </header>

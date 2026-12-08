@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { icons as dashboardIcons } from '../../components/icons.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
@@ -221,17 +222,17 @@ export function LocalesSettings() {
           return <LocalizationActions id={triggerId} label={locale.label} disabled={busy}>
             {afterClose => <>
               <DropdownMenu.Item onSelect={() => afterClose(() => showEditor({ kind: 'edit', locale }, triggerId))}>
-                <dashboardIcons.action.edit aria-hidden />{t('settings.locales.edit')}
+                <Icon icon={dashboardIcons.action.edit} />{t('settings.locales.edit')}
               </DropdownMenu.Item>
               {locale.code !== defaultLocale && <DropdownMenu.Item onSelect={() => afterClose(() => void changeDefault(locale))}>
-                <dashboardIcons.action.favorite aria-hidden />{t('settings.locales.setDefault')}
+                <Icon icon={dashboardIcons.action.favorite} />{t('settings.locales.setDefault')}
               </DropdownMenu.Item>}
               <DropdownMenu.Separator />
               <DropdownMenu.Group>
                 {blocker && <DropdownMenu.Label className="max-w-64 whitespace-normal">{messageText(t, blocker)}</DropdownMenu.Label>}
                 <DropdownMenu.Item variant="destructive" disabled={Boolean(blocker)}
                   onSelect={() => afterClose(() => void deleteLocale(locale))}>
-                  <dashboardIcons.action.delete aria-hidden />{t('settings.locales.delete')}
+                  <Icon icon={dashboardIcons.action.delete} />{t('settings.locales.delete')}
                 </DropdownMenu.Item>
               </DropdownMenu.Group>
             </>}
@@ -251,9 +252,9 @@ export function LocalesSettings() {
         id: 'label', enableSorting: true,
         header: t('settings.modelLocales.model'),
         cell: ({ row: { original: model } }) => {
-          const Icon = dashboardModelIcon(model, icons)
+          const Glyph = dashboardModelIcon(model, icons)
           return <div className="flex items-center gap-2.5">
-            <Icon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden={true} />
+            <Icon icon={Glyph} size={18} className="text-muted-foreground" />
             <bdi>{model.labels?.plural ?? model.label}</bdi>
           </div>
         },
@@ -278,7 +279,7 @@ export function LocalesSettings() {
           const triggerId = `${settingsId}-model-${model.id}`
           return <LocalizationActions id={triggerId} label={model.labels?.plural ?? model.label} disabled={busy}>
             {afterClose => <DropdownMenu.Item onSelect={() => afterClose(() => showEditor({ kind: 'policy', model, revision: 0 }, triggerId))}>
-              <dashboardIcons.action.edit aria-hidden />{t('settings.modelLocales.edit')}
+              <Icon icon={dashboardIcons.action.edit} />{t('settings.modelLocales.edit')}
             </DropdownMenu.Item>}
           </LocalizationActions>
         },
@@ -297,7 +298,7 @@ export function LocalesSettings() {
         defaultValue: 'Manage content languages and localization policies.',
       })}
       actions={tab === 'locales' && <Button ref={addButton} type="button" disabled={!canEdit || busy}
-        onClick={() => showEditor({ kind: 'add' })}><dashboardIcons.action.create aria-hidden />{t('settings.locales.add')}</Button>} />
+        onClick={() => showEditor({ kind: 'add' })}><Icon icon={dashboardIcons.action.create} />{t('settings.locales.add')}</Button>} />
     <Page.Body>
       <Tabs value={tab} onValueChange={value => {
         if (value !== 'locales' && value !== 'model-policies') return
@@ -380,7 +381,7 @@ function LocalizationActions({ id, label, disabled, children }: {
     <DropdownMenu>
       <DropdownMenu.Trigger id={id} ref={trigger} disabled={disabled}
         render={<Button type="button" variant="ghost" size="icon-sm" aria-label={t('settings.locales.actionsFor', { label })} />}>
-        <dashboardIcons.control.menu aria-hidden="true" />
+        <Icon icon={dashboardIcons.control.menu} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" onCloseAutoFocus={event => {
         const action = pending.current
@@ -512,7 +513,7 @@ function SettingsLoadError({ title, error, retry, retrying }: { title: string; e
           <AlertTitle>{title}</AlertTitle>
           {error instanceof DashboardRequestError && <AlertDescription>{messageText(t, error)}</AlertDescription>}
         </div>
-        <Button type="button" variant="secondary" size="sm" onClick={retry} loading={retrying}><dashboardIcons.action.refresh aria-hidden />{t('common.actions.retry')}</Button>
+        <Button type="button" variant="secondary" size="sm" onClick={retry} loading={retrying}><Icon icon={dashboardIcons.action.refresh} />{t('common.actions.retry')}</Button>
       </div>
     </Alert>
   </div>
@@ -581,12 +582,12 @@ function ModelLocalePolicyForm({ model, locales, defaultLocale, busy, stale, err
       {error && <Alert variant="destructive" role="status"><Text size="small">{messageText(t, error)}</Text></Alert>}
       {stale && <Alert variant="warning"><div className="grid gap-2">
         <Text role="alert" size="small">{t('settings.modelLocales.stale')}</Text>
-        <Button type="button" size="sm" variant="secondary" onClick={onReload}><dashboardIcons.action.restore aria-hidden />{t('settings.modelLocales.reload')}</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onReload}><Icon icon={dashboardIcons.action.restore} />{t('settings.modelLocales.reload')}</Button>
       </div></Alert>}
     </Drawer.Body>
     <Drawer.Footer>
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
-      <Button type="submit" loading={busy} disabled={stale || invalid}><dashboardIcons.action.save aria-hidden />{t('settings.modelLocales.save')}</Button>
+      <Button type="submit" loading={busy} disabled={stale || invalid}><Icon icon={dashboardIcons.action.save} />{t('settings.modelLocales.save')}</Button>
     </Drawer.Footer>
   </form>
 }
@@ -658,7 +659,7 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
         </LocalePicker>}
         {initial && <Collapsible>
           <CollapsibleTrigger render={<Button type="button" variant="ghost" className="group -ms-2 gap-2 px-2 text-muted-foreground" />}>
-            <dashboardIcons.control.caretDown className="group-data-panel-open:rotate-180" aria-hidden="true" />
+            <Icon icon={dashboardIcons.control.caretDown} className="group-data-panel-open:rotate-180" />
             {t('settings.locales.advanced')}
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -685,7 +686,7 @@ function LocaleForm({ existing, initial, busy, error, onCancel, onSave }: {
     <Drawer.Footer>
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>{t('settings.locales.cancel')}</Button>
       <Button type="submit" loading={busy} disabled={!valid}>
-        {initial ? <dashboardIcons.action.save aria-hidden /> : <dashboardIcons.action.create aria-hidden />}{t(initial ? 'settings.locales.save' : 'settings.locales.add')}
+        {initial ? <Icon icon={dashboardIcons.action.save} /> : <Icon icon={dashboardIcons.action.create} />}{t(initial ? 'settings.locales.save' : 'settings.locales.add')}
       </Button>
     </Drawer.Footer>
   </form>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/ui/icon.js'
 import { DirectionProvider } from '@base-ui/react/direction-provider'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '../components/ui/radio-group.js'
@@ -906,11 +907,11 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     }
     if (entry.id === 'favorites') return favorites.length > 0 ? <SidebarMenu key={entry.id} className="mt-2">
       <SidebarMenuItem><div className="px-3 py-1.5 text-xs text-sidebar-foreground">{t('productivity.favorites')}</div></SidebarMenuItem>
-      {favorites.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><dashboardIcons.action.favorite aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
+      {favorites.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><Icon icon={dashboardIcons.action.favorite} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
     </SidebarMenu> : null
     if (entry.id === 'recents') return recents.length > 0 ? <SidebarMenu key={entry.id} className="mt-2">
       <SidebarMenuItem><div className="px-3 py-1.5 text-xs text-sidebar-foreground">{t('productivity.recents')}</div></SidebarMenuItem>
-      {recents.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><dashboardIcons.navigation.recent aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
+      {recents.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><Icon icon={dashboardIcons.navigation.recent} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
     </SidebarMenu> : null
     return null
   })
@@ -919,10 +920,10 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     onMobileOpenChangeComplete={onMobileOpenChangeComplete}>
     {settings ? <>
       <SidebarHeader className="shrink-0 gap-3 p-3 pb-0">
-        <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6 [&_svg]:size-[18px] [&_svg]:stroke-[1.5]"
+        <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6"
           render={<a href={settings.href} aria-label={t('settings.returnToWorkspace')}
             onClick={event => navigateOnPlainClick(event, settings.back)} />}>
-          <dashboardIcons.navigation.back aria-hidden="true" className="text-muted-foreground rtl:-scale-x-100" />
+          <Icon icon={dashboardIcons.navigation.back} size={18} className="text-muted-foreground rtl:-scale-x-100" />
           <span>{t('navigation.settings')}</span>
         </SidebarMenuButton>
         <SidebarSeparator className={dividerClass} />
@@ -931,7 +932,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         <ScrollArea className="flex-1" viewportProps={{ render: <nav aria-label={t('settings.navigation')} /> }}
           contentClassName="flex min-w-0 flex-col gap-3 p-3">
           {settings.groups.map(group => <NavigationTree key={group.id} label={group.label}
-            className="[&_[data-slot=sidebar-menu-button]_svg]:size-[18px] [&_[data-slot=sidebar-menu-button]_svg]:stroke-[1.5]"
+            className="[&_[data-slot=sidebar-menu-button]_svg]:size-[18px]"
             rows={group.rows} expanded={expanded} onToggle={onToggle} />)}
         </ScrollArea>
       </SidebarContent>
@@ -940,7 +941,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
         <Link to={dashboardRoutes.home} aria-label={branding.name}
           className="flex min-h-12 w-full min-w-0 items-center rounded-md text-foreground outline-hidden focus-visible:ring-3 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:min-h-8 group-data-[collapsible=icon]:justify-center">
           <span className="flex w-full min-w-0 items-center overflow-hidden group-data-[collapsible=icon]:hidden [&>[data-slot=dashboard-wordmark]]:block [&>[data-slot=dashboard-wordmark]]:h-auto [&>[data-slot=dashboard-wordmark]]:w-full [&>[data-slot=dashboard-wordmark]]:max-w-40 [&_svg:not([data-slot=dashboard-wordmark])]:h-6 [&_svg:not([data-slot=dashboard-wordmark])]:w-auto [&_img]:h-6 [&_img]:w-auto">{branding.logo}</span>
-          <span className="hidden group-data-[collapsible=icon]:inline-flex [&_svg]:size-4" aria-hidden="true"><dashboardIcons.navigation.dashboard /></span>
+          <span className="hidden group-data-[collapsible=icon]:inline-flex" aria-hidden="true"><Icon icon={dashboardIcons.navigation.dashboard} /></span>
         </Link>
         <div className="flex flex-col gap-1.5">
           <SidebarSeparator className={dividerClass} />
@@ -995,7 +996,7 @@ function SidebarSearch({ search, launch }: {
   const formatAriaShortcut = useFormatForAria()
   const binding = search.shortcut
   const ariaShortcut = binding ? formatAriaShortcut(binding) : undefined
-  const Icon = search.icon
+  const Glyph = search.icon
   return <SidebarMenu>
     <SidebarMenuItem>
       <SidebarMenuButton size="default" tooltip={search.label}
@@ -1005,7 +1006,7 @@ function SidebarSearch({ search, launch }: {
           if (launch) launch(search.run)
           else search.run()
         }}>
-        {Icon && <Icon aria-hidden={true} />}
+        {Glyph && <Icon icon={Glyph} />}
         <span className="min-w-0 flex-1 truncate">{search.label}</span>
         {binding && <Shortcut shortcut={binding} className="flex shrink-0 items-center gap-1 group-data-[collapsible=icon]:hidden" />}
       </SidebarMenuButton>
@@ -1039,7 +1040,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
           tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
           <Avatar className="size-7" fallback={accountName.slice(0, 2)} />
           <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
-          <dashboardIcons.control.selector className="pointer-events-none ms-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" aria-hidden="true" />
+          <Icon icon={dashboardIcons.control.selector} className="pointer-events-none ms-auto text-muted-foreground group-data-[collapsible=icon]:hidden" />
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
@@ -1063,26 +1064,26 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         </div>
       </div>
       <DropdownMenu.Separator />
-      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}><dashboardIcons.navigation.account aria-hidden />{t('account.title')}</Link></DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}><dashboardIcons.action.logout aria-hidden />{t('auth.signOut')}</DropdownMenu.Item>
+      <DropdownMenu.Item asChild><Link to={dashboardRoutes.model} params={{ model: 'account' }}><Icon icon={dashboardIcons.navigation.account} />{t('account.title')}</Link></DropdownMenu.Item>
+      <DropdownMenu.Item onSelect={() => { void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey })) }}><Icon icon={dashboardIcons.action.logout} />{t('auth.signOut')}</DropdownMenu.Item>
       <DropdownMenu.Separator />
       {openLayout && <DropdownMenu.Item onSelect={() => { pending.current = 'layout' }}>
-        <dashboardIcons.control.sidebar aria-hidden="true" />
+        <Icon icon={dashboardIcons.control.sidebar} />
         {t('navigation.layout.customizeSidebar')}
       </DropdownMenu.Item>}
       <DropdownMenu.Item onSelect={() => { pending.current = 'shortcuts' }}>
-        {shortcuts.icon && <shortcuts.icon aria-hidden={true} />}{shortcuts.label}
+        {shortcuts.icon && <Icon icon={shortcuts.icon} />}{shortcuts.label}
       </DropdownMenu.Item>
       {(developerUI || openQueries) && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><dashboardIcons.navigation.developer aria-hidden={true} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><Icon icon={dashboardIcons.navigation.developer} />{t('developer.menu')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
-          {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}><dashboardIcons.navigation.playground aria-hidden />{t('navigation.playground')}</Link></DropdownMenu.Item>}
-          {openQueries && <DropdownMenu.Item onSelect={() => { pending.current = 'query' }}><dashboardIcons.navigation.query aria-hidden />{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
+          {developerUI && <DropdownMenu.Item asChild><Link to={dashboardRoutes.playground}><Icon icon={dashboardIcons.navigation.playground} />{t('navigation.playground')}</Link></DropdownMenu.Item>}
+          {openQueries && <DropdownMenu.Item onSelect={() => { pending.current = 'query' }}><Icon icon={dashboardIcons.navigation.query} />{t('developer.queryPlayground.title')}</DropdownMenu.Item>}
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>}
       <DropdownMenu.SubMenu>
         <DropdownMenu.SubMenuTrigger>
-          <dashboardIcons.navigation.theme aria-hidden />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
+          <Icon icon={dashboardIcons.navigation.theme} />{t('preferences.theme')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
           <DropdownMenu.RadioGroup value={theme}>
             {([['system', t('preferences.system')], ['light', t('preferences.light')], ['dark', t('preferences.dark')]] as const).map(([value, label]) => {
@@ -1090,19 +1091,19 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
               return <DropdownMenu.RadioItem key={value} value={value} onSelect={event => {
                 event.preventDefault()
                 onThemeChange(value)
-              }}><ThemeIcon aria-hidden />{label}</DropdownMenu.RadioItem>
+              }}><Icon icon={ThemeIcon} />{label}</DropdownMenu.RadioItem>
             })}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>
       {Object.keys(languages).length > 1 && <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><dashboardIcons.localization.language aria-hidden />{t('preferences.language')}</DropdownMenu.SubMenuTrigger>
+        <DropdownMenu.SubMenuTrigger><Icon icon={dashboardIcons.localization.language} />{t('preferences.language')}</DropdownMenu.SubMenuTrigger>
         <DropdownMenu.SubMenuContent className={accountMenuClass}>
           <DropdownMenu.RadioGroup value={i18n.language} onValueChange={language => {
             if (Object.hasOwn(languages, language)) saveDashboardLanguage(i18n, client.recoveryEndpoint, language)
           }}>
             {Object.entries(languages).map(([language, metadata]) =>
-              <DropdownMenu.RadioItem key={language} value={language} lang={language}><dashboardIcons.localization.language aria-hidden />{dashboardLanguageLabel(language, metadata)}</DropdownMenu.RadioItem>)}
+              <DropdownMenu.RadioItem key={language} value={language} lang={language}><Icon icon={dashboardIcons.localization.language} />{dashboardLanguageLabel(language, metadata)}</DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>
         </DropdownMenu.SubMenuContent>
       </DropdownMenu.SubMenu>}

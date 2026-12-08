@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/icon.js'
 import { Shortcut } from '../../components/shortcut.js'
 import { InlineError } from '../../components/dashboard-states.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
@@ -269,7 +270,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
         </Drawer.Description>}
         <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
           {fieldContext
-            ? <Button type="button" size="sm" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}><icons.control.expand aria-hidden />{t('comments.showAll')}</Button>
+            ? <Button type="button" size="sm" variant="secondary" disabled={pending !== undefined} onClick={() => void changeContext(documentCommentTarget)}><Icon icon={icons.control.expand} />{t('comments.showAll')}</Button>
             : <Select size="small" value={scope} disabled={pending !== undefined} onValueChange={value => {
               if (value === 'all' || value === 'document' || value === 'fields') void changeFilter(() => setScope(value))
             }}>
@@ -304,7 +305,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
         {query.isSuccess && !visibleThreads.length && !requestedMessage && <Empty className="gap-3 border-0 px-2 py-10">
           <EmptyHeader className="gap-2">
             <EmptyMedia variant="icon" className="mb-0 size-9 rounded-lg bg-muted text-muted-foreground">
-              <icons.content.comments aria-hidden="true" />
+              <Icon icon={icons.content.comments} />
             </EmptyMedia>
             <EmptyTitle className="text-sm tracking-normal">
               {hasNoComments ? (fieldContext ? t('comments.noFieldComments') : t('comments.noComments'))
@@ -316,7 +317,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
           </EmptyHeader>
         </Empty>}
         {query.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="mt-4"
-          loading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}><icons.control.up aria-hidden />{t('comments.threads.loadNewerThreads')}</Button>}
+          loading={query.isFetchingPreviousPage} onClick={() => void query.fetchPreviousPage()}><Icon icon={icons.control.up} />{t('comments.threads.loadNewerThreads')}</Button>}
         <div className="grid gap-4 pt-4">
           {visibleThreads.map(thread => <CommentDiscussion key={thread.id}
             identity={identity} thread={thread} actorId={actorId} writable={writable && thread.writable !== false} busy={pending !== undefined}
@@ -335,7 +336,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
                 }
               })} />)}
         </div>
-        {query.hasNextPage && <Button type="button" size="sm" variant="secondary" className="mt-5" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}><icons.control.down aria-hidden />{t('comments.threads.loadMoreThreads')}</Button>}
+        {query.hasNextPage && <Button type="button" size="sm" variant="secondary" className="mt-5" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}><Icon icon={icons.control.down} />{t('comments.threads.loadMoreThreads')}</Button>}
         {!writable && !query.isPending && <Text size="xsmall" className="pt-4 text-muted-foreground">
           {t(stage === 'draft' && allowWrite && !access ? 'comments.writeAccessUnavailable' : 'comments.readOnly')}
         </Text>}
@@ -454,14 +455,14 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
         {fieldAnchor && !thread.unavailable && onRevealField
           ? <button type="button" disabled={busy} onClick={() => onRevealField(fieldAnchor)}
             className="flex min-w-0 items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-            <icons.editor.tag className="shrink-0" aria-hidden="true" />
+            <Icon icon={icons.editor.tag} />
             <span className="wrap-anywhere">{label}</span>
           </button>
           : <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{label}</Text>}
       </div>
       {writable && <Button type="button" size="sm" variant="ghost" disabled={busy || Boolean(target)}
         className="-my-1 shrink-0" onClick={onResolve}>
-        {thread.resolvedAt ? <icons.action.reopen aria-hidden="true" /> : <icons.action.resolve aria-hidden="true" />}
+        {thread.resolvedAt ? <Icon icon={icons.action.reopen} /> : <Icon icon={icons.action.resolve} />}
         {resolutionAction}
       </Button>}
     </div>
@@ -475,11 +476,11 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
           setJump(undefined)
           setExpanded(value => !value)
         }}>
-        {expanded ? <icons.control.caretDown aria-hidden="true" /> : <icons.control.right aria-hidden="true" />}
+        {expanded ? <Icon icon={icons.control.caretDown} /> : <Icon icon={icons.control.right} />}
         {t('comments.threads.reply', { count: thread.replies })}
       </Button>}
       {thread.resolvedAt && <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
-        <icons.action.resolve aria-hidden="true" />
+        <Icon icon={icons.action.resolve} />
         <Text size="xsmall">{thread.resolvedBy ? t('comments.threads.resolvedBy', { name: thread.resolvedBy.name }) : t('comments.threads.resolved')}</Text>
         <CommentTimestamp at={thread.resolvedAt} />
       </div>}
@@ -490,16 +491,16 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
         {replies.isError && (inaccessible(replies.error)
           ? <div className="grid justify-items-start gap-2">
             <Text size="small" role="status" className="text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>
-            {around && <Button type="button" variant="secondary" size="sm" onClick={() => { setAround(undefined); setJump(undefined) }}><icons.control.down aria-hidden />{t('comments.threads.showReplies')}</Button>}
+            {around && <Button type="button" variant="secondary" size="sm" onClick={() => { setAround(undefined); setJump(undefined) }}><Icon icon={icons.control.down} />{t('comments.threads.showReplies')}</Button>}
           </div>
           : <InlineError error={replies.error} retrying={replies.isFetching} retry={() => void replies.refetch()} />)}
         {replies.hasPreviousPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
-          loading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}><icons.control.up aria-hidden />{t('comments.threads.loadEarlierReplies')}</Button>}
+          loading={replies.isFetchingPreviousPage} onClick={() => void replies.fetchPreviousPage()}><Icon icon={icons.control.up} />{t('comments.threads.loadEarlierReplies')}</Button>}
         <ol className="grid min-w-0 gap-4" aria-label={t('comments.threads.repliesLabel')}>
           {loadedReplies.map(entry => <li key={entry.id} className="min-w-0">{message(entry)}</li>)}
         </ol>
         {replies.hasNextPage && <Button type="button" size="sm" variant="secondary" className="justify-self-start"
-          loading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}><icons.control.down aria-hidden />{t('comments.threads.loadMoreReplies')}</Button>}
+          loading={replies.isFetchingNextPage} onClick={() => void replies.fetchNextPage()}><Icon icon={icons.control.down} />{t('comments.threads.loadMoreReplies')}</Button>}
       </div>}
     </div>
   </article>
@@ -531,18 +532,18 @@ function CommentMessage({ entry, active, disabled, onReply, onEdit, onCopy, onRe
         </div>
         {(onReply || onEdit || onCopy) && <div className="flex shrink-0 items-center gap-1">
           {onReply && <Button type="button" size="sm" variant="ghost" aria-label={t('comments.threads.replyToAuthor', { name: entry.author.name })}
-            className="-my-1" disabled={disabled} onClick={event => onReply(event.currentTarget)}><icons.content.comments aria-hidden />{t('comments.threads.replyAction')}</Button>}
+            className="-my-1" disabled={disabled} onClick={event => onReply(event.currentTarget)}><Icon icon={icons.content.comments} />{t('comments.threads.replyAction')}</Button>}
           {(onEdit || onCopy) && <DropdownMenu>
             <Tooltip content={t('comments.actions')}>
               <DropdownMenu.Trigger asChild>
                 <IconButton ref={actions} type="button" size="icon-xs" variant="ghost" aria-label={t('comments.actionsFor', { author: entry.author.name })} disabled={disabled}>
-                  <icons.control.menu aria-hidden="true" />
+                  <Icon icon={icons.control.menu} />
                 </IconButton>
               </DropdownMenu.Trigger>
             </Tooltip>
             <DropdownMenu.Content align="end" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5">
-              {onEdit && <DropdownMenu.Item onSelect={() => { if (actions.current) onEdit(actions.current) }}><icons.action.edit aria-hidden="true" />{t('comments.composer.editComment')}</DropdownMenu.Item>}
-              {onCopy && <DropdownMenu.Item onSelect={onCopy}><icons.action.copyLink aria-hidden />{t('comments.copyLink')}</DropdownMenu.Item>}
+              {onEdit && <DropdownMenu.Item onSelect={() => { if (actions.current) onEdit(actions.current) }}><Icon icon={icons.action.edit} />{t('comments.composer.editComment')}</DropdownMenu.Item>}
+              {onCopy && <DropdownMenu.Item onSelect={onCopy}><Icon icon={icons.action.copyLink} />{t('comments.copyLink')}</DropdownMenu.Item>}
             </DropdownMenu.Content>
           </DropdownMenu>}
         </div>}
@@ -780,7 +781,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
           <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
             <Tooltip content={t('comments.mentions.mentionSomeone')}>
               <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('comments.mentions.mentionSomeone')} disabled={busy || !writable || text.length >= 4000}
-                onMouseDown={event => event.preventDefault()} onClick={insertMentionTrigger}><icons.editor.mention aria-hidden="true" /></IconButton>
+                onMouseDown={event => event.preventDefault()} onClick={insertMentionTrigger}><Icon icon={icons.editor.mention} /></IconButton>
             </Tooltip>
             <div className="ms-auto flex items-center gap-2">
               {onCancel && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void onCancel()}>{t(mode === 'reply' ? 'comments.composer.cancelReply' : 'common.actions.cancel')}</Button>}
@@ -788,7 +789,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
               <Tooltip content={submitLabel}>
                 <IconButton type="submit" size="icon-sm" aria-label={submitLabel} aria-keyshortcuts="Control+Enter Meta+Enter"
                   disabled={busy || !writable || !canSubmit || invalid} loading={saving}>
-                  {mode === 'edit' ? <icons.control.selected aria-hidden="true" /> : <icons.action.submit aria-hidden="true" />}
+                  {mode === 'edit' ? <Icon icon={icons.control.selected} /> : <Icon icon={icons.action.submit} />}
                 </IconButton>
               </Tooltip>
             </div>
