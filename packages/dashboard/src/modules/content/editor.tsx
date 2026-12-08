@@ -1699,7 +1699,7 @@ function WorkspaceFieldGroup({ field, path, readOnly, variantCount, comments, an
         {children}
       </div>
     </details>
-    <div className="absolute end-0 top-1 empty:hidden"><FieldActions label={label} triggerRef={trigger}
+    <div className="absolute end-0 top-1 empty:hidden"><FieldActions label={label} description={field.description} triggerRef={trigger}
       onFocus={editorial && !insideFieldFocus && !focused ? () => requestAnimationFrame(() => {
         if (!trigger.current) return
         if (canMove()) setFocused(true)
@@ -1892,7 +1892,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
     </div>
     {(!readOnly || variant.values !== null) && <FieldRenderer field={{ ...controlField, name, path: name, label: single ? label : language, ...(single && field.description ? { description: field.description } : {}) }}
       modelId={model.id} client={client} locale={variant.locale} localeMetadata={metadata} disabled={readOnly || Boolean(disabled)} showOptional={Boolean(single)} historyPath={path} comments={comments} commentLabel={label} actionOptions={{
-        label: `${label} — ${language}`, triggerRef: reviewTrigger,
+        label: `${label} — ${language}`, description: field.description, triggerRef: reviewTrigger,
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, field.localized, variant.locale, field.path.split('.')) : undefined,
         onReview: !readOnly && !disabled && reviewState?.baseline ? () => setReview(true) : undefined,
         onUseDefault: !readOnly && !disabled && !hasValue && field.defaultValue !== undefined
@@ -2461,6 +2461,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
   const fieldActionProps: ComponentProps<typeof FieldActions> = {
     ...actionOptions,
     label: focusLabel,
+    description: actionOptions?.description ?? field.description,
     triggerRef: actionOptions?.triggerRef ?? focusOpener,
     onCopyLink: copyFieldLink,
     onFocus: canFocus ? () => requestAnimationFrame(() => {

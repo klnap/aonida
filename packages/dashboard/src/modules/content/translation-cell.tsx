@@ -1,12 +1,13 @@
 import { useTranslation } from 'react-i18next'
 import { useFormContext, useWatch } from 'react-hook-form'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { ReactNode, KeyboardEvent } from 'react'
 import { EditorialGridCell, type EditorialGridCellPosition } from '../../components/editorial-grid.js'
 import { Button } from '../../components/ui/button.js'
 import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
 import { Input } from '../../components/ui/input.js'
 import { Textarea } from '../../components/ui/textarea.js'
+import { useFieldInformation } from './editorial-components.js'
 import { icons } from '../../components/icons.js'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
@@ -26,6 +27,8 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
   const { getValues, setValue } = useFormContext()
   const value = useWatch({ name })
   const [editing, setEditing] = useState(false)
+  const actionsTrigger = useRef<HTMLButtonElement>(null)
+  const information = useFieldInformation(label, field.description, actionsTrigger)
   const focusEditor = useCallback((element: HTMLInputElement | HTMLTextAreaElement | null) => {
     element?.focus({ preventScroll: true })
   }, [])
@@ -66,15 +69,19 @@ export function TranslationCell({ position, field, name, label, readOnly, previe
           : <Input ref={focusEditor} aria-label={label} type={field.type === 'number' ? 'number' : 'text'} className={`h-5 ${cellInputClass}`}
             value={value ?? ''} onChange={event => update(event.target.value)} />}
       </div>
-      {!readOnly && <DropdownMenu><DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon-sm"
+      {(!readOnly || information.item) && <DropdownMenu><DropdownMenu.Trigger asChild><Button ref={actionsTrigger} type="button" variant="ghost" size="icon-sm"
         className="[@media(hover:hover)]:opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
         aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu aria-hidden="true" /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
-        <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
-        {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
-        <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={()=>void navigator.clipboard?.readText().then(text=>setValue(name,text,{shouldDirty:true,shouldValidate:true}))}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={clear}><icons.action.delete />{t('localization.grid.clearValue')}</DropdownMenu.Item>
+        {information.item}
+        {!readOnly && <>
+          <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
+          {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
+          <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={()=>void navigator.clipboard?.readText().then(text=>setValue(name,text,{shouldDirty:true,shouldValidate:true}))}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={clear}><icons.action.delete />{t('localization.grid.clearValue')}</DropdownMenu.Item>
+        </>}
       </DropdownMenu.Content></DropdownMenu>}
+      {information.dialog}
     </div>
   </EditorialGridCell>
 }

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { icons } from '../../components/icons.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button.js'
 import { ButtonGroup } from '../../components/ui/button-group.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Field, FieldDescription, FieldError, FieldLabel as ShadcnFieldLabel } from '../../components/ui/field.js'
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../components/ui/dialog.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Heading } from '../../components/ui/typography.js'
@@ -20,8 +21,29 @@ export { PageHeading } from '../../layouts/page.js'
 
 export const editorialMenuDensity = "p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5"
 
-export function FieldActions({ label, onHistory, onReview, onUseDefault, triggerRef, onComments, unresolvedComments, onCopyLink, onCopyValue, onPasteValue, onFocus, onUndo, onRedo, copyFromLocales, translateFromLocales, listActions }: {
+export function useFieldInformation(label: string, value: string | undefined, trigger: RefObject<HTMLButtonElement | null>) {
+  const { t } = useTranslation('dashboard')
+  const [open, setOpen] = useState(false)
+  const description = value?.trim()
+  if (!description) return {}
+  return {
+    item: <DropdownMenu.Item onSelect={() => requestAnimationFrame(() => {
+      if (trigger.current?.isConnected) setOpen(true)
+    })}><icons.status.info aria-hidden="true" />{t('editor.fields.aboutField')}</DropdownMenu.Item>,
+    dialog: <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent finalFocus={trigger}>
+        <DialogHeader><DialogTitle className="wrap-anywhere">{label}</DialogTitle></DialogHeader>
+        <DialogBody>
+          <DialogDescription className="whitespace-pre-wrap wrap-anywhere">{description}</DialogDescription>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>,
+  }
+}
+
+export function FieldActions({ label, description, onHistory, onReview, onUseDefault, triggerRef, onComments, unresolvedComments, onCopyLink, onCopyValue, onPasteValue, onFocus, onUndo, onRedo, copyFromLocales, translateFromLocales, listActions }: {
   label: string
+  description?: string | undefined
   onHistory?: (() => void) | undefined
   onReview?: (() => void) | undefined
   onUseDefault?: (() => void) | undefined
@@ -41,13 +63,14 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
   const { t } = useTranslation('dashboard')
   const fallbackTrigger = useRef<HTMLButtonElement>(null)
   const trigger = triggerRef ?? fallbackTrigger
+  const information = useFieldInformation(label, description, trigger)
   const paste = listActions?.paste ?? onPasteValue
   const undo = listActions?.undo ?? onUndo
   const redo = listActions?.redo ?? onRedo
   const hasReviewActions = Boolean(onComments || onHistory || onReview)
-  const hasFieldActions = Boolean(onFocus || onCopyLink || onCopyValue || paste || undo || redo || onUseDefault || copyFromLocales?.length || translateFromLocales?.length)
+  const hasFieldActions = Boolean(information.item || onFocus || onCopyLink || onCopyValue || paste || undo || redo || onUseDefault || copyFromLocales?.length || translateFromLocales?.length)
   if (!hasReviewActions && !hasFieldActions) return null
-  return <DropdownMenu>
+  return <><DropdownMenu>
     <Tooltip content={t('editor.fields.actions')}>
       <DropdownMenu.Trigger asChild>
         <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost"
@@ -70,6 +93,7 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
       {hasReviewActions && hasFieldActions && <DropdownMenu.Separator />}
       {hasFieldActions && <DropdownMenu.Group>
         <DropdownMenu.Label>{t('editor.menus.fieldActions')}</DropdownMenu.Label>
+        {information.item}
         {onFocus && <DropdownMenu.Item onSelect={onFocus}><icons.control.expand aria-hidden="true" />{t('editor.fields.focus')}</DropdownMenu.Item>}
         {onCopyLink && <DropdownMenu.Item onSelect={onCopyLink}><icons.action.copyLink aria-hidden="true" />{t('editor.fields.copyLink')}</DropdownMenu.Item>}
         {onCopyValue && <DropdownMenu.Item onSelect={onCopyValue}><icons.action.copy aria-hidden="true" />{t('editor.fields.copyValue')}</DropdownMenu.Item>}
@@ -91,7 +115,7 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
         {onUseDefault && <DropdownMenu.Item onSelect={onUseDefault}><icons.action.restore aria-hidden="true" />{t('editor.fields.useDefault')}</DropdownMenu.Item>}
       </DropdownMenu.Group>}
     </DropdownMenu.Content>
-  </DropdownMenu>
+  </DropdownMenu>{information.dialog}</>
 }
 
 export function getDocumentTitle(model: DashboardModel, values: Readonly<Record<string, unknown>>): string | undefined {

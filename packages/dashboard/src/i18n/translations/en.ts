@@ -1037,6 +1037,7 @@ export const en = {
       characters_other: '{{count, number}} characters',
       sharedLabel: 'Shared in all locales',
       accessibleActions: 'Actions for {{field}}',
+      aboutField: 'About this field',
       focusDescription: 'Edit this field in the current document.',
       conditionExplanation: 'Unavailable for the current {{field}} value.',
       characterLimit: '{{count, number}} of {{limit, number}} characters',
