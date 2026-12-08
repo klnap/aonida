@@ -11,7 +11,7 @@ export function SearchField({ className, children }: {
 }) {
   const { t } = useTranslation('dashboard')
   return <InputGroup className={cn('[&>input]:h-full', className)}>
-    <InputGroupAddon className="px-0 ps-2"><icons.navigation.search aria-hidden="true" className="size-4 shrink-0" /></InputGroupAddon>
+    <InputGroupAddon className="px-0 ps-3 pe-1"><icons.navigation.search aria-hidden="true" className="size-4 shrink-0" /></InputGroupAddon>
     {children(t('common.actions.search'))}
   </InputGroup>
 }
