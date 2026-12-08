@@ -198,7 +198,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
             style={{ minWidth: header.column.columnDef.minSize, width: header.column.columnDef.size }}
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
             {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()}
-              className={grid ? '-ms-2' : 'max-w-full gap-1 px-0 text-[13px] leading-5 font-medium hover:bg-transparent'}>
+              className={grid ? '-ms-2' : 'max-w-full gap-1 px-0 text-[13px] leading-5 hover:bg-transparent'}>
               {grid ? label : <span className="min-w-0 max-w-64 truncate">{label}</span>}<SortIcon aria-hidden="true" />
             </Button> : grid || header.column.id === 'select' ? label : <div className="max-w-64 truncate">{label}</div>}
           </TableHead>
@@ -225,7 +225,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
       {options.isLoading ? <div className="px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
         <Empty className="min-h-32 gap-2 rounded-none border-0 p-6">
           <EmptyHeader>
-            <EmptyTitle className="text-[length:inherit] font-normal tracking-normal">{empty?.heading ?? t('collections.table.noMatches')}</EmptyTitle>
+            <EmptyTitle className="text-[length:inherit] tracking-normal">{empty?.heading ?? t('collections.table.noMatches')}</EmptyTitle>
             {empty?.description && <EmptyDescription className="text-[length:inherit]">{empty.description}</EmptyDescription>}
           </EmptyHeader>
         </Empty>}
@@ -237,7 +237,7 @@ function PaginationFooter({ results, pages, prev, next, canPrevious, canNext, on
   canPrevious: boolean; canNext: boolean; onPrevious(): void; onNext(): void
 }) {
   const buttonClass = 'h-auto px-3 py-1.5 text-[13px] leading-5 text-foreground focus-visible:bg-background disabled:bg-transparent! disabled:border-transparent!'
-  return <div className="flex w-full flex-wrap items-center justify-between gap-y-2 border-t border-border bg-background px-3 py-4 text-[13px] leading-5 font-medium text-muted-foreground tabular-nums">
+  return <div className="flex w-full flex-wrap items-center justify-between gap-y-2 border-t border-border bg-background px-3 py-4 text-[13px] leading-5 text-muted-foreground tabular-nums">
     <span className="px-3 py-[5px]">{results}</span>
     <PaginationNav className="mx-0 w-auto justify-end"><PaginationContent className="flex-wrap gap-x-2 gap-y-1">
       <PaginationItem><span className="inline-block px-3 py-[5px]">{pages}</span></PaginationItem>

@@ -136,7 +136,7 @@ function ActivePrompt({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle className="font-heading text-base leading-none font-medium">
+          <AlertDialogTitle className="font-heading text-base leading-none">
             {copy.title}
           </AlertDialogTitle>
           <AlertDialogDescription className="text-sm text-muted-foreground">

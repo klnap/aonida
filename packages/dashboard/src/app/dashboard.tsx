@@ -905,11 +905,11 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
       return row ? <NavigationTree key={entry.id} rows={[row]} expanded={expanded} onToggle={onToggle} /> : null
     }
     if (entry.id === 'favorites') return favorites.length > 0 ? <SidebarMenu key={entry.id} className="mt-2">
-      <SidebarMenuItem><div className="px-3 py-1.5 text-xs font-medium text-sidebar-foreground">{t('productivity.favorites')}</div></SidebarMenuItem>
+      <SidebarMenuItem><div className="px-3 py-1.5 text-xs text-sidebar-foreground">{t('productivity.favorites')}</div></SidebarMenuItem>
       {favorites.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><dashboardIcons.action.favorite aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
     </SidebarMenu> : null
     if (entry.id === 'recents') return recents.length > 0 ? <SidebarMenu key={entry.id} className="mt-2">
-      <SidebarMenuItem><div className="px-3 py-1.5 text-xs font-medium text-sidebar-foreground">{t('productivity.recents')}</div></SidebarMenuItem>
+      <SidebarMenuItem><div className="px-3 py-1.5 text-xs text-sidebar-foreground">{t('productivity.recents')}</div></SidebarMenuItem>
       {recents.map(item => <SidebarMenuItem key={item.id}><SidebarMenuButton onClick={item.run}><dashboardIcons.navigation.recent aria-hidden={true} /><span>{item.label}</span></SidebarMenuButton></SidebarMenuItem>)}
     </SidebarMenu> : null
     return null
@@ -919,7 +919,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     onMobileOpenChangeComplete={onMobileOpenChangeComplete}>
     {settings ? <>
       <SidebarHeader className="shrink-0 gap-3 p-3 pb-0">
-        <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6 font-medium [&_svg]:size-[18px] [&_svg]:stroke-[1.5]"
+        <SidebarMenuButton className="cursor-pointer gap-2.5 text-base leading-6 [&_svg]:size-[18px] [&_svg]:stroke-[1.5]"
           render={<a href={settings.href} aria-label={t('settings.returnToWorkspace')}
             onClick={event => navigateOnPlainClick(event, settings.back)} />}>
           <dashboardIcons.navigation.back aria-hidden="true" className="text-muted-foreground rtl:-scale-x-100" />
@@ -1038,7 +1038,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
         <SidebarMenuButton className="h-11 gap-2.5 py-0 ps-1 rtl:has-[>svg:last-child]:pr-1"
           tooltip={accountName} render={<DropdownMenu.Trigger ref={trigger} />}>
           <Avatar className="size-7" fallback={accountName.slice(0, 2)} />
-          <Text as="span" size="xsmall" weight="plus" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
+          <Text as="span" size="xsmall" leading="compact" className="min-w-0 flex-1 truncate text-start">{accountName}</Text>
           <dashboardIcons.control.selector className="pointer-events-none ms-auto size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" aria-hidden="true" />
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -1059,7 +1059,7 @@ function UserMenu({ theme, onThemeChange, shortcuts, launch, developerUI, openQu
       <div className="flex items-center gap-x-3 overflow-hidden px-2 py-1">
         <Avatar size="small" fallback={accountName.slice(0, 2)} aria-hidden={true} />
         <div className="min-w-0">
-          <Text size="small" weight="plus" leading="compact" className="truncate text-[13px]">{accountName}</Text>
+          <Text size="small" leading="compact" className="truncate text-[13px]">{accountName}</Text>
         </div>
       </div>
       <DropdownMenu.Separator />
@@ -1237,7 +1237,7 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
     <span className={wrap ? 'min-w-0 wrap-anywhere whitespace-normal' : 'min-w-0 truncate'}>{name}</span>
   </span>
   const selectedLabel = selected === allLocaleOption ? allLanguages : current ? localeName(current, metadata, i18n.language) : chooseLocale
-  const itemClass = 'min-h-9 py-1.5 ps-3 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:font-medium [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
+  const itemClass = 'min-h-9 py-1.5 ps-3 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:text-foreground [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
   return <Select value={selected} onValueChange={pick}>
     <Tooltip content={<span className="wrap-anywhere">{selectedLabel}</span>}>
       <Select.Trigger className="w-24 min-w-0 shrink-0 gap-1.5 px-2 text-xs data-[size=default]:h-9 min-[360px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
@@ -1283,7 +1283,7 @@ function PerspectiveSwitcher({ scope, onPick }: { onPick?: ((stage: 'draft' | 'p
     else void navigate({ to: dashboardRoutes.model, params: { model: model.id },
       search: (old: SearchState) => scope.singleton ? context : { ...old, ...context, page: 1 } })
   }
-  const segmentClass = 'inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:bg-neutral-button-pressed data-checked:text-foreground motion-reduce:transition-none sm:px-3 sm:text-sm dark:data-checked:bg-popover'
+  const segmentClass = 'inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:bg-neutral-button-pressed data-checked:text-foreground motion-reduce:transition-none sm:px-3 sm:text-sm dark:data-checked:bg-popover'
   return <RadioGroup className="inline-flex h-8 w-fit shrink-0 items-stretch rounded-full border border-border bg-background dark:bg-muted"
     aria-label={t('publishing.perspective')} value={scope.stage} onValueChange={change}>
     <Radio.Root value="draft" className={segmentClass}>{t('publishing.allContent')}</Radio.Root>

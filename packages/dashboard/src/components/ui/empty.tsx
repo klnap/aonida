@@ -22,7 +22,7 @@ function EmptyMedia({ className, variant = 'default', ...props }: ComponentProps
 }
 
 function EmptyTitle({ className, ...props }: ComponentProps<'div'>) {
-  return <div data-slot="empty-title" className={cn('text-lg font-medium tracking-tight', className)} {...props} />
+  return <div data-slot="empty-title" className={cn('text-lg tracking-tight', className)} {...props} />
 }
 
 function EmptyDescription({ className, ...props }: ComponentProps<'p'>) {

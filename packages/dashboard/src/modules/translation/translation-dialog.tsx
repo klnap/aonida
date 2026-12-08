@@ -153,7 +153,7 @@ export function TranslateDocumentControl({ workspace, model, client, metadata, s
                   {item.current !== undefined && previewText(item.current) && <><Text size="xsmall" className="text-muted-foreground">{t('localization.translateCurrent')}</Text>
                     <Text size="small" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.targetLocale}>{previewText(item.current)}</Text></>}
                   <Text size="xsmall" className="text-muted-foreground">{t('localization.translateProposed')}</Text>
-                  <Text size="small" weight="plus" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.targetLocale}>{previewText(item.proposed)}</Text>
+                  <Text size="small" className="whitespace-pre-wrap wrap-anywhere" lang={suggestion?.targetLocale}>{previewText(item.proposed)}</Text>
                 </div>
               })}
               {suggestion?.fields.filter(item => item.status === 'skipped').map(item => <Text key={item.field} size="xsmall" className="text-muted-foreground">{t('localization.translateSkipped', { field: model.fields.find(candidate => candidate.name === item.field)?.label ?? item.field, reason: item.reason })}</Text>)}

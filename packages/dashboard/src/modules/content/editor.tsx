@@ -1206,7 +1206,7 @@ export function DocumentEditor(props: {
     {props.assetPreview}
     {message && <Text size="small" className="wrap-anywhere text-destructive" role="alert">{message}</Text>}
     {validationSummary.length > 0 && <Container role="region" aria-labelledby="editor-validation-summary" className="grid gap-2">
-      <Text id="editor-validation-summary" size="small" weight="plus">{t('editor.document.validationSummary', { count: validationSummary.length })}</Text>
+      <Text id="editor-validation-summary" size="small">{t('editor.document.validationSummary', { count: validationSummary.length })}</Text>
       <ul className="grid gap-1">
         {validationSummary.map((item, index) => <li key={`${item.key}:${index}`} className="flex min-w-0 flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="ghost" className="min-w-0 justify-start" onClick={() => openField(item.key)}>{item.label}</Button>
@@ -1215,10 +1215,10 @@ export function DocumentEditor(props: {
       </ul>
     </Container>}
     {issues.length > 0 && <Container>
-      <Text size="small" weight="plus">{t('editor.document.publicationValidation')}</Text>
+      <Text size="small">{t('editor.document.publicationValidation')}</Text>
       <ul className="mt-2 grid gap-2">
         {issues.map((issue, index) => <li key={index} className="flex flex-wrap items-center gap-2">
-          <Text size="small"><strong>{issue.locale ? localeName(issue.locale, props.localeMetadata) : t('common.status.shared')}</strong> · {fieldIssueMessage(t, issue)}</Text>
+          <Text size="small"><strong className="font-normal">{issue.locale ? localeName(issue.locale, props.localeMetadata) : t('common.status.shared')}</strong> · {fieldIssueMessage(t, issue)}</Text>
           {!props.allLocales && issue.locale && issue.locale !== props.locale
             ? <Button variant="secondary" size="sm" onClick={() => props.onOpenLocale?.(issue.locale!)}><icons.action.openExternal aria-hidden />{t('editor.document.openLocale')}</Button>
             : integrityFieldKey(issue) && <Button variant="secondary" size="sm" onClick={() => openField(integrityFieldKey(issue)!)}><icons.action.move aria-hidden />{t('editor.document.outline.jump')}</Button>}
@@ -1275,14 +1275,14 @@ export function DocumentEditor(props: {
         <FocusModal.Body>
           <div className="mx-auto grid max-w-xl gap-4 px-4 py-6 sm:px-6">
             <FocusModal.Description className="text-muted-foreground">{t('localization.copyMissingDescription')}</FocusModal.Description>
-            <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.sourceLocale')}</Text>
+            <label className="grid gap-1.5"><Text size="small">{t('localization.sourceLocale')}</Text>
               <Select value={copyMissingSource} onValueChange={setCopyMissingSource} disabled={copyMissingBusy}>
                 <Select.Trigger aria-label={t('localization.sourceLocale')}><Select.Value /></Select.Trigger><Select.Content>
                   {props.workspace.locales.map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={props.localeMetadata} /></Select.Item>)}
                 </Select.Content>
               </Select>
             </label>
-            <label className="grid gap-1.5"><Text size="small" weight="plus">{t('localization.targetLocale')}</Text>
+            <label className="grid gap-1.5"><Text size="small">{t('localization.targetLocale')}</Text>
               <Select value={copyMissingTarget} onValueChange={setCopyMissingTarget} disabled={copyMissingBusy}>
                 <Select.Trigger aria-label={t('localization.targetLocale')}><Select.Value /></Select.Trigger><Select.Content>
                   {props.workspace.locales.filter(item => item.locale !== copyMissingSource).map(item => <Select.Item key={item.locale} value={item.locale}><LocaleLabel locale={item.locale} metadata={props.localeMetadata} /></Select.Item>)}
@@ -1300,7 +1300,7 @@ export function DocumentEditor(props: {
     </FocusModal>}
     {recoveryEligible && (recoveryWarning || unparsed) && saveStatus !== 'saved' && <Text size="small" role="status" className="text-muted-foreground">{t('editor.document.discardRecovery')}</Text>}
     {recoveryAvailable && recoveryRecords.length > 0 && <div className="grid gap-2 rounded-md border border-border p-3">
-      <Text size="small" weight="plus">{t('editor.document.recoveredDrafts')}</Text>
+      <Text size="small">{t('editor.document.recoveredDrafts')}</Text>
       {recoveryRecords.map(record => <div key={record.id} className="flex flex-wrap items-center gap-2">
         <Text size="xsmall" className="me-auto text-muted-foreground">{t('editor.document.recoverySnapshot', { date: formatDate(new Date(record.updated).toISOString(), i18n.language), count: record.entries.length, version: record.version })}</Text>
         <Button size="sm" variant="secondary" disabled={hasPendingEdits()} onClick={() => {
@@ -1885,7 +1885,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocused(false)
     }}>
     <div className="flex flex-wrap items-center gap-2 empty:hidden data-[translation-readonly=true]:py-3" data-translation-readonly={readOnly && variant.values === null}>
-      {!single && readOnly && variant.values === null && <Text size="small" weight="plus"><LocaleLabel locale={variant.locale} metadata={metadata} /></Text>}
+      {!single && readOnly && variant.values === null && <Text size="small"><LocaleLabel locale={variant.locale} metadata={metadata} /></Text>}
       {readOnly && variant.values === null ? <Badge>{t('editor.document.notPublished')}</Badge> : !explicit && !hasValue ? <Badge>{field.defaultValue === undefined ? t('common.status.missing') : t('editor.fields.defaultAvailable')}</Badge>
         : !explicit && <Text as="span" size="xsmall" className="text-muted-foreground">{t('editor.document.unsavedShort')}</Text>}
       {reviewState && <Badge>{t(reviewLabels[reviewState.status])}</Badge>}

@@ -93,7 +93,7 @@ export function AccountSettings() {
 
   const sections: Record<string, ReactNode> = {
     profile: <Container className="grid gap-1 p-5">
-      <Text size="small" weight="plus">{account?.account?.name}</Text>
+      <Text size="small">{account?.account?.name}</Text>
       <Text size="small" className="text-muted-foreground">{account?.account?.email}</Text>
     </Container>,
     security: <Container className="p-5">
@@ -114,7 +114,7 @@ export function AccountSettings() {
         {sessions.isError ? <Text size="small" className="text-destructive">{t('account.sessionsFailed')}</Text> : <ul className="grid gap-3">
           {(sessions.data ?? []).map(session => <li key={session.token} className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <Text size="small" weight="plus" className="truncate">{session.userAgent ?? t('account.unknownDevice')}{session.current ? ` · ${t('account.thisSession')}` : ''}</Text>
+              <Text size="small" className="truncate">{session.userAgent ?? t('account.unknownDevice')}{session.current ? ` · ${t('account.thisSession')}` : ''}</Text>
               <Text size="xsmall" className="text-muted-foreground">{t('account.expires', { date: new Date(session.expiresAt).toLocaleString() })}</Text>
             </div>
             {!session.current && <Button type="button" size="sm" variant="destructive" loading={revokingSession === session.token} disabled={sessionActionPending} onClick={() => void revokeSession(session.token)}><icons.action.revoke aria-hidden />{t('account.revoke')}</Button>}

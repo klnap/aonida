@@ -71,7 +71,7 @@ function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scop
     columns: [relatedHierarchyColumns.accessor('title', { header: relation, cell: ({ row }) => <Link to={dashboardRoutes.document} params={{ model: relatedModel, id: row.original.id }} search={{ locale, stage }} className="underline-offset-4 hover:text-foreground hover:underline">{row.original.title}</Link> })],
   })
   return <div className="grid gap-2">
-    <Text size="xsmall" className="font-medium text-muted-foreground">{relation}</Text>
+    <Text size="xsmall" className="text-muted-foreground">{relation}</Text>
     {result.isPending ? <Skeleton className="h-12 w-full" /> : result.isError ? <Text role="alert" size="small" className="text-destructive">{dashboardErrorMessage(t, result.error)}</Text>
       : <DataTable instance={table}><DataTable.Surface>
         <DataTable.Table emptyState={{ empty: { heading: t('hierarchy.related.empty') }, filtered: { heading: t('hierarchy.related.empty') } }} />

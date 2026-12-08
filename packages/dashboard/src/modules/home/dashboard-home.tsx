@@ -386,7 +386,7 @@ function EditorialFeed({ bootstrap, mode, locale, onOpen }: {
             className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
             <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />
             <span className="grid min-w-0 flex-1 gap-0.5">
-              <Text as="span" size="small" weight="plus" className="truncate">{model.singleton ? model.label : entry.title ?? t('collections.table.document')}</Text>
+              <Text as="span" size="small" className="truncate">{model.singleton ? model.label : entry.title ?? t('collections.table.document')}</Text>
               <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 {!model.singleton && <span className="min-w-0 truncate">{model.labels?.plural ?? model.label}</span>}
                 {entry.locale && <LocaleLabel locale={entry.locale} metadata={bootstrap.localeMetadata} />}
@@ -480,7 +480,7 @@ function PreferenceRows({ entries, status = 'ready', empty, emptyDescription, sc
           className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-start outline-hidden hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30">
             {Icon && <Icon aria-hidden={true} className="size-4 shrink-0 text-muted-foreground" />}
           <span className="grid min-w-0 flex-1 gap-0.5">
-            <Text as="span" size="small" weight="plus" className="truncate">{label}</Text>
+            <Text as="span" size="small" className="truncate">{label}</Text>
             {detail && <Text as="span" size="xsmall" className="truncate text-muted-foreground">{detail}</Text>}
           </span>
           <dashboardIcons.control.right aria-hidden="true" className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />

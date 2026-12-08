@@ -252,13 +252,13 @@ export function MediaWorkspace(props: Props) {
         {query.isFetching && catalog && !query.isError && (!query.isPlaceholderData || docs.length > 0) && <Text size="small" role="status" className="text-muted-foreground">{t('media.updating')}</Text>}
         {invalidRange ? <Text size="small" role="alert" className="text-destructive">{t('media.invalidRange')}</Text> :
           query.isError && !catalog ? <ErrorPanel title={t('media.loadFailed')} error={query.error} retrying={query.isFetching} retry={() => void query.refetch()} /> :
-          !models.length ? <Empty className="min-h-28 gap-2 rounded-lg border border-border bg-muted/30 p-6 text-muted-foreground"><EmptyHeader><EmptyTitle className="text-sm font-medium tracking-normal">{t('media.noCollections')}</EmptyTitle></EmptyHeader></Empty> :
+          !models.length ? <Empty className="min-h-28 gap-2 rounded-lg border border-border bg-muted/30 p-6 text-muted-foreground"><EmptyHeader><EmptyTitle className="text-sm tracking-normal">{t('media.noCollections')}</EmptyTitle></EmptyHeader></Empty> :
           query.isPending || (query.isPlaceholderData && !docs.length) ? <div role="status" aria-label={t('media.loading')} className={table
             ? 'grid gap-2 divide-y divide-border'
             : 'grid grid-cols-[repeat(auto-fill,minmax(min(126px,100%),1fr))] gap-2.5 md:grid-cols-[repeat(auto-fill,minmax(min(150px,100%),1fr))]'}>
             {Array.from({ length: 8 }, (_, i) => <Skeleton className={table ? 'h-10 w-full' : 'aspect-square w-full'} key={i} />)}
           </div> :
-          !docs.length ? query.isError ? null : <Empty className="min-h-28 gap-2 rounded-lg border border-border bg-muted/30 p-6 text-muted-foreground"><EmptyHeader><EmptyTitle className="text-sm font-medium tracking-normal">{state.q || hasFilters ? t('media.noMatches') : t('media.noAssets')}</EmptyTitle></EmptyHeader></Empty> :
+          !docs.length ? query.isError ? null : <Empty className="min-h-28 gap-2 rounded-lg border border-border bg-muted/30 p-6 text-muted-foreground"><EmptyHeader><EmptyTitle className="text-sm tracking-normal">{state.q || hasFilters ? t('media.noMatches') : t('media.noAssets')}</EmptyTitle></EmptyHeader></Empty> :
           <>
             {multiple && <div className="flex min-h-8 items-center gap-3 text-sm [&>label]:inline-flex [&>label]:items-center [&>label]:gap-1.5">
               <label><Checkbox aria-label={t('media.selectPage')} disabled={!rowsCurrent} checked={allSelected} indeterminate={!allSelected && eligible.some(asset => selection.has(mediaKey(asset)))} onCheckedChange={value => togglePage(value === true)} /> {t('media.selectPage')}</label>
@@ -304,7 +304,7 @@ export function MediaWorkspace(props: Props) {
   const feedback = <>
     {mutationError !== undefined && <Text size="small" role="alert" className="wrap-anywhere text-destructive">{messageText(t, mutationError)}</Text>}
     {!!results.length && <div className="rounded-lg border border-border p-2.5 text-sm" role="status">
-      <strong>{t('media.deleteResults')}</strong>
+      <strong className="font-normal">{t('media.deleteResults')}</strong>
       <ul>{results.map(item => <li key={mediaKey(item)}>
         {item.filename ?? item.id} · {item.status === 'pending' ? t('media.pendingCleanup') : t(`media.uploadStatus.${item.status}`)}
         {(item.status === 'blocked' || item.status === 'failed') && <> · {deleteResultMessage(item)}</>}

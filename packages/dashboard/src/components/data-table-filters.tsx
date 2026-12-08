@@ -76,7 +76,7 @@ function ConditionSelect({ label, value, options, disabled, focusOnMount, connec
 }) {
   return <Select value={value || null} disabled={disabled ?? false} items={Object.fromEntries(options.map(option => [option.value, option.label]))} onValueChange={onChange}>
     <Select.Trigger autoFocus={focusOnMount ?? false} aria-label={label} size={connector ? "sm" : "default"}
-      className={connector ? "w-fit text-xs font-medium data-[size=sm]:h-6" : "w-full min-w-0"}><Select.Value placeholder={label} /></Select.Trigger>
+      className={connector ? "w-fit text-xs data-[size=sm]:h-6" : "w-full min-w-0"}><Select.Value placeholder={label} /></Select.Trigger>
     <Select.Content>
       {options.map(option => <Select.Item key={option.value} value={option.value} disabled={option.disabled ?? false}>{option.label}</Select.Item>)}
     </Select.Content>
@@ -184,7 +184,7 @@ export function DataTableFilters({ fields, applied, expression, onApply, validat
       <Drawer.Trigger render={<Button ref={triggerRef} type="button" size="icon-sm" variant="ghost" className="relative"
         aria-label={count ? t('collections.filterBuilder.active', { count }) : t('collections.filterBuilder.title')} />}>
         <icons.action.filter aria-hidden="true" />
-        {count > 0 && <span aria-hidden="true" className="pointer-events-none absolute -end-1 -top-1 min-w-3.5 rounded-full bg-information-surface px-0.5 text-center text-[10px] leading-3.5 font-medium text-information tabular-nums">{count}</span>}
+        {count > 0 && <span aria-hidden="true" className="pointer-events-none absolute -end-1 -top-1 min-w-3.5 rounded-full bg-information-surface px-0.5 text-center text-[10px] leading-3.5 text-information tabular-nums">{count}</span>}
       </Drawer.Trigger>
     </Tooltip>
     <Drawer.Content>

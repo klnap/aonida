@@ -218,7 +218,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
             }}
             contentClassName="px-3 py-3 sm:px-4">
             {groups.map(group => group.rows.length ? <CommandGroup key={group.id} heading={group.label}
-              data-slot="command-group" className="overflow-hidden pb-3 text-foreground **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground">
+              data-slot="command-group" className="overflow-hidden pb-3 text-foreground **:[[cmdk-group-heading]]:px-3 **:[[cmdk-group-heading]]:pt-2 **:[[cmdk-group-heading]]:pb-2 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:text-muted-foreground">
               {group.rows.map(entry => <CommandItem key={entry.id} value={entry.id} onSelect={entry.run}
                 variant={entry.destructive ? "destructive" : "default"} className="min-h-9 cursor-pointer px-3 py-2">
                 {entry.icon && <entry.icon aria-hidden />}
@@ -233,7 +233,7 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
               {!pending && !failed && !hasRows && <Empty className="min-h-32 gap-2 rounded-none border-0 p-6 text-muted-foreground sm:min-h-[236px]">
                 <EmptyHeader>
                   <EmptyMedia><dashboardIcons.navigation.search className="size-5" aria-hidden="true" /></EmptyMedia>
-                  <EmptyTitle className="text-sm font-medium tracking-normal text-foreground">{t(term ? 'productivity.noMatches' : 'productivity.searchPrompt')}</EmptyTitle>
+                  <EmptyTitle className="text-sm tracking-normal text-foreground">{t(term ? 'productivity.noMatches' : 'productivity.searchPrompt')}</EmptyTitle>
                 </EmptyHeader>
                 {term && <EmptyDescription>{t('productivity.searchDescription')}</EmptyDescription>}
               </Empty>}

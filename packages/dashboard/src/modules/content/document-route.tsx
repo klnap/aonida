@@ -379,7 +379,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderLocalizationValue={(field, value, valueLocale) => <FieldValue field={field} value={value} locale={valueLocale ?? locale} metadata={localeMetadata} />}
       onLocalizationSaved={refreshLocalization} onUnpublishLocale={unpublishLocale} onOpenLocale={openLocale}
       onOpenCreatedTranslation={targetLocale => openWorkingDocument(displayedDocument.id, targetLocale)} />
-  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong>{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
+  </> : missingLocale ? <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><LocaleFlag flag={locale ? localeMetadata?.[locale]?.flag : null} size={18} /><strong className="font-normal">{t('editor.document.translationMissingTitle', { locale: localeName(locale ?? '', localeMetadata) })}</strong><span>{t('editor.document.noTranslation')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.switchToWorking')}</Button>}</div> : singleton && writable ? <CreateDocumentForm model={model} client={dashboardClient} locale={locale} localeMetadata={localeMetadata} singleton onCreated={created => {
     refreshMediaQueries(queryClient, !!model.upload)
     onDocument(created)
     void onRefresh()
@@ -388,7 +388,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       run: () => openWorkingDocument(created.id, created.locale ?? locale),
     } })
     void navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' } })
-  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><icons.content.file /><strong>{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.viewWorking')}</Button>}</div>
+  }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><icons.content.file /><strong className="font-normal">{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}><icons.content.document aria-hidden />{t('editor.document.viewWorking')}</Button>}</div>
   const canWriteRelated = (id: string) => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload))
   const tree = hierarchyQuery.data
@@ -628,7 +628,7 @@ function AssetPreview({ model, document, client, flush, onSaved, writable }: { w
   })
   const schemaSupportsEditor = model.fields.some(field => field.name === 'framing' && field.type === 'mediaFraming')
   return <Container className="my-4 overflow-hidden [&_img]:mx-auto [&_img]:max-h-[65vh] [&_img]:object-contain [&_video]:mx-auto [&_video]:max-h-[65vh] [&_video]:object-contain [&_audio]:mx-auto [&_audio]:max-w-3xl">
-    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><div><strong>{metadata.data.filename}</strong><span>{metadata.data.contentType} · {formatFileSize(metadata.data.size, i18n.language)}{metadata.data.width && metadata.data.height ? ` · ${t('media.pixelDimensions', { width: metadata.data.width, height: metadata.data.height })}` : ''}</span></div>{writable && visual && schemaSupportsEditor && <Button size="sm" variant="secondary" onClick={() => void (flush.current?.() ?? Promise.resolve(document)).then(setEditing).catch(() => undefined)}><icons.action.edit aria-hidden />{metadata.data.kind === 'video' ? t('editor.document.editVideo') : t('editor.document.editImage')}</Button>}</div>
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><div><strong className="font-normal">{metadata.data.filename}</strong><span>{metadata.data.contentType} · {formatFileSize(metadata.data.size, i18n.language)}{metadata.data.width && metadata.data.height ? ` · ${t('media.pixelDimensions', { width: metadata.data.width, height: metadata.data.height })}` : ''}</span></div>{writable && visual && schemaSupportsEditor && <Button size="sm" variant="secondary" onClick={() => void (flush.current?.() ?? Promise.resolve(document)).then(setEditing).catch(() => undefined)}><icons.action.edit aria-hidden />{metadata.data.kind === 'video' ? t('editor.document.editVideo') : t('editor.document.editImage')}</Button>}</div>
     {visual && usage ? <AssetUsagePreview usage={usage} client={client} /> : metadata.data.kind === 'audio' ? <MediaPlayer labels={{ playPause: t('media.player.playPause'), play: t('media.player.play'), pause: t('media.player.pause'), seek: t('media.player.seek'),
       muteUnmute: t('media.player.muteUnmute'), mute: t('media.player.mute'), unmute: t('media.player.unmute'), volume: t('media.player.volume'),
       playbackSpeed: t('media.player.playbackSpeed'), fullscreen: t('media.player.fullscreen'),
@@ -677,7 +677,7 @@ function FieldValue({ field, value, locale, metadata }: { field: DashboardField;
             : t('editor.fields.array.itemNumber', { number: index + 1 })
           return <li key={typeof record?.id === 'string' ? record.id : index} className="min-w-0 border-b border-border py-2 last:border-b-0">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <Text size="xsmall" weight="plus" className="wrap-anywhere">{title}</Text>
+              <Text size="xsmall" className="wrap-anywhere">{title}</Text>
               {typeof record?.id === 'string' && <code className="min-w-0 wrap-anywhere text-xs text-muted-foreground">{record.id}</code>}
             </div>
             {(field.type === 'blocks' ? block?.fields : field.fields)?.map(child =>
@@ -909,9 +909,9 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                 {revisions.isError ? <InlineError error={revisions.error} retrying={revisions.isFetching} retry={() => void revisions.refetch()} /> : revisions.isPending ? <Text size="small" role="status">{t('editor.document.loadingRevisions')}</Text>
                   : !revisions.data.docs.length ? <Text size="small" className="text-muted-foreground">{t('editor.document.noRevisions')}</Text>
                   : revisions.data.docs.map(revision => <div key={revision.id} className="grid gap-2 border-b border-border pb-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2"><Text size="small" weight="plus">{t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })}</Text><Text size="xsmall" className="text-muted-foreground">{formatDate(revision.createdAt, i18n.language)}</Text></div>
+                    <div className="flex flex-wrap items-center justify-between gap-2"><Text size="small">{t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })}</Text><Text size="xsmall" className="text-muted-foreground">{formatDate(revision.createdAt, i18n.language)}</Text></div>
                     <Text size="xsmall" className="text-muted-foreground">{t('editor.document.revisionVersion', { version: revision.version, scope: revision.locale ? localeName(revision.locale, metadata) : revision.scope === 'shared' ? t('editor.document.sharedFields') : revision.scope })}{revision.actorId ? ` · ${revision.actorId}` : ''}</Text>
-                    {revision.checkpoint && <Text size="small" weight="plus">{revision.checkpoint.name}</Text>}
+                    {revision.checkpoint && <Text size="small">{revision.checkpoint.name}</Text>}
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{revision.changedFields.join(', ')}</Text> : null}
                     <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><icons.action.preview aria-hidden />{t('editor.document.viewRevision')}</Button>
                       <Button size="sm" variant="ghost" onClick={() => compare(revision)}><icons.content.collection aria-hidden />{t('editor.document.compare')}</Button>
@@ -942,7 +942,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                 {activity.isError ? <InlineError error={activity.error} retrying={activity.isFetching} retry={() => void activity.refetch()} /> : activity.isPending ? <Text size="small" role="status">{t('editor.document.loadingChangelog')}</Text>
                   : !selectedActivity?.length ? <Text size="small" className="text-muted-foreground">{field ? t('editor.document.historyNoFieldChanges') : t('editor.document.historyNoOperations')}</Text>
                   : selectedActivity.map(record => <article key={record.id} className="grid gap-2 border-b border-border pb-3">
-                    <Text size="small" weight="plus">{Object.hasOwn(activityLabels, record.action) ? activityLabels[record.action] : record.action} · {formatDate(record.createdAt, i18n.language)}</Text>
+                    <Text size="small">{Object.hasOwn(activityLabels, record.action) ? activityLabels[record.action] : record.action} · {formatDate(record.createdAt, i18n.language)}</Text>
                     <Text size="xsmall" className="text-muted-foreground">{[record.actor.id, record.locale ? localeName(record.locale, metadata) : record.scope, record.versionAfter === undefined ? undefined : `v${record.versionAfter}`].filter(Boolean).join(' · ')}</Text>
                     {record.changes.length ? record.changes.map((item, index) => <ActivityChangeView key={index} value={item} />)
                       : <Text size="xsmall" className="text-muted-foreground">{t('editor.document.noFieldChanges')}</Text>}
@@ -1035,7 +1035,7 @@ function RevisionSnapshot({ client, model, document, revision }: {
     if (value === undefined || field.trackChanges === false) return null
     if (field.type === 'group') return showFields(field.fields ?? [], path)
     return <div key={field.path} className="grid gap-1">
-      <Text size="xsmall" weight="plus">{field.label ?? path.join(' / ')}</Text>
+      <Text size="xsmall">{field.label ?? path.join(' / ')}</Text>
       <RevisionValue value={value} field={field} />
     </div>
   })
@@ -1052,7 +1052,7 @@ function ActivityChangeView({ value }: { value: import('@aonida/backend/browser'
   const afterKind = isRecord(value.after) ? value.after.kind : undefined
   const before = beforeKind === 'value' && isRecord(value.before) ? value.before.value : undefined
   const after = afterKind === 'value' && isRecord(value.after) ? value.after.value : undefined
-  return <div className="grid gap-2 rounded-md bg-muted p-2 text-xs sm:grid-cols-[minmax(100px,180px)_75px_minmax(0,1fr)]"><strong>{path || t('editor.document.historyContent')}</strong><span className="text-muted-foreground data-[kind=added]:text-success data-[kind=removed]:text-destructive" data-kind={String(value.kind ?? 'modified')}>{t(`history.values.${String(value.kind ?? 'modified')}`, { defaultValue: humanize(String(value.kind ?? 'modified')) })}</span><div className="flex min-w-0 flex-wrap gap-2 wrap-anywhere text-muted-foreground"><span>{beforeKind === 'redacted' ? t('editor.document.historyRedacted') : beforeKind === 'missing' || before === undefined ? '—' : summarizeRichTextChange(before, t)}</span><span aria-hidden="true">→</span><span>{afterKind === 'redacted' ? t('editor.document.historyRedacted') : afterKind === 'missing' || after === undefined ? '—' : summarizeRichTextChange(after, t)}</span></div></div>
+  return <div className="grid gap-2 rounded-md bg-muted p-2 text-xs sm:grid-cols-[minmax(100px,180px)_75px_minmax(0,1fr)]"><strong className="font-normal">{path || t('editor.document.historyContent')}</strong><span className="text-muted-foreground data-[kind=added]:text-success data-[kind=removed]:text-destructive" data-kind={String(value.kind ?? 'modified')}>{t(`history.values.${String(value.kind ?? 'modified')}`, { defaultValue: humanize(String(value.kind ?? 'modified')) })}</span><div className="flex min-w-0 flex-wrap gap-2 wrap-anywhere text-muted-foreground"><span>{beforeKind === 'redacted' ? t('editor.document.historyRedacted') : beforeKind === 'missing' || before === undefined ? '—' : summarizeRichTextChange(before, t)}</span><span aria-hidden="true">→</span><span>{afterKind === 'redacted' ? t('editor.document.historyRedacted') : afterKind === 'missing' || after === undefined ? '—' : summarizeRichTextChange(after, t)}</span></div></div>
 }
 
 function summarizeRichTextChange(input: unknown, t: TFunction<'dashboard'>): string {

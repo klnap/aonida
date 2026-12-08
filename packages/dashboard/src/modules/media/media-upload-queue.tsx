@@ -204,7 +204,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     </div>
     {!!uploads.length && <div className="mt-3 border-t border-border pt-2 [&>ul]:max-h-48 [&>ul]:overflow-auto [&_li]:grid [&_li]:grid-cols-[minmax(0,1fr)_auto] [&_li]:gap-x-3 [&_li]:gap-y-1 [&_li]:py-1.5 [&_li]:wrap-anywhere [&_small]:col-span-full [&_small]:text-muted-foreground">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Text size="small" weight="plus" role="status">{t('media.uploadedCount', { count: complete, total: uploads.length })}</Text>
+        <Text size="small" role="status">{t('media.uploadedCount', { count: complete, total: uploads.length })}</Text>
         <div className="ms-auto flex flex-wrap items-center gap-2">
           {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping}
             onClick={() => { stop.current = true; setStopping(true) }}>

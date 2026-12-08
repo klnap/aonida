@@ -180,7 +180,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
               const title = direction === 'incoming' ? entry.sourceTitle : entry.targetTitle ?? relatedId
               const perspective = dependencyStage === 'published' && relatedModel?.publishing ? 'published' : 'draft'
               return <li key={JSON.stringify([relatedId, entry.path, entry.locale, index])} className="grid gap-1 py-2">
-                <Text size="small" weight="plus" className="break-all">{title}</Text>
+                <Text size="small" className="break-all">{title}</Text>
                 <Text size="small" className="wrap-anywhere text-muted-foreground">{[relatedModel?.label, entry.path, entry.locale ?? t('common.status.shared')].filter(Boolean).join(' · ')}</Text>
                 {(entry.available === false || (direction === 'incoming' && entry.sourceTrashed)) && <div>
                   <StatusBadge color="grey">{t(entry.sourceTrashed ? 'trash.inTrash' : 'integrity.unavailable')}</StatusBadge>
@@ -227,7 +227,7 @@ export function RemovalImpactDrawer({ impact, title, onClose }: { impact: Impact
         {impact.dependencies.length > 0 && <>
           <Heading level="h3" className="mt-4">{t('integrity.blockingDependencies')}</Heading>
           <ul className="divide-y divide-border">{impact.dependencies.map((entry, index) => <li key={JSON.stringify([entry.sourceId, entry.path, index])} className="grid gap-1 py-2">
-            <Text size="small" weight="plus">{entry.sourceTitle}</Text>
+            <Text size="small">{entry.sourceTitle}</Text>
             <Text size="xsmall" className="break-all text-muted-foreground">{entry.sourceModel} · {entry.path} · {entry.locale ?? t('common.status.shared')} · {t(entry.stage === 'published' ? 'common.status.published' : 'publishing.draftPerspective')}</Text>
           </li>)}</ul>
           {impact.dependencies.length === 25 && <Text size="xsmall" className="text-muted-foreground">{t('integrity.dependencyLimit')}</Text>}

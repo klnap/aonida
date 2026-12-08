@@ -83,7 +83,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
   const collapseLabel = t('developer.queryPlayground.results.collapseAll')
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={t('developer.queryPlayground.results.result')}>
     <header className={queryPanelHeader}>
-      <Text weight="plus" size="small">{t('developer.queryPlayground.results.result')}</Text>
+      <Text size="small">{t('developer.queryPlayground.results.result')}</Text>
       <div className="flex flex-wrap items-center gap-1.5">
         <WordWrap wrapped={wrapped} onChange={onWrap} />
         {execution && expanded && <>
@@ -102,7 +102,7 @@ export function QueryResult({ execution, wrapped, onWrap, emptyLabel }: {
       </div>
     </header>
     {!execution || !expanded ? <Empty className="min-h-0 flex-1 rounded-none border-0 bg-muted/60 p-4" role="status">
-      <EmptyHeader><EmptyTitle className="text-sm font-normal text-muted-foreground">{emptyLabel}</EmptyTitle></EmptyHeader>
+      <EmptyHeader><EmptyTitle className="text-sm text-muted-foreground">{emptyLabel}</EmptyTitle></EmptyHeader>
     </Empty> : <div ref={scroller} onScroll={event => { execution.scroll.top = event.currentTarget.scrollTop; execution.scroll.left = event.currentTarget.scrollLeft }}
       className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-muted/60 px-4 py-3 font-['Roboto_Mono',monospace] text-[13px] leading-6" dir="ltr">
       {raw ? <pre className={wrapped ? 'whitespace-pre-wrap wrap-anywhere' : 'w-max'}>{rawSource}</pre>

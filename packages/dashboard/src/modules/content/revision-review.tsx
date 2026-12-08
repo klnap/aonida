@@ -197,7 +197,7 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
       ? changedWords(change.before, change.after) : undefined
     return <article key={change.key} className="grid gap-3 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Text size="small" weight="plus">{change.field.label ?? change.path.join(' / ')}</Text>
+        <Text size="small">{change.field.label ?? change.path.join(' / ')}</Text>
         <div className="flex items-center gap-2">{change.scope.locale
           ? <LocaleLabel locale={change.scope.locale} metadata={metadata} />
           : change.scope.shared && <Text size="xsmall" className="text-muted-foreground">{t('history.values.shared')}</Text>}

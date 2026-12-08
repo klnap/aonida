@@ -16,8 +16,8 @@ function Table({ className, appearance = "table", ...props }: React.ComponentPro
           className={cn(
             "w-full caption-bottom text-[13px] leading-5 font-normal text-muted-foreground",
             appearance === "grid"
-              ? "[&_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit] [&_:is([data-slot=badge],[data-slot=button])]:font-normal"
-              : "[&_tbody_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit] [&_tbody_:is([data-slot=badge],[data-slot=button])]:font-normal",
+              ? "[&_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit]"
+              : "[&_tbody_:is([data-slot=badge],[data-slot=button])]:[font-size:inherit]",
             className
           )}
           {...props}
@@ -84,8 +84,9 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        grid ? "h-10 px-2 text-left align-middle font-normal whitespace-nowrap [&:has([role=checkbox])]:pr-0"
-          : cn(cellSpacing, "text-start font-medium"),
+        "font-normal",
+        grid ? "h-10 px-2 text-left align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0"
+          : cn(cellSpacing, "text-start"),
         className
       )}
       {...props}

@@ -148,7 +148,7 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
           {orderedColumns.map(({ id, label: language, header }, index) => <th key={id} scope="col" tabIndex={0}
             aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
             data-drop-edge={dropTarget?.id === id ? dropTarget.edge : undefined}
-            className={`relative h-10 bg-muted p-0 text-start font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-interactive
+            className={`relative h-10 bg-muted p-0 text-start font-normal focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-interactive
               after:pointer-events-none after:absolute after:inset-y-0 after:z-10 after:hidden after:w-0.5 after:bg-interactive
               data-[drop-edge=before]:after:start-0 data-[drop-edge=after]:after:end-0 data-[drop-edge]:after:block ${cellBorder}`}
             onKeyDown={event => {
@@ -272,7 +272,7 @@ function GridRowHeader({ label, height, resizeLabel, automaticHeight, onResize }
     delete handle.dataset.resizing
   }
 
-  return <th scope="row" className={`sticky start-0 z-10 bg-muted px-4 py-3 text-start font-medium wrap-anywhere ${cellBorder}`}>
+  return <th scope="row" className={`sticky start-0 z-10 bg-muted px-4 py-3 text-start font-normal wrap-anywhere ${cellBorder}`}>
     {label}
     <div role="separator" aria-orientation="horizontal" aria-label={resizeLabel} aria-keyshortcuts="ArrowUp ArrowDown Home"
       aria-valuemin={minRowHeight} aria-valuemax={maxRowHeight} aria-valuenow={height ?? minRowHeight}

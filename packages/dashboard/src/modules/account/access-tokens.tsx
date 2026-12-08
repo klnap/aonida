@@ -109,7 +109,7 @@ export function AccessTokens() {
     </div>
     {secret && <Alert variant="warning">
       <div className="grid gap-2">
-        <Text size="small" weight="plus">{t('account.tokens.secretTitle')}</Text>
+        <Text size="small">{t('account.tokens.secretTitle')}</Text>
         <Text size="small">{t('account.tokens.secretDescription')}</Text>
         <code className="block break-all rounded-md bg-background p-2 text-xs">{secret}</code>
         <div className="flex gap-2">
@@ -127,13 +127,13 @@ export function AccessTokens() {
             <Select.Trigger id="token-expiry"><Select.Value /></Select.Trigger>
             <Select.Content>{['7', '30', '90', '365'].map(value => <Select.Item key={value} value={value}>{t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
           </Select></Field>
-        <fieldset className="grid gap-2"><legend className="text-foreground text-sm font-medium">{t('account.tokens.capabilities')}</legend>
+        <fieldset className="grid gap-2"><legend className="text-foreground text-sm">{t('account.tokens.capabilities')}</legend>
           {permissions.map(permission => <div key={permission} className="flex items-center gap-2">
             <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => { const next = new Set(current); if (value === true) next.add(permission); else next.delete(permission); return next })} />
             <Label htmlFor={`perm-${permission}`}>{permissionLabel(t, permission)}</Label></div>)}
         </fieldset>
         {([['models', models, setModels, modelIds, t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, localeCodes, t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
-          <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm font-medium">{title}</legend>
+          <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm">{title}</legend>
             <div className="flex items-center gap-2"><Checkbox id={`${key}-all`} checked={scope.all} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`${key}-all`}>{all}</Label></div>
             {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
               <Checkbox id={`${key}-${option}`} checked={scope.selected.has(option)} onCheckedChange={value => set(toggle(scope, option, value === true))} /><Label htmlFor={`${key}-${option}`}>{option}</Label></div>)}
@@ -155,7 +155,7 @@ export function AccessTokens() {
     {credentials.isError ? <Text size="small" className="text-destructive">{t('account.tokens.loadFailed')}</Text> : <ul className="grid gap-3">
       {(credentials.data ?? []).map(credential => <li key={credential.id} className="flex items-start justify-between gap-3">
         <div className="min-w-0 grid gap-0.5">
-          <Text size="small" weight="plus" className="truncate">{credential.name} <StatusBadge color={credential.status === 'active' ? 'green' : 'grey'}>{t(credential.status === 'active' ? 'account.tokens.active' : credential.status === 'revoked' ? 'account.tokens.revoked' : 'account.tokens.expired')}</StatusBadge></Text>
+          <Text size="small" className="truncate">{credential.name} <StatusBadge color={credential.status === 'active' ? 'green' : 'grey'}>{t(credential.status === 'active' ? 'account.tokens.active' : credential.status === 'revoked' ? 'account.tokens.revoked' : 'account.tokens.expired')}</StatusBadge></Text>
           <Text size="xsmall" className="text-muted-foreground">{credential.prefix ? `${credential.prefix}… · ` : ''}{credential.expiresAt ? t('account.expires', { date: new Date(credential.expiresAt).toLocaleDateString() }) : ''}{credential.lastUsedAt ? ` · ${t('account.tokens.lastUsed', { date: new Date(credential.lastUsedAt).toLocaleString() })}` : ''}</Text>
           <Text size="xsmall" className="text-muted-foreground">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
           <Text size="xsmall" className="text-muted-foreground">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>

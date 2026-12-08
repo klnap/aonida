@@ -78,7 +78,7 @@ export function ConnectedApplications() {
       <ul className="grid gap-4">
         {(applications.data?.applications ?? []).map(application => <li key={application.id} className="flex items-start justify-between gap-3">
           <div className="min-w-0 grid gap-1">
-            <Text size="small" weight="plus" className="truncate">{application.name}</Text>
+            <Text size="small" className="truncate">{application.name}</Text>
             <Text size="xsmall" className="text-muted-foreground break-all">{t('account.apps.clientId')}: {application.id}</Text>
             <Text size="xsmall" className="text-muted-foreground break-all">{application.redirectUris.join(', ')}</Text>
             {application.grants.length === 0 ? <Text size="xsmall" className="text-muted-foreground">{t('account.apps.notAuthorized')}</Text> : application.grants.map(grant => <div key={grant.administrator.id} className="grid gap-0.5">

@@ -20,7 +20,7 @@ export function DashboardBrandingProvider({ branding, children }: { branding?: D
   const name = branding?.name?.trim()
   const value: ResolvedBranding = {
     name: name || defaultBranding.name,
-    logo: branding?.logo ?? (name ? <span className="truncate text-base font-semibold">{name}</span> : defaultBranding.logo),
+    logo: branding?.logo ?? (name ? <span className="truncate text-base">{name}</span> : defaultBranding.logo),
   }
   return <BrandingContext.Provider value={value}>{children}</BrandingContext.Provider>
 }

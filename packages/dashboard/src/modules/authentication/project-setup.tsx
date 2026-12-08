@@ -65,7 +65,7 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
           <Input id="project-name" required minLength={1} maxLength={120} value={projectName} disabled={busy} onChange={event => setProjectName(event.target.value)} autoComplete="organization" />
         </Field>
         <fieldset className="grid gap-2">
-          <legend className="text-foreground text-sm font-medium">{t('setup.language')}</legend>
+          <legend className="text-foreground text-sm">{t('setup.language')}</legend>
           <LocalePicker code={locale} onChange={setLocale} disabled={busy} />
         </fieldset>
       </>}

@@ -306,7 +306,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
             <EmptyMedia variant="icon" className="mb-0 size-9 rounded-lg bg-muted text-muted-foreground">
               <icons.content.comments aria-hidden="true" />
             </EmptyMedia>
-            <EmptyTitle className="text-sm font-medium tracking-normal">
+            <EmptyTitle className="text-sm tracking-normal">
               {hasNoComments ? (fieldContext ? t('comments.noFieldComments') : t('comments.noComments'))
                 : status === 'open' && defaultScope ? t('comments.threads.noOpenThreads') : t('comments.threads.noMatchingComments')}
             </EmptyTitle>
@@ -525,7 +525,7 @@ function CommentMessage({ entry, active, disabled, onReply, onEdit, onCopy, onRe
     <ItemContent className="min-w-0 gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <Text size="small" weight="plus" className="min-w-0 wrap-anywhere">{entry.author.name}</Text>
+          <Text size="small" className="min-w-0 wrap-anywhere">{entry.author.name}</Text>
           <CommentTimestamp at={entry.createdAt} />
           {entry.editedAt && <Tooltip content={t('comments.editedAt', { date: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(entry.editedAt)) })}><Text as="span" size="xsmall" tabIndex={0} className="rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('comments.edited')}</Text></Tooltip>}
         </div>
@@ -550,12 +550,12 @@ function CommentMessage({ entry, active, disabled, onReply, onEdit, onCopy, onRe
       <div className="min-w-0 rounded-lg bg-muted px-3 py-2.5">
         {entry.replyToCommentId && (reference ? <button type="button" onClick={() => onReference(entry.replyToCommentId!)}
           className="mb-2 grid w-full min-w-0 gap-0.5 rounded-sm border-s-2 border-input ps-2 text-start text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          <span className="font-medium wrap-anywhere">{t('comments.threads.inReplyTo', { name: reference.authorName })}</span>
+          <span className="text-foreground wrap-anywhere">{t('comments.threads.inReplyTo', { name: reference.authorName })}</span>
           <span className="line-clamp-2 wrap-anywhere">{reference.excerpt}</span>
         </button> : <Text size="xsmall" className="mb-2 text-muted-foreground">{t('comments.threads.messageUnavailable')}</Text>)}
         <Text size="small" className="whitespace-pre-wrap wrap-anywhere">
           {entry.content.map((part, index) => part.type === 'text' ? part.text
-            : <span key={index} className="font-medium text-link">@{part.label}</span>)}
+            : <span key={index} className="text-link">@{part.label}</span>)}
         </Text>
       </div>
     </ItemContent>
@@ -738,7 +738,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
 
   return <form className="relative grid w-full min-w-0 gap-2" onSubmit={handleSubmit}>
     <div id={contextId} className={context ? 'grid min-w-0 gap-0.5 rounded-md border-s-2 border-ring bg-muted px-3 py-2' : 'min-w-0'}>
-      <Text size="xsmall" weight="plus" className="wrap-anywhere">
+      <Text size="xsmall" className="wrap-anywhere">
         {context
           ? t(context.kind === 'reply' ? 'comments.composer.replyingTo' : 'comments.composer.editComment', { name: context.entry.author.name })
           : t(mode === 'new' ? 'comments.composer.newDiscussion' : 'comments.threads.messageUnavailable')}
@@ -797,7 +797,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
       </InputGroup>
     </div>
     {visible && <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-lg border border-border bg-background p-1 shadow-xs">
-      <Text size="xsmall" weight="plus" className="px-2 py-1 text-muted-foreground">{t('comments.mentions.people')}</Text>
+      <Text size="xsmall" className="px-2 py-1 text-muted-foreground">{t('comments.mentions.people')}</Text>
       {suggestions.isPending && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.lookingUpPeople')}</Text>}
       {suggestions.isError && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.mentionUnavailable')}</Text>}
       {suggestions.isSuccess && !people.length && <Text size="small" role="status" className="px-2 py-1">{t('comments.mentions.noMatchingPeople')}</Text>}

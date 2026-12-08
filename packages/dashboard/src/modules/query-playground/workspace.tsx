@@ -43,7 +43,7 @@ const empty = '{}'
 const isEmpty = (source: string) => !source.trim() || /^\{\s*\}$/.test(source.trim())
 const runShortcut = 'Mod+Enter'
 const saveShortcut = 'Mod+S'
-const libraryRow = 'h-9 min-w-0 justify-start gap-2 px-2.5 font-normal aria-pressed:bg-foreground/5 aria-pressed:font-medium'
+const libraryRow = 'h-9 min-w-0 justify-start gap-2 px-2.5 aria-pressed:bg-foreground/5 aria-pressed:text-foreground'
 const libraryHeading = 'px-2.5 pb-1.5 text-muted-foreground'
 const freshId = () => 'new:' + crypto.randomUUID()
 const fromPreset = (preset: Preset): Copy => ({ queryId: preset.id, name: preset.name, querySource: preset.source,
@@ -555,7 +555,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 aria-label={sidebarLabel} aria-expanded={layout.sidebarOpen} aria-controls={sidebarId}
                 onClick={() => setLayout(value => ({ ...value, sidebarOpen: !value.sidebarOpen }))}><icons.control.sidebar aria-hidden /></IconButton>
             </Tooltip>
-            <Text weight="plus" className="min-w-0 truncate" title={preset?.name ?? copy.name}>{preset?.name ?? copy.name}</Text>
+            <Text className="min-w-0 truncate" title={preset?.name ?? copy.name}>{preset?.name ?? copy.name}</Text>
             <Text size="xsmall" className="shrink-0 text-muted-foreground">{t(dirty ? 'developer.queryPlayground.presets.unsaved' : 'developer.queryPlayground.presets.saved')}</Text>
             <DropdownMenu>
               <Tooltip content={t('developer.queryPlayground.presets.presetActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" className="shrink-0" variant="ghost"
@@ -619,7 +619,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                 viewportProps={{ ref: sidebar, className: 'overscroll-contain',
                   onScroll: event => { restoredSidebar.current = event.currentTarget.scrollTop; persist() } }}>
                 {drafts.length > 0 && <section>
-                  <Text as="h4" weight="plus" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.drafts')}</Text>
+                  <Text as="h4" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.drafts')}</Text>
                   <ul>{drafts.map(([id, value]) => <li key={id}>
                     <ContextActions actions={[{ label: t('developer.queryPlayground.discard'), icon: icons.action.discard, danger: true, run: () => void discard(id) }]}>
                       <Button type="button" size="sm" variant="ghost" aria-pressed={id === active}
@@ -628,11 +628,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                   </li>)}</ul>
                 </section>}
                 {favorites.length > 0 && <section>
-                  <Text as="h4" weight="plus" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.favorites')}</Text>
+                  <Text as="h4" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.favorites')}</Text>
                   <ul>{favorites.map(presetRow)}</ul>
                 </section>}
                 {groups.length > 0 && <section>
-                  <Text as="h4" weight="plus" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.groups')}</Text>
+                  <Text as="h4" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.groups')}</Text>
                   {groups.map(group => {
                     const expanded = filter ? !collapsedMatches.includes(group.id) : Boolean(layout.expandedGroups?.includes(group.id))
                     const groupPresets = matchingPresets.filter(item => item.groupId === group.id)
@@ -660,7 +660,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                   })}
                 </section>}
                 {ungrouped.length > 0 && <section>
-                  <Text as="h4" weight="plus" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.ungrouped')}</Text>
+                  <Text as="h4" size="xsmall" className={libraryHeading}>{t('developer.queryPlayground.presets.ungrouped')}</Text>
                   <ul>{ungrouped.map(presetRow)}</ul>
                 </section>}
                 {!drafts.length && !matchingPresets.length && !groups.length && <Text size="small" className="px-2 py-3 text-muted-foreground">
@@ -677,7 +677,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
               style={{ '--query-variables-height': layout.variablesHeight + 'px' } as CSSProperties}>
               <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={t('developer.queryPlayground.query')}>
                 <header className={queryPanelHeader}>
-                  <Text weight="plus" size="small">{t('developer.queryPlayground.query')}</Text>
+                  <Text size="small">{t('developer.queryPlayground.query')}</Text>
                   <div className="flex items-center gap-1">
                     <WordWrap wrapped={layout.queryWrap} onChange={queryWrap => setLayout(value => ({ ...value, queryWrap }))} />
                     {formatAction('query')}
@@ -737,7 +737,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
           <StatusBadge color={executionLabel === 'done' ? 'green' : executionLabel === 'failed' ? 'red' : executionLabel === 'running' ? 'blue' : 'grey'}>
             {executionState === 'done' && completed ? httpStatus : t(executionStatusMessages[executionLabel])}
           </StatusBadge>
-          {previous && <Text size="xsmall" weight="plus" className="text-muted-foreground">{t('developer.queryPlayground.execution.previousResult')}</Text>}
+          {previous && <Text size="xsmall" className="text-muted-foreground">{t('developer.queryPlayground.execution.previousResult')}</Text>}
           {metrics && <Text size="xsmall" className="text-muted-foreground">{executionState === 'done'
             ? `${metrics.duration} · ${metrics.size}`
             : t('developer.queryPlayground.execution.metadata', { status: httpStatus, ...metrics })}</Text>}

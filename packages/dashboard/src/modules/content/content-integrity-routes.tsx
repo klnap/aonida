@@ -354,7 +354,7 @@ export function TrashRoute() {
             {purging && !canPurge(selected) ? <Text size="small">{t('trash.deletionUnavailable')}</Text>
               : impact.isPending ? <Text size="small" role="status">{t(purging ? 'trash.checkingDeletion' : 'trash.checkingRestore')}</Text>
               : impact.isError ? <>
-                <Text size="small" weight="plus">{t(purging ? 'trash.deletionPreviewUnavailable' : 'trash.restorePreviewUnavailable')}</Text>
+                <Text size="small">{t(purging ? 'trash.deletionPreviewUnavailable' : 'trash.restorePreviewUnavailable')}</Text>
                 <InlineError error={impact.error} retrying={impact.isFetching} retry={() => void impact.refetch()} />
               </> : preview && <>
                 <div role="status" className="justify-self-start"><ImpactStatus status={preview.status} /></div>
@@ -378,7 +378,7 @@ export function TrashRoute() {
                       const canOpen = source && !source.upload && !entry.sourceTrashed && entry.available !== false && modelInPerspective(source, entry.stage)
                       return <li key={JSON.stringify([entry.sourceModel, entry.sourceId, entry.path, entry.locale, index])} className="grid min-w-0 gap-1 py-2">
                         {source ? <>
-                          <Text size="small" weight="plus" className="wrap-anywhere">{entry.sourceTitle}</Text>
+                          <Text size="small" className="wrap-anywhere">{entry.sourceTitle}</Text>
                           <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{source.label} · {entry.path} · {entry.locale ? localeName(entry.locale, bootstrap?.localeMetadata) : t('common.status.shared')} · {t(entry.sourceTrashed ? 'trash.inTrash' : entry.stage === 'published' ? 'common.status.published' : 'integrity.workingScope')}</Text>
                         </> : <Text size="small">{t('integrity.unavailable')}</Text>}
                         {canOpen && <Button nativeButton={false} render={source.singleton ? <Link to={dashboardRoutes.model} params={{ model: source.id }} search={{ locale: entry.locale, stage: entry.stage }} /> : <Link to={dashboardRoutes.document} params={{ model: source.id, id: entry.sourceId }} search={{ locale: entry.locale, stage: entry.stage }} />} size="sm" variant="ghost" className="justify-self-start">

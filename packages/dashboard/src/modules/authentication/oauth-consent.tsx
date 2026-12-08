@@ -65,10 +65,10 @@ export function OAuthConsent() {
   return <AuthLayout title={t('oauth.consent.title', { name: request.clientName })} description={t('oauth.consent.description')}>
     <div className="grid gap-4">
       {request.redirectHosts.length > 0 && <div className="grid gap-0.5">
-        <Text size="small" weight="plus">{t('oauth.consent.returnsTo', { hosts: request.redirectHosts.join(', ') })}</Text>
+        <Text size="small">{t('oauth.consent.returnsTo', { hosts: request.redirectHosts.join(', ') })}</Text>
         <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.identityNote')}</Text>
       </div>}
-      <fieldset className="grid gap-2"><legend className="text-foreground text-sm font-medium">{t('oauth.consent.actions')}</legend>
+      <fieldset className="grid gap-2"><legend className="text-foreground text-sm">{t('oauth.consent.actions')}</legend>
         <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.requestedOnly')}</Text>
         {request.requested.map(permission => <div key={permission} className="flex items-center gap-2">
           <Checkbox id={`consent-${permission}`} checked={selection.has(permission)} disabled={busy}
@@ -80,7 +80,7 @@ export function OAuthConsent() {
         {selection.has('translation:generate') && <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.translateNote')}</Text>}
       </fieldset>
       {([['models', models, setModels, view.data.models.map(model => model.id), t('account.tokens.models'), t('account.tokens.allModels')], ['locales', locales, setLocales, view.data.locales.map(locale => locale.code), t('account.tokens.locales'), t('account.tokens.allLocales')]] as const).map(([key, scope, set, options, title, all]) =>
-        <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm font-medium">{title}</legend>
+        <fieldset key={key} className="grid gap-2"><legend className="text-foreground text-sm">{title}</legend>
           <div className="flex items-center gap-2"><Checkbox id={`consent-${key}-all`} checked={scope.all} disabled={busy} onCheckedChange={value => set({ ...scope, all: value === true })} /><Label htmlFor={`consent-${key}-all`}>{all}</Label></div>
           {!scope.all && options.map(option => <div key={option} className="flex items-center gap-2">
             <Checkbox id={`consent-${key}-${option}`} checked={scope.selected.has(option)} disabled={busy}

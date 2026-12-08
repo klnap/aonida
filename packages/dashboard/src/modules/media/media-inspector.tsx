@@ -194,7 +194,7 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
           <div>{model && ref.scope !== 'revision' ? model.upload ?
             <Link to={dashboardRoutes.mediaDetail} params={{ id: dashboardMediaId(ref.model, ref.id) }}>{label}</Link> : model.singleton ?
             <Link to={dashboardRoutes.model} params={{ model: ref.model }} search={search}>{label}</Link> :
-            <Link to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search}>{label}</Link> : <strong>{label}</strong>}</div>
+            <Link to={dashboardRoutes.document} params={{ model: ref.model, id: ref.id }} search={search}>{label}</Link> : <strong className="font-normal">{label}</strong>}</div>
           <small>{model?.label ?? ref.model} · {ref.locale?.toUpperCase() ?? t('media.shared')} · {ref.poster ? `${t('media.poster')} · ` : ''}{t(`media.scopes.${ref.scope}`)}</small>
           <code>{ref.path}</code>
           {ref.scope === 'revision' && <small>{t('media.revision', { id: ref.recordId })}</small>}
