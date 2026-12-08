@@ -1214,7 +1214,7 @@ function LocaleSwitcher({ bootstrap, scope, document, onPick }: { bootstrap: Das
   const itemClass = 'min-h-9 px-3 py-1.5 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:font-medium [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
   return <Select value={selected === 'choose-locale' ? null : selected} onValueChange={pick}>
     <Tooltip content={<span className="wrap-anywhere">{selectedLabel}</span>}>
-      <Select.Trigger className="w-24 min-w-0 shrink-0 gap-1.5 border-border bg-background px-2 text-xs enabled:hover:bg-background-hover data-[size=default]:h-9 min-[360px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
+      <Select.Trigger className="w-24 min-w-0 shrink-0 gap-1.5 px-2 text-xs data-[size=default]:h-9 min-[360px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
         aria-label={t('localization.contentLocale', { locale: selectedLabel })}>
         <Select.Value className="min-w-0 overflow-hidden text-start">
           {label(selectedLabel, selected !== allLocaleOption && current ? metadata?.[current]?.flag : undefined)}

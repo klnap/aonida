@@ -11,7 +11,7 @@
 }
 
 @theme inline {
-  --shadow-field: var(--elevation-field);
+  --shadow-field: var(--input-shadow);
   --shadow-table-card: var(--elevation-table-card);
   --shadow-input: var(--input-shadow);
   --shadow-input-focus: var(--input-focus-shadow);
@@ -111,7 +111,6 @@
 
 :root {
   --elevation-table-card: 0 0 0 1px rgb(0 0 0 / 8%), 0 1px 2px -1px rgb(0 0 0 / 8%), 0 2px 4px rgb(0 0 0 / 4%);
-  --elevation-field: 0 1px 2px rgb(0 0 0 / 12%);
   --input-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 0 0 1px rgb(0 0 0 / 8%);
   --input-focus-shadow: 0 0 0 4px rgb(37 99 235 / 20%), 0 0 0 1px rgb(37 99 235);
   --input-error-shadow: 0 0 0 1px rgb(225 29 72), 0 0 0 3px rgb(225 29 72 / 15%);
@@ -208,8 +207,6 @@
 .dark {
   --elevation-table-card: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(255 255 255 / 6%),
     0 0 0 1px rgb(39 39 42), 0 1px 2px rgb(0 0 0 / 32%), 0 2px 4px rgb(0 0 0 / 32%);
-  --elevation-field: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(39 39 42),
-    0 0 1px 1.5px rgb(0 0 0 / 24%), 0 2px 2px rgb(0 0 0 / 24%);
   --input-shadow: 0 -1px 0 rgb(255 255 255 / 6%), 0 0 0 1px rgb(255 255 255 / 6%),
     0 0 0 1px rgb(39 39 42), 0 0 1px 1.5px rgb(0 0 0 / 24%), 0 2px 2px rgb(0 0 0 / 24%);
   --input-focus-shadow: 0 0 0 1px rgb(96 165 250), 0 0 0 4px rgb(59 130 246 / 25%);
@@ -304,43 +301,39 @@
 }
 
 @layer base {
-  :where([data-slot="input"], [data-slot="input-group"], input[data-slot="input-group-control"]) {
+  :is(
+    [data-slot="input"],
+    [data-slot="input-group"],
+    [data-slot="textarea"],
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-slot="rich-text-field"]
+  ) {
+    @apply bg-field-background shadow-input;
     transition-property: color, background-color, border-color, box-shadow, opacity;
     transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
     transition-duration: var(--tw-duration, var(--default-transition-duration));
     @media (prefers-reduced-motion: reduce) {
       transition: none;
     }
-  }
-
-  [data-slot="input"], [data-slot="input-group"] {
-    @apply bg-field-background shadow-input;
-  }
-
-  [data-slot="input"]:hover, [data-slot="input-group"]:hover {
-    @apply bg-field-hover;
-  }
-
-  [data-slot="input"]:disabled, [data-slot="input-group"]:has(> [data-slot="input-group-control"]:disabled) {
-    @apply bg-disabled-background;
-  }
-
-  [data-slot="input"]:focus-visible,
-  [data-slot="input-group"]:has(> [data-slot="input-group-control"]:focus-visible) {
-    @apply shadow-input-focus;
-  }
-
-  [data-slot="input"]:is([aria-invalid="true"], :invalid),
-  [data-slot="input-group"]:has(> [data-slot="input-group-control"]:is([aria-invalid="true"], :invalid)) {
-    @apply shadow-input-error;
-  }
-
-  :where(
-    [data-slot="textarea"],
-    [data-slot="select-trigger"],
-    [data-slot="combobox-trigger"]
-  ) {
-    @apply shadow-field;
+    &:hover {
+      @apply bg-field-hover;
+    }
+    &:is(:disabled, [data-disabled], [aria-disabled="true"], [data-readonly="true"]),
+    &:has(> :where([data-slot="input-group-control"]):disabled) {
+      @apply bg-disabled-background;
+    }
+    &:focus-visible,
+    &:has(:where([data-slot="input-group-control"], [role="textbox"]):focus-visible) {
+      @apply shadow-input-focus;
+      @media (forced-colors: active) {
+        outline: 2px solid Highlight;
+      }
+    }
+    &:is([aria-invalid="true"], [data-invalid="true"], :invalid),
+    &:has(> :where([data-slot="input-group-control"]):is([aria-invalid="true"], :invalid)) {
+      @apply shadow-input-error;
+    }
   }
 
   :where([data-modal-backdrop]) {

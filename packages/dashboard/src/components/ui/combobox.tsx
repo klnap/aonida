@@ -8,10 +8,10 @@ import { SelectionDot } from './selection-dot.js'
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
 function Trigger({ className, children, ...props }: Primitive.Trigger.Props) {
   return <Primitive.Trigger data-slot="combobox-trigger"
-    className={cn('flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-field-background px-3 text-start text-sm enabled:hover:bg-field-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none disabled:bg-disabled-background disabled:text-disabled-foreground', className)}
+    className={cn('flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border-0 px-2 py-1.5 text-start font-sans text-[13px] leading-5 font-normal text-foreground outline-hidden data-disabled:cursor-not-allowed data-disabled:text-disabled-foreground', className)}
     {...props}>
     {children}
-    <icons.control.selector aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+    <icons.control.selector aria-hidden="true" className="size-4 shrink-0 text-field-placeholder" />
   </Primitive.Trigger>
 }
 

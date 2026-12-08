@@ -148,7 +148,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       attributes: {
         ...(field.localized && locale ? { lang: locale } : {}),
         ...(field.localized && direction ? { dir: direction } : {}),
-        class: `wrap-anywhere text-sm text-foreground outline-hidden
+        class: `wrap-anywhere font-sans text-[13px] leading-5 text-foreground caret-foreground outline-hidden
           [&>p]:mb-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0
           [&_h1]:text-xl [&_h2]:text-base [&_h3]:text-sm [&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-2
           [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:ps-6 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:ps-6
@@ -369,10 +369,11 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     { label: t('editor.richText.deleteTable'), run: () => editor.chain().focus().deleteTable().run() },
   ]
   const pressedMarks = marks.filter(mark => mark.active).map(mark => mark.id)
-  const editorSurface = <section className="min-w-0 rounded-md border border-input bg-field-background focus-within:border-ring data-[readonly=true]:bg-muted data-[expanded=true]:rounded-none data-[expanded=true]:border-0 data-[expanded=true]:bg-background" data-readonly={disabled} data-expanded={focused} aria-label={field.label ?? field.name}>
+  const editorSurface = <section className={clx('min-w-0', focused ? 'bg-background' : 'rounded-md')}
+    data-slot={focused ? undefined : 'rich-text-field'} data-readonly={disabled} data-invalid={invalid || undefined} aria-label={field.label ?? field.name}>
     {!disabled && <div ref={setToolbar} className={clx(
-      'z-2 flex min-w-0 items-center gap-1 border-b border-border bg-background px-2 py-1.5',
-      focused ? 'sticky top-0 shrink-0' : 'relative',
+      'z-2 flex min-w-0 items-center gap-1 border-b border-border px-2 py-1.5',
+      focused ? 'sticky top-0 shrink-0 bg-background' : 'relative',
     )} role="group" aria-label={t('editor.richText.fieldFormatting', { field: field.label ?? field.name })}>
       <Select size="small" value={String(state?.style ?? 'paragraph')} onValueChange={value => {
         const chain = editor.chain().focus()
@@ -480,10 +481,9 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       focused ? 'py-6' : 'px-4 py-5 md:px-6',
       !focused && !disabled && 'min-h-70 ps-10 md:ps-10',
     )}>
-      <EditorContent editor={editor} className={clx(
-        'has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4',
-        focused && '[&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal',
-      )} />
+      <EditorContent editor={editor} className={focused
+        ? 'has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4 [&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal'
+        : undefined} />
       {!disabled && <RichTextBlockMenu editor={editor} surface={contentSurface} selected={state?.block} />}
     </div>
     <footer className={clx('flex min-h-9 items-center gap-2 border-t border-border px-2 text-xs text-muted-foreground',

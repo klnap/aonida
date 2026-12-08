@@ -4,6 +4,7 @@ import type { ReactNode, KeyboardEvent } from 'react'
 import { Button } from '../../components/ui/button.js'
 import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
 import { Input } from '../../components/ui/input.js'
+import { Textarea } from '../../components/ui/textarea.js'
 import { icons } from '../../components/icons.js'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
@@ -27,7 +28,7 @@ export function TranslationCell({ field, name, label, readOnly, preview, onFocus
     if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus() }
     if (event.key === 'Escape' && event.target instanceof HTMLInputElement) { event.preventDefault(); event.target.blur() }
   }
-  const input = field.type === 'textarea' ? <textarea aria-label={label} className="min-h-10 w-full resize-y rounded-md border border-input bg-field-background px-2 py-1.5 text-sm" disabled={readOnly} value={value ?? ''} onChange={event => setValue(name,event.target.value,{shouldDirty:true,shouldValidate:true})} />
+  const input = field.type === 'textarea' ? <Textarea aria-label={label} className="min-h-10 resize-y" disabled={readOnly} value={value ?? ''} onChange={event => setValue(name,event.target.value,{shouldDirty:true,shouldValidate:true})} />
     : <Input aria-label={label} type={field.type==='number'?'number':'text'} disabled={readOnly} value={value ?? ''} onChange={event=>setValue(name,event.target.value,{shouldDirty:true,shouldValidate:true})} />
   return <div tabIndex={0} onKeyDown={keys} className="group min-w-56 rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
     {complex ? <Button variant="ghost" className="w-full justify-start" onClick={edit} disabled={readOnly}>{preview}</Button>
