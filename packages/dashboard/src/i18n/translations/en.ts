@@ -817,9 +817,9 @@ export const en = {
       },
     },
     navigator: {
-      previous: 'Previous document',
+      previous: 'Prev document',
       next: 'Next document',
-      previousModel: 'Previous {{model}}',
+      previousModel: 'Prev {{model}}',
       nextModel: 'Next {{model}}',
       position: '{{current, number}} of {{total, number}}',
       findingPosition: 'Finding record position',
