@@ -97,7 +97,7 @@ function FocusModalHeader({
       {...props}
       data-slot="focus-modal-header"
       className={cn(
-        "flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-background px-4 py-3 rtl:flex-row-reverse",
+        "flex min-h-16 shrink-0 items-center justify-between gap-4 border-b-2 border-border bg-background px-4 py-3 rtl:flex-row-reverse",
         className,
       )}
     >
@@ -187,7 +187,7 @@ function FocusModalFooter({
       {...props}
       data-slot="focus-modal-footer"
       className={cn(
-        "flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-4 py-3",
+        "flex min-h-16 shrink-0 flex-wrap items-center justify-end gap-2 border-t-2 border-border bg-background px-4 py-3",
         className,
       )}
     >
