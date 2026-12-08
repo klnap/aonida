@@ -40,6 +40,20 @@ export const managementInputSchemas = {
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
   }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
+  roleCreate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 120 },
+    description: { type: 'string', maxLength: 1000 },
+    permissions: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } },
+  }, required: ['name', 'permissions'], additionalProperties: false },
+  roleUpdate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 120 },
+    description: { type: 'string', maxLength: 1000 },
+    permissions: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } },
+    expectedVersion: expectedVersionSchema,
+  }, required: ['name', 'permissions', 'expectedVersion'], additionalProperties: false },
+  roleAssignments: { type: 'object', properties: {
+    roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['roleIds'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 64 },
     redirectUris: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 2048 } },

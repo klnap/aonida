@@ -297,6 +297,8 @@ export interface DatabaseTransaction extends DatabaseConnectionContext {
 }
 
 export interface DatabaseAdapter {
+  /** Native role and user-role persistence. Better Auth continues to own credentials and sessions. */
+  readonly accessControl?: AccessControlDatabaseOperations
   readonly editorialFeed?: (query: import('../editorial-feed.js').EditorialFeedQuery) => Promise<readonly import('../editorial-feed.js').EditorialFeedEntry[]>
   readonly outbox?: {
     process(options?: { limit?: number; signal?: AbortSignal }): Promise<{
@@ -367,6 +369,39 @@ export interface JobsDatabaseOperations {
   listSchedules(): Promise<readonly { id: string; name: string; everyMs: number; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
   processSchedules(input: { now: string; limit: number }): Promise<number>
   pruneExecutions(input: { before: string; limit: number }): Promise<number>
+export interface AccessRoleRecord {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly permissions: readonly string[]
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AccessRoleMember {
+  readonly id: string
+  readonly name: string
+  readonly email: string
+}
+
+export interface AccessUserState {
+  readonly userId: string
+  readonly status: 'active' | 'inactive'
+  readonly owner: boolean
+  readonly roles: readonly AccessRoleRecord[]
+}
+
+/** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
+export interface AccessControlDatabaseOperations {
+  listRoles(): Promise<readonly AccessRoleRecord[]>
+  getRole(id: string): Promise<AccessRoleRecord | null>
+  createRole(input: { readonly id: string; readonly name: string; readonly description: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
+  updateRole(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord | 'conflict' | 'not-found'>
+  deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
+  listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
+  getUserAuthorization(userId: string): Promise<AccessUserState | null>
+  replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found'>
 }
 
 export interface MigrationStatus {

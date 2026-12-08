@@ -57,6 +57,22 @@ export interface ManagementProjectResponse {
   readonly capabilities: readonly ManagementCapability[]
 }
 
+export interface ManagementAccessRole {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly permissions: readonly string[]
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }
+export interface ManagementAccessRoleDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
+export interface ManagementAccessRoleMembersResponse { readonly contractVersion: 1; readonly members: readonly { readonly id: string; readonly name: string; readonly email: string }[] }
+export interface ManagementAccessPermissionListResponse { readonly contractVersion: 1; readonly permissions: readonly import('./types.js').PermissionDefinition[] }
+export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1; readonly userId: string; readonly roles: readonly ManagementAccessRole[]; readonly permissions: readonly string[] }
+
 /** Bounded operational evidence. See RuntimeDiagnostics for what each state does and does not prove. */
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
@@ -430,6 +446,9 @@ type ManagementInputMap = {
   jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
   jobScheduleActive: { readonly active: boolean }
   credentialCreate: ManagementCredentialCreateInput
+  roleCreate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }
+  roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }
+  roleAssignments: { readonly roleIds: readonly string[] }
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
