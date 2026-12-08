@@ -38,8 +38,8 @@ function FolderIllustration({ className, open, ...props }: FolderIconProps & { o
   const artwork = open ? openFolder : closedFolder
   const fillRule = open ? 'evenodd' : undefined
 
-  return <svg xmlns="http://www.w3.org/2000/svg" width={28} height={28} viewBox="0 0 15 15" fill="none"
-    {...props} className={cn('size-7 shrink-0', className)}>
+  return <svg xmlns="http://www.w3.org/2000/svg" width={16} height={16} viewBox="0 0 15 15" fill="none"
+    {...props} className={cn('size-4 shrink-0', className)}>
     <g clipPath={open ? `url(#${clip})` : undefined}>
       <path d={artwork.back} fill="#60A5FA" fillRule="evenodd" clipRule="evenodd" />
       <path d={artwork.back} fill={`url(#${backGradient})`} fillOpacity={0.15} fillRule="evenodd" clipRule="evenodd" />
