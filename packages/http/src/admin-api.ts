@@ -184,10 +184,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     })
   }
   /**
-   * Role users are admitted only to explicitly classified, safe Management reads. Until the rest of the operation
+   * Role users are admitted only to explicitly classified, safe Management operations. Until the rest of the operation
    * surface has field, locale, relationship and module visibility policies, it stays Owner-only.
    */
-  function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): AccessDecision {
+  async function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): Promise<AccessDecision> {
     const url = new URL(context.req.raw.url)
     const matched = matchManagementOperation(context.req.method, url.pathname)
     if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
@@ -197,7 +197,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
       return authorizeHumanPermissions(principal, [rule.permission])
     }
-    if (matched.operation.id !== 'listDocuments' && matched.operation.id !== 'getDocument') {
+    const operationId = matched.operation.id
+    if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument'].includes(operationId)) {
       return { allowed: false, reason: 'This Management operation does not yet have a complete human visibility policy.' }
     }
     const modelId = matched.params.model
@@ -209,6 +210,28 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     if (url.searchParams.has('locale') || url.searchParams.has('stage')) {
       return { allowed: false, reason: 'Role-based reads do not accept locale or stage overrides for this model.' }
+    }
+    if (operationId === 'createDocument' || operationId === 'updateDocument') {
+      let body: unknown
+      try { body = JSON.parse(await context.req.raw.clone().text()) } catch { return { allowed: false, reason: 'A role-authorized content write requires a valid JSON body.' } }
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized content write requires a data object.' }
+      if (body.locale !== undefined || body.scope !== undefined || body.includeShared !== undefined) {
+        return { allowed: false, reason: 'Role-authorized writes do not accept locale or shared-scope overrides for this model.' }
+      }
+      const action = operationId === 'createDocument' ? 'create' : 'update'
+      const actionGrant = authorizeHumanPermissions(principal, [rule.permission, `model.${permissionSegment(model.id)}:${action}`], true)
+      if (!actionGrant.allowed) return actionGrant
+      const allowedFields = runtime.permissions.forModel(model.id)
+        .filter(permission => permission.action === 'write')
+        .map(permission => permission.id)
+      const granted = new Set(principal.permissions)
+      for (const key of Object.keys(body.data)) {
+        const fieldPermission = `field.${permissionSegment(model.id)}.${permissionSegment(key)}:write`
+        if (!allowedFields.includes(fieldPermission) || !granted.has(fieldPermission)) {
+          return { allowed: false, reason: `The user cannot write the ${key} field.` }
+        }
+      }
+      return { allowed: true }
     }
     const modelPermission = `model.${permissionSegment(model.id)}:read`
     const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
@@ -238,7 +261,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
             administrator: false, permissions: effective.permissions,
           }
-          const decision = authorizeRoleManagement(context, rolePrincipal)
+          const decision = await authorizeRoleManagement(context, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
         }
