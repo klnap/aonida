@@ -8,6 +8,7 @@ export interface DiffField {
   readonly hasMany?: boolean
   readonly fields?: readonly DiffField[]
   readonly blocks?: readonly { readonly id: string; readonly fields: readonly DiffField[] }[]
+  readonly columns?: readonly DiffField[]
 }
 
 export type DiffPathSegment =
@@ -16,6 +17,9 @@ export type DiffPathSegment =
   | { readonly type: 'block'; readonly id: string }
   | { readonly type: 'richTextNode'; readonly id: string; readonly nodeType: string }
   | { readonly type: 'richTextText'; readonly index: number }
+  | { readonly type: 'tableRow'; readonly id: string }
+  | { readonly type: 'tableColumn'; readonly id: string }
+  | { readonly type: 'tableCell'; readonly rowId: string; readonly columnId: string }
 
 export type DiffValue = { readonly kind: 'missing' } | { readonly kind: 'redacted' } | { readonly kind: 'value'; readonly value: JsonValue }
 export interface ContentChange {
@@ -59,6 +63,10 @@ export function diffContent(model: { readonly fields: readonly DiffField[] }, be
     if (field.type === 'array' || field.type === 'blocks') {
       if (!Array.isArray(left) || !Array.isArray(right)) { emit(path, left === undefined ? 'added' : right === undefined ? 'removed' : 'modified', left == null ? left : redacted, right == null ? right : redacted); return }
       compareArray(field, left, right, path)
+      return
+    }
+    if (field.type === 'table') {
+      compareTable(field, left, right, path)
       return
     }
     if (field.type === 'relationship' && field.hasMany) {
@@ -130,6 +138,54 @@ export function diffContent(model: { readonly fields: readonly DiffField[] }, be
     const stable = stableOrderIds(leftById, rightById)
     for (const [id, entry] of rightById) if (leftById.has(id) && !stable.has(id)) {
       emit([...path, itemSegment(field, entry.value)], 'moved', leftById.get(id)!.index, entry.index)
+    }
+  }
+  const compareTable = (field: DiffField, left: unknown, right: unknown, path: readonly DiffPathSegment[]): void => {
+    if (!isRecord(left) || !isRecord(right) || !Array.isArray(left.rows) || !Array.isArray(right.rows)) {
+      comparable = false
+      emit(path, left === undefined ? 'added' : right === undefined ? 'removed' : 'modified', left === undefined ? undefined : redacted, right === undefined ? undefined : redacted)
+      return
+    }
+    const schema = (value: Record<string, unknown>) => {
+      if (field.columns) return field.columns.map((column, index) => ({ id: column.name, value: column, index }))
+      return (Array.isArray(value.columns) ? value.columns : []).flatMap((column, index) =>
+        isRecord(column) && typeof column.id === 'string' ? [{ id: column.id, value: column, index }] : [])
+    }
+    const beforeColumns = schema(left), afterColumns = schema(right)
+    const beforeColumnMap = new Map(beforeColumns.map(column => [column.id, column]))
+    const afterColumnMap = new Map(afterColumns.map(column => [column.id, column]))
+    for (const [id, column] of beforeColumnMap) if (!afterColumnMap.has(id)) emit([...path, { type: 'tableColumn', id }], 'removed', bounded(column.value), undefined)
+    for (const [id, column] of afterColumnMap) {
+      const old = beforeColumnMap.get(id)
+      const segment = [...path, { type: 'tableColumn' as const, id }]
+      if (!old) emit(segment, 'added', undefined, bounded(column.value))
+      else if (!equalContent(old.value, column.value)) emit(segment, 'modified', bounded(old.value), bounded(column.value))
+    }
+    const stableColumns = stableOrderIds(
+      new Map(beforeColumns.map(column => [column.id, { value: column.value, index: column.index }])),
+      new Map(afterColumns.map(column => [column.id, { value: column.value, index: column.index }])),
+    )
+    for (const column of afterColumns) if (beforeColumnMap.has(column.id) && !stableColumns.has(column.id)) {
+      emit([...path, { type: 'tableColumn', id: column.id }], 'moved', beforeColumnMap.get(column.id)!.index, column.index)
+    }
+    const beforeRows = indexTableRows(left.rows), afterRows = indexTableRows(right.rows)
+    if (!beforeRows || !afterRows) { comparable = false; emit(path, 'modified', redacted, redacted); return }
+    for (const [id] of beforeRows) if (!afterRows.has(id)) emit([...path, { type: 'tableRow', id }], 'removed', { id }, undefined)
+    for (const [id] of afterRows) if (!beforeRows.has(id)) emit([...path, { type: 'tableRow', id }], 'added', undefined, { id })
+    const allColumnIds = new Set([...beforeColumnMap.keys(), ...afterColumnMap.keys()])
+    const allRowIds = new Set([...beforeRows.keys(), ...afterRows.keys()])
+    for (const rowId of allRowIds) for (const columnId of allColumnIds) {
+      const oldRow = beforeRows.get(rowId)?.value
+      const newRow = afterRows.get(rowId)?.value
+      const oldCells = oldRow && isRecord(oldRow.cells) ? oldRow.cells : {}
+      const newCells = newRow && isRecord(newRow.cells) ? newRow.cells : {}
+      if (!equalContent(oldCells[columnId], newCells[columnId])) emit([...path, { type: 'tableCell', rowId, columnId }],
+        oldCells[columnId] === undefined ? 'added' : newCells[columnId] === undefined ? 'removed' : 'modified',
+        bounded(oldCells[columnId]), bounded(newCells[columnId]))
+    }
+    const stableRows = stableOrderIds(beforeRows, afterRows)
+    for (const [id, row] of afterRows) if (beforeRows.has(id) && !stableRows.has(id)) {
+      emit([...path, { type: 'tableRow', id }], 'moved', beforeRows.get(id)!.index, row.index)
     }
   }
   const compareRichTextNodes = (left: readonly unknown[], right: readonly unknown[], path: readonly DiffPathSegment[]): void => {
@@ -231,6 +287,14 @@ function indexItems(values: readonly JsonValue[]): Map<string, { value: JsonValu
   for (const [index, value] of values.entries()) {
     if (!isRecord(value) || typeof value.id !== 'string' || result.has(value.id)) return undefined
     result.set(value.id, { value, index })
+  }
+  return result
+}
+function indexTableRows(values: readonly unknown[]): Map<string, { value: Record<string, unknown>; index: number }> | undefined {
+  const result = new Map<string, { value: Record<string, unknown>; index: number }>()
+  for (const [index, raw] of values.entries()) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !isRecord(raw.cells) || result.has(raw.id)) return undefined
+    result.set(raw.id, { value: raw, index })
   }
   return result
 }

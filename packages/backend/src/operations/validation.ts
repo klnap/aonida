@@ -4,7 +4,7 @@ import { conditionValue, matchesCondition } from './field-condition.js'
 import { normalizeAssetUsage } from '../media/usage.js'
 import { OperationError } from '../errors.js'
 import type { FieldValidation } from '../errors.js'
-import { createArrayItemId, createBlockInstanceId } from '../identity.js'
+import { createArrayItemId, createBlockInstanceId, createTableColumnId, createTableRowId } from '../identity.js'
 import type { CompiledField } from '../schema.js'
 import type { JsonValue } from '../types.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
@@ -144,6 +144,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       return { id, type: block.id, ...values }
     })
   }
+  if (field.type === 'table') return validateTableValue(field, value, path, options)
 
   switch (field.dataType) {
     case 'string':
@@ -207,6 +208,116 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       throw invalid(path, `unsupported value type "${field.dataType}"`, { reason: 'unsupportedValue' })
   }
   return validateCustomValue(field, value as JsonValue, path, options)
+}
+
+const tableColumnTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'])
+const tableColumnConfigKeys = new Set(['id', 'label', 'type', 'required', 'min', 'max', 'minLength', 'maxLength', 'options'])
+
+function validateTableValue(field: CompiledField, value: unknown, path: string, options: ValidationOptions): JsonValue {
+  const record = asRecord(value, path)
+  const dynamic = field.columns === undefined
+  for (const key of Object.keys(record)) if (key !== 'rows' && (dynamic ? key !== 'columns' : true)) {
+    throw invalid(`${path}.${key}`, 'unknown table property', { reason: 'unknownField' })
+  }
+  const columns = dynamic ? validateDynamicColumns(field, record.columns, path, options) : field.columns!
+  const rawRows = record.rows
+  if (!Array.isArray(rawRows)) throw invalid(`${path}.rows`, 'expected a table row list', { reason: 'invalidList' })
+  const maxRows = field.maxRows ?? 1000
+  const maxColumns = field.maxColumns ?? 100
+  if (rawRows.length > maxRows) throw invalid(`${path}.rows`, `must contain at most ${maxRows} rows`, { reason: 'maxRows', limit: maxRows })
+  if (columns.length > maxColumns || columns.length > 100) throw invalid(`${path}.columns`, `must contain at most ${maxColumns} columns`, { reason: 'maxColumns', limit: maxColumns })
+  if (rawRows.length * columns.length > 10_000) throw invalid(path, 'table exceeds the 10,000 cell limit', { reason: 'payloadTooLarge' })
+  const columnIds = new Set(columns.map(column => column.name))
+  const rowIds = new Set<string>()
+  const rows = rawRows.map((raw, index) => {
+    const rowPath = `${path}.rows[${index}]`
+    const row = asRecord(raw, rowPath)
+    for (const key of Object.keys(row)) if (key !== 'id' && key !== 'cells') throw invalid(`${rowPath}.${key}`, 'unknown table row property', { reason: 'unknownField' })
+    const id = typeof row.id === 'string' ? row.id : options.generateIdentifiers ? createTableRowId() : ''
+    assertTableId(id, 'row', `${rowPath}.id`)
+    if (rowIds.has(id)) throw invalid(`${rowPath}.id`, `duplicate row identity "${id}"`, { reason: 'duplicateItem' })
+    rowIds.add(id)
+    const rawCells = asRecord(row.cells, `${rowPath}.cells`)
+    for (const key of Object.keys(rawCells)) if (!columnIds.has(key)) throw invalid(`${rowPath}.cells.${key}`, 'unknown table column identity', { reason: 'unknownField' })
+    const cells: Record<string, JsonValue> = {}
+    for (const column of columns) {
+      const cellPath = `${rowPath}.cells.${column.name}`
+      const cell = rawCells[column.name]
+      if (cell === undefined) {
+        if (options.complete && column.required) throw invalid(cellPath, 'required cell value is missing', { reason: 'required' })
+        continue
+      }
+      if (cell === null && options.complete && column.required) throw invalid(cellPath, 'required cell value cannot be null', { reason: 'required' })
+      cells[column.name] = validateValue(column, cell, cellPath, options)
+    }
+    return { id, cells }
+  })
+  const normalized: Record<string, JsonValue> = { rows }
+  if (dynamic) normalized.columns = columns.map(column => ({
+    id: column.name, label: column.label ?? column.name, type: column.type,
+    ...(column.required ? { required: true } : {}),
+    ...(column.min !== undefined ? { min: column.min } : {}), ...(column.max !== undefined ? { max: column.max } : {}),
+    ...(column.minLength !== undefined ? { minLength: column.minLength } : {}), ...(column.maxLength !== undefined ? { maxLength: column.maxLength } : {}),
+    ...(column.options ? { options: column.options.map(option => ({ value: option.value, label: typeof option.label === 'string' ? option.label : option.value })) } : {}),
+  } as unknown as JsonValue))
+  const size = Buffer.byteLength(JSON.stringify(normalized), 'utf8')
+  if (size > 2_000_000) throw invalid(path, 'table content exceeds the 2 MB field limit', { reason: 'payloadTooLarge' })
+  return normalized
+}
+
+function validateDynamicColumns(field: CompiledField, value: unknown, path: string, options: ValidationOptions): CompiledField[] {
+  if (!Array.isArray(value)) throw invalid(`${path}.columns`, 'dynamic table schema must include a columns list', { reason: 'invalidList' })
+  const max = field.maxColumns ?? 100
+  if (value.length > max) throw invalid(`${path}.columns`, `must contain at most ${max} columns`, { reason: 'maxColumns', limit: max })
+  const ids = new Set<string>()
+  return value.map((raw, index) => {
+    const columnPath = `${path}.columns[${index}]`
+    const column = asRecord(raw, columnPath)
+    for (const key of Object.keys(column)) if (!tableColumnConfigKeys.has(key)) throw invalid(`${columnPath}.${key}`, 'unsupported dynamic column configuration', { reason: 'unknownField' })
+    const id = typeof column.id === 'string' ? column.id : options.generateIdentifiers ? createTableColumnId() : ''
+    assertTableId(id, 'col', `${columnPath}.id`)
+    if (ids.has(id)) throw invalid(`${columnPath}.id`, `duplicate column identity "${id}"`, { reason: 'duplicateItem' })
+    ids.add(id)
+    const type = column.type
+    if (typeof type !== 'string' || !tableColumnTypes.has(type) || field.allowedColumnTypes && !field.allowedColumnTypes.includes(type as import('../types.js').TableColumnType)) {
+      throw invalid(`${columnPath}.type`, `unsupported table column type "${String(type)}"`, { reason: 'invalidColumnType' })
+    }
+    if (typeof column.label !== 'string' || !column.label.trim() || column.label.length > 120) throw invalid(`${columnPath}.label`, 'column label must contain 1 to 120 characters', { reason: 'invalidColumnLabel' })
+    if (column.required !== undefined && typeof column.required !== 'boolean') throw invalid(`${columnPath}.required`, 'required must be a boolean', { reason: 'invalidColumnConfig' })
+    const stringType = type === 'text' || type === 'textarea'
+    const numericType = type === 'number'
+    if (column.min !== undefined && (!numericType || typeof column.min !== 'number' || !Number.isFinite(column.min)) ||
+        column.max !== undefined && (!numericType || typeof column.max !== 'number' || !Number.isFinite(column.max)) ||
+        typeof column.min === 'number' && typeof column.max === 'number' && column.min > column.max) {
+      throw invalid(columnPath, 'min and max must be valid number constraints', { reason: 'invalidColumnConfig' })
+    }
+    for (const key of ['minLength', 'maxLength'] as const) if (column[key] !== undefined && (!stringType || !Number.isSafeInteger(column[key]) || (column[key] as number) < 0)) {
+      throw invalid(`${columnPath}.${key}`, `${key} is only supported as a non-negative integer for text columns`, { reason: 'invalidColumnConfig' })
+    }
+    if (typeof column.minLength === 'number' && typeof column.maxLength === 'number' && column.minLength > column.maxLength) throw invalid(columnPath, 'minLength cannot exceed maxLength', { reason: 'invalidColumnConfig' })
+    let compiledOptions: CompiledField['options']
+    if (type === 'select') {
+      if (!Array.isArray(column.options) || !column.options.length || column.options.length > 100) throw invalid(`${columnPath}.options`, 'select columns require 1 to 100 options', { reason: 'invalidColumnConfig' })
+      const seen = new Set<string>()
+      compiledOptions = column.options.map((rawOption, optionIndex) => {
+        const option = asRecord(rawOption, `${columnPath}.options[${optionIndex}]`)
+        if (Object.keys(option).some(key => key !== 'value' && key !== 'label') || typeof option.value !== 'string' || !option.value.trim() || option.value.length > 120 || seen.has(option.value) || typeof option.label !== 'string' || !option.label.trim() || option.label.length > 120) {
+          throw invalid(`${columnPath}.options[${optionIndex}]`, 'select options need unique, non-empty values and labels', { reason: 'invalidColumnConfig' })
+        }
+        seen.add(option.value)
+        return { value: option.value, label: option.label }
+      })
+    } else if (column.options !== undefined) throw invalid(`${columnPath}.options`, 'options are only supported for select columns', { reason: 'invalidColumnConfig' })
+    const dataType = type === 'number' ? 'number' : type === 'checkbox' ? 'boolean' : type === 'date' ? 'date' : type === 'datetime' ? 'datetime' : 'string'
+    return { name: id, path: `${field.path}.columns.${id}`, type, dataType, localized: field.localized, required: column.required === true, unique: false, trackChanges: true,
+      ...(column.min !== undefined ? { min: column.min as number } : {}), ...(column.max !== undefined ? { max: column.max as number } : {}),
+      ...(column.minLength !== undefined ? { minLength: column.minLength as number } : {}), ...(column.maxLength !== undefined ? { maxLength: column.maxLength as number } : {}),
+      ...(compiledOptions ? { options: compiledOptions } : {}) }
+  })
+}
+
+function assertTableId(value: string, prefix: 'row' | 'col', path: string): void {
+  if (!new RegExp(`^${prefix}_[0-9a-hjkmnp-tv-z]{26}$`).test(value)) throw invalid(path, `must be a stable ${prefix} identity`, { reason: 'invalidIdentity' })
 }
 
 function validateCustomValue(field: CompiledField, value: JsonValue, path: string, options: ValidationOptions): JsonValue {

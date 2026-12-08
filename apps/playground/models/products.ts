@@ -1,4 +1,4 @@
-import { identifier } from '@aonida/cms'
+import { identifier, table } from '@aonida/cms'
 import type { Collection } from '@aonida/cms'
 
 export const Products: Collection = {
@@ -21,6 +21,21 @@ export const Products: Collection = {
     { name: 'title', type: 'text', localized: true, required: true, content: { public: true, filter: ['equals', 'contains'], search: true, sort: true } },
     { name: 'slug', type: 'text', localized: true, required: true, unique: true, content: { public: true, filter: ['equals'] } },
     { name: 'price', type: 'number', localized: false, required: true, min: 0, content: { public: true, filter: ['equals', 'gte', 'lte'], sort: true } },
+    table({
+      name: 'sizeChart', localized: true, label: 'Size chart', content: { public: true },
+      columns: [
+        { name: 'size', type: 'text', required: true, label: 'Size' },
+        { name: 'width', type: 'number', min: 0, label: 'Width (cm)' },
+        { name: 'length', type: 'number', min: 0, label: 'Length (cm)' },
+      ],
+      maxRows: 100,
+    }),
+    table({
+      name: 'specifications', label: 'Specifications', content: { public: true },
+      allowedColumnTypes: ['text', 'number', 'checkbox', 'select'],
+      maxColumns: 12,
+      maxRows: 100,
+    }),
     {
       name: 'images', type: 'array', localized: false, content: { public: true },
       fields: [
