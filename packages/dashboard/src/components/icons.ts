@@ -71,7 +71,10 @@ import {
 import { FolderIcon, FolderOpenIcon } from './folder-icons.js'
 
 function SelectorIcon({ className, ...props }: ComponentProps<typeof IconCaretUpDownFilled>) {
-  return createElement(IconCaretUpDownFilled, { ...props, className: cn('scale-x-75', className) })
+  return createElement(IconCaretUpDownFilled, {
+    ...props,
+    className: cn('scale-x-75 [&>path:first-of-type]:-translate-y-[0.5px] [&>path:last-of-type]:translate-y-[0.5px]', className),
+  })
 }
 
 export const icons = {
