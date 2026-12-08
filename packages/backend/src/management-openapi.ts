@@ -36,6 +36,9 @@ const schemas: Record<string, Schema> = {
   AccessInvitationListResponse: envelope({ invitations: list(ref('AccessInvitation')), total: int, page: int, limit: int }),
   AccessInvitationResponse: envelope({ invitation: ref('AccessInvitation') }),
   AccessInvitationRevokeResponse: envelope({ revoked: { const: true }, id: str }),
+  AccessUserSession: obj({ id: str, createdAt: str, expiresAt: str, ipAddress: { anyOf: [str, { type: 'null' }] }, userAgent: { anyOf: [str, { type: 'null' }] } }),
+  AccessUserSessionsResponse: envelope({ sessions: list(ref('AccessUserSession')) }),
+  AccessUserSessionRevokeResponse: envelope({ revoked: bool, sessionId: str, userId: str }),
   DiagnosticsResponse: envelope({ components: obj({
     process: { const: 'available' },
     database: { enum: ['available', 'unavailable', 'unconfigured'] },

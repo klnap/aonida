@@ -368,6 +368,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
     } catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/access/users/:userId/sessions', async context => {
+    try {
+      const userId = context.req.param('userId')
+      return context.json({ contractVersion: 1, sessions: await authentication.listUserSessions(userId) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/users/:userId/sessions/:sessionId', async context => {
+    try {
+      const userId = context.req.param('userId')
+      const sessionId = context.req.param('sessionId')
+      const revoked = await authentication.revokeUserSession(userId, sessionId)
+      return context.json({ contractVersion: 1, revoked, sessionId, userId })
+    } catch (error) { return handleError(context, error) }
+  })
   app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userStatus')

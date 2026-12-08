@@ -267,6 +267,14 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/access/invitations/${encodeURIComponent(id)}`, 'DELETE', {},
       (value): value is { contractVersion: 1; id: string; revoked: true } => isRecord(value) && value.contractVersion === 1 && value.id === id && value.revoked === true).then(() => undefined)
   }
+  listAccessUserSessions(userId: string, signal?: AbortSignal): Promise<readonly AccessUserSession[]> {
+    return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/sessions`, signal,
+      (value): value is { contractVersion: 1; sessions: readonly AccessUserSession[] } => isRecord(value) && value.contractVersion === 1 && Array.isArray(value.sessions) && value.sessions.every(isAccessUserSession)).then(result => result.sessions)
+  }
+  revokeAccessUserSession(userId: string, sessionId: string): Promise<boolean> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionId)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; userId: string; sessionId: string; revoked: boolean } => isRecord(value) && value.contractVersion === 1 && value.userId === userId && value.sessionId === sessionId && typeof value.revoked === 'boolean').then(result => result.revoked)
+  }
 
   listCredentials(): Promise<readonly ManagementCredential[]> {
     return this.#request('/management/v1/credentials', undefined, (value): value is ManagementCredentialListResponse => isRecord(value) && Array.isArray(value.credentials)).then(result => result.credentials)
@@ -641,6 +649,10 @@ interface AccessUser { userId: string; email: string; name: string; firstName: s
 interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; total: number; page: number; limit: number }
 interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string; acceptedAt: string | null }
 interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
+interface AccessUserSession { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
+function isAccessUserSession(value: unknown): value is AccessUserSession {
+  return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.expiresAt) && (value.ipAddress === null || isString(value.ipAddress)) && (value.userAgent === null || isString(value.userAgent))
+}
 function isAccessInvitation(value: unknown): value is AccessInvitation {
   return isRecord(value) && isString(value.id) && isString(value.email) && Array.isArray(value.roleIds) && value.roleIds.every(isString) &&
     ['pending', 'accepted', 'expired', 'revoked'].includes(String(value.status)) && isString(value.expiresAt) && isString(value.createdAt) && isString(value.createdBy) && (value.acceptedAt === null || isString(value.acceptedAt))

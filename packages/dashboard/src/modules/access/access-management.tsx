@@ -58,7 +58,7 @@ export function AccessManagement() {
     } }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
   ], [t, selectedRoles, roles.data, pending, client])
   const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
 
@@ -94,6 +94,26 @@ export function AccessManagement() {
       </Page.Body>
     </Page>
   </div>
+}
+
+function UserSessions({ userId }: { userId: string }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const sessions = useQuery({ queryKey: ['dashboard', 'access', 'user-sessions', userId], queryFn: () => client.listAccessUserSessions(userId), enabled: false, staleTime: 0 })
+  const [busy, setBusy] = useState<string>()
+  return <details className="relative" onToggle={event => { if (event.currentTarget.open && !sessions.data) void sessions.refetch() }}>
+    <summary className="cursor-pointer rounded-md px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.sessions')}</summary>
+    <div className="absolute z-20 mt-2 grid max-h-64 w-72 gap-2 overflow-auto rounded-md border border-border bg-popover p-3 shadow-md">
+      <p className="text-xs text-muted-foreground">{t('access.sessionsDescription')}</p>
+      {sessions.isError && <p role="alert" className="text-xs text-destructive">{t('access.sessionsFailed')}</p>}
+      {(sessions.data ?? []).map(session => <div key={session.id} className="flex items-start justify-between gap-2 border-t border-border pt-2">
+        <div className="min-w-0"><p className="truncate text-xs text-foreground">{session.userAgent ?? t('account.unknownDevice')}</p><p className="text-[10px] text-muted-foreground">{t('account.expires', { date: new Date(session.expiresAt).toLocaleString() })}</p></div>
+        <Button size="sm" variant="ghost" loading={busy === session.id} disabled={busy !== undefined} onClick={async () => { setBusy(session.id); try { await client.revokeAccessUserSession(userId, session.id); await sessions.refetch(); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'account', 'sessions'] }) } catch { await sessions.refetch() } finally { setBusy(undefined) } }}>{t('access.revokeSession')}</Button>
+      </div>)}
+      {!sessions.data?.length && !sessions.isLoading && !sessions.isError && <p className="text-xs text-muted-foreground">{t('access.noSessions')}</p>}
+    </div>
+  </details>
 }
 
 function InvitationManagement() {

@@ -61,6 +61,13 @@ describe('native access-control persistence', () => {
             const signedIn = await auth.handle(new Request('http://127.0.0.1:4178/api/auth/sign-in/email', { method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'invitee@example.test', password }) }), '127.0.0.1')
             expect(signedIn.status).toBe(200)
             expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBeGreaterThan(0)
+            const sessions = await auth.listUserSessions(userId)
+            expect(sessions.length).toBeGreaterThan(0)
+            expect(sessions[0]).not.toHaveProperty('token')
+            expect(await auth.revokeUserSession(userId, sessions[0]!.id)).toBe(true)
+            expect(await auth.listUserSessions(userId)).toHaveLength(0)
+            const signedInAgain = await auth.handle(new Request('http://127.0.0.1:4178/api/auth/sign-in/email', { method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'invitee@example.test', password }) }), '127.0.0.1')
+            expect(signedInAgain.status).toBe(200)
             await auth.revokeUserSessions(userId)
             expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBe(0)
           } finally { await auth.close() }

@@ -337,6 +337,24 @@ export function createAuthentication(options: AuthenticationOptions) {
       const sessions = await context.internalAdapter.listSessions(userId)
       if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
     },
+    /** Bounded administrative session inventory. Session bearer tokens never leave the authentication package. */
+    async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      return sessions.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 100).map(session => ({
+        id: session.id, createdAt: session.createdAt.toISOString(), expiresAt: session.expiresAt.toISOString(),
+        ipAddress: session.ipAddress ?? null, userAgent: session.userAgent ?? null,
+      }))
+    },
+    /** Revokes one session by its non-secret row ID; the token is resolved and consumed server-side. */
+    async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      const target = sessions.find(session => session.id === sessionId)
+      if (!target) return false
+      await context.internalAdapter.deleteSessions([target.token])
+      return true
+    },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
     /** Present only when Remote MCP is enabled. */
@@ -493,7 +511,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
