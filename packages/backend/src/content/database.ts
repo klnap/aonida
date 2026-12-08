@@ -27,11 +27,17 @@ export interface ContentAssetRecord {
   readonly size: number | null
 }
 
+/** Server-only provider locator used to build a configured delivery URL. */
+export interface ContentAssetDeliveryRecord extends ContentAssetRecord {
+  readonly storage: string
+  readonly objectKey: string
+}
+
 export interface ContentReadSession {
   localization(): ProjectLocalizationState
   query(input: ContentQuery, after?: readonly CursorKey[]): Promise<ContentQueryResult>
   visible(model: CompiledModel, ids: readonly string[], locale: string | undefined, draft: boolean): Promise<ReadonlySet<string>>
-  assets(model: CompiledModel, ids: readonly string[]): Promise<readonly ContentAssetRecord[]>
+  assets(model: CompiledModel, ids: readonly string[]): Promise<readonly ContentAssetDeliveryRecord[]>
 }
 
 export interface ContentDatabase {

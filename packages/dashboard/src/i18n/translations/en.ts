@@ -1938,6 +1938,7 @@ export const en = {
     saveRendition: 'Save as rendition',
     saveVideoRendition: 'Export selected range',
     saveAudioRendition: 'Export selected range',
+    saveOnServer: 'Process on server',
     audioGain: 'Audio gain',
     renditions: 'Derived versions',
     noRenditions: 'No derived versions yet.',

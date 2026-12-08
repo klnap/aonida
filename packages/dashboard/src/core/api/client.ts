@@ -445,6 +445,14 @@ export class DashboardClient {
     return response.rendition
   }
 
+  async createServerMediaRendition(model: string, id: string, recipe: MediaRecipe, filename: string, signal?: AbortSignal): Promise<MediaRendition> {
+    const params = new URLSearchParams({ recipe: JSON.stringify(recipe), filename, processing: 'server' })
+    const path = `/management/v1/media/${encodeURIComponent(model)}/${encodeURIComponent(id)}/renditions?${params}`
+    const response = await this.#request(path, signal, (value): value is { contractVersion: 1; rendition: MediaRendition } =>
+      isRecord(value) && value.contractVersion === 1 && isMediaRendition(value.rendition), { method: 'POST' })
+    return response.rendition
+  }
+
   assetThumbnailURL(model: string, id: string): string {
     return `${this.assetDeliveryURL(model, id)}/thumbnail`
   }
@@ -747,6 +755,7 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     (value.workspaceIdentity === undefined || isString(value.workspaceIdentity)) &&
     (value.dashboardSearch === undefined || typeof value.dashboardSearch === 'boolean') &&
     (value.dashboardEditorialFeed === undefined || typeof value.dashboardEditorialFeed === 'boolean') &&
+    (value.serverMediaProcessing === undefined || typeof value.serverMediaProcessing === 'boolean') &&
     (value.recoveryIdentity === undefined || isString(value.recoveryIdentity)) &&
     (value.mutationsAllowed === undefined || typeof value.mutationsAllowed === 'boolean') &&
     (value.permanentDeletionAllowed === undefined || typeof value.permanentDeletionAllowed === 'boolean') &&

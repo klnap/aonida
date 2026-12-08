@@ -138,7 +138,7 @@ export function managementOpenApi(): Record<string, unknown> {
         tags: [operation.path.split('/')[1] ?? 'project'],
         ...(parameters.length ? { parameters } : {}),
         ...(operation.input ? { requestBody: { required: true, content: { 'application/json': { schema: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } } } }
-          : upload ? { requestBody: { required: true, content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } } : {}),
+          : upload ? { requestBody: { required: operation.id !== 'createMediaRendition', content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } } : {}),
         responses: {
           [status]: { description: 'Success.', content },
           ...(operation.id === 'downloadMediaFile' ? { 206: { description: 'Partial content for a Range request.', content }, 416: { description: 'Range not satisfiable.' } } : {}),

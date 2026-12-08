@@ -231,7 +231,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
     return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
-      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
+      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
       workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
     } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
@@ -639,11 +639,19 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.post('/api/admin/management/v1/media/:model/:id/renditions', async context => {
     context.header('Cache-Control', 'no-store')
     try {
-      const params = requireSearch(context.req.url, ['recipe', 'filename'])
+      const params = requireSearch(context.req.url, ['recipe', 'filename', 'processing'])
       const recipeText = params.get('recipe')
       if (!recipeText || recipeText.length > 16_384) throw new OperationError('INVALID_OPERATION', 'A valid recipe query parameter is required.')
       let recipe: unknown
       try { recipe = JSON.parse(recipeText) } catch { throw new OperationError('INVALID_OPERATION', 'The recipe query parameter must be valid JSON.') }
+      const processing = params.get('processing') ?? 'browser'
+      if (processing === 'server') {
+        const rendition = await runtime.media.createServerRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
+          ...(params.get('filename') ? { filename: params.get('filename')! } : {}), signal: context.req.raw.signal })
+        const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
+        return context.json(response, 201)
+      }
+      if (processing !== 'browser') throw new OperationError('INVALID_OPERATION', 'Rendition processing must be browser or server.')
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Rendition body is required.')
       const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,

@@ -238,3 +238,27 @@ function adjustments(input: Record<string, unknown>) {
     ...(input.exposure !== undefined ? { exposure: number(input.exposure, -5, 5, 'exposure') } : {}),
   }
 }
+
+/** Apply the shared image color operations to decoded RGBA pixels in linear-light order. */
+export function applyMediaImageAdjustments(data: Uint8ClampedArray, recipe: Pick<MediaImageRecipe, 'brightness' | 'contrast' | 'saturation' | 'exposure'>): void {
+  if (recipe.brightness === undefined && recipe.contrast === undefined && recipe.saturation === undefined && recipe.exposure === undefined) return
+  const exposure = 2 ** (recipe.exposure ?? 0)
+  const brightness = recipe.brightness ?? 1
+  const contrast = recipe.contrast ?? 1
+  const saturation = recipe.saturation ?? 1
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    let r = srgbToLinear(data[i]! / 255) * exposure
+    let g = srgbToLinear(data[i + 1]! / 255) * exposure
+    let b = srgbToLinear(data[i + 2]! / 255) * exposure
+    r = (r * brightness - .5) * contrast + .5
+    g = (g * brightness - .5) * contrast + .5
+    b = (b * brightness - .5) * contrast + .5
+    const luma = .2126 * r + .7152 * g + .0722 * b
+    data[i] = Math.round(linearToSrgb(luma + (r - luma) * saturation) * 255)
+    data[i + 1] = Math.round(linearToSrgb(luma + (g - luma) * saturation) * 255)
+    data[i + 2] = Math.round(linearToSrgb(luma + (b - luma) * saturation) * 255)
+  }
+}
+
+const srgbToLinear = (value: number) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4
+const linearToSrgb = (value: number) => { const v = Math.max(0, Math.min(1, value)); return v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055 }

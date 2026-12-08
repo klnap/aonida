@@ -49,7 +49,7 @@ export function localStorage(options: LocalStorageOptions = {}): StorageAdapter 
   return {
     id,
     durable: options.durable === true,
-    capabilities: { rangeReads: true, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },
+    capabilities: { rangeReads: true, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false, publiclyReadable: false },
     async put(input: StoragePutInput): Promise<StorageObjectMetadata> {
       assertKey(input.key)
       if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes < 1) throw new RangeError('maxBytes must be a positive safe integer.')

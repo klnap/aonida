@@ -389,6 +389,8 @@ export interface Config {
   readonly database?: import('./database/types.js').DatabaseAdapterConfig
   readonly storage?: readonly import('./storage/types.js').StorageAdapter[]
   readonly defaultStorage?: string
+  /** Explicit optional server-side rendition processor; browser processing remains the default. */
+  readonly serverMediaProcessor?: import('./media/server-processing.js').ServerMediaProcessor
   readonly contentAPI?: ContentAPIOptions
   /** Optional provider-neutral translation. Credentials belong to the adapter and never leave server code. */
   readonly translation?: import('./translation.js').TranslationConfig
@@ -406,7 +408,8 @@ export interface ContentAPIOptions {
    * Return undefined for private assets. Return a stable absolute HTTP(S) URL
    * for assets the deployment has made anonymously deliverable.
    */
-  readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }) => string | undefined
+  /** Optional public delivery URL. Returning a third-party URL opts the referenced bytes into that provider's access policy. */
+  readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }, asset?: import('./content/database.js').ContentAssetDeliveryRecord) => string | undefined
 }
 
 export interface MediaUploadInput {
@@ -438,6 +441,7 @@ export interface MediaAPI {
   reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
   renditions(input: import('./media/catalog.js').MediaIdentity): Promise<readonly import('./media/rendition.js').MediaRendition[]>
   createRendition(input: import('./media/rendition.js').MediaRenditionInput): Promise<import('./media/rendition.js').MediaRendition>
+  createServerRendition(input: import('./media/catalog.js').MediaIdentity & { readonly recipe: import('./media/recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./media/rendition.js').MediaRendition>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
   get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string }): Promise<import('./media/api.js').MediaMetadata | null>

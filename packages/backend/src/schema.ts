@@ -114,6 +114,10 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     }
   }
   if (translationDrift) canonicalLocaleCode(translationDrift.sourceLocale)
+  if (config.serverMediaProcessor !== undefined &&
+    (typeof config.serverMediaProcessor.process !== 'function' || typeof config.serverMediaProcessor.captureVideoPoster !== 'function')) {
+    fail('INVALID_CONFIG', 'Config.serverMediaProcessor must implement process and captureVideoPoster.')
+  }
   if (config.initialization) {
     if (!config.initialization.locale && !config.localization) {
       fail('INVALID_CONFIG', 'Config.initialization requires an initial locale. A project name alone is only accepted alongside legacy Config.localization backfill.')
@@ -131,7 +135,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
   const configuredStorageIds = new Set((config.storage ?? []).map(adapter => adapter.id))
   for (const adapter of config.storage ?? []) {
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(adapter.id)) fail('INVALID_CONFIG', `Storage adapter ID "${adapter.id}" is invalid.`)
-    if (typeof adapter.capabilities?.rangeReads !== 'boolean' || typeof adapter.capabilities?.directUpload !== 'boolean' || typeof adapter.capabilities?.imageTransformations !== 'boolean' || typeof adapter.capabilities?.videoTransformations !== 'boolean' || typeof adapter.capabilities?.signedDelivery !== 'boolean') fail('INVALID_CONFIG', `Storage adapter "${adapter.id}" must declare all storage capabilities explicitly.`)
+    if (typeof adapter.capabilities?.rangeReads !== 'boolean' || typeof adapter.capabilities?.directUpload !== 'boolean' || typeof adapter.capabilities?.imageTransformations !== 'boolean' || typeof adapter.capabilities?.videoTransformations !== 'boolean' || typeof adapter.capabilities?.signedDelivery !== 'boolean' || adapter.capabilities.publiclyReadable !== undefined && typeof adapter.capabilities.publiclyReadable !== 'boolean') fail('INVALID_CONFIG', `Storage adapter "${adapter.id}" must declare valid storage capabilities explicitly.`)
   }
   const defaultStorage = config.defaultStorage ?? config.storage?.[0]?.id ?? 'local'
   if (defaultStorage !== 'local' && !configuredStorageIds.has(defaultStorage)) fail('INVALID_CONFIG', `Default storage adapter "${defaultStorage}" is not registered.`)

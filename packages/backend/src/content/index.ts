@@ -62,8 +62,9 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         const asset = await database.read({ deadline: Date.now() + CONTENT_QUERY_LIMITS.executionMs, signal },
           async session => (await session.assets(model, [resource.id]))[0])
         if (!asset) return null
-        const url = resolvePublicMediaUrl(options.publicMediaUrl, resource)
-        return url ? { ...asset, url } : null
+        const url = resolvePublicMediaUrl(options.publicMediaUrl, resource, asset)
+        return url ? { id: asset.id, filename: asset.filename, mimeType: asset.mimeType, width: asset.width, height: asset.height,
+          duration: asset.duration, size: asset.size, url } : null
       } finally {
         requests--
       }

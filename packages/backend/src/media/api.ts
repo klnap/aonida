@@ -21,7 +21,7 @@ import type { StorageAdapter, StorageObjectMetadata } from '../storage/types.js'
 export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAdapters: readonly StorageAdapter[], transaction: RunLocalTransaction,
-  database?: DatabaseAdapter, contentOptions?: ContentAPIOptions) {
+  database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./server-processing.js').ServerMediaProcessor) {
   const models = new Map(schema.models.map(model => [model.id, model]))
   const adapters = new Map(storageAdapters.map(adapter => [adapter.id, adapter]))
   const modelFor = (id: string) => {
@@ -180,14 +180,14 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
             maxBytes: model.upload!.maxSizeBytes })
           const details: Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'format'> = dimensions(sample, detected.mime)
-          const mediaDetails = recipe.kind === 'image' ? {} : await inspectStoredAudioVideo(storage, staged.objectKey, metadata.size)
+          const mediaDetails = recipe.kind === 'image' ? {} : await inspectStoredAudioVideo(storage, metadata.key, metadata.size)
           if (recipe.kind === 'image' && (!details.width || !details.height) ||
             recipe.kind === 'video' && (!mediaDetails.videoCodec || !mediaDetails.width || !mediaDetails.height || !mediaDetails.duration) ||
             recipe.kind === 'audio' && (!mediaDetails.audioCodec || !mediaDetails.duration)) {
             throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
           }
           const file = { ...fileDetails(metadata), ...details, ...mediaDetails }
-          const ready: import('../database/types.js').MediaRenditionRecord = { ...staged, state: 'ready', file }
+          const ready: import('../database/types.js').MediaRenditionRecord = { ...staged, objectKey: metadata.key, state: 'ready', file }
           await journal.putRendition(ready)
           return publicRendition(ready)
         } catch (error) {
@@ -195,6 +195,25 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           throw error
         }
       })
+    },
+    async createServerRendition(input) {
+      if (!serverProcessor) throw new OperationError('INVALID_OPERATION', 'Server media processing is not configured for this application.', { errorReason: 'mediaServerProcessingUnavailable' })
+      checkIdentity(input)
+      const { model, adapter } = modelFor(input.model)
+      if (!await assertDocument(model.id, input.id)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+      const original = await queryMedia().findObject({ model: model.id, id: input.id })
+      if (!original || original.state !== 'ready') throw new OperationError('INVALID_OPERATION', 'A ready original asset is required for server processing.', { errorReason: 'mediaAssetUnavailable' })
+      const recipe = validateMediaRecipe(input.recipe)
+      if (original.kind !== recipe.kind) throw new OperationError('INVALID_OPERATION', 'The recipe kind does not match the stored asset.', { errorReason: 'mediaAssetUnavailable' })
+      const maxSourceBytes = Math.min(model.upload!.maxSizeBytes, recipe.kind === 'image' ? 25 * 1024 * 1024 : 100 * 1024 * 1024)
+      if (!original.file?.size || original.file.size > maxSourceBytes) throw new OperationError('INVALID_OPERATION', 'The original exceeds this processor’s bounded input size.', { errorReason: 'uploadTooLarge', params: { limit: maxSourceBytes } })
+      const storage = adapters.get(original.storage) ?? adapter
+      const object = await storage.get({ key: original.objectKey })
+      if (!object) throw new OperationError('OPERATION_NOT_FOUND', 'The original asset could not be read from its storage provider.', { errorReason: 'mediaAssetUnavailable' })
+      const source = await readBoundedSource(object.body, maxSourceBytes, input.signal)
+      if (source.size !== original.file.size) throw new OperationError('INVALID_OPERATION', 'The original asset size changed during processing.', { errorReason: 'mediaAssetUnavailable' })
+      const output = await serverProcessor.process(source, recipe, { ...(input.signal ? { signal: input.signal } : {}) })
+      return media.createRendition({ model: model.id, id: input.id, recipe, ...(input.filename ? { filename: input.filename } : {}), body: output.stream() })
     },
     async deleteMany(input, context) {
       if (!input.length || input.length > 100) throw new OperationError('INVALID_OPERATION', 'Select between 1 and 100 assets.', { errorReason: 'mediaSelectionCountInvalid', params: { count: input.length, limit: 100 } })
@@ -401,11 +420,11 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           if (reserved?.state !== 'staged') throw new OperationError('UPLOAD_FAILED', 'The upload reservation is unavailable.', { errorReason: 'mediaUploadReservationUnavailable' })
           const metadata = await adapter.put({ key: reservation.objectKey, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
           const mediaDetails = detected.mime.startsWith('video/') || detected.mime.startsWith('audio/')
-            ? await inspectStoredAudioVideo(adapter, reservation.objectKey, metadata.size)
+            ? await inspectStoredAudioVideo(adapter, metadata.key, metadata.size)
             : {}
           const storedDetails = { ...fileDetails(metadata), ...imageDimensions, ...mediaDetails }
           const file = { ...enrich(metadata), ...storedDetails }
-          await journal.putObject({ ...reservation, kind: file.kind, state: 'ready', file: storedDetails })
+          await journal.putObject({ ...reservation, objectKey: metadata.key, kind: file.kind, state: 'ready', file: storedDetails })
           const document = await tx.create({ ...reference, data, context: { ...input.context, action: 'media.upload' } })
           if (!model.contentPublic && publiclyDelivered(model, id)) await enqueuePublicMediaChange(db, model.id, id, 'created')
           return { document, file }
@@ -508,6 +527,31 @@ function sanitizeFilename(value: string): string {
   return name.slice(0, 180)
 }
 function isMimeAllowed(allowed: readonly string[], actual: string): boolean { return allowed.some(pattern => pattern === '*/*' || pattern === actual || (pattern.endsWith('/*') && actual.startsWith(pattern.slice(0, -1)))) }
+async function readBoundedSource(stream: ReadableStream<Uint8Array>, maxBytes: number, signal?: AbortSignal): Promise<Blob> {
+  const reader = stream.getReader(), chunks: Uint8Array[] = []
+  let total = 0
+  const abort = () => { void reader.cancel(signal?.reason).catch(() => undefined) }
+  signal?.addEventListener('abort', abort, { once: true })
+  try {
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Processing cancelled.', 'AbortError')
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) throw new OperationError('UPLOAD_TOO_LARGE', 'The original exceeds this processor’s bounded input size.', { errorReason: 'uploadTooLarge', params: { limit: maxBytes } })
+      chunks.push(value)
+    }
+    if (signal?.aborted) throw signal.reason ?? new DOMException('Processing cancelled.', 'AbortError')
+    if (!total) throw new OperationError('INVALID_OPERATION', 'The original asset is empty.', { errorReason: 'emptyUpload' })
+    return new Blob(chunks.map(chunk => new Uint8Array(chunk)))
+  } catch (error) {
+    await reader.cancel(error).catch(() => undefined)
+    throw error
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    reader.releaseLock()
+  }
+}
 async function prefix(source: ReadableStream<Uint8Array>, count: number): Promise<{ stream: ReadableStream<Uint8Array>; sample: Uint8Array }> {
   const reader = source.getReader(); const chunks: Uint8Array[] = []; let size = 0
   try {

@@ -418,12 +418,12 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       if (!ids.length || !model.upload) return []
       required = new Map()
       const target = scope(model), id = qualified(target.name, 'logical_id')
-      const rows = await execute(sql`SELECT ${id} AS id, m.file ->> 'filename' AS filename, m.file ->> 'contentType' AS mime_type,
+      const rows = await execute(sql`SELECT ${id} AS id, m.storage, m.object_key, m.file ->> 'filename' AS filename, m.file ->> 'contentType' AS mime_type,
         (m.file ->> 'width')::double precision AS width, (m.file ->> 'height')::double precision AS height,
         (m.file ->> 'duration')::double precision AS duration, (m.file ->> 'size')::double precision AS size
         FROM ${source(target, undefined, false)} JOIN media_objects m ON m.model = ${model.id} AND m.id = ${id}
         WHERE ${id} = ANY(${array(ids)})`)
-      return rows.map(row => ({ id: String(row.id), filename: row.filename as string | null, mimeType: row.mime_type as string | null,
+      return rows.map(row => ({ id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key), filename: row.filename as string | null, mimeType: row.mime_type as string | null,
         width: row.width as number | null, height: row.height as number | null, size: row.size as number | null, duration: row.duration as number | null }))
     },
   }

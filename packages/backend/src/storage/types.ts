@@ -4,9 +4,12 @@ export interface StorageCapabilities {
   readonly imageTransformations: boolean
   readonly videoTransformations: boolean
   readonly signedDelivery: boolean
+  /** True when stable provider URLs are readable without CMS authorization. Omit when the provider cannot attest either way. */
+  readonly publiclyReadable?: boolean
 }
 
 export interface StoragePutInput {
+  /** Opaque CMS staging identity. A provider may return its own stable key from put(). */
   readonly key: string
   readonly body: ReadableStream<Uint8Array>
   readonly contentType: string
@@ -17,6 +20,7 @@ export interface StoragePutInput {
 }
 
 export interface StorageObjectMetadata {
+  /** Stable provider-scoped identity used by all subsequent provider calls. */
   readonly key: string
   readonly contentType: string
   readonly filename: string
@@ -48,6 +52,7 @@ export interface StorageAdapter {
   stat(key: string): Promise<StorageObjectMetadata | null>
   /** Optional inventory for reporting unjournaled objects without deleting them. */
   listKeys?(): AsyncIterable<string>
+  /** Idempotently remove this provider-owned reference. Shared or externally owned objects must be retained. */
   delete(key: string): Promise<void>
 }
 

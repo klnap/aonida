@@ -54,6 +54,10 @@
       "types": "./dist/storage/local.d.ts",
       "import": "./dist/storage/local.js"
     },
+    "./storage/sanity": {
+      "types": "./dist/storage/sanity.d.ts",
+      "import": "./dist/storage/sanity.js"
+    },
     "./ui": {
       "types": "./dist/ui.d.ts",
       "import": "./dist/ui.js"
@@ -73,6 +77,10 @@
     "./media/image-processing": {
       "types": "./dist/media/image-processing.d.ts",
       "import": "./dist/media/image-processing.js"
+    },
+    "./media/server-processing": {
+      "types": "./dist/media/server-processing.d.ts",
+      "import": "./dist/media/server-processing.js"
     },
     "./dashboard": {
       "types": "./dist/dashboard.d.ts",

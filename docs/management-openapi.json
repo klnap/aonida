@@ -2528,8 +2528,8 @@
       },
       "post": {
         "operationId": "createMediaRendition",
-        "summary": "Store a processed binary rendition and its validated recipe.",
-        "description": "The server verifies the processed binary before finalizing the rendition. Credential or grant permission: media:write; the model must be included.",
+        "summary": "Store an immutable rendition from browser-processed bytes or an explicitly configured server processor.",
+        "description": "The server verifies output bytes and metadata before finalizing the rendition. Credential or grant permission: media:write; the model must be included.",
         "security": [
           {
             "sessionCookie": []
@@ -2576,10 +2576,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "processing",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "browser",
+                "server"
+              ]
+            },
+            "description": "Server mode processes the saved original through the configured processor."
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "*/*": {
               "schema": {

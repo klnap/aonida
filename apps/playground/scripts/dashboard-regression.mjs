@@ -156,8 +156,27 @@ try {
   assert.equal(await button('Ambient mode').getAttribute('aria-pressed'), 'true', 'Ambient Mode should toggle presentation without changing media output.')
   assert.equal(await page.locator('video[data-ambient-layer]').count(), 1, 'Ambient Mode should add one presentation-only media layer.')
   assert.equal(await page.locator('video').count(), videoCountBeforeAmbient + 1, 'Ambient Mode should leave all existing source videos in place.')
+  const ambientLayer = page.locator('video[data-ambient-layer]')
+  assert.equal(await ambientLayer.getAttribute('aria-hidden'), 'true', 'The decorative video should be hidden from assistive technology.')
+  assert.equal(await ambientLayer.evaluate(element => element.tabIndex), -1, 'The decorative video should not enter keyboard navigation.')
+  assert.equal(await ambientLayer.evaluate(element => element.muted), true, 'The decorative video should not create a second audio track.')
   const ambientStyles = await page.locator('video').evaluateAll(elements => elements.map(element => ({ transform: element.style.transform, classes: element.className, ambient: element.hasAttribute('data-ambient-layer') })))
   assert(ambientStyles.some(style => /scale\(0?\.88\)/.test(style.transform)) && ambientStyles.some(style => style.classes.includes('blur-[28px]')), `Ambient Mode should scale the source and blur a synchronized visual layer: ${JSON.stringify(ambientStyles)}`)
+  const changedSourceURL = await page.locator('video').evaluateAll(async elements => {
+    const source = elements.find(video => /scale\(0?\.88\)/.test(video.style.transform))
+    if (!source) throw new Error('Ambient source video is missing.')
+    const original = source.src
+    const bytes = await fetch(source.currentSrc).then(response => response.blob())
+    const next = URL.createObjectURL(bytes)
+    source.src = next
+    source.load()
+    return { next, original }
+  })
+  await page.waitForFunction(() => {
+    const layer = document.querySelector('video[data-ambient-layer]')
+    const source = [...document.querySelectorAll('video')].find(video => /scale\(0?\.88\)/.test(video.style.transform))
+    return Boolean(layer && source?.currentSrc && layer.currentSrc === source.currentSrc)
+  })
   await page.locator('video').evaluateAll(async elements => { const source = elements.find(video => /scale\(0?\.88\)/.test(video.style.transform)); if (!source) throw new Error('Ambient source video is missing.'); source.muted = true; await source.play() })
   await page.waitForFunction(() => { const glow = document.querySelector('video[data-ambient-layer]'); const source = [...document.querySelectorAll('video')].find(video => /scale\(0?\.88\)/.test(video.style.transform)); return Boolean(glow && source && !glow.paused && !source.paused) })
   await page.locator('video').evaluateAll(elements => { const source = elements.find(video => /scale\(0?\.88\)/.test(video.style.transform)); source?.pause() })
@@ -165,6 +184,11 @@ try {
   await button('Ambient mode').click()
   assert.equal(await page.locator('video[data-ambient-layer]').count(), 0, 'Disabling Ambient Mode should release its visual media layer.')
   assert.equal(await page.locator('video').count(), videoCountBeforeAmbient, 'Disabling Ambient Mode should preserve the existing video elements.')
+  await page.locator('video').evaluateAll((elements, urls) => {
+    const source = elements.find(video => /scale\(0?\.88\)/.test(video.style.transform))
+    if (source) { source.src = urls.original; source.load() }
+    URL.revokeObjectURL(urls.next)
+  }, changedSourceURL)
   await button('Ambient mode').click()
   page.setDefaultTimeout(45000)
   const savedVideoRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${videoId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })

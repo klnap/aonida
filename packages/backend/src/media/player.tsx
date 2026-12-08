@@ -74,9 +74,23 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
     let sourceVideo: HTMLVideoElement | undefined
     let glow: HTMLVideoElement | undefined
     let detach: (() => void) | undefined
+    const syncSource = (source: HTMLVideoElement, layer = glow) => {
+      if (!layer) return
+      const sourceUrl = source.getAttribute('src') ? source.src : source.querySelector<HTMLSourceElement>('source[src]')?.src
+      if (sourceUrl && layer.src !== sourceUrl) {
+        layer.pause()
+        layer.src = sourceUrl
+        layer.load()
+      } else if (!sourceUrl && layer.hasAttribute('src')) {
+        layer.pause()
+        layer.removeAttribute('src')
+        layer.load()
+      }
+    }
     const attach = () => {
       const video = [...container.current!.querySelectorAll('video')].find(element => !element.hasAttribute('data-ambient-layer'))
-      if (!video || video === sourceVideo) return
+      if (!video) return
+      if (video === sourceVideo) { syncSource(video, glow); return }
       detach?.()
       sourceVideo = video
       glow = video.cloneNode(true) as HTMLVideoElement
@@ -90,12 +104,13 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
       glow.className = 'pointer-events-none absolute inset-[8%] z-0 h-[84%] w-[84%] scale-[1.04] rounded-2xl object-cover opacity-55 blur-[28px] saturate-[1.35]'
       container.current!.prepend(glow)
       const syncPosition = () => {
-        if (glow && Number.isFinite(video.currentTime) && Math.abs(glow.currentTime - video.currentTime) > .12) {
+        if (glow && Number.isFinite(video.currentTime) && Math.abs(glow.currentTime - video.currentTime) > .4) {
           try { glow.currentTime = video.currentTime } catch { /* Wait for the clone metadata before seeking. */ }
         }
+        if (glow) glow.playbackRate = video.playbackRate
       }
-      const onReady = () => { syncPosition(); if (!video.paused) void glow?.play().catch(() => undefined) }
-      const onPlay = () => { syncPosition(); void glow?.play().catch(() => undefined) }
+      const onReady = () => { syncSource(video, glow); syncPosition(); if (!video.paused) void glow?.play().catch(() => undefined) }
+      const onPlay = () => { syncSource(video, glow); syncPosition(); void glow?.play().catch(() => undefined) }
       const onPause = () => glow?.pause()
       const onSeeked = () => syncPosition()
       video.addEventListener('loadedmetadata', onReady)
@@ -103,6 +118,10 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
       video.addEventListener('pause', onPause)
       video.addEventListener('ended', onPause)
       video.addEventListener('seeked', onSeeked)
+      video.addEventListener('timeupdate', onSeeked)
+      video.addEventListener('ratechange', onSeeked)
+      video.addEventListener('loadstart', onReady)
+      video.addEventListener('emptied', onReady)
       glow.addEventListener('loadedmetadata', onReady)
       glow.load()
       if (video.readyState >= HTMLMediaElement.HAVE_METADATA) onReady()
@@ -113,6 +132,10 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
         video.removeEventListener('pause', onPause)
         video.removeEventListener('ended', onPause)
         video.removeEventListener('seeked', onSeeked)
+        video.removeEventListener('timeupdate', onSeeked)
+        video.removeEventListener('ratechange', onSeeked)
+        video.removeEventListener('loadstart', onReady)
+        video.removeEventListener('emptied', onReady)
         glow?.removeEventListener('loadedmetadata', onReady)
         if (glow) {
           glow.removeAttribute('src')
@@ -133,7 +156,7 @@ export function MediaPlayer({ media, className, controls = true, labels = defaul
       }
     }
     const observer = new MutationObserver(attach)
-    observer.observe(container.current, { childList: true, subtree: true })
+    observer.observe(container.current, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
     attach()
     document.addEventListener('visibilitychange', onVisibility)
     return () => {

@@ -185,6 +185,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     ...(config.database ? { database: config.database } : {}),
     ...(config.storage?.length ? { storage: [...config.storage] } : {}),
     ...(config.defaultStorage ? { defaultStorage: config.defaultStorage } : {}),
+    ...(config.serverMediaProcessor ? { serverMediaProcessor: config.serverMediaProcessor } : {}),
   }
   const uploadEnabled = schema.models.some(model => model.upload)
   const configured = normalized.storage ?? []
@@ -197,7 +198,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   let closing: Promise<void> | undefined
   const health = { database, storageConfigured: storage.length > 0, translationConfigured: config.translation !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
-  const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI)
+  const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.serverMediaProcessor)
   cleanupMedia = cleanup
   const hierarchy = {
     snapshot(input: { model: string; locale?: string; stage?: 'draft' | 'published' }) {

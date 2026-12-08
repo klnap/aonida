@@ -5,7 +5,7 @@ import { isSafeRichTextUrl, parseContentLink } from '../rich-text/url.js'
 import { extractTableOfContents, headingLevel, isHeadingAnchor, normalizeHeadingAnchors } from '../rich-text/heading-anchors.js'
 import type { CompiledModel, CompiledSchema } from '../schema.js'
 import type { Config, JsonValue, RichTextFeatureDefinition } from '../types.js'
-import type { ContentAssetRecord, ContentQuery, ContentReadSession } from './database.js'
+import type { ContentAssetDeliveryRecord, ContentQuery, ContentReadSession } from './database.js'
 import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
 import type { ContentProjection } from './types.js'
 
@@ -26,7 +26,7 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
   const links = new Map<string, { model: CompiledModel; view: View; ids: Set<string> }>()
   const media = new Map<string, { model: CompiledModel; ids: Set<string> }>()
   const visible = new Map<string, ReadonlySet<string>>()
-  const assets = new Map<string, ContentAssetRecord>()
+  const assets = new Map<string, ContentAssetDeliveryRecord>()
   const deliveries = new Map<string, string | undefined>()
   const richTextFeatures = new Map(features.flatMap(feature => feature.publicContent ? [[feature.name, feature.publicContent] as const] : []))
   let expanded = 0
@@ -60,7 +60,7 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
   function mediaUrl(ref: Reference): string | undefined {
     const key = referenceKey(ref.model, ref.id)
     if (!assets.has(key)) return undefined
-    if (!deliveries.has(key)) deliveries.set(key, resolvePublicMediaUrl(publicUrl, ref))
+    if (!deliveries.has(key)) deliveries.set(key, resolvePublicMediaUrl(publicUrl, ref, assets.get(key)))
     return deliveries.get(key)
   }
 

@@ -95,6 +95,7 @@ export interface DashboardBootstrap {
   readonly authentication?: AuthenticationState
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
+  readonly serverMediaProcessing?: boolean
   readonly queryPlayground?: boolean
   readonly queryPlaygroundScope?: string
   readonly workspaceIdentity?: string
