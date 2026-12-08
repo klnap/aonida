@@ -196,6 +196,18 @@ export class DashboardClient {
   signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
   requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
   resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }
+  async acceptInvitation(input: { token: string; firstName: string; lastName: string; password: string }): Promise<void> {
+    let response: Response
+    try {
+      response = await this.fetcher(`${this.#baseUrl.replace(/\/admin$/, '')}/invitations/accept`, {
+        method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(input),
+      })
+    } catch { throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => undefined)
+      throw new DashboardRequestError(response.status, isRecord(payload) && isString(payload.code) ? payload.code : 'HTTP_ERROR', isRecord(payload) && isString(payload.message) ? payload.message : `HTTP ${response.status}`)
+    }
+  }
   changePassword(currentPassword: string, newPassword: string): Promise<unknown> { return this.#auth('/change-password', 'POST', { currentPassword, newPassword, revokeOtherSessions: true }) }
   async listSessions(): Promise<readonly AccountSession[]> {
     const [sessions, current] = await Promise.all([this.#auth<unknown>('/list-sessions', 'GET'), this.#auth<unknown>('/get-session', 'GET')])
@@ -242,6 +254,18 @@ export class DashboardClient {
   setUserStatus(userId: string, expectedVersion: number, status: 'active' | 'inactive'): Promise<AccessUser> {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
       (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+  }
+  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
+    const params = new URLSearchParams({ status, page: '1', limit: '100' })
+    return this.#request(`/management/v1/access/invitations?${params}`, signal, isAccessInvitationList)
+  }
+  createAccessInvitation(input: { email: string; roleIds: readonly string[]; expiresInDays: number }): Promise<AccessInvitation> {
+    return this.#mutation('/management/v1/access/invitations', 'POST', input,
+      (value): value is { contractVersion: 1; invitation: AccessInvitation } => isRecord(value) && value.contractVersion === 1 && isAccessInvitation(value.invitation)).then(result => result.invitation)
+  }
+  revokeAccessInvitation(id: string): Promise<void> {
+    return this.#mutation(`/management/v1/access/invitations/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; id: string; revoked: true } => isRecord(value) && value.contractVersion === 1 && value.id === id && value.revoked === true).then(() => undefined)
   }
 
   listCredentials(): Promise<readonly ManagementCredential[]> {
@@ -615,6 +639,15 @@ export class DashboardClient {
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; total: number; page: number; limit: number }
+interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string; acceptedAt: string | null }
+interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
+function isAccessInvitation(value: unknown): value is AccessInvitation {
+  return isRecord(value) && isString(value.id) && isString(value.email) && Array.isArray(value.roleIds) && value.roleIds.every(isString) &&
+    ['pending', 'accepted', 'expired', 'revoked'].includes(String(value.status)) && isString(value.expiresAt) && isString(value.createdAt) && isString(value.createdBy) && (value.acceptedAt === null || isString(value.acceptedAt))
+}
+function isAccessInvitationList(value: unknown): value is AccessInvitationList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.invitations) && value.invitations.every(isAccessInvitation) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
 interface AccessPermission { id: string; resource: string; action: string; label: string | Record<string, string>; group: string; protected?: boolean }
 function isAccessPermission(value: unknown): value is AccessPermission {
   return isRecord(value) && isString(value.id) && isString(value.resource) && isString(value.action) &&

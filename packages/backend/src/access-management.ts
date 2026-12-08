@@ -151,7 +151,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null
       const tokenDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', invitationTokenBytes(token).buffer as ArrayBuffer))
       const invitation = await requireStore().inspectInvitation(tokenDigest)
-      return invitation?.status === 'pending' ? invitation : null
+      return invitation?.status === 'pending' && new Date(invitation.expiresAt).getTime() > Date.now() ? invitation : null
     },
     async revokeInvitation(input) {
       await requireOwner(input.actorId)

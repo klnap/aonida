@@ -212,6 +212,33 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     return authentication.handle(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
   })
 
+  // Invitation tokens are the only public account-establishment path. Better Auth's ordinary sign-up HTTP endpoint
+  // remains disabled, and accepted invitees receive no administrator grant.
+  app.use('/api/invitations/*', async (context, next) => {
+    const host = context.req.header('host') ?? ''
+    if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
+    const origin = context.req.header('origin')
+    if (!origin || origin !== (originPolicy?.origin ?? `http://${host.toLowerCase()}`)) return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Invitation acceptance requires a same-origin browser request.')
+    const fetchSite = context.req.header('sec-fetch-site')
+    if (fetchSite && fetchSite !== 'same-origin') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin invitation requests are not accepted.')
+    const length = context.req.header('content-length')
+    if (length && (!/^\d+$/.test(length) || Number(length) > 16_384)) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The invitation request exceeds its size limit.')
+    await next()
+  })
+  app.post('/api/invitations/accept', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'invitationAccept')
+      const invitation = await runtime.accessManagement.inspectInvitation(input.token)
+      if (!invitation) throw new OperationError('INVALID_OPERATION', 'This invitation is invalid or has expired.')
+      const userId = await authentication.establishInvitedAccount({
+        email: invitation.email, firstName: input.firstName, lastName: input.lastName, password: input.password,
+      })
+      await runtime.accessManagement.acceptInvitation({ token: input.token, userId, firstName: input.firstName, lastName: input.lastName })
+      context.header('Cache-Control', 'no-store')
+      return context.json({ accepted: true }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
     const project = await runtime.project.get()
@@ -297,6 +324,43 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return context.json({ contractVersion: 1, users, total: result.total, page, limit })
     } catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/access/invitations', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const status = context.req.query('status')
+      if (status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(status)) throw new OperationError('INVALID_OPERATION', 'Invitation status filter is invalid.')
+      const result = await runtime.accessManagement.listInvitations({ page, limit, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
+      return context.json({ contractVersion: 1, ...result, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/invitations', async context => {
+    let created: Awaited<ReturnType<typeof runtime.accessManagement.createInvitation>> | undefined
+    try {
+      if (!runtime.email.deliveryAvailable) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
+      const input = await managementBody(context.req.raw, 'invitationCreate')
+      created = await runtime.accessManagement.createInvitation({ ...input, actorId: humanIssuer() })
+      const requestUrl = new URL(context.req.url)
+      const base = originPolicy?.origin ?? requestUrl.origin
+      const link = new URL('/dashboard/', base)
+      link.hash = new URLSearchParams({ invitation: created.token }).toString()
+      const delivered = await runtime.email.sendTemplate({ kind: 'invitation', to: created.invitation.email, data: { url: link.toString(), expiresAt: created.invitation.expiresAt } })
+      if (!delivered.accepted) throw new Error('Email delivery was not accepted.')
+      return context.json({ contractVersion: 1, invitation: created.invitation }, 201)
+    } catch (error) {
+      if (created) {
+        try { await runtime.accessManagement.revokeInvitation({ id: created.invitation.id, actorId: humanIssuer() }) }
+        catch { /* The original failure is returned; the pending token is unusable without a delivered link. */ }
+      }
+      return handleError(context, error)
+    }
+  })
+  app.delete('/api/admin/management/v1/access/invitations/:id', async context => {
+    try {
+      await runtime.accessManagement.revokeInvitation({ id: context.req.param('id'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, revoked: true, id: context.req.param('id') })
+    } catch (error) { return handleError(context, error) }
+  })
   app.put('/api/admin/management/v1/access/users/:userId', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userUpdate')
@@ -307,7 +371,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
     try {
       const input = await managementBody(context.req.raw, 'userStatus')
+      if (input.status === 'active') await authentication.revokeUserSessions(context.req.param('userId'))
       const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      if (user.status === 'inactive') await authentication.revokeUserSessions(user.userId)
       return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
     } catch (error) { return handleError(context, error) }
   })

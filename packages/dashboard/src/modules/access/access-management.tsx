@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
@@ -25,7 +26,7 @@ export function AccessManagement() {
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({})
   const [pending, setPending] = useState<string>()
   const [error, setError] = useState<string>()
-  const [view, setView] = useState<'users' | 'roles'>('users')
+  const [view, setView] = useState<'users' | 'roles' | 'invitations'>('users')
   const users = useQuery({
     queryKey: ['dashboard', 'access', 'users', search, status, roleFilter, page],
     queryFn: () => client.listAccessUsers({ ...(search ? { query: search } : {}), ...(status === 'all' ? {} : { status }), ...(roleFilter ? { roleId: roleFilter } : {}), page, limit: pageSize }),
@@ -69,8 +70,9 @@ export function AccessManagement() {
         <div className="flex gap-2" aria-label={t('access.title')}>
           <Button variant={view === 'users' ? 'default' : 'ghost'} onClick={() => setView('users')}>{t('access.users')}</Button>
           <Button variant={view === 'roles' ? 'default' : 'ghost'} onClick={() => setView('roles')}>{t('access.roles')}</Button>
+          <Button variant={view === 'invitations' ? 'default' : 'ghost'} onClick={() => setView('invitations')}>{t('access.invitations')}</Button>
         </div>
-        {view === 'roles' ? <RoleManagement /> : <>
+        {view === 'roles' ? <RoleManagement /> : view === 'invitations' ? <InvitationManagement /> : <>
         <Section>
           <Section.Header><div className="min-w-0"><h2 className="text-sm font-semibold text-foreground">{t('access.users')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.usersDescription')}</p></div></Section.Header>
           <Section.Body>
@@ -91,6 +93,58 @@ export function AccessManagement() {
         </>}
       </Page.Body>
     </Page>
+  </div>
+}
+
+function InvitationManagement() {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const prompt = useDashboardPrompt()
+  const rolesQuery = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles() })
+  const invitationQuery = useQuery({ queryKey: ['dashboard', 'access', 'invitations'], queryFn: () => client.listAccessInvitations() })
+  const [email, setEmail] = useState('')
+  const [roleIds, setRoleIds] = useState<string[]>([])
+  const [expiresInDays, setExpiresInDays] = useState(7)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || !roleIds.length) return
+    setBusy(true); setError(undefined)
+    try {
+      await client.createAccessInvitation({ email: email.trim(), roleIds, expiresInDays })
+      setEmail(''); setRoleIds([])
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'invitations'] })
+    } catch { setError(t('access.invitationFailed')) }
+    finally { setBusy(false) }
+  }
+  const revoke = async (invitation: NonNullable<typeof invitationQuery.data>['invitations'][number]) => {
+    if (!await prompt(t => ({ title: t('access.revokeInvitationTitle'), description: invitation.email, confirmText: t('access.revokeInvitation'), cancelText: t('common.actions.cancel'), variant: 'danger' }))) return
+    setBusy(true); setError(undefined)
+    try { await client.revokeAccessInvitation(invitation.id); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'invitations'] }) }
+    catch { setError(t('access.invitationFailed')) }
+    finally { setBusy(false) }
+  }
+  const roles = rolesQuery.data ?? []
+  return <div className="grid gap-4">
+    <Section>
+      <Section.Header><div><h2 className="text-sm font-semibold text-foreground">{t('access.invitations')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.invitationsDescription')}</p></div></Section.Header>
+      <Section.Body className="grid gap-3">
+        {error && <Alert variant="destructive">{error}</Alert>}
+        {invitationQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
+        <form className="grid gap-3 sm:grid-cols-[minmax(14rem,1fr)_auto]" onSubmit={event => void send(event)}>
+          <label className="grid gap-1 text-xs text-muted-foreground">{t('access.invitationEmail')}<Input type="email" required maxLength={254} value={email} disabled={busy} onChange={event => setEmail(event.target.value)} /></label>
+          <label className="grid gap-1 text-xs text-muted-foreground">{t('access.invitationExpiry')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={expiresInDays} disabled={busy} onChange={event => setExpiresInDays(Number(event.target.value))}><option value={1}>1</option><option value={7}>7</option><option value={14}>14</option><option value={30}>30</option></select></label>
+          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-muted-foreground">{t('access.invitationRoles')}</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{roles.map(role => <label key={role.id} className="flex items-center gap-2 text-sm text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={busy} onChange={event => setRoleIds(current => event.target.checked ? [...current, role.id] : current.filter(id => id !== role.id))} />{role.name}</label>)}</div></fieldset>
+          <div className="sm:col-span-2"><Button type="submit" disabled={busy || !email || !roleIds.length} loading={busy}>{t('access.sendInvitation')}</Button></div>
+        </form>
+      </Section.Body>
+    </Section>
+    <Section>
+      <Section.Header><div><h2 className="text-sm font-semibold text-foreground">{t('access.pendingInvitations')}</h2></div></Section.Header>
+      <Section.Body className="grid gap-2">{(invitationQuery.data?.invitations ?? []).map(invitation => <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"><div><div className="text-sm font-medium text-foreground">{invitation.email}</div><div className="text-xs text-muted-foreground">{t('access.expiresOn', { date: new Date(invitation.expiresAt).toLocaleDateString() })} · {invitation.roleIds.map(id => roles.find(role => role.id === id)?.name ?? id).join(', ')}</div></div><Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke(invitation)}>{t('access.revokeInvitation')}</Button></div>)}{!invitationQuery.data?.invitations.length && !invitationQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noInvitations')}</p>}</Section.Body>
+    </Section>
   </div>
 }
 

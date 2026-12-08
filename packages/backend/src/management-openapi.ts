@@ -32,6 +32,10 @@ const schemas: Record<string, Schema> = {
   AccessUser: obj({ userId: str, email: str, name: str, firstName: str, lastName: str, profile: { type: 'object', additionalProperties: true }, status: { enum: ['active', 'inactive'] }, owner: bool, roles: list(ref('AccessRole')), permissions: list(str), version: int, createdAt: str, updatedAt: str }),
   AccessUserListResponse: envelope({ users: list(ref('AccessUser')), total: int, page: int, limit: int }),
   AccessUserResponse: envelope({ user: ref('AccessUser') }),
+  AccessInvitation: obj({ id: str, email: str, roleIds: list(str), status: { enum: ['pending', 'accepted', 'expired', 'revoked'] }, expiresAt: str, createdAt: str, createdBy: str, acceptedAt: { anyOf: [str, { type: 'null' }] } }),
+  AccessInvitationListResponse: envelope({ invitations: list(ref('AccessInvitation')), total: int, page: int, limit: int }),
+  AccessInvitationResponse: envelope({ invitation: ref('AccessInvitation') }),
+  AccessInvitationRevokeResponse: envelope({ revoked: { const: true }, id: str }),
   DiagnosticsResponse: envelope({ components: obj({
     process: { const: 'available' },
     database: { enum: ['available', 'unavailable', 'unconfigured'] },

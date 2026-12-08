@@ -310,6 +310,33 @@ export function createAuthentication(options: AuthenticationOptions) {
     recoveryEnabled,
     otpEnabled,
     minPasswordLength,
+    /** Invite-token-gated account establishment; the ordinary sign-up HTTP route remains disabled. */
+    async establishInvitedAccount(input: { readonly email: string; readonly firstName: string; readonly lastName: string; readonly password: string }): Promise<string> {
+      const email = input.email.trim().toLowerCase()
+      const firstName = input.firstName.trim()
+      const lastName = input.lastName.trim()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !firstName || firstName.length > 120 || !lastName || lastName.length > 120 || input.password.length < minPasswordLength || input.password.length > 128) {
+        throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
+      }
+      const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+      if (existing.rows[0]?.id) return String(existing.rows[0].id)
+      try {
+        const created = await provisioningAuth.api.signUpEmail({ body: { name: `${firstName} ${lastName}`, email, password: input.password } })
+        return created.user.id
+      } catch {
+        // A concurrent valid invitation acceptance may have created the same identity.
+        const raced = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+        if (raced.rows[0]?.id) return String(raced.rows[0].id)
+        options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
+        throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
+      }
+    },
+    /** Removes every persisted Better Auth session for an account whose access was administratively revoked. */
+    async revokeUserSessions(userId: string): Promise<void> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+    },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
     /** Present only when Remote MCP is enabled. */
@@ -466,7 +493,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
