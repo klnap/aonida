@@ -8,7 +8,7 @@ import { dashboardErrorMessage } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { HierarchyNode, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
 import { HierarchyTree, TreePicker } from './hierarchy-components.js'
-import { isHierarchyDescendant, placeHierarchyNode, projectHierarchyMove } from './hierarchy-projection.js'
+import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 
 export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, onOpenDocument }: {
   open: boolean
@@ -64,10 +64,6 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
     setConflicts(new Set())
     setError(undefined)
   }
-  const move = (id: string, targetId: string, position: 'before' | 'after' | 'on', placement?: { parentId: string | null; rank: number }) => {
-    const next = placement ?? projectHierarchyMove(nodes, id, targetId, position, 0, 16)
-    if (next) place(id, next.parentId, next.rank)
-  }
   const persist = async () => {
     if (!dirty || saving) return
     setSaving(true)
@@ -93,7 +89,7 @@ export function HierarchyOrganizer({ open, onOpenChange, snapshot, save, label, 
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body scrollArea={false} className="flex flex-col overflow-hidden">
         {error && <Text role="alert" size="small" className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2">{error}</Text>}
-        <HierarchyTree organizer nodes={nodes} label={label} onOpen={id => { void openDocument(id) }} onMove={move} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />
+        <HierarchyTree organizer nodes={nodes} label={label} onOpen={id => { void openDocument(id) }} onMove={(id, placement) => place(id, placement.parentId, placement.rank)} onMoveTo={setMovingId} changedIds={changed} conflictIds={conflicts} allowDrag />
       </FocusModal.Body>
       <FocusModal.Footer><Button type="button" variant="secondary" onClick={() => void close()} disabled={saving}>{t('common.actions.cancel')}</Button><Button type="button" onClick={() => void persist()} disabled={!dirty || saving}>{saving ? t('common.status.saving') : t('common.actions.save')}</Button></FocusModal.Footer>
     </FocusModal.Content>
