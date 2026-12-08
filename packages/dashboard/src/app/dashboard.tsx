@@ -59,6 +59,7 @@ const unavailableBootstrap: DashboardBootstrap = {
   models: [],
 }
 import { CreateRoute } from '../modules/content/create-route.js'
+import { OrganizeRoute } from '../modules/content/hierarchy-organizer.js'
 import { DocumentRoute, SingletonRoute } from '../modules/content/document-route.js'
 import { MediaDetailRoute, MediaLibraryRoute } from '../modules/media/media-route.js'
 import { normalizeMediaView } from '../core/api/media-state.js'
@@ -152,6 +153,7 @@ const collectionIndexRoute = createRoute({
   },
 })
 const collectionCreateRoute = createRoute({ getParentRoute: () => collectionRoute, path: 'create', component: CreateRoute })
+const collectionOrganizeRoute = createRoute({ getParentRoute: () => collectionRoute, path: 'organize', component: OrganizeRoute })
 const documentRoute = createRoute({
   getParentRoute: () => collectionRoute,
   path: '$id',
@@ -223,7 +225,7 @@ const settingsSubpageRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   extensionRoute, settingsRoute.addChildren([localizationSettingsRoute, settingsSubpageRoute]),
   homeRoute, mediaRoute, mediaDetailRoute, contentHealthRoute, trashRoute, uiPlaygroundRoute,
-  collectionRoute.addChildren([collectionIndexRoute, collectionCreateRoute, documentRoute]),
+  collectionRoute.addChildren([collectionIndexRoute, collectionCreateRoute, collectionOrganizeRoute, documentRoute]),
 ])
 function createDashboardRouter() { return createRouter({
   routeTree,
@@ -245,6 +247,7 @@ declare module '@tanstack/react-router' {
     settingsOrigin?: { href: string; index: number } | undefined
     mediaOrigin?: true | undefined
     collectionCreateFrom?: string | undefined
+    collectionOrganizeFrom?: string | undefined
     collectionNavigation?: CollectionNavigation | undefined
   }
 }
@@ -409,6 +412,7 @@ function ModelRoute(): UI {
   const model = data?.models.find(candidate => candidate.id === segment)
   if (!data || isUnavailableResource(error)) return <DashboardNotFound />
   if (routeId === documentRoute.id) return model && !model.singleton && isDocumentId(documentId) ? <Outlet /> : <DashboardNotFound />
+  if (routeId === collectionOrganizeRoute.id && (!model?.hierarchy || stage !== 'draft' || data.mutationsAllowed !== true)) return <DashboardNotFound />
   if (model) {
     if (model.singleton && routeId !== collectionIndexRoute.id) return <DashboardNotFound />
     return model.singleton ? <SingletonRoute /> : <CollectionRoute />

@@ -7,6 +7,7 @@ export const dashboardRoutes = {
   model: '/$model',
   modelIndex: '/$model/',
   create: '/$model/create',
+  organize: '/$model/organize',
   document: '/$model/$id',
   media: '/media',
   mediaDetail: '/media/$id',
