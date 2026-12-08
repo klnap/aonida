@@ -21,6 +21,7 @@ export type ContentPagination =
   | { readonly mode: 'page'; readonly page?: number; readonly limit?: number; readonly includeTotal?: boolean }
   | { readonly mode: 'cursor'; readonly after?: string; readonly limit?: number }
 export type ContentSortInput = string | readonly string[]
+export type ContentOrderInput = { readonly scope: 'global' } | { readonly scope: 'context'; readonly relationship: string; readonly contextId: string }
 
 interface ContentQueryOptions {
   readonly locale?: string
@@ -28,6 +29,7 @@ interface ContentQueryOptions {
   readonly where?: ContentWhere
   readonly search?: string
   readonly sort?: ContentSortInput
+  readonly order?: ContentOrderInput
   readonly select?: ContentSelect
   readonly pagination?: ContentPagination
 }
@@ -107,6 +109,7 @@ export interface ContentPlannedQuery {
   readonly search?: string
   readonly searchFields?: readonly CompiledSearchField[]
   readonly sort: readonly ContentSort[]
+  readonly order?: ContentOrderInput
   readonly projection?: ContentProjection
   readonly pagination?: ContentPagination
 }

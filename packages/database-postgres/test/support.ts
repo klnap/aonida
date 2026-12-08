@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { SQL } from 'bun'
 import { playgroundPostgres, playgroundPostgresBinding } from '../../../apps/playground/local-postgres.js'
@@ -29,6 +29,14 @@ interface JournalEntry { idx: number; version: string; when: number; tag: string
 export async function migrationFolder(prefix?: number, withOrm = false): Promise<{ folder: string; entries: JournalEntry[]; dispose(): Promise<void> }> {
   const folder = await mkdtemp(join(import.meta.dir, '.tmp-migrations-'))
   await cp(playgroundMigrations, folder, { recursive: true })
+  if (withOrm) {
+    // Public migration entrypoints are imported from the copied temporary folder;
+    // reproduce the workspace package resolution a real consumer migration receives.
+    const packagePath = resolve(import.meta.dir, '../../cms')
+    const linkPath = join(folder, 'node_modules', '@aonida', 'cms')
+    await mkdir(join(folder, 'node_modules', '@aonida'), { recursive: true })
+    await symlink(packagePath, linkPath, 'dir')
+  }
   // The frozen history alone; tests add application migrations explicitly.
   if (!withOrm) await rm(join(folder, 'orm'), { recursive: true, force: true })
   const journalPath = join(folder, 'meta/_journal.json')

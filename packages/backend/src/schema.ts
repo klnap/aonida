@@ -60,6 +60,7 @@ export interface CompiledModel {
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
   readonly hierarchy?: true
+  readonly orderable?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
   readonly id: string
   readonly singleton: boolean
@@ -246,6 +247,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       ...('upload' in model && model.upload ? { upload: model.upload === true ? { storage: 'local', mimeTypes: ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: 100 * 1024 * 1024 } : { storage: model.upload.storage ?? 'local', mimeTypes: model.upload.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: model.upload.maxSizeBytes ?? 100 * 1024 * 1024 } } : {}),
       fields: compiledFields,
       ...(model.hierarchy ? { hierarchy: true as const } : {}),
+      ...(model.orderable ? { orderable: true as const } : {}),
       ...(model.path ? { path: { ...model.path } } : {}),
       ...(manualOrderField !== undefined ? { manualOrderField } : {}),
     }

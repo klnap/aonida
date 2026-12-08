@@ -204,6 +204,8 @@ export interface BaseModel {
   readonly fields: readonly Field[]
   readonly localization?: LocalizationMode
   readonly hierarchy?: true
+  /** Enables native runtime-managed ordering for this collection. Ordering sources and ranking scopes are configured in the Dashboard. */
+  readonly orderable?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
   /** Enables independent working and published states with immutable revision history. */
   readonly publishing?: boolean
@@ -225,7 +227,7 @@ export interface UploadOptions {
 }
 
 export interface Collection extends BaseModel {
-  /** Optional shared numeric draft field used for editorial ordering. */
+  /** @deprecated Use orderable and runtime-managed rankings. Retained for migration compatibility. */
   readonly manualOrderField?: string
   readonly singleton?: false
   /** Enables file upload and delivery for this collection. */

@@ -413,7 +413,7 @@ function ModelRoute(): UI {
   const model = data?.models.find(candidate => candidate.id === segment)
   if (!data || isUnavailableResource(error)) return <DashboardNotFound />
   if (routeId === documentRoute.id) return model && !model.singleton && isDocumentId(documentId) ? <Outlet /> : <DashboardNotFound />
-  if (routeId === collectionOrganizeRoute.id && (!model?.hierarchy || stage !== 'draft' || data.mutationsAllowed !== true)) return <DashboardNotFound />
+  if (routeId === collectionOrganizeRoute.id && (!model || (!model.hierarchy && !model.orderable) || stage !== 'draft' || data.mutationsAllowed !== true)) return <DashboardNotFound />
   if (model) {
     if (model.singleton && routeId !== collectionIndexRoute.id) return <DashboardNotFound />
     return model.singleton ? <SingletonRoute /> : <CollectionRoute />

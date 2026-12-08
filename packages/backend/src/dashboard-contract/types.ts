@@ -68,6 +68,7 @@ export interface DashboardModel {
   readonly titleField?: string
   readonly searchable?: boolean
   readonly hierarchy?: true
+  readonly orderable?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
   readonly inverseRelations?: readonly { readonly name: string; readonly model: string; readonly field: string }[]
 }

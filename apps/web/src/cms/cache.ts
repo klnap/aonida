@@ -7,6 +7,7 @@ import { websiteConfig } from './config'
 /** CloudEvent types the CMS Transactional Outbox emits for public delivery. */
 export const contentChanged = 'tbd.cms.content.changed.v1'
 export const localizationChanged = 'tbd.cms.localization.changed.v1'
+export const orderingChanged = 'tbd.cms.ordering.changed.v1'
 
 const identity = v.object({ slug: v.optional(v.string()) })
 
@@ -35,6 +36,7 @@ export const cache = defineCache({
       locale: v.optional(v.string()), previousDefaultLocale: v.optional(v.string()),
       defaultLocale: v.string(), model: v.optional(v.string()),
     }),
+    [orderingChanged]: v.object({ model: v.string(), source: v.string(), contextId: v.nullable(v.string()), locale: v.nullable(v.string()) }),
   },
   tags: {
     localization: 'tbd:[ns]:localization',
@@ -62,6 +64,10 @@ export const cache = defineCache({
       const ns = websiteConfig().namespace
       // Only public models are announced, so a model-scoped event is safe to turn into a model tag.
       return { tags: [tags.localization({ ns }), ...(data.model ? [tags.model({ ns, model: data.model })] : [])] }
+    }),
+    [orderingChanged]: on(orderingChanged, ({ data }) => {
+      const ns = websiteConfig().namespace
+      return { tags: [tags.model({ ns, model: data.model }), ...(data.locale ? [tags.modelLocale({ ns, model: data.model, locale: data.locale })] : [])] }
     }),
   }),
   execute: {

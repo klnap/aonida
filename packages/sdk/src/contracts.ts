@@ -1,5 +1,5 @@
 export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
-  'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
+  'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_ORDER' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
   'DRAFT_UNAUTHORIZED' | 'FIND_ONE_MULTIPLE' | 'QUERY_LIMIT' | 'REQUEST_TOO_LARGE' | 'SEARCH_UNAVAILABLE' | 'SEARCH_INCOMPLETE' |
   'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
 
@@ -37,7 +37,7 @@ export interface PublicQuerySchema {
   locales: readonly string[]
   defaultLocale?: string
   cursor: boolean
-  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
+  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; orderable?: true; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
 }
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }

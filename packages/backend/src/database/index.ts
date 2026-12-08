@@ -49,13 +49,14 @@ export type { JsonValue } from '../types.js'
 export { extractMediaReferences } from '../media/references.js'
 export type { DatabaseMediaOperations, MediaObjectRecord, MediaRenditionRecord } from './types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './types.js'
+export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './types.js'
 
 export type { MediaCatalogEntry, MediaReferenceEntry, MediaFileDetails } from '../media/catalog.js'
 export type { CommentStorage } from '../comments/storage.js'
 
 export { contentFieldUsage } from '../content/database.js'
 
-export type { ContentChangedEvent, LocalizationChangedEvent, OutboxEvent, PublicContentEvent } from '../content/outbox.js'
+export type { ContentChangedEvent, LocalizationChangedEvent, OrderingChangedEvent, OutboxEvent, PublicContentEvent } from '../content/outbox.js'
 
 export { filterGroups } from '../filter-expression.js'
 export { mediaFilterComparison } from '../media/catalog.js'

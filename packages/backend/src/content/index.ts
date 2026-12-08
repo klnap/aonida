@@ -103,9 +103,9 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             if (query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_PAGINATION', 'Use page pagination for search.', { path: 'pagination' }))
             if (!secret) throw errorAt(query, new ContentError(503, 'INVALID_CURSOR', 'Cursor pagination is unavailable.'))
             const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where,
-              sort: query.sort.map(sort => [sort.path, sort.direction]), draft: query.draft, grant: query.draft ? draftGrant : undefined, visibility })
+              sort: query.sort.map(sort => [sort.path, sort.direction]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined, visibility })
             const after = query.pagination.after === undefined ? undefined : decodeCursor(secret, binding, query.pagination.after,
-              query.sort.length + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
+              query.sort.length + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
             if (query.pagination.after !== undefined && !after) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
             return { query, binding, after }
           })

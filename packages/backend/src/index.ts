@@ -15,7 +15,7 @@ import { createContentSearch } from './search.js'
 import type { ContentSearchInput, ContentSearchResult } from './search.js'
 import { createContentAPI } from './content/index.js'
 import type { ContentAPI } from './content/index.js'
-import { backfillLegacyLocalization, createProjectAPI } from './localization.js'
+import { backfillLegacyLocalization, createProjectAPI, effectiveModelLocales } from './localization.js'
 import { createConfigurationAPI } from './configuration.js'
 import { createTranslationAPI } from './translation.js'
 import { checkReadiness, collectDiagnostics } from './health.js'
@@ -43,6 +43,7 @@ import type { ProjectAPI } from './localization.js'
 
 export { ContentError, CONTENT_QUERY_LIMITS } from './content/types.js'
 export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from './content/http.js'
+export { orderingChangedEvent } from './content/outbox.js'
 export type { ContentAPI } from './content/index.js'
 export type { ContentDraftGrant, ContentErrorCode, ContentExecutionContext, ContentOperation, ContentPagination, ContentQueryRequest, ContentSelect, ContentSubquery, ContentWhere } from './content/types.js'
 export type { ContentAPIOptions, ContentFieldAccess, ContentFilterOperator, ContentMediaField } from './types.js'
@@ -58,6 +59,7 @@ export { OperationError } from './errors.js'
 export { OperationError as CMSError } from './errors.js'
 export { createArrayItemId, createBlockInstanceId, createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from './identity.js'
 export { hierarchySegment } from './hierarchy.js'
+export { compareRanks, rankBetween, rebalanceRanks, ORDERABLE_RANK_GAP, ORDERABLE_RANK_MIN, ORDERABLE_RANK_MAX, ORDERABLE_RANK_MAX_DIGITS } from './orderable.js'
 export type { ArrayItemId, BlockInstanceId, DocumentId, LocalizedDocumentId, OperationId, OperationRecordId, RevisionId } from './identity.js'
 export { FieldRegistry, ModelRegistry, ModuleRegistry }
 export { BlockRegistry }
@@ -65,6 +67,7 @@ export { compileLogicalSchema }
 export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails } from './database/types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
+export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
 export { canonicalLocaleCode, defaultLocaleLabel, effectiveModelLocales, inferDirection, modelLocalePolicy, prepareContentLocale } from './localization.js'
 export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult, ProjectAPI } from './localization.js'
@@ -95,6 +98,14 @@ export interface Runtime {
     setMode(input: { readonly model: string; readonly locale?: string; readonly expectedVersion: number; readonly mode: import('./database/types.js').HierarchyMode; readonly referenceLocale?: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./database/types.js').HierarchySnapshot>
     relatedIds(input: { readonly model: string; readonly id: string; readonly locale?: string; readonly sourceLocale?: string; readonly stage?: 'draft' | 'published'; readonly scope: 'direct' | 'subtree'; readonly sourceModel: string; readonly field: string }): Promise<readonly string[]>
     createChild(input: import('./operations/types.js').CreateInput & { readonly parentId: string | null }): Promise<LocalDocument>
+  }
+  readonly ordering: {
+    sources(input: { readonly model: string }): Promise<import('./database/types.js').OrderingSourcesSnapshot>
+    configureSources(input: { readonly model: string; readonly enabled: readonly string[]; readonly globalEnabled: boolean; readonly expectedVersion: number }): Promise<import('./database/types.js').OrderingSourcesSnapshot>
+    contexts(input: import('./database/types.js').OrderingIdentity & { readonly search?: string; readonly offset: number; readonly limit: number }): Promise<{ readonly contexts: readonly import('./database/types.js').OrderingContext[]; readonly total: number }>
+    snapshot(input: import('./database/types.js').OrderingIdentity & { readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly search?: string; readonly offset: number; readonly limit: number }): Promise<import('./database/types.js').OrderingSnapshot>
+    save(input: import('./database/types.js').OrderingIdentity & { readonly locale?: string; readonly expectedVersion: number; readonly placements: readonly { readonly id: string; readonly beforeId?: string; readonly afterId?: string }[] }): Promise<import('./database/types.js').OrderingSnapshot>
+    setMode(input: import('./database/types.js').OrderingIdentity & { readonly locale?: string; readonly mode: import('./database/types.js').HierarchyMode; readonly expectedVersion: number; readonly referenceLocale?: string }): Promise<import('./database/types.js').OrderingSnapshot>
   }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
@@ -217,6 +228,54 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       return api.create(input)
     },
   }
+  const ordering = {
+    sources(input: Parameters<NonNullable<DatabaseAdapter['ordering']>['sources']>[0]) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      return requireOrdering(database).sources(input)
+    },
+    configureSources(input: Parameters<NonNullable<DatabaseAdapter['ordering']>['configureSources']>[0]) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      return requireOrdering(database).configureSources(input)
+    },
+    contexts(input: Parameters<NonNullable<DatabaseAdapter['ordering']>['contexts']>[0]) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      return requireOrdering(database).contexts(input)
+    },
+    async snapshot(input: Parameters<NonNullable<DatabaseAdapter['ordering']>['snapshot']>[0]) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      await assertOrderingLocale(model, input.locale)
+      return requireOrdering(database).snapshot(input)
+    },
+    async save(input: Parameters<NonNullable<DatabaseAdapter['ordering']>['save']>[0]) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      await assertOrderingLocale(model, input.locale)
+      return requireOrdering(database).save(input)
+    },
+    async setMode(input: Omit<Parameters<NonNullable<DatabaseAdapter['ordering']>['setMode']>[0], 'locales'>) {
+      const model = schema.models.find(model => model.id === input.model)
+      if (!model?.orderable) throw new OperationError('INVALID_OPERATION', 'Ordering is not enabled for this collection.')
+      await assertOrderingLocale(model, input.locale)
+      const state = await database?.localization?.read()
+      const locales = state ? effectiveModelLocales(model, state) : []
+      return requireOrdering(database).setMode({ ...input, locales })
+    },
+  }
+  async function assertOrderingLocale(model: CompiledSchema['models'][number], locale?: string): Promise<void> {
+    if (model.localization === 'none') {
+      if (locale !== undefined) throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" is not localized.`)
+      return
+    }
+    if (!locale) throw new OperationError('INVALID_LOCALIZATION', 'Choose an eligible locale to manage this ranking.')
+    const state = await database?.localization?.read()
+    if (!state?.locales.some(item => item.code === locale) || !effectiveModelLocales(model, state).includes(locale)) {
+      throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not available for model "${model.id}".`)
+    }
+  }
   return {
     config: normalized,
     fields,
@@ -232,6 +291,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
     hierarchy,
+    ordering,
     ...(database ? { database } : {}),
     logger,
     signal: lifecycle.signal,
@@ -253,6 +313,12 @@ function requireHierarchy(source: DatabaseAdapter | DatabaseTransaction | undefi
   const hierarchy = source && 'hierarchy' in source ? source.hierarchy : undefined
   if (!hierarchy) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database adapter does not support hierarchy.')
   return hierarchy
+}
+
+function requireOrdering(source: DatabaseAdapter | DatabaseTransaction | undefined): NonNullable<DatabaseAdapter['ordering']> {
+  const ordering = source && 'ordering' in source ? source.ordering : undefined
+  if (!ordering) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database adapter does not support ordering.')
+  return ordering
 }
 
 /** @deprecated Use Runtime. */

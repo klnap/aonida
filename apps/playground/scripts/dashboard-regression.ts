@@ -17,7 +17,9 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
   try {
     const png = fixturePng()
-    const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
+    const pngBytes = new ArrayBuffer(png.byteLength)
+    new Uint8Array(pngBytes).set(png)
+    const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([pngBytes]).stream() })
     const uploaded = await upload('reference-check.png')
     const target = { model: 'assets', id: uploaded.document.id }
     assert.equal((await cms.media.usage(target)).ready, false)

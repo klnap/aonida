@@ -127,23 +127,47 @@ function normalizeQuery(
   const where = input.where === undefined ? undefined : parseWhere(schema, model, input.where, inherited.key)
   const search = input.search === undefined ? undefined : parseSearch(model, input.search, inherited.key)
   const sort = parseSort(model, input.sort, inherited.key)
+  const order = parseOrder(schema, model, input.order, inherited.key)
+  if (order && sort.length) invalid('Choose ranking order or field sort, not both.', inherited.key, 'order')
   const pagination = parsePagination(input.pagination, operation, inherited.key)
   const projection = operation === 'count' ? undefined : parseProjection(schema, model, input.select, inherited.key)
   return {
     ...(inherited.key ? { key: inherited.key } : {}), operation, model,
     ...(operation === 'findById' ? { id: input.id as string } : {}),
     ...(locale ? { locale } : {}), draft, ...(where ? { where } : {}), ...(search !== undefined ? { search } : {}),
-    sort, ...(search !== undefined ? { searchFields: publicSearchFields(model) } : {}), ...(projection ? { projection } : {}), ...(pagination ? { pagination } : {}),
+    sort, ...(order ? { order } : {}), ...(search !== undefined ? { searchFields: publicSearchFields(model) } : {}), ...(projection ? { projection } : {}), ...(pagination ? { pagination } : {}),
   }
 }
 
 function validateOperationOptions(input: Record<string, unknown>, operation: ContentOperation, key?: string): void {
-  const common = new Set(['operation', 'collection', 'singleton', 'id', 'locale', 'draft', 'where', 'search', 'select', 'sort', 'pagination'])
+  const common = new Set(['operation', 'collection', 'singleton', 'id', 'locale', 'draft', 'where', 'search', 'select', 'sort', 'order', 'pagination'])
   for (const name of Object.keys(input)) if (!common.has(name) || forbiddenKeys.has(name)) invalid('Unknown query option.', key, name)
   if (operation === 'findById' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findById does not accept filters, search, sort or pagination.', key)
+  if (operation !== 'find' && input.order !== undefined) invalid('Ranking order is available only for find operations.', key, 'order')
   if (operation === 'findOne' && ['sort', 'pagination'].some(name => input[name] !== undefined)) invalid('findOne does not accept sort or pagination.', key)
   if (operation === 'singleton' && ['where', 'search', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('singleton does not accept filters, search, sort or pagination.', key)
   if (operation === 'count' && ['select', 'sort', 'pagination'].some(name => input[name] !== undefined)) invalid('count does not accept selection, sort or pagination.', key)
+}
+
+function parseOrder(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string): ContentPlannedQuery['order'] {
+  if (value === undefined) return undefined
+  if (!model.orderable) throw new ContentError(400, 'INVALID_ORDER', 'This collection does not support manual ordering.', { path: 'order', queryKey: key })
+  if (!isRecord(value) || !isPlainRecord(value)) invalid('order must select a supported ranking.', key, 'order')
+  if (value.scope === 'global') {
+    if (Object.keys(value).some(name => name !== 'scope')) invalid('Global order does not accept context options.', key, 'order')
+    return { scope: 'global' }
+  }
+  if (value.scope !== 'context' || typeof value.relationship !== 'string' || typeof value.contextId !== 'string' || !isDocumentId(value.contextId)) {
+    invalid('Context order requires a relationship and valid context document id.', key, 'order')
+  }
+  if (Object.keys(value).some(name => !['scope', 'relationship', 'contextId'].includes(name))) invalid('Unknown context order option.', key, 'order')
+  const outgoing = model.fields.find(field => field.type === 'relationship' && field.name === value.relationship && field.relationTo && field.content?.public && !field.path.includes('.') && !field.path.includes('[]'))
+  const [incomingId, incomingName, ...extra] = value.relationship.split('.')
+  const incomingModel = !extra.length && incomingName ? schema.models.find(candidate => candidate.id === incomingId && candidate.contentPublic) : undefined
+  const incomingField = incomingModel?.fields.find(field => field.type === 'relationship' && field.name === incomingName && field.relationTo === model.id && field.inverse && field.content?.public && !field.path.includes('.') && !field.path.includes('[]'))
+  const source = outgoing ? `out:${model.id}:${outgoing.path}` : incomingModel && incomingField ? `in:${incomingModel.id}:${incomingField.path}` : undefined
+  if (!source) throw new ContentError(400, 'INVALID_ORDER', 'The requested relationship cannot define a ranking for this collection.', { path: 'order.relationship', queryKey: key })
+  return { scope: 'context', relationship: source, contextId: value.contextId }
 }
 
 function normalizeLocale(schema: CompiledSchema, value: unknown, key?: string): string | undefined {
