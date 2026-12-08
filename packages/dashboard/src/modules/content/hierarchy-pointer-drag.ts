@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, RefObject } from 'react'
 import type { HierarchyPlacement } from '@aonida/backend/dashboard-contract'
-import { projectHierarchySlot } from './hierarchy-projection.js'
+import { createHierarchySlotProjector } from './hierarchy-projection.js'
 import type { HierarchyMove, HierarchyRow, HierarchySlot } from './hierarchy-projection.js'
 
 type PointerProjection = HierarchySlot & { slot: number; depthChange: number }
@@ -19,12 +19,12 @@ type PointerSession = {
   rows: readonly HierarchyRow[]
   indexes: ReadonlyMap<string, number>
   sourceIndex: number
-  active: boolean
+  projectSlot?: ReturnType<typeof createHierarchySlotProjector>
   frame: number
   projection?: PointerProjection | undefined
 }
 
-const rowProperties = ['--hierarchy-drag-offset', '--hierarchy-drag-indent', '--hierarchy-drag-stroke', '--hierarchy-drag-separator'] as const
+const rowProperties = ['--hierarchy-drag-transform', '--hierarchy-drag-indent', '--hierarchy-drag-stroke', '--hierarchy-drag-separator'] as const
 
 function resetRow(row: HTMLElement) {
   for (const property of rowProperties) row.style.removeProperty(property)
@@ -43,7 +43,7 @@ function paintRow(id: string, row: HTMLElement, session: PointerSession, rowSize
   const unshifted = nextIndex < slot ? nextIndex : nextIndex - 1
   const nextDepth = nextIndex === slot ? projection.depth : rows[unshifted < sourceIndex ? unshifted : unshifted + 1]?.depth
   const stroke = Number(depth > 0)
-  row.style.setProperty('--hierarchy-drag-offset', `${(projectedIndex - index) * rowSize}px`)
+  row.style.setProperty('--hierarchy-drag-transform', projectedIndex === index ? 'none' : `translateY(${(projectedIndex - index) * rowSize}px)`)
   row.style.setProperty('--hierarchy-drag-indent', `${depth * indentWidth}px`)
   row.style.setProperty('--hierarchy-drag-stroke', `${stroke}px`)
   row.style.setProperty('--hierarchy-drag-separator', `${-Math.max(0, depth - (nextDepth ?? depth)) * indentWidth - stroke}px`)
@@ -85,7 +85,8 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
 
   const updateProjection = (current: PointerSession) => {
     const viewport = tree.current
-    const { bounds, centerOffset, direction, x, y, startX, rows, sourceIndex } = current
+    const { bounds, centerOffset, direction, x, y, startX, rows, projectSlot } = current
+    if (!projectSlot) return
     if (!viewport || x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) {
       if (current.projection) {
         current.projection = undefined
@@ -96,7 +97,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
     const slot = Math.max(0, Math.min(rows.length - 1, Math.floor((viewport.scrollTop + y - bounds.top + centerOffset) / rowSize)))
     const depthChange = Math.round(((x - startX) * direction) / indentWidth)
     if (current.projection?.slot === slot && current.projection.depthChange === depthChange) return
-    current.projection = { ...projectHierarchySlot(nodes, rows, sourceIndex, slot, depthChange), slot, depthChange }
+    current.projection = { ...projectSlot(slot, depthChange), slot, depthChange }
     for (const [id, row] of mountedRows.current) paintRow(id, row, current, rowSize, indentWidth)
   }
 
@@ -155,7 +156,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
       id, pointerId, capture, bounds: viewport.getBoundingClientRect(),
       direction: getComputedStyle(viewport).direction === 'rtl' ? -1 : 1,
       x, y, startX: x, startY: y, centerOffset: rect.top + rect.height / 2 - y,
-      rows, indexes: new Map(rows.map(({ id }, index) => [id, index])), sourceIndex, active: false, frame: 0,
+      rows, indexes: new Map(rows.map(({ id }, index) => [id, index])), sourceIndex, frame: 0,
     }
   }
 
@@ -164,8 +165,8 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
     if (!current || event.pointerId !== current.pointerId) return
     current.x = event.clientX
     current.y = event.clientY
-    if (current.active || Math.hypot(current.x - current.startX, current.y - current.startY) < 5) return
-    current.active = true
+    if (current.projectSlot || Math.hypot(current.x - current.startX, current.y - current.startY) < 5) return
+    current.projectSlot = createHierarchySlotProjector(nodes, current.rows, current.sourceIndex)
     current.capture.setAttribute('data-drag-cursor', 'grabbing')
     setActiveId(current.id)
     let previousFrame = performance.now()
@@ -191,7 +192,7 @@ export function useHierarchyPointerDrag({ enabled, tree, nodes, visibleRows, row
   const drop = (event: PointerEvent<HTMLDivElement>) => {
     const current = session.current
     if (!current || event.pointerId !== current.pointerId) return
-    if (current.active) {
+    if (current.projectSlot) {
       current.x = event.clientX
       current.y = event.clientY
       updateProjection(current)

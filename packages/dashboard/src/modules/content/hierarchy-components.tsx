@@ -14,6 +14,7 @@ import type { HierarchyNode } from '@aonida/backend/dashboard-contract'
 import { placeHierarchyNode, projectHierarchyMove } from './hierarchy-projection.js'
 import type { HierarchyDropPosition, HierarchyMove, HierarchyRow } from './hierarchy-projection.js'
 import { useHierarchyPointerDrag } from './hierarchy-pointer-drag.js'
+import { HierarchyListLayout } from './hierarchy-list-layout.js'
 
 export type HierarchyItem = HierarchyNode & { children: HierarchyItem[] }
 export function hierarchyItems(nodes: readonly HierarchyNode[]): HierarchyItem[] {
@@ -66,13 +67,15 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
   const { t } = useTranslation('dashboard')
   const [localQuery, setQuery] = useState('')
   const query = search ?? localQuery
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(nodes.filter(node => nodes.some(candidate => candidate.parentId === node.id)).map(node => node.id)))
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(nodes.flatMap(node => node.parentId === null ? [] : [node.parentId])))
   const [draggedId, setDraggedId] = useState<string>()
   const [dropTarget, setDropTarget] = useState<{ id: string; position: HierarchyDropPosition }>()
   const treeRef = useRef<HTMLDivElement>(null)
   const rowSize = organizer ? 49 : 40
   const indentWidth = organizer ? 40 : 16
-  const treeLayout = useMemo(() => new ListLayout({ rowSize, estimatedRowSize: rowSize }), [rowSize])
+  // Small organizers can scroll natively without synchronously replacing rows on scroll.
+  const virtualized = !organizer || nodes.length > 100
+  const treeLayout = useMemo(() => organizer ? new HierarchyListLayout(rowSize) : new ListLayout({ rowSize, estimatedRowSize: rowSize }), [organizer, rowSize])
   const items = useMemo(() => hierarchyItems(nodes), [nodes])
   const filtered = query ? filterItems(items, query) : items
   const expandedBranches = useMemo(() => query
@@ -98,14 +101,14 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
     : null, [draggedId, dropTarget, expandedBranches, indentWidth, nodes, organizer])
   const rowLayout = useMemo(() => {
     if (!organizer) return undefined
-    const originalIndexes = new Map(visibleRows.map((row, index) => [row.id, index]))
+    const originalIndexes = keyboardPlacement ? new Map(visibleRows.map((row, index) => [row.id, index])) : undefined
     const projected = keyboardPlacement && draggedId
       ? hierarchyRows(hierarchyItems(placeHierarchyNode(nodes, draggedId, keyboardPlacement.parentId, keyboardPlacement.rank)))
-        .filter(row => originalIndexes.has(row.id))
+        .filter(row => originalIndexes?.has(row.id))
       : visibleRows
     return new Map(projected.map(({ id, depth }, index) => [id, {
       depth,
-      offset: (index - originalIndexes.get(id)!) * rowSize,
+      offset: (index - (originalIndexes?.get(id) ?? index)) * rowSize,
       separator: Math.max(0, depth - (projected[index + 1]?.depth ?? depth)) * indentWidth,
     }]))
   }, [draggedId, indentWidth, keyboardPlacement, nodes, organizer, rowSize, visibleRows])
@@ -130,7 +133,8 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
       const placement = projectHierarchyMove(nodes, id, String(event.target.key), event.target.dropPosition, 0, indentWidth, visibleBranches)
       if (placement) commitMove(id, placement)
     },
-    renderDropIndicator: target => <DropIndicator target={target} className={organizer ? 'h-px opacity-0' : 'h-px data-[drop-target]:bg-interactive'} />,
+    renderDropIndicator: target => <DropIndicator target={target}
+      className={organizer ? (virtualized ? 'h-px opacity-0' : 'h-0 opacity-0') : 'h-px data-[drop-target]:bg-interactive'} />,
     pointerDragSource: 'handle',
     renderDragPreview: items => <HierarchyDragPreview title={items[0]?.['text/plain'] ?? ''} count={Number(items[0]?.['application/x-aonida-count'])} />,
   })
@@ -152,7 +156,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
           height: rowSize,
           marginInlineStart: `var(--hierarchy-drag-indent, ${(organizer ? depth : level) * indentWidth}px)`,
           ...(organizer ? {
-            transform: `translateY(var(--hierarchy-drag-offset, ${layout?.offset ?? 0}px))`,
+            transform: `var(--hierarchy-drag-transform, ${layout?.offset ? `translateY(${layout.offset}px)` : 'none'})`,
             borderInlineStartWidth: `var(--hierarchy-drag-stroke, ${stroke}px)`,
           } : {}),
         }}
@@ -182,6 +186,16 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
     {item.children.length > 0 && <Collection items={item.children} dependencies={itemDependencies}>{renderItem}</Collection>}
   </TreeItem>
 
+  const tree = <Tree ref={treeRef} aria-label={label} items={filtered} dependencies={itemDependencies} selectionMode={selectionMode} {...(selectedIds ? { selectedKeys: selectedIds } : {})} expandedKeys={visibleBranches} onExpandedChange={keys => {
+    const next = new Set(Array.from(keys, String))
+    if (pointer.activeId && expanded.has(pointer.activeId)) next.add(pointer.activeId)
+    setExpanded(next)
+  }} {...(allowDrag ? { dragAndDropHooks: drag.dragAndDropHooks } : {})}
+    onAction={key => (onSelect ?? onOpen)?.(String(key))} onSelectionChange={keys => onSelectionChange?.(keys === 'all' ? new Set(nodes.map(node => node.id)) : new Set(Array.from(keys, String)))}
+    className={`min-h-0 min-w-0 flex-1 overflow-auto outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${organizer ? 'contain-strict overscroll-contain' : 'max-h-[60vh]'}`}>
+    {renderItem}
+  </Tree>
+
   return <div className="flex min-h-0 flex-1 flex-col"
     onPointerDownCapture={pointer.start} onPointerMove={pointer.move} onPointerUp={pointer.drop}
     onLostPointerCapture={pointer.cancelPointer} onPointerCancel={pointer.cancelPointer}
@@ -195,17 +209,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
       if (organizer && event.detail > 0 && event.target instanceof Element && event.target.closest('[data-hierarchy-drag-handle]')) event.stopPropagation()
     }}>
     {searchable && <div className="sticky top-0 z-10 border-b border-border bg-background p-3"><SearchInput aria-label={t('hierarchy.search')} value={query} onChange={event => setQuery(event.target.value)} /></div>}
-    <Virtualizer layout={treeLayout}>
-      <Tree ref={treeRef} aria-label={label} items={filtered} dependencies={itemDependencies} selectionMode={selectionMode} {...(selectedIds ? { selectedKeys: selectedIds } : {})} expandedKeys={visibleBranches} onExpandedChange={keys => {
-        const next = new Set(Array.from(keys, String))
-        if (pointer.activeId && expanded.has(pointer.activeId)) next.add(pointer.activeId)
-        setExpanded(next)
-      }} {...(allowDrag ? { dragAndDropHooks: drag.dragAndDropHooks } : {})}
-        onAction={key => (onSelect ?? onOpen)?.(String(key))} onSelectionChange={keys => onSelectionChange?.(keys === 'all' ? new Set(nodes.map(node => node.id)) : new Set(Array.from(keys, String)))}
-        className={`min-h-0 min-w-0 flex-1 overflow-auto outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${organizer ? '' : 'max-h-[60vh]'}`}>
-        {renderItem}
-      </Tree>
-    </Virtualizer>
+    {virtualized ? <Virtualizer layout={treeLayout} shouldObserveItemSize={!organizer}>{tree}</Virtualizer> : tree}
     {pointerNode && <div ref={pointer.previewRef} aria-hidden="true" className="pointer-events-none invisible fixed top-0 left-0 z-10">
       <HierarchyDragPreview title={pointerNode.title} count={subtreeCount(nodes, pointerNode.id)} />
     </div>}

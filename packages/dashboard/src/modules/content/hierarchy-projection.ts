@@ -5,33 +5,46 @@ export type HierarchyRow = { id: string; depth: number }
 export type HierarchyMove = { parentId: string | null; rank: number }
 export type HierarchySlot = HierarchyMove & { depth: number }
 
-export function projectHierarchySlot(
+export function createHierarchySlotProjector(
   nodes: readonly HierarchyPlacement[],
   rows: readonly HierarchyRow[],
   sourceIndex: number,
-  slot: number,
-  depthChange: number,
-): HierarchySlot {
+) {
   const source = rows[sourceIndex]!
   const rowAt = (index: number) => index < 0 ? undefined : rows[index < sourceIndex ? index : index + 1]
-  const before = rowAt(slot - 1)
-  const after = rowAt(slot)
-  const maxDepth = before ? before.depth + 1 : 0
-  const depth = Math.max(after?.depth ?? 0, Math.min(maxDepth, source.depth + depthChange))
-  let parentId: string | null = null
-  if (depth > 0) {
-    for (let index = slot - 1; index >= 0; index--) {
-      const row = rowAt(index)
-      if (row?.depth === depth - 1) {
-        parentId = row.id
-        break
+  const ranks = new Map(Array.from(orderedHierarchyChildren(nodes, source.id), ([parent, siblings]) =>
+    [parent, new Map(siblings.map((node, rank) => [node.id, rank]))]))
+  return (slot: number, depthChange: number): HierarchySlot => {
+    const before = rowAt(slot - 1)
+    const after = rowAt(slot)
+    const maxDepth = before ? before.depth + 1 : 0
+    const depth = Math.max(after?.depth ?? 0, Math.min(maxDepth, source.depth + depthChange))
+    let parentId: string | null = null
+    if (depth > 0) {
+      for (let index = slot - 1; index >= 0; index--) {
+        const row = rowAt(index)
+        if (row?.depth === depth - 1) {
+          parentId = row.id
+          break
+        }
       }
     }
+    const siblings = ranks.get(parentId)
+    const nextRank = after?.depth === depth ? siblings?.get(after.id) : undefined
+    return { parentId, rank: nextRank ?? siblings?.size ?? 0, depth }
   }
-  const siblings = nodes.filter(node => node.parentId === parentId && node.id !== source.id)
-    .sort((left, right) => left.rank - right.rank || left.id.localeCompare(right.id))
-  const nextRank = after?.depth === depth ? siblings.findIndex(node => node.id === after.id) : -1
-  return { parentId, rank: nextRank === -1 ? siblings.length : nextRank, depth }
+}
+
+function orderedHierarchyChildren(nodes: readonly HierarchyPlacement[], excludedId?: string) {
+  const children = new Map<string | null, HierarchyPlacement[]>()
+  for (const node of nodes) {
+    if (node.id === excludedId) continue
+    const siblings = children.get(node.parentId) ?? []
+    siblings.push(node)
+    children.set(node.parentId, siblings)
+  }
+  for (const siblings of children.values()) siblings.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))
+  return children
 }
 
 export function placeHierarchyNode<T extends HierarchyPlacement>(
@@ -75,13 +88,7 @@ export function projectHierarchyMove(
   const target = byId.get(targetId)
   if (!dragged || !target || dragged === target) return null
 
-  const children = new Map<string | null, HierarchyPlacement[]>()
-  for (const node of nodes) {
-    const siblings = children.get(node.parentId) ?? []
-    siblings.push(node)
-    children.set(node.parentId, siblings)
-  }
-  for (const siblings of children.values()) siblings.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))
+  const children = orderedHierarchyChildren(nodes, draggedId)
 
   let draggedDepth = 0
   for (let parent = dragged.parentId; parent !== null; parent = byId.get(parent)?.parentId ?? null) draggedDepth++
@@ -89,7 +96,7 @@ export function projectHierarchyMove(
     if (node.id === draggedId) return null
   }
   const depthShift = Math.round(horizontalOffset / indentWidth)
-  const siblingsAt = (parentId: string | null) => (children.get(parentId) ?? []).filter(node => node.id !== draggedId)
+  const siblingsAt = (parentId: string | null) => children.get(parentId) ?? []
   if (depthShift === 0) {
     const parentId = position === 'on' ? targetId : target.parentId
     const siblings = siblingsAt(parentId)
@@ -100,7 +107,6 @@ export function projectHierarchyMove(
   const visible: { node: HierarchyPlacement; depth: number }[] = []
   const walk = (parentId: string | null, depth: number) => {
     for (const node of children.get(parentId) ?? []) {
-      if (node.id === draggedId) continue
       visible.push({ node, depth })
       if (!expanded || expanded.has(node.id)) walk(node.id, depth + 1)
     }
