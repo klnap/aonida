@@ -73,12 +73,14 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     },
     async deleteRole(id) {
       return db.transaction(async tx => {
-        const [deleted] = await tx.execute(sql`DELETE FROM public.cms_roles WHERE id = ${id}
-          AND NOT EXISTS (SELECT 1 FROM public.cms_user_roles WHERE role_id = ${id}) RETURNING id`)
-        if (deleted) return 'deleted'
-        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_roles WHERE id = ${id}`)
+        const [existing] = await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id = ${id} FOR UPDATE`)
         if (!existing) return 'not-found'
-        return 'assigned'
+        const [assigned] = await tx.execute(sql`SELECT 1 WHERE
+          EXISTS (SELECT 1 FROM public.cms_user_roles WHERE role_id = ${id}) OR
+          EXISTS (SELECT 1 FROM public.cms_invitations WHERE status = 'pending' AND expires_at > clock_timestamp() AND role_ids ? ${id})`)
+        if (assigned) return 'assigned'
+        await tx.execute(sql`DELETE FROM public.cms_roles WHERE id = ${id}`)
+        return 'deleted'
       })
     },
     async listRoleMembers(id): Promise<readonly AccessRoleMember[]> {

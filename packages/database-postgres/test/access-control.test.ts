@@ -72,6 +72,12 @@ describe('native access-control persistence', () => {
             expect(Number((await sql`SELECT count(*)::int AS count FROM auth."session" WHERE "userId" = ${userId}`)[0]?.count)).toBe(0)
           } finally { await auth.close() }
           expect((await access.listInvitations({ page: 1, limit: 10, status: 'revoked' })).invitations.map(invite => invite.id)).toEqual(['invite-old'])
+          const temporary = await access.createRole({ id: 'temporary-role', name: 'Temporary', description: '', permissions: [], actorId: 'owner-user' })
+          const pendingDigest = new Uint8Array(32).fill(33)
+          await access.createInvitation({ id: 'invite-pending-role', email: 'pending@example.test', roleIds: [temporary.id], tokenDigest: pendingDigest, expiresAt: expiry, actorId: 'owner-user' })
+          expect(await access.deleteRole(temporary.id)).toBe('assigned')
+          expect(await access.revokeInvitation('invite-pending-role')).toBe('revoked')
+          expect(await access.deleteRole(temporary.id)).toBe('deleted')
           expect(await access.deleteRole(publisher.id)).toBe('deleted')
         } finally { await orm.close() }
       })
