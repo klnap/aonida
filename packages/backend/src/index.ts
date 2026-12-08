@@ -52,6 +52,8 @@ export { searchFilename } from './search.js'
 
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
 export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, UploadOptions } from './types.js'
+export { defineJob } from './jobs.js'
+export type { JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobScheduleInput, JobsAPI, JobStatus } from './jobs.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
@@ -119,6 +121,11 @@ export interface Runtime {
 function compileRuntime(config: Omit<Config, 'database'>) {
   validateConfig(config)
   const orderedModules = resolveModules(config.modules)
+  const jobNames = new Set<string>()
+  for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
+    if (jobNames.has(job.name)) throw new OperationError('INVALID_CONFIG', `Duplicate job definition "${job.name}".`)
+    jobNames.add(job.name)
+  }
   // Validate serializable Dashboard resources before opening the database.
   resolveDashboardI18n(config.dashboard?.i18n, orderedModules)
   const fields = new FieldRegistry()
@@ -278,6 +285,7 @@ function copyModule(module: Module): Module {
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+    ...(module.jobs ? { jobs: [...module.jobs] } : {}),
   }
 }
 

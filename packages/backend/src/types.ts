@@ -323,6 +323,35 @@ export interface Module {
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]
   readonly hooks?: readonly OperationHookRegistration[]
+  /** Trusted server-side background handlers contributed by this module. */
+  readonly jobs?: readonly JobDefinition[]
+}
+
+/** A minimal runtime parser keeps job payload validation independent of a schema library. */
+export interface JobInputSchema<Input> {
+  parse(value: unknown): Input
+}
+
+export interface JobProgress {
+  readonly percent?: number
+  readonly phase?: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+}
+
+export interface JobHandlerContext {
+  readonly executionId: string
+  readonly attempt: number
+  readonly signal: AbortSignal
+  /** Stable across automatic retries. Handlers should pass this to external systems that support idempotency. */
+  readonly idempotencyKey: string
+  reportProgress(progress: JobProgress): Promise<void>
+}
+
+export interface JobDefinition<Input = unknown, Result = JsonValue> {
+  readonly name: string
+  readonly input: JobInputSchema<Input>
+  readonly maxAttempts?: number
+  readonly run: (context: JobHandlerContext & { readonly input: Input }) => Promise<Result>
 }
 
 export type OperationName = 'create' | 'update' | 'delete'
