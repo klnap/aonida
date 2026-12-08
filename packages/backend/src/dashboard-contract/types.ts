@@ -99,6 +99,7 @@ export interface DashboardBootstrap {
   readonly queryPlaygroundScope?: string
   readonly workspaceIdentity?: string
   readonly dashboardModules?: readonly string[]
+  readonly jobs?: readonly { readonly name: string; readonly adminInput: boolean }[]
   readonly recoveryIdentity?: string
   readonly mutationsAllowed?: boolean
   readonly permanentDeletionAllowed?: boolean

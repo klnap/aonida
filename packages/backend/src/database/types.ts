@@ -310,6 +310,8 @@ export interface DatabaseAdapter {
     /** Explicitly requeue one terminal delivery with a fresh attempt budget. Never touches active or successful deliveries. */
     retry(input: { readonly eventId: string; readonly target: string }): Promise<OutboxRetryResult>
   }
+  /** Durable native job store. It owns job state only; event delivery remains in the transactional Outbox. */
+  readonly jobs?: JobsDatabaseOperations
   /** Bounded, read-only operational probes. */
   readonly operations?: {
     /** Rejects when the database cannot answer a trivial query within its bound. */
@@ -327,6 +329,44 @@ export interface DatabaseAdapter {
   readonly documents: DatabaseConnectionContext
   readonly localization?: LocalizationDatabaseOperations
   close(): Promise<void>
+}
+
+export interface StoredJobExecution {
+  readonly id: string
+  readonly name: string
+  readonly input: JsonValue
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  readonly scheduledAt: string
+  readonly startedAt?: string
+  readonly completedAt?: string
+  readonly attempts: number
+  readonly attemptsInBudget: number
+  readonly maxAttempts: number
+  readonly progress?: JsonValue
+  readonly result?: JsonValue
+  readonly error?: { readonly code: string; readonly message: string }
+  readonly actorType?: 'user' | 'system'
+  readonly actorId?: string
+}
+
+export interface JobsDatabaseOperations {
+  enqueue(input: { id: string; name: string; input: JsonValue; scheduledAt: string; maxAttempts: number; idempotencyKey?: string; actorType?: 'user' | 'system'; actorId?: string }): Promise<StoredJobExecution>
+  get(id: string): Promise<StoredJobExecution | null>
+  list(input: { limit: number; before?: string; status?: StoredJobExecution['status'] }): Promise<readonly StoredJobExecution[]>
+  requestCancel(id: string): Promise<boolean>
+  retry(id: string): Promise<StoredJobExecution | null>
+  claim(input: { owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>
+  heartbeat(input: { id: string; owner: string; leaseMs: number }): Promise<{ readonly owned: boolean; readonly cancelRequested: boolean }>
+  progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
+  complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>
+  fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string }): Promise<boolean>
+  createSchedule(input: { id: string; name: string; input: JsonValue; everyMs: number; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number }): Promise<{ id: string; nextRunAt: string }>
+  setScheduleActive(id: string, active: boolean): Promise<boolean>
+  updateSchedule(id: string, input: { input?: JsonValue; everyMs?: number; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number }): Promise<boolean>
+  cancelSchedule(id: string): Promise<boolean>
+  listSchedules(): Promise<readonly { id: string; name: string; everyMs: number; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
+  processSchedules(input: { now: string; limit: number }): Promise<number>
+  pruneExecutions(input: { before: string; limit: number }): Promise<number>
 }
 
 export interface MigrationStatus {

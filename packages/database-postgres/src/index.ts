@@ -7,6 +7,7 @@ import type { PresetLibrary } from '@aonida/backend'
 import { postgresComments } from './comments.js'
 import { postgresMedia } from './media.js'
 import { postgresSearch } from './search.js'
+import { postgresJobs } from './jobs.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
@@ -86,6 +87,7 @@ type Scope = 'document' | 'localized'
 function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
   const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox)
+  const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(transaction => callback(query => transaction.execute(query))))
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const capabilities: DatabaseCapabilities = {
     transactions: true,
@@ -103,6 +105,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     hierarchy,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
+    jobs,
     operations: {
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {

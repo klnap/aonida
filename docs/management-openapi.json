@@ -181,6 +181,602 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "List recent job executions without their inputs.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "jobs"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "queued",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
+    "/api/admin/management/v1/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelJob",
+        "summary": "Request cooperative cancellation of a queued or running job.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "jobs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobActionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/jobs/{id}/retry": {
+      "post": {
+        "operationId": "retryJob",
+        "summary": "Retry one terminal failed job with a fresh attempt budget.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "jobs"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobActionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/schedules": {
+      "get": {
+        "operationId": "listSchedules",
+        "summary": "List registered recurring schedules without their input payloads.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "schedules"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "createSchedule",
+        "summary": "Create a recurring schedule for a registered handler.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "schedules"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobScheduleCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/schedules/{id}": {
+      "put": {
+        "operationId": "updateSchedule",
+        "summary": "Update a recurring schedule.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "schedules"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobScheduleUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      },
+      "delete": {
+        "operationId": "cancelSchedule",
+        "summary": "Cancel a recurring schedule.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "schedules"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/schedules/{id}/active": {
+      "post": {
+        "operationId": "activateSchedule",
+        "summary": "Activate or deactivate a recurring schedule.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "schedules"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobScheduleActiveInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/models": {
       "get": {
         "operationId": "listModels",
@@ -5903,6 +6499,217 @@
         ],
         "additionalProperties": false
       },
+      "JobExecution": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "scheduledAt": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "string"
+          },
+          "completedAt": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "progress": {
+            "description": "Any JSON value."
+          },
+          "result": {
+            "description": "Any JSON value."
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "user",
+                  "system"
+                ]
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "scheduledAt",
+          "attempts"
+        ],
+        "additionalProperties": false
+      },
+      "JobsResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobExecution"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "jobs"
+        ],
+        "additionalProperties": false
+      },
+      "JobActionResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobExecution"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
+      "JobSchedule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "everyMs": {
+            "type": "integer"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "overlap": {
+            "enum": [
+              "allow",
+              "skip"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "nextRunAt": {
+            "type": "string"
+          },
+          "lastRunAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "everyMs",
+          "timeZone",
+          "overlap",
+          "active",
+          "nextRunAt"
+        ],
+        "additionalProperties": false
+      },
+      "SchedulesResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "schedules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobSchedule"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "schedules"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/JobSchedule"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "schedule"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "changed"
+        ],
+        "additionalProperties": false
+      },
       "LocalesResponse": {
         "type": "object",
         "properties": {
@@ -8569,6 +9376,79 @@
         "required": [
           "eventId",
           "target"
+        ],
+        "additionalProperties": false
+      },
+      "JobActionInput": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "JobScheduleCreateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{1,119}$"
+          },
+          "input": {},
+          "everyMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 31536000000
+          },
+          "timeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "overlap": {
+            "enum": [
+              "allow",
+              "skip"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "input",
+          "everyMs"
+        ],
+        "additionalProperties": false
+      },
+      "JobScheduleUpdateInput": {
+        "type": "object",
+        "properties": {
+          "input": {},
+          "everyMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 31536000000
+          },
+          "timeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "overlap": {
+            "enum": [
+              "allow",
+              "skip"
+            ]
+          }
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+      },
+      "JobScheduleActiveInput": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active"
         ],
         "additionalProperties": false
       },

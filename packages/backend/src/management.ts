@@ -14,6 +14,7 @@ import { OperationError } from './errors.js'
 import type { RuntimeDiagnostics } from './health.js'
 import type { Permission } from './authorization.js'
 import type { OutboxFailurePage, OutboxStatus } from './database/types.js'
+import type { JobExecution, JobSchedule } from './jobs.js'
 import { managementInputSchemas } from './management-contracts.js'
 export { managementInputSchemas }
 import type { TranslationStatus, TranslationSuggestion } from './translation.js'
@@ -34,6 +35,7 @@ export const managementCapabilities = [
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
   'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
+  'jobs.list', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -133,6 +135,8 @@ export interface ManagementApplicationRemoveResponse { readonly contractVersion:
 export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; readonly outbox: OutboxStatus }
 export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
 export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; readonly retried: true; readonly eventId: string; readonly target: string }
+export interface ManagementJobsResponse { readonly contractVersion: 1; readonly jobs: readonly JobExecution[] }
+export interface ManagementSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly JobSchedule[] }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -421,6 +425,10 @@ type ManagementInputMap = {
   collectionChange: ManagementCollectionChangeInput
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
+  jobAction: Record<string, never>
+  jobScheduleCreate: { readonly name: string; readonly input: unknown; readonly everyMs: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
+  jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
+  jobScheduleActive: { readonly active: boolean }
   credentialCreate: ManagementCredentialCreateInput
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput

@@ -3,6 +3,7 @@ import type { TranslationSuggestion } from '@aonida/backend/browser'
 import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
 import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@aonida/backend/browser'
 import type { Permission } from '@aonida/backend/browser'
+import type { JobExecution, JobSchedule, JobStatus } from '@aonida/backend'
 import type { AuthenticationState } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
 import type { QueryPlaygroundData, PresetLibrary } from '@aonida/backend/browser'
@@ -224,6 +225,43 @@ export class DashboardClient {
   }
   removeApplication(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/applications/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
+  }
+  listJobs(input: { limit?: number; before?: string; status?: JobStatus } = {}, signal?: AbortSignal): Promise<readonly JobExecution[]> {
+    const query = new URLSearchParams()
+    if (input.limit !== undefined) query.set('limit', String(input.limit))
+    if (input.before) query.set('before', input.before)
+    if (input.status) query.set('status', input.status)
+    return this.#request(`/management/v1/jobs${query.size ? `?${query}` : ''}`, signal,
+      (value): value is { jobs: readonly JobExecution[] } => isRecord(value) && Array.isArray(value.jobs))
+      .then(result => result.jobs)
+  }
+  cancelJob(id: string): Promise<{ changed: boolean; job: JobExecution }> {
+    return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {},
+      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isRecord(value.job))
+  }
+  retryJob(id: string): Promise<{ changed: boolean; job: JobExecution }> {
+    return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/retry`, 'POST', {},
+      (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isRecord(value.job))
+  }
+  listSchedules(signal?: AbortSignal): Promise<readonly JobSchedule[]> {
+    return this.#request('/management/v1/schedules', signal,
+      (value): value is { schedules: readonly JobSchedule[] } => isRecord(value) && Array.isArray(value.schedules)).then(result => result.schedules)
+  }
+  createJobSchedule(input: { name: string; input: unknown; everyMs: number; timeZone?: string; overlap?: 'allow' | 'skip' }): Promise<JobSchedule> {
+    return this.#mutation('/management/v1/schedules', 'POST', input,
+      (value): value is { schedule: JobSchedule } => isRecord(value) && isRecord(value.schedule)).then(result => result.schedule)
+  }
+  updateJobSchedule(id: string, input: { input?: unknown; everyMs?: number; timeZone?: string; overlap?: 'allow' | 'skip' }): Promise<boolean> {
+    return this.#mutation(`/management/v1/schedules/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { changed: boolean } => isRecord(value) && typeof value.changed === 'boolean').then(result => result.changed)
+  }
+  setJobScheduleActive(id: string, active: boolean): Promise<boolean> {
+    return this.#mutation(`/management/v1/schedules/${encodeURIComponent(id)}/active`, 'POST', { active },
+      (value): value is { changed: boolean } => isRecord(value) && typeof value.changed === 'boolean').then(result => result.changed)
+  }
+  cancelJobSchedule(id: string): Promise<boolean> {
+    return this.#mutation(`/management/v1/schedules/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { changed: boolean } => isRecord(value) && typeof value.changed === 'boolean').then(result => result.changed)
   }
   getLayouts(scope: string, signal?: AbortSignal): Promise<{ layouts: LayoutPreferenceState }> {
     return this.#request(`/layouts/${encodeURIComponent(scope)}`, signal, (value): value is { layouts: LayoutPreferenceState } => isRecord(value) && isRecord(value.layouts))
@@ -742,6 +780,7 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
   const project = value.project
   return (value.comments === undefined || typeof value.comments === 'boolean') &&
     (value.dashboardModules === undefined || Array.isArray(value.dashboardModules) && value.dashboardModules.every(isString)) &&
+    (value.jobs === undefined || Array.isArray(value.jobs) && value.jobs.every(job => isRecord(job) && isString(job.name) && typeof job.adminInput === 'boolean')) &&
     (value.queryPlayground === undefined || typeof value.queryPlayground === 'boolean') &&
     (value.queryPlaygroundScope === undefined || isString(value.queryPlaygroundScope)) &&
     (value.workspaceIdentity === undefined || isString(value.workspaceIdentity)) &&

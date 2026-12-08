@@ -7,6 +7,8 @@ export type {
   OutboxFailurePage,
   OutboxRetryResult,
   OutboxStatus,
+  JobsDatabaseOperations,
+  StoredJobExecution,
   DatabaseCapabilities,
   ContentLocale,
   LocalizationDatabaseOperations,

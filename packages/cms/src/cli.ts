@@ -18,6 +18,8 @@ const commands = [
   'migrate             Apply pending migrations.',
   'migration:status    Report migration history and pending changes.',
   'outbox:process      Process one delivery batch from the configured Outbox.',
+  'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
+  'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
   'types:generate      Generate Content API types (optionally provide an output file).',
 ]
 
@@ -39,7 +41,7 @@ async function run(): Promise<number> {
   if (!commands.some(line => line.startsWith(`${command} `))) return runManagementCLI(args)
 
   const localPreview = command === 'dev' && argument === '--built'
-  const acceptsArgument = command === 'migration:create' || command === 'types:generate' || localPreview
+  const acceptsArgument = command === 'migration:create' || command === 'types:generate' || command === 'jobs:process' || localPreview
   if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('aonida dev requires a development environment.')
   const useBuild = command === 'start' || localPreview
@@ -84,6 +86,30 @@ async function run(): Promise<number> {
       const runtime = await createApplicationRuntime(config, { root })
       try { console.log(JSON.stringify(await runtime.database!.outbox!.process({ signal: controller.signal }))) }
       finally { await runtime.close() }
+    } finally {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+    }
+    return 0
+  }
+  if (command === 'jobs:process' || command === 'jobs:worker') {
+    const limit = argument === undefined ? 10 : Number(argument)
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Job batch limit must be between 1 and 100.')
+    const { createApplicationRuntime } = await import('./runtime.js')
+    const controller = new AbortController()
+    const stop = () => controller.abort()
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+    try {
+      const runtime = await createApplicationRuntime(config, { root })
+      try {
+        do {
+          const batch = await runtime.jobs.processBatch({ limit, signal: controller.signal })
+          if (command === 'jobs:process') { console.log(JSON.stringify(batch)); break }
+          if (controller.signal.aborted) break
+          if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, 1000))
+        } while (!controller.signal.aborted)
+      } finally { await runtime.close() }
     } finally {
       process.off('SIGINT', stop)
       process.off('SIGTERM', stop)

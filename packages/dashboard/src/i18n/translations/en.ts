@@ -287,6 +287,23 @@ export const en = {
       integrations: 'Integrations',
       system: 'System',
     },
+    jobs: {
+      title: 'Jobs', description: 'Inspect recent background job executions and manage eligible failures.', history: 'Recent executions',
+      historyDescription: 'Execution history is retained for 30 days and refreshed automatically.', empty: 'No job executions yet.',
+      name: 'Job', status: 'Status', scheduled: 'Scheduled', progress: 'Progress', attempts: 'Attempts', duration: 'Duration', actions: 'Actions',
+      retry: 'Retry', cancel: 'Cancel', retryTitle: 'Retry failed job?', retryDescription: 'Run {{name}} again with a fresh attempt budget.',
+      cancelTitle: 'Cancel job?', cancelDescription: 'Request cooperative cancellation for {{name}}.', actionFailed: 'The job action failed.',
+      statuses: { queued: 'Queued', running: 'Running', succeeded: 'Succeeded', failed: 'Failed', cancelled: 'Cancelled' },
+    },
+    schedules: {
+      title: 'Schedules', description: 'Manage recurring PostgreSQL-backed job schedules.', create: 'Create schedule', job: 'Registered job',
+      input: 'Job input (JSON)', inputHelp: 'Only handlers that opt in allow administrator supplied input. Keep payloads free of secrets.',
+      interval: 'Interval (milliseconds)', timeZone: 'Time zone', registered: 'Recurring schedules',
+      policy: 'Intervals advance on UTC instants. Missed intervals are skipped after downtime.', next: 'Next run', last: 'Last run', status: 'State',
+      active: 'Active', inactive: 'Disabled', disable: 'Disable', activate: 'Activate', cancel: 'Cancel schedule', update: 'Update',
+      cancelTitle: 'Cancel recurring schedule?', cancelDescription: 'Stop future invocations of {{name}}. Existing executions will continue.',
+      intervalFor: 'Interval for {{job}}', empty: 'No recurring schedules registered.',
+    },
     locales: {
       title: 'Localization',
       description: 'Manage content languages and localization policies for {{project}}.',

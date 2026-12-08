@@ -23,6 +23,7 @@ import type { Readiness, RuntimeDiagnostics } from './health.js'
 import type { Logger } from './logging.js'
 import type { TranslationAPI } from './translation.js'
 import type { ConfigurationAPI } from './configuration.js'
+import { createJobsAPI } from './jobs-runtime.js'
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
 export { principalActor } from './principal.js'
@@ -37,7 +38,7 @@ export { jsonLogger } from './logging.js'
 export type { LogEntry, Logger } from './logging.js'
 export { managementOpenApi } from './management-openapi.js'
 export { managementCapabilities, managementInputSchemas, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, managementProjectSummary, validateManagementInput } from './management.js'
-export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCapability, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCapability, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementJobsResponse, ManagementSchedulesResponse, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { OperationError } from './errors.js'
 import type { ProjectAPI } from './localization.js'
 
@@ -52,8 +53,8 @@ export { searchFilename } from './search.js'
 
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
 export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, UploadOptions } from './types.js'
-export { defineJob } from './jobs.js'
-export type { JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobScheduleInput, JobsAPI, JobStatus } from './jobs.js'
+export { defineJob, JobError } from './jobs.js'
+export type { JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobSchedule, JobScheduleInput, JobsAPI, JobStatus } from './jobs.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
@@ -100,6 +101,7 @@ export interface Runtime {
   }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
+  readonly jobs: import('./jobs.js').JobsAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
   /** Application-supplied structured logger; silent when none was configured. */
@@ -201,6 +203,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     : configured.length ? configured : uploadEnabled ? [localStorage()] : []
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
+  const jobs = createJobsAPI(orderedModules.flatMap(module => module.jobs ?? []), database, lifecycle.signal, logger)
   let closing: Promise<void> | undefined
   const health = { database, storageConfigured: storage.length > 0, translationConfigured: config.translation !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
@@ -235,6 +238,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     api,
     project,
     translation: createTranslationAPI({ config: config.translation, schema, project, api }),
+    jobs,
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
@@ -248,7 +252,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       closing ??= (async () => {
         const started = Date.now()
         lifecycle.abort()
-        try { await database?.close() }
+        try { await jobs.drain(5000); await database?.close() }
         finally { logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started }) }
       })()
       return closing

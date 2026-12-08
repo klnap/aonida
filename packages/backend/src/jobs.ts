@@ -17,6 +17,14 @@ export function defineJob<Input, Result = import('./types.js').JsonValue>(defini
 
 export type { JobDefinition, JobHandlerContext, JobInputSchema, JobProgress } from './types.js'
 
+/** Use this error to choose whether a handler failure is retried or becomes terminal immediately. */
+export class JobError extends Error {
+  constructor(message: string, readonly options: { readonly code?: string; readonly retryable: boolean }) {
+    super(message)
+    this.name = 'JobError'
+  }
+}
+
 export interface JobEnqueueOptions {
   readonly runAt?: Date
   readonly idempotencyKey?: string
@@ -52,11 +60,27 @@ export interface JobsAPI {
   enqueue(name: string, input: unknown, options?: JobEnqueueOptions): Promise<JobExecution>
   schedule(name: string, input: unknown, runAt: Date, options?: Omit<JobEnqueueOptions, 'runAt'>): Promise<JobExecution>
   get(executionId: string): Promise<JobExecution | null>
+  list(options?: { readonly limit?: number; readonly before?: string; readonly status?: JobStatus }): Promise<readonly JobExecution[]>
   cancel(executionId: string): Promise<boolean>
   retry(executionId: string): Promise<JobExecution>
   createSchedule(input: JobScheduleInput): Promise<{ readonly id: string; readonly nextRunAt: string; readonly active: true }>
   setScheduleActive(scheduleId: string, active: boolean): Promise<boolean>
+  updateSchedule(scheduleId: string, input: { readonly input?: unknown; readonly everyMs?: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }): Promise<boolean>
   cancelSchedule(scheduleId: string): Promise<boolean>
+  listSchedules(): Promise<readonly JobSchedule[]>
+  processBatch(options?: { readonly limit?: number; readonly leaseMs?: number; readonly signal?: AbortSignal }): Promise<{ readonly claimed: number; readonly completed: number; readonly failed: number; readonly leaseLost: number; readonly schedules: number }>
+  drain(timeoutMs?: number): Promise<void>
+}
+
+export interface JobSchedule {
+  readonly id: string
+  readonly name: string
+  readonly everyMs: number
+  readonly timeZone: string
+  readonly overlap: 'allow' | 'skip'
+  readonly active: boolean
+  readonly nextRunAt: string
+  readonly lastRunAt?: string
 }
 
 export function jobInputError(name: string, error: unknown): OperationError {

@@ -10,6 +10,7 @@ import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
+import { jobsSchemaStatements } from './jobs-schema.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
 
 /**
@@ -238,7 +239,14 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     const diff = await orm.schema.getUpdateSchemaMigrationSQL({ wrap: false, safe: true, dropTables: false })
     const split = (text: string) => text.split(/;\s*\n/).map(statement => statement.trim().replace(/;$/, '')).filter(Boolean)
     const hierarchical = options.schema.models.filter(entry => entry.model.hierarchy)
-    if (!hierarchical.length) return split(diff.up)
+    const [jobTables] = await databaseOf(orm.em).execute(sql`SELECT
+      to_regclass('public.cms_job_execution') IS NOT NULL AS executions,
+      to_regclass('public.cms_job_attempt') IS NOT NULL AS attempts,
+      to_regclass('public.cms_job_schedule') IS NOT NULL AS schedules`)
+    const jobPresence = [jobTables?.executions, jobTables?.attempts, jobTables?.schedules].filter(Boolean).length
+    if (jobPresence !== 0 && jobPresence !== 3) throw new MigrationHistoryError('Jobs storage is incomplete. Repair its migration before generating another migration.')
+    const jobStatements = jobPresence === 0 ? jobsSchemaStatements : []
+    if (!hierarchical.length) return [...split(diff.up), ...jobStatements]
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT
       to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS settings,
@@ -250,7 +258,7 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
       ? new Set((await db.execute(sql`SELECT model FROM cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
     const roots = hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements)
-    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots]
+    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots, ...jobStatements]
   } finally { await orm.close() }
 }
 

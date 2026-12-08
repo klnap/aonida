@@ -344,6 +344,7 @@ export interface JobHandlerContext {
   readonly signal: AbortSignal
   /** Stable across automatic retries. Handlers should pass this to external systems that support idempotency. */
   readonly idempotencyKey: string
+  readonly actor: { readonly type: 'user' | 'system'; readonly id?: string }
   reportProgress(progress: JobProgress): Promise<void>
 }
 
@@ -351,6 +352,10 @@ export interface JobDefinition<Input = unknown, Result = JsonValue> {
   readonly name: string
   readonly input: JobInputSchema<Input>
   readonly maxAttempts?: number
+  /** Opt a registered handler into administrator supplied schedule inputs. */
+  readonly admin?: { readonly input?: boolean }
+  /** Recheck a user actor's current authority immediately before execution. */
+  readonly authorize?: (context: { readonly input: Input; readonly actor: { readonly type: 'user'; readonly id: string } }) => Promise<boolean>
   readonly run: (context: JobHandlerContext & { readonly input: Input }) => Promise<Result>
 }
 
