@@ -53,7 +53,7 @@ import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
 import { TreePicker } from './hierarchy-components.js'
-import { HierarchyIcon, IconPicker } from './hierarchy-icon-picker.js'
+import { HierarchyIcon } from './hierarchy-icon.js'
 import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 import { RecordNavigator } from './record-navigator.js'
 import { HierarchyRelatedDocuments, RelatedDocuments } from './relationship-picker.js'
@@ -397,7 +397,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const hierarchyNode = tree?.nodes.find(node => node.id === documentId)
   const activeTreeLocale = allLocales ? 'all' : locale
   const editPlacement = writable && !onCloseGuard && (!allLocales || tree?.mode === 'global')
-  const updateHierarchy = async (changes: Pick<Parameters<DashboardClient['saveHierarchy']>[1], 'placements' | 'icon'>) => {
+  const updateHierarchy = async (changes: Pick<Parameters<DashboardClient['saveHierarchy']>[1], 'placements'>) => {
     if (!tree || !writable) return
     const snapshot = await dashboardClient.saveHierarchy(model.id, { ...changes, locale: activeTreeLocale, expectedVersion: tree.version })
     queryClient.setQueryData(['dashboard', 'hierarchy', model.id, activeTreeLocale, stage], snapshot)
@@ -429,8 +429,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     {tree && hierarchyNode && <section className="grid gap-3 border-t border-border py-5">
       <div className="flex items-center justify-between gap-3">
         <Heading level="h2" className="text-sm">{t('hierarchy.details')}</Heading>
-        {writable ? <IconPicker value={hierarchyNode.icon} label={t('hierarchy.icons.choose')}
-          onChange={value => updateHierarchy({ icon: { id: hierarchyNode.id, value } })} /> : <HierarchyIcon name={hierarchyNode.icon} />}
+        <HierarchyIcon name={hierarchyNode.icon} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Text size="small" className="text-muted-foreground">{t('hierarchy.parent')}</Text>

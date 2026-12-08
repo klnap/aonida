@@ -14,7 +14,7 @@ import type { HierarchyNode } from '@aonida/backend/dashboard-contract'
 import { placeHierarchyNode, projectHierarchyMove } from './hierarchy-projection.js'
 import type { HierarchyDropPosition, HierarchyMove, HierarchyRow } from './hierarchy-projection.js'
 import { useHierarchyPointerDrag } from './hierarchy-pointer-drag.js'
-import { defaultHierarchyIcon, HierarchyIcon } from './hierarchy-icon-picker.js'
+import { defaultHierarchyIcon, HierarchyIcon } from './hierarchy-icon.js'
 
 export type HierarchyItem = HierarchyNode & { children: HierarchyItem[] }
 export function hierarchyItems(nodes: readonly HierarchyNode[]): HierarchyItem[] {
