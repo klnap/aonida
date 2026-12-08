@@ -8,6 +8,8 @@ export type EditorialGridRow = { id: string; label: string }
 const fieldColumnWidth = 220
 const minLanguageWidth = 280
 const maxLanguageWidth = 480
+const minRowHeight = 56
+const maxRowHeight = 1600
 const cellBorder = 'border-e border-b border-border align-middle'
 
 type GridRowsProps = {
@@ -107,6 +109,13 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
   }
   const saveWidth = (id: string, width: number) => {
     if (layout.widths[id] !== width) onLayoutChange({ ...layout, widths: { ...layout.widths, [id]: width } })
+  }
+  const saveHeight = (id: string, height: number | undefined) => {
+    if (layout.heights[id] === height) return
+    const heights = { ...layout.heights }
+    if (height === undefined) delete heights[id]
+    else heights[id] = height
+    onLayoutChange({ ...layout, heights })
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return
@@ -222,16 +231,95 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
           </th>)}
         </tr>
       </thead>
-      <GridRows columns={orderedColumns} rows={rows} renderCell={renderCell} />
+      <GridRows columns={orderedColumns} rows={rows} renderCell={renderCell} heights={layout.heights} onResize={saveHeight} />
     </table>
   </div>
 }
 
-const GridRows = memo(function GridRows({ columns, rows, renderCell }: GridRowsProps) {
-  return <tbody>{rows.map((row, rowIndex) => <tr key={row.id} className="h-14">
-    <th scope="row" className={`sticky start-0 z-10 bg-muted px-4 py-3 text-start font-medium wrap-anywhere ${cellBorder}`}>{row.label}</th>
-    {columns.map((column, columnIndex) => <Fragment key={column.id}>
-      {renderCell(row.id, column.id, { row: rowIndex, column: columnIndex, language: column.id })}
-    </Fragment>)}
-  </tr>)}</tbody>
+const GridRows = memo(function GridRows({ columns, rows, renderCell, heights, onResize }: GridRowsProps & {
+  heights: TranslationGridPreference['heights']
+  onResize(id: string, height: number | undefined): void
+}) {
+  const { t } = useTranslation('dashboard')
+  return <tbody>{rows.map((row, rowIndex) => {
+    const height = Object.hasOwn(heights, row.id) ? rowHeight(heights[row.id]!) : undefined
+    return <tr key={row.id} style={{ height: `var(--grid-row-preview-height, ${height ?? minRowHeight}px)` }}>
+      <GridRowHeader label={row.label} height={height} resizeLabel={t('localization.grid.resizeRow', { field: row.label })}
+        automaticHeight={t('localization.grid.automaticHeight')} onResize={value => onResize(row.id, value)} />
+      {columns.map((column, columnIndex) => <Fragment key={column.id}>
+        {renderCell(row.id, column.id, { row: rowIndex, column: columnIndex, language: column.id })}
+      </Fragment>)}
+    </tr>
+  })}</tbody>
 })
+
+function rowHeight(height: number) {
+  return Math.min(maxRowHeight, Math.max(minRowHeight, Math.round(height)))
+}
+
+function GridRowHeader({ label, height, resizeLabel, automaticHeight, onResize }: {
+  label: string
+  height: number | undefined
+  resizeLabel: string
+  automaticHeight: string
+  onResize(height: number | undefined): void
+}) {
+  const session = useRef<{ row: HTMLTableRowElement; pointer: number; start: number; height: number } | undefined>(undefined)
+  const endResize = (handle: HTMLDivElement, pointer: number) => {
+    if (session.current?.pointer !== pointer) return
+    session.current.row.style.removeProperty('--grid-row-preview-height')
+    session.current = undefined
+    delete handle.dataset.resizing
+  }
+
+  return <th scope="row" className={`sticky start-0 z-10 bg-muted px-4 py-3 text-start font-medium wrap-anywhere ${cellBorder}`}>
+    {label}
+    <div role="separator" aria-orientation="horizontal" aria-label={resizeLabel} aria-keyshortcuts="ArrowUp ArrowDown Home"
+      aria-valuemin={minRowHeight} aria-valuemax={maxRowHeight} aria-valuenow={height ?? minRowHeight}
+      aria-valuetext={height === undefined ? automaticHeight : undefined} tabIndex={0}
+      className="absolute inset-x-0 bottom-0 z-10 h-2 touch-none cursor-row-resize outline-hidden after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 hover:after:bg-interactive focus-visible:after:bg-interactive data-resizing:after:bg-interactive"
+      onDoubleClick={() => onResize(undefined)}
+      onKeyDown={event => {
+        const handle = event.currentTarget
+        const active = session.current
+        if (event.key === 'Escape' && active) {
+          event.preventDefault()
+          endResize(handle, active.pointer)
+          if (handle.hasPointerCapture(active.pointer)) handle.releasePointerCapture(active.pointer)
+          return
+        }
+        if (event.key === 'Home') {
+          event.preventDefault()
+          onResize(undefined)
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          const row = handle.closest('tr')
+          if (row) onResize(rowHeight(row.getBoundingClientRect().height + (event.key === 'ArrowDown' ? 16 : -16)))
+        }
+      }}
+      onPointerDown={event => {
+        const handle = event.currentTarget
+        const row = handle.closest('tr')
+        if (event.button !== 0 || !row || session.current) return
+        event.preventDefault()
+        handle.focus({ preventScroll: true })
+        session.current = { row, pointer: event.pointerId, start: event.clientY, height: row.getBoundingClientRect().height }
+        handle.dataset.resizing = ''
+        handle.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => {
+        const active = session.current
+        if (active?.pointer !== event.pointerId) return
+        const height = rowHeight(active.height + event.clientY - active.start)
+        active.row.style.setProperty('--grid-row-preview-height', `${height}px`)
+      }}
+      onPointerUp={event => {
+        const active = session.current
+        if (active?.pointer !== event.pointerId) return
+        const height = rowHeight(active.height + event.clientY - active.start)
+        endResize(event.currentTarget, event.pointerId)
+        if (height !== rowHeight(active.height)) onResize(height)
+      }}
+      onLostPointerCapture={event => endResize(event.currentTarget, event.pointerId)} />
+  </th>
+}

@@ -495,6 +495,8 @@ export const en = {
       fieldActions: 'Actions for {{field}}',
       resizeColumn: 'Resize {{language}} column',
       automaticWidth: 'Automatic width',
+      resizeRow: 'Resize {{field}} row',
+      automaticHeight: 'Automatic height',
       clearValue: 'Clear value',
       arrowKeys: '← ↑ ↓ →',
       enterKey: 'Enter',

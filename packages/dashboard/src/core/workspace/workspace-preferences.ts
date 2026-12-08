@@ -78,21 +78,25 @@ export function workspacePreferenceScope(endpoint: string, identity: string | un
 export interface TranslationGridPreference {
   readonly order: readonly string[]
   readonly widths: Readonly<Record<string, number>>
+  readonly heights: Readonly<Record<string, number>>
 }
 
-const emptyTranslationGrid: TranslationGridPreference = { order: [], widths: {} }
+const emptyTranslationGrid: TranslationGridPreference = { order: [], widths: {}, heights: {} }
 const localeColumn = /^[A-Za-z0-9-]{1,128}$/
 
 function readTranslationGrid(key: string | undefined): TranslationGridPreference {
   if (!key) return emptyTranslationGrid
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { order?: unknown; widths?: unknown } | null
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { order?: unknown; widths?: unknown; heights?: unknown } | null
     const order = Array.isArray(saved?.order)
       ? [...new Set(saved.order.filter((id): id is string => typeof id === 'string' && localeColumn.test(id)))] : []
     const widths = saved?.widths && typeof saved.widths === 'object' && !Array.isArray(saved.widths)
       ? Object.fromEntries(Object.entries(saved.widths).filter(([id, width]) => localeColumn.test(id) && typeof width === 'number' && Number.isFinite(width) && width > 0))
       : {}
-    return { order, widths }
+    const heights = saved?.heights && typeof saved.heights === 'object' && !Array.isArray(saved.heights)
+      ? Object.fromEntries(Object.entries(saved.heights).filter(([id, height]) => id.length > 0 && id.length <= 512 && Number.isSafeInteger(height) && height > 0))
+      : {}
+    return { order, widths, heights }
   } catch {
     return emptyTranslationGrid
   }
