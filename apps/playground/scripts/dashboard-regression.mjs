@@ -37,6 +37,7 @@ const screenshot = async name => {
 }
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
+page.on('console', message => { if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text()) })
 const match = url => url.pathname === endpoint
 function latch() {
   let resolve
@@ -146,6 +147,9 @@ try {
   const videoId = videoUpload.data.document.id
   await page.goto(`${origin}/dashboard/media/assets~${videoId}`)
   await button('Edit video').click()
+  const videoTimeline = page.getByRole('group', { name: 'Seek through media' })
+  await videoTimeline.locator('img').first().waitFor({ timeout: 15000 })
+  assert(await videoTimeline.locator('img').count() > 0, 'The video editor should show decoded filmstrip previews.')
   page.setDefaultTimeout(45000)
   const savedVideoRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${videoId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })
   await button('Export selected range').click()
@@ -188,6 +192,9 @@ try {
   const audioId = audioUpload.data.document.id
   await page.goto(`${origin}/dashboard/media/assets~${audioId}`)
   await button('Edit audio').click()
+  const audioTimeline = page.getByRole('group', { name: 'Seek through media' })
+  await audioTimeline.locator('span[class*="bg-foreground"]').first().waitFor({ timeout: 15000 })
+  assert(await audioTimeline.locator('span[class*="bg-foreground"]').count() >= 16, 'The audio editor should show a decoded waveform.')
   const savedAudioRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${audioId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })
   await button('Export selected range').click()
   const audioRenditionResponse = await savedAudioRendition

@@ -8,7 +8,7 @@ import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { mediaQueryKey, posterTarget } from '../../core/api/media-state.js'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PointerEvent } from 'react'
 import { Button } from '../../components/ui/button.js'
@@ -75,6 +75,8 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const [currentTime, setCurrentTime] = useState(0)
   const [trim, setTrim] = useState({ start: 0, end: 0 })
   const [gain, setGain] = useState(1)
+  const [timelineFrames, setTimelineFrames] = useState<readonly { time: number; url: string }[]>([])
+  const [waveform, setWaveform] = useState<readonly number[]>([])
   const [posterEditor, setPosterEditor] = useState<{ document: DashboardDocument; metadata: DashboardMediaMetadata }>()
   const drag = useRef<{ pointerId: number; x: number; y: number; crop: MediaCrop; corner?: 'nw' | 'ne' | 'sw' | 'se' } | undefined>(undefined)
   const [source, setSource] = useState<{ width: number; height: number }>()
@@ -95,6 +97,25 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const destinations = imageCollections.length
   const destination = destinations === 1 ? imageCollections[0]?.id : uploadModel
   const mediaURL = client.assetDeliveryURL(model.id, document.id)
+
+  useEffect(() => {
+    setTimelineFrames([]); setWaveform([])
+    if ((!isVideo && !isAudio) || duration <= 0) return
+    const controller = new AbortController()
+    let objectURLs: string[] = []
+    void import('@aonida/backend/browser').then(async media => {
+      if (isVideo) {
+        const frames = await media.extractMediaFilmstrip(mediaURL, duration, 12, controller.signal)
+        if (controller.signal.aborted) return
+        objectURLs = frames.map(frame => URL.createObjectURL(frame.image))
+        setTimelineFrames(frames.map((frame, index) => ({ time: frame.time, url: objectURLs[index]! })))
+      } else {
+        const samples = await media.extractMediaWaveform(mediaURL, duration, 144, controller.signal, metadata.size)
+        setWaveform(samples)
+      }
+    }).catch(reason => { if (!controller.signal.aborted) console.warn('Media preview extraction failed.', reason) })
+    return () => { controller.abort(); objectURLs.forEach(URL.revokeObjectURL) }
+  }, [duration, isAudio, isVideo, mediaURL])
 
   const updateCrop = (next: MediaCrop) => setFraming(value => {
     const width = clamp(next.width, .01, 1)
@@ -385,7 +406,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
           </div></div>
         </section>
         <aside className="flex min-h-0 min-w-0 flex-col gap-6 border-t border-border p-4 md:overflow-y-auto md:overscroll-contain md:border-s md:border-t-0 [&>section]:flex [&>section]:flex-col [&>section]:gap-3 [&_figure]:max-w-36">
-          {(isVideo || isAudio) && <section><h3>{t('media.timeline.title')}</h3><MediaTimeline kind={isVideo ? 'video' : 'audio'} duration={duration} currentTime={currentTime} onSeek={seconds => { if (isVideo && videoRef.current) videoRef.current.currentTime = seconds; if (isAudio && audioRef.current) audioRef.current.currentTime = seconds }} {...(trim.end > trim.start ? { trim } : {})} onTrimChange={setTrim} labels={{ seek: t('media.timeline.seek'), trimStart: t('media.timeline.trimStart'), trimEnd: t('media.timeline.trimEnd') }} />{isVideo && <Button variant="secondary" size="sm" loading={operation === 'video-rendition'} disabled={busy || metadata.size > 100 * 1024 * 1024 || trim.end <= trim.start} onClick={() => void saveVideoRendition()}><Icon icon={icons.action.save} />{t('media.saveVideoRendition')}</Button>}{isAudio && <><label className="flex items-center justify-between gap-3 text-sm text-muted-foreground">{t('media.audioGain')}<input aria-label={t('media.audioGain')} className="max-w-40 flex-1" type="range" min="0" max="4" step="0.05" value={gain} onChange={event => setGain(Number(event.target.value))} /></label><Button variant="secondary" size="sm" loading={operation === 'rendition'} disabled={busy || metadata.size > 100 * 1024 * 1024 || trim.end <= trim.start} onClick={() => void saveAudioRendition()}><Icon icon={icons.action.save} />{t('media.saveAudioRendition')}</Button></>}</section>}
+          {(isVideo || isAudio) && <section><h3>{t('media.timeline.title')}</h3><MediaTimeline kind={isVideo ? 'video' : 'audio'} duration={duration} currentTime={currentTime} onSeek={seconds => { if (isVideo && videoRef.current) videoRef.current.currentTime = seconds; if (isAudio && audioRef.current) audioRef.current.currentTime = seconds }} {...(trim.end > trim.start ? { trim } : {})} onTrimChange={setTrim} frames={timelineFrames} samples={waveform} labels={{ seek: t('media.timeline.seek'), trimStart: t('media.timeline.trimStart'), trimEnd: t('media.timeline.trimEnd') }} />{isVideo && <Button variant="secondary" size="sm" loading={operation === 'video-rendition'} disabled={busy || metadata.size > 100 * 1024 * 1024 || trim.end <= trim.start} onClick={() => void saveVideoRendition()}><Icon icon={icons.action.save} />{t('media.saveVideoRendition')}</Button>}{isAudio && <><label className="flex items-center justify-between gap-3 text-sm text-muted-foreground">{t('media.audioGain')}<input aria-label={t('media.audioGain')} className="max-w-40 flex-1" type="range" min="0" max="4" step="0.05" value={gain} onChange={event => setGain(Number(event.target.value))} /></label><Button variant="secondary" size="sm" loading={operation === 'rendition'} disabled={busy || metadata.size > 100 * 1024 * 1024 || trim.end <= trim.start} onClick={() => void saveAudioRendition()}><Icon icon={icons.action.save} />{t('media.saveAudioRendition')}</Button></>}</section>}
           {!isAudio && <section><h3>{t('media.framing')}</h3><span className="grid gap-1.5 text-sm text-muted-foreground">{t('media.aspectRatio')}</span><div className="flex flex-wrap gap-1.5">{ratios.map(item => {
               const selected = item.value === 0 ? framing.aspectRatio === undefined && !framing.crop
                 : item.value === -1 ? framing.aspectRatio === null : Math.abs((framing.aspectRatio ?? 0) - item.value) < .001

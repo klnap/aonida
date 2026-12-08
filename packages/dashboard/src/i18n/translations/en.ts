@@ -1944,7 +1944,7 @@ export const en = {
     downloadRendition: 'Download',
     timeline: {
       title: 'Timeline',
-      seek: 'Seek through video',
+      seek: 'Seek through media',
       trimStart: 'Trim start',
       trimEnd: 'Trim end',
     },
