@@ -1,3 +1,4 @@
+import { normalizeKebabCase } from '../kebab-case.js'
 import type { TableOfContentsItem } from '@aonida/sdk/contracts'
 export type { TableOfContentsItem } from '@aonida/sdk/contracts'
 const anchorLimit = 80
@@ -56,8 +57,7 @@ function headingText(heading: unknown): string {
 }
 
 function slug(text: string): string {
-  const value = text.normalize('NFKD').replace(/\p{M}+/gu, '').replace(/[Łł]/g, 'l').toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').normalize('NFC')
+  const value = normalizeKebabCase(text)
   // Keep room for suffixes without making long slugs compete for the same truncated stem.
   return clip(value, anchorLimit - 12).replace(/-+$/g, '') || 'heading'
 }

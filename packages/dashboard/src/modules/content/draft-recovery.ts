@@ -6,7 +6,7 @@ import type { RevisionScope } from './revision-review.js'
 const maxAge = 7 * 24 * 60 * 60 * 1000
 const maxRecordBytes = 128 * 1024
 const maxRecords = 50
-const supported = new Set(['text', 'textarea', 'number', 'boolean', 'date', 'select', 'relationship', 'upload', 'media', 'assetUsage', 'richText', 'json', 'group', 'array', 'blocks'])
+const supported = new Set(['text', 'textarea', 'identifier', 'number', 'boolean', 'date', 'select', 'relationship', 'upload', 'media', 'assetUsage', 'richText', 'json', 'group', 'array', 'blocks'])
 
 export interface DraftRecovery {
   readonly id: string

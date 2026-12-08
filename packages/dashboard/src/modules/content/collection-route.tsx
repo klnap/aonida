@@ -1,3 +1,4 @@
+import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { isUnavailableResource, modelInPerspective } from '../../core/workspace/workspace-access.js'
 import { usePageActions, WorkspaceMenuActions, WorkspaceMenuItems } from '../../components/workspace-menu-actions.js'
@@ -118,7 +119,10 @@ export function CollectionRoute(): UI {
   const stage = search.stage ?? 'draft'
   const allLocales = model?.localization !== 'none' && selection === allLocaleOption
   const locale = allLocales ? defaultModelLocale(bootstrap.data, model) : activeLocale
-  const listSearch = model?.publishing && stage === 'draft' ? search : { ...search, publication: undefined }
+  const renames = collectionFieldRenames(model?.fields ?? [])
+  const listSearch = { ...search, sort: renameCollectionSort(search.sort, renames),
+    filters: search.filters ? renameFieldKeys(search.filters, renames) : undefined,
+    publication: model?.publishing && stage === 'draft' ? search.publication : undefined }
   const translation = collectionTranslation(model, search.translation)
   const collectionNavigation: CollectionNavigation = { model: id, search: { ...listSearch, locale: selection, stage, translation },
     originIndex: location.state.__TSR_index, originPage: search.page ?? 1, anchor: activeLocale }
@@ -152,7 +156,7 @@ export function CollectionRoute(): UI {
   const setSearch = (patch: Partial<SearchState>) => void navigate({ search: (old: SearchState) => ({ ...old, ...patch, page: patch.page ?? 1 }) })
   const savedViewKey = actor ? legacySavedViewKey(dashboardClient.recoveryEndpoint, actor, model.id) : undefined
   const selectionKey = JSON.stringify([storageScope, id, selection, locale, stage, search.q ?? '', translation, listSearch.publication,
-    Object.entries(search.filters ?? {}).sort(([a], [b]) => a.localeCompare(b))])
+    Object.entries(listSearch.filters ?? {}).sort(([a], [b]) => a.localeCompare(b))])
   const refresh = (ids: readonly string[]) => {
     void refreshEditorialFeed(queryClient)
     const list = queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', id] })
@@ -167,7 +171,7 @@ export function CollectionRoute(): UI {
     search: { locale: selection, stage }, state: { collectionNavigation } })
   const resolveMatching = async (signal: AbortSignal) => {
     const page = await dashboardClient.listDocuments(id, { locale, stage, allLocales, limit: collectionBatchLimit, page: 1, view: 'selection',
-      search: search.q, sort: search.sort, filters: search.filters, publication: stage === 'draft' ? listSearch.publication : undefined, ...(translation ? { translation } : {}) }, signal)
+      search: listSearch.q, sort: listSearch.sort, filters: listSearch.filters, publication: stage === 'draft' ? listSearch.publication : undefined, ...(translation ? { translation } : {}) }, signal)
     if (page.totalDocs > collectionBatchLimit || page.docs.length !== page.totalDocs) throw new DashboardMessageError(message('collections.unavailable.retryQueryLimit', { limit: collectionBatchLimit }))
     return page.docs.map(item => item.id)
   }
@@ -203,8 +207,8 @@ export function CollectionRoute(): UI {
       </CollectionLayout>
       : <CollectionTable key={tableScope}
         selectionKey={selectionKey} persistSelection={Boolean(storageScope && writable)} allLocales={allLocales} model={model}
-        locale={locale} stage={stage} writable={writable} mutationsAllowed={bootstrap.data?.mutationsAllowed === true} result={result} page={search.page ?? 1} sort={search.sort ?? '-updatedAt'}
-        query={search.q ?? ''} filters={search.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
+        locale={locale} stage={stage} writable={writable} mutationsAllowed={bootstrap.data?.mutationsAllowed === true} result={result} page={search.page ?? 1} sort={listSearch.sort ?? '-updatedAt'}
+        query={search.q ?? ''} filters={listSearch.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
         searchState={{ ...listSearch, translation }} navigation={collectionNavigation} locales={model.effectiveLocales ?? bootstrap.data?.locales ?? []}
         localeMetadata={bootstrap.data?.localeMetadata} resolveMatching={resolveMatching}
         refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
@@ -453,7 +457,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const fields = useMemo(() => {
     const available = model.fields.filter(field => !field.admin?.condition)
     const scalar = available.filter(field =>
-      ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
+      ['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
     const media = available.filter(field => field.type === 'assetUsage')
     const eligible = [...scalar, ...media]
     const configured = (model.admin?.columns ?? []).flatMap(column => {
@@ -480,7 +484,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     return visibility
   }, [allLocales, configuredColumns, fields, model.admin?.columns, model.localization, model.publishing, titleField])
   const preferences = useWorkspacePreferences(storageScope)
-  const storedColumns = preferences.collectionColumnPreference(model.id, columnIds, defaultColumnVisibility)
+  const storedColumns = preferences.collectionColumnPreference(model.id, columnIds, defaultColumnVisibility, collectionFieldRenames(model.fields))
   const [columnOverride, setColumnOverride] = useState<typeof storedColumns>()
   const columnPreference = columnOverride ?? storedColumns
   const orderedColumnIds = [...new Set([...columnPreference.order.filter(id => columnIds.includes(id)), ...columnIds])]
@@ -604,7 +608,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     if (!filterable.some(filter => filter.id === id)) {
       const field = model.fields.find(item => item.name === id)
       filterable.push({ id, label: field?.label ?? humanize(id), type: 'string', appliedOnly: true,
-        operator: field?.type === 'text' || field?.type === 'textarea' ? 'contains' : 'eq' })
+        operator: field?.type === 'text' || field?.type === 'textarea' || field?.type === 'identifier' ? 'contains' : 'eq' })
     }
   }
   const appliedFilters: Record<string, string> = { ...filters, ...(searchState.publication ? { [publicationId]: searchState.publication } : {}),

@@ -2134,7 +2134,9 @@ export function CreateDocumentForm(props: {
     setError(undefined)
     let document: DashboardDocument | null
     try {
-      const input = { ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data: persistedStructureData(props.model.fields, values) }
+      const data = persistedStructureData(props.model.fields, values)
+      for (const field of props.model.fields) if (field.type === 'identifier' && data[field.name] === '') delete data[field.name]
+      const input = { ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data }
       const result = upload && file ? await props.client.uploadAsset(props.model.id, file)
         : props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
       document = result.document

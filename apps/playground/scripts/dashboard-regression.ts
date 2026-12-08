@@ -43,7 +43,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     console.log('Media reference lifecycle passed: fail closed, reconcile, retained history, and unreferenced physical deletion.')
 
     const fixtureMedia = await upload('browser-fixture.png')
-    const category = await cms.api.create({ model: 'categories', data: { code: 'browser' } })
+    const category = await cms.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await cms.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
     const draft = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })

@@ -1,3 +1,4 @@
+import { renameFieldKeys } from './collection-field-renames.js'
 import { useState } from 'react'
 import type { EditorialFeedMode } from '@aonida/backend/browser'
 
@@ -139,12 +140,12 @@ export function useWorkspacePreferences(scope: string | undefined) {
 
   return {
     ...preferences,
-    collectionColumnPreference: (model: string, ids: readonly string[], defaults: Readonly<Record<string, boolean>>) => {
+    collectionColumnPreference: (model: string, ids: readonly string[], defaults: Readonly<Record<string, boolean>>, renames: ReadonlyMap<string, string>) => {
       const saved = preferences.collectionColumns?.[model]
       const allowed = new Set(ids)
       const visibility = { ...defaults }
-      for (const [id, visible] of Object.entries(saved?.visibility ?? {})) if (allowed.has(id)) visibility[id] = visible
-      const order = [...new Set([...(saved?.order ?? []).filter(id => allowed.has(id)), ...ids])]
+      for (const [id, visible] of Object.entries(renameFieldKeys(saved?.visibility ?? {}, renames))) if (allowed.has(id)) visibility[id] = visible
+      const order = [...new Set([...(saved?.order ?? []).map(id => renames.get(id) ?? id).filter(id => allowed.has(id)), ...ids])]
       return { visibility, order }
     },
     setCollectionColumnPreference: (model: string, preference: { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }) => {

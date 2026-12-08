@@ -1,3 +1,4 @@
+import { identifier } from '@aonida/cms'
 import type { Collection } from '@aonida/cms'
 
 export const Categories: Collection = {
@@ -9,7 +10,7 @@ export const Categories: Collection = {
   hierarchy: true,
   path: { mode: 'path' },
   fields: [
-    { name: 'code', type: 'text', content: { public: true, filter: ['equals'], sort: true } },
+    identifier({ from: 'name', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
     { name: 'name', type: 'text', localized: true, content: { public: true, filter: ['equals', 'contains', 'startsWith'], sort: true, search: true } },
     { name: 'slug', type: 'text', localized: true, content: { public: true, filter: ['equals'] } },
   ],

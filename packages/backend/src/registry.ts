@@ -206,7 +206,7 @@ export function validateModuleContributions(modules: readonly Module[], models: 
 
 export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
-    ['text', 'string'], ['textarea', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
+    ['text', 'string'], ['textarea', 'string'], ['identifier', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
     ['select', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
@@ -331,6 +331,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['minLength', 'maxLength'],
     textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],
+    identifier: ['from', 'previousName'],
     number: ['min', 'max'],
     select: ['options'],
     group: ['fields'],
@@ -342,6 +343,17 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   }
   const allowed = new Set([...baseKeys, ...(specificKeys[field.type] ?? [])])
   for (const key of Object.keys(field)) if (!allowed.has(key) && !definition.allowedProperties?.includes(key)) fail('INVALID_FIELD', `Property "${key}" is not valid for field type "${field.type}" at "${path}.${field.name}".`)
+  if (field.type === 'identifier') {
+    if (!('from' in field) || typeof field.from !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.from)) {
+      fail('INVALID_FIELD', `Identifier "${path}.${field.name}" requires a root text source field name in "from".`)
+    }
+    if ('previousName' in field && (typeof field.previousName !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.previousName))) {
+      fail('INVALID_FIELD', `Identifier "${path}.${field.name}" must have a valid former field name.`)
+    }
+    for (const key of ['localized', 'unique', 'required', 'defaultValue'] as const) {
+      if (Object.hasOwn(field, key)) fail('INVALID_FIELD', `Identifier "${path}.${field.name}" does not accept "${key}".`)
+    }
+  }
   if (field.label !== undefined) validateDashboardText(field.label, `${path}.${field.name}.label`)
   if (field.description !== undefined) validateDashboardText(field.description, `${path}.${field.name}.description`)
   if (field.admin !== undefined) validateFieldAdmin(field.admin, field.type, `${path}.${field.name}.admin`)

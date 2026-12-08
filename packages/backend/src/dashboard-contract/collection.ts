@@ -20,7 +20,7 @@ export function readNumericCollectionFilter(raw: string, field: DashboardField) 
 
 export function canFilterCollectionField(field: DashboardField): boolean {
   return !field.admin?.condition && !field.hasMany && field.trackChanges !== false &&
-    (['text', 'textarea', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
+    (['text', 'textarea', 'identifier', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
       field.type === 'select' && Boolean(field.options?.length) ||
       field.type === 'relationship' && Boolean(field.relationTo))
 }

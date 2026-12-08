@@ -513,7 +513,7 @@ function HomeSavedViews({ models, destinations, stage, actor, onOpen }: {
     for (const model of models) {
       if (model.singleton) continue
       try {
-        const stored = readSavedViews(scope, model.id, legacySavedViewKey(client.recoveryEndpoint, actor, model.id))
+        const stored = readSavedViews(scope, model.id, legacySavedViewKey(client.recoveryEndpoint, actor, model.id), model.fields)
         views.push(...stored.views.slice(0, 20 - views.length).map(view => ({ model, view })))
         if (views.length >= 20) break
       } catch { unavailable = true }
@@ -532,7 +532,7 @@ function HomeSavedViews({ models, destinations, stage, actor, onOpen }: {
           id: JSON.stringify([model.id, view.id]), label: view.name, detail: destination?.label ?? model.label, icon: destination?.icon,
           run: async () => {
             const columns = [...new Set([model.titleField ?? 'id', ...model.fields
-              .filter(field => !field.admin?.condition && ['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
+              .filter(field => !field.admin?.condition && ['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime'].includes(field.type))
               .map(field => field.name), ...(model.localization !== 'none' ? ['translations'] : []),
             ...(model.publishing ? ['publication-status'] : []), 'updatedAt'])]
             const { state, criteriaUnavailable } = prepareSavedView(view, model.fields, {

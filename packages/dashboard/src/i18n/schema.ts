@@ -1,11 +1,13 @@
 import { resolveDashboardText as resolve } from '@aonida/backend/browser'
 import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 
-export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string): DashboardBootstrap {
-  return { ...bootstrap, models: bootstrap.models.map(model => localizeModel(model, language)) }
+type IdentifierLabels = { label: string; description: string }
+
+export function localizeDashboardSchema(bootstrap: DashboardBootstrap, language: string, identifier: IdentifierLabels): DashboardBootstrap {
+  return { ...bootstrap, models: bootstrap.models.map(model => localizeModel(model, language, identifier)) }
 }
 
-function localizeModel(model: DashboardModel, language: string): DashboardModel {
+function localizeModel(model: DashboardModel, language: string, identifier: IdentifierLabels): DashboardModel {
   const text = model.dashboardText
   const description = resolve(text?.description, language) ?? model.description
   return {
@@ -29,14 +31,15 @@ function localizeModel(model: DashboardModel, language: string): DashboardModel 
         ...(column.dashboardText?.label ? { label: resolve(column.dashboardText.label, language) ?? column.label } : {}),
       })) } : {}),
     } } : {}),
-    fields: model.fields.map(field => localizeField(field, language)),
+    fields: model.fields.map(field => localizeField(field, language, identifier)),
   }
 }
 
-function localizeField(field: DashboardField, language: string): DashboardField {
+function localizeField(field: DashboardField, language: string, identifier: IdentifierLabels): DashboardField {
   const text = field.dashboardText
-  const label = resolve(text?.label, language) ?? field.label
-  const description = resolve(text?.description, language) ?? field.description
+  const defaultIdentifierLabel = field.type === 'identifier' && (!field.label || field.label === 'Identifier' && text?.label === undefined)
+  const label = defaultIdentifierLabel ? identifier.label : resolve(text?.label, language) ?? field.label
+  const description = resolve(text?.description, language) ?? field.description ?? (field.type === 'identifier' ? identifier.description : undefined)
   const conditionDescription = resolve(text?.conditionDescription, language) ?? field.admin?.conditionDescription
   return {
     ...field,
@@ -55,12 +58,12 @@ function localizeField(field: DashboardField, language: string): DashboardField 
     ...(field.options ? { options: field.options.map(option => ({
       ...option, label: resolve(option.dashboardText?.label, language) ?? option.label,
     })) } : {}),
-    ...(field.fields ? { fields: field.fields.map(child => localizeField(child, language)) } : {}),
+    ...(field.fields ? { fields: field.fields.map(child => localizeField(child, language, identifier)) } : {}),
     ...(field.blocks ? { blocks: field.blocks.map(block => {
       const label = resolve(block.dashboardText?.label, language) ?? block.label
       const description = resolve(block.dashboardText?.description, language) ?? block.description
       return { ...block, ...(label === undefined ? {} : { label }), ...(description === undefined ? {} : { description }),
-        fields: block.fields.map(child => localizeField(child, language)) }
+        fields: block.fields.map(child => localizeField(child, language, identifier)) }
     }) } : {}),
   }
 }

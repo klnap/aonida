@@ -1,3 +1,4 @@
+import { identifier } from '@aonida/cms'
 import type { Collection } from '@aonida/cms'
 
 export const Products: Collection = {
@@ -11,11 +12,12 @@ export const Products: Collection = {
     columns: [
       { field: 'title', visible: true, width: 'wide' },
       { field: 'price', visible: true },
+      { field: 'identifier', visible: true },
       { field: 'slug', visible: true },
     ],
   },
   fields: [
-    { name: 'code', type: 'text', localized: false, unique: true },
+    identifier({ from: 'title', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
     { name: 'title', type: 'text', localized: true, required: true, content: { public: true, filter: ['equals', 'contains'], search: true, sort: true } },
     { name: 'slug', type: 'text', localized: true, required: true, unique: true, content: { public: true, filter: ['equals'] } },
     { name: 'price', type: 'number', localized: false, required: true, min: 0, content: { public: true, filter: ['equals', 'gte', 'lte'], sort: true } },

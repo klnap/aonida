@@ -110,6 +110,9 @@ export const fieldValidationReasons = [
   'duplicateReference',
   'unknownField',
   'invalidIdentity',
+  'invalidIdentifier',
+  'identifierSourceMissing',
+  'duplicateIdentifier',
   'unsupportedValue',
 ] as const
 

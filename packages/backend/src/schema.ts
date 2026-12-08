@@ -15,6 +15,8 @@ export interface CompiledField {
   readonly path: string
   readonly type: string
   readonly dataType: LogicalDataType
+  readonly identifierFrom?: string
+  readonly previousName?: string
   readonly opaqueReferences?: true
   readonly searchText?: true
   /** Module that owns a safe custom Dashboard renderer for this explicitly reference-free scalar field. */
@@ -162,6 +164,13 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
   }
   const modelIds = new Set(compiledModels.map(model => model.id))
   for (const model of compiledModels) for (const field of flattenFields(model.fields)) {
+    if (field.type === 'identifier' && !model.fields.some(source => source.name === field.identifierFrom && (source.type === 'text' || source.type === 'textarea'))) {
+      fail('INVALID_FIELD', `Identifier "${model.id}.${field.path}" must derive from an existing root text or textarea field.`)
+    }
+    if (field.previousName && (model.fields.some(candidate => candidate.name === field.previousName) ||
+      model.fields.some(candidate => candidate !== field && candidate.previousName === field.previousName))) {
+      fail('INVALID_FIELD', `Former field name "${model.id}.${field.previousName}" conflicts with another field.`)
+    }
     if (field.type === 'assetUsage' && !compiledModels.some(target => target.id === field.relationTo && target.upload)) {
       fail('INVALID_FIELD', `Asset usage "${model.id}.${field.path}" must target an upload collection.`)
     }
@@ -173,7 +182,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     }
   }
   for (const model of compiledModels) if (model.path) {
-    const slug = model.fields.find(field => field.name === 'slug' && field.dataType === 'string' && !field.hasMany)
+    const slug = model.fields.find(field => field.name === 'slug' && field.type !== 'identifier' && field.dataType === 'string' && !field.hasMany)
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
   }
   return {
@@ -257,7 +266,8 @@ function compileField(
   if (activeFields.has(field)) fail('INVALID_FIELD', `Circular field definition in model "${modelId}" at "${parentPath}.${field.name}".`)
   activeFields.add(field)
   const path = parentPath ? `${parentPath}.${field.name}` : field.name
-  const localized = field.localized ?? inheritedLocalization
+  if (field.type === 'identifier' && parentPath) fail('INVALID_FIELD', `Identifier "${modelId}.${path}" must be a root document field.`)
+  const localized = field.type === 'identifier' ? false : field.localized ?? inheritedLocalization
   if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
   const definition = fieldTypes.get(field.type)
   if (!definition) fail('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at "${modelId}.${path}".`)
@@ -295,8 +305,10 @@ function compileField(
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
     localized,
-    required: field.required === true,
-    unique: field.unique === true,
+    required: field.type === 'identifier' || field.required === true,
+    unique: field.type === 'identifier' || field.unique === true,
+    ...(field.type === 'identifier' && 'from' in field && typeof field.from === 'string' ? { identifierFrom: field.from } : {}),
+    ...(field.type === 'identifier' && 'previousName' in field && typeof field.previousName === 'string' ? { previousName: field.previousName } : {}),
     trackChanges: field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {
       ...field.content,
@@ -382,7 +394,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {

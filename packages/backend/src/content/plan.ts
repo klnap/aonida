@@ -12,7 +12,7 @@ import type { ProjectLocalizationState } from '../database/types.js'
 
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
 const filterOperators = new Set<ContentFilterOperator>(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
-const scalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])
+const scalarTypes = new Set(['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime'])
 
 export function createContentQueryPlan(
   schema: CompiledSchema,

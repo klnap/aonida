@@ -1,3 +1,4 @@
+import { normalizeKebabCase } from '../kebab-case.js'
 import { isSafeRichTextUrl } from '../rich-text/url.js'
 import { conditionValue, matchesCondition } from './field-condition.js'
 import { normalizeAssetUsage } from '../media/usage.js'
@@ -20,6 +21,7 @@ export interface SplitDocumentData {
 interface ValidationOptions {
   readonly complete: boolean
   readonly defaults: boolean
+  readonly generateIdentifiers?: boolean
   readonly richText?: RichTextFeatureRegistry | undefined
   readonly normalizeRichTextIds?: boolean | undefined
   readonly normalizeRichTextAnchors?: boolean | undefined
@@ -76,6 +78,11 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     }
     if (field.localized !== (scope === 'localized')) continue
     let value = supplied ? input[field.name] : undefined
+    if (!supplied && options.generateIdentifiers && field.identifierFrom) {
+      const source = fields.find(candidate => candidate.name === field.identifierFrom)
+      value = Object.hasOwn(input, field.identifierFrom) ? input[field.identifierFrom] : source?.defaultValue
+      if (typeof value !== 'string') throw invalid(`${path}.${field.name}`, 'provide an identifier or fill in its source field', { reason: 'identifierSourceMissing' })
+    }
     if (!supplied && options.defaults && field.defaultValue !== undefined) value = field.defaultValue
     if (value === undefined) {
       if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
@@ -89,6 +96,13 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
 }
 
 export function validateValue(field: CompiledField, value: unknown, path: string, options: ValidationOptions): JsonValue {
+  if (field.type === 'identifier') {
+    const identifier = typeof value === 'string' ? normalizeKebabCase(value) : ''
+    if (!identifier || [...identifier].length > 128) {
+      throw invalid(path, 'identifier must contain letters or numbers and be at most 128 characters after normalization', { reason: 'invalidIdentifier' })
+    }
+    return identifier
+  }
   if (value === null) return null
   if (field.type === 'group') {
     const record = asRecord(value, path)

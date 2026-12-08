@@ -14,7 +14,7 @@ try {
     const category = await tx.create({
       model: 'categories',
       locale: 'pl',
-      data: { code: `tech-${suffix}`, name: 'Technologia' },
+      data: { identifier: `tech-${suffix}`, name: 'Technologia' },
     })
     const article = await tx.create({
       model: 'articles',

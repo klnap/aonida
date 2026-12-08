@@ -95,6 +95,16 @@ export interface TextField extends FieldBase<'text' | 'textarea'> {
   readonly maxRows?: number
 }
 
+export interface IdentifierField extends Omit<FieldBase<'identifier'>, 'localized' | 'unique' | 'required' | 'defaultValue'> {
+  readonly from: string
+  /** Former root field name used to recover Dashboard view and column preferences. */
+  readonly previousName?: string
+  readonly localized?: never
+  readonly unique?: never
+  readonly required?: never
+  readonly defaultValue?: never
+}
+
 export interface NumberField extends FieldBase<'number'> {
   readonly min?: number
   readonly max?: number
@@ -172,6 +182,7 @@ export interface CustomField extends FieldBase {
 
 export type Field =
   | TextField
+  | IdentifierField
   | NumberField
   | CheckboxField
   | SelectField

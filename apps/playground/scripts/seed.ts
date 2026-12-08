@@ -57,13 +57,13 @@ async function prepareLocales(runtime: Runtime) {
 async function seedCategories(api: LocalTransactionAPI): Promise<SeedCategory[]> {
   const result: SeedCategory[] = []
   for (const [index, names] of categories.entries()) {
-    const code = `playground-topic-${pad(index + 1)}`
-    let document = await api.findOne({ model: 'categories', locale: 'pl', where: { code: { eq: code } } })
+    const identifier = `playground-topic-${pad(index + 1)}`
+    let document = await api.findOne({ model: 'categories', locale: 'pl', where: { identifier: { eq: identifier } } })
     if (document) {
       result.push({ id: document.id, created: false })
       continue
     }
-    document = await api.create({ model: 'categories', locale: 'pl', data: { code, name: names.pl } })
+    document = await api.create({ model: 'categories', locale: 'pl', data: { identifier, name: names.pl } })
     await api.createLocale({
       model: 'categories', id: document.id, locale: 'en', expectedVersion: requiredVersion(document), data: { name: names.en },
     })

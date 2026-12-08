@@ -116,7 +116,7 @@ export async function pasteEditorialValue(field: DashboardField, locale: string 
   const input = await navigator.clipboard.readText()
   if (input.length > limit) throw new EditorialClipboardError('pasteTooLarge')
   if (!input.startsWith(clipboardPrefix)) {
-    if (['text', 'textarea'].includes(field.type)) return validateEditorialValue(field, input, options, false)
+    if (['text', 'textarea', 'identifier'].includes(field.type)) return validateEditorialValue(field, input, options, false)
     if (field.type === 'json') return validateEditorialValue(field, parseClipboardJson(input), options, false)
     throw new EditorialClipboardError('incompatibleContent')
   }

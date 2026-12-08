@@ -946,7 +946,28 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   }
 }
 
+// A published value stays reserved for its document even after it changes in the draft.
+async function assertIdentifiersAvailable(executor: Executor, model: PostgresModelSchema, id: string, data: DocumentData) {
+  for (const field of model.model.fields) {
+    if (field.type !== 'identifier' || !Object.hasOwn(data, field.name)) continue
+    const value = data[field.name]
+    if (typeof value !== 'string') continue
+    const column = model.document.columns.find(candidate => candidate.fieldPath?.length === 1 && candidate.fieldPath[0] === field.name)
+    if (!column) throw new OperationError('DATABASE_OPERATION_ERROR', `Missing storage for identifier "${model.model.id}.${field.name}".`)
+    const key = JSON.stringify(['identifier', model.model.id, field.name, value])
+    await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
+    for (const table of [model.document, model.publishedDocument]) {
+      if (!table) continue
+      const duplicate = firstRow(await executor.execute(sql`SELECT 1 FROM ${sql.identifier(table.name)}
+        WHERE ${sql.identifier(column.name)} = ${value} AND id <> ${id} LIMIT 1`))
+      if (duplicate) throw new OperationError('UNIQUE_CONFLICT', `Identifier "${field.name}" is already used by another document in "${model.model.id}".`,
+        { validation: { path: `document.${field.name}`, reason: 'duplicateIdentifier' } })
+    }
+  }
+}
+
 async function insertDocument(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, parentId: string | undefined, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
+  if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
@@ -961,6 +982,7 @@ async function insertDocument(executor: Executor, models: ReadonlyMap<string, Po
 }
 
 async function updateDocument(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
+  if (scope === 'document') await assertIdentifiersAvailable(executor, getModel(models, model.model.id), id, data)
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   const relationChanges = [...flattened.relations.keys()]

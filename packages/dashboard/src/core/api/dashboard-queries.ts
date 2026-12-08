@@ -1,3 +1,4 @@
+import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../workspace/collection-field-renames.js'
 import { modelInPerspective } from '../workspace/workspace-access.js'
 import { useTranslation } from 'react-i18next'
 import { localizeDashboardSchema } from '../../i18n/schema.js'
@@ -51,9 +52,11 @@ export function bootstrapOptions(client: DashboardClient) {
 }
 
 export function useBootstrap(enabled = true) {
-  const { i18n } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const language = i18n.language ?? 'en'
-  const select = useCallback((data: DashboardBootstrap) => localizeDashboardSchema(data, language), [language])
+  const label = t('editor.fields.identifier')
+  const description = t('editor.fields.identifierDescription')
+  const select = useCallback((data: DashboardBootstrap) => localizeDashboardSchema(data, language, { label, description }), [language, label, description])
   return useQuery({ ...bootstrapOptions(useDashboardClient()), select, enabled })
 }
 
@@ -120,7 +123,10 @@ export function prefetchMedia(context: DashboardRouteContext, state: MediaViewSt
 export function prefetchCollection(context: DashboardRouteContext, id: string, search: SearchState, staying: boolean) {
   prefetchModel(context, id, search, (model, locale, allLocales, bootstrap) => {
     if (model.singleton) return
-    const options = collectionOptions(context.client, id, model.publishing ? search : { ...search, publication: undefined },
+    const renames = collectionFieldRenames(model.fields)
+    const options = collectionOptions(context.client, id, { ...search, sort: renameCollectionSort(search.sort, renames),
+      filters: search.filters ? renameFieldKeys(search.filters, renames) : undefined,
+      publication: model.publishing ? search.publication : undefined },
       allLocales ? defaultModelLocale(bootstrap, model) : locale, allLocales, collectionTranslation(model, search.translation))
     // Opening the child create route leaves the observed list in place.
     if (staying && context.queryClient.getQueryData(options.queryKey)) return

@@ -635,6 +635,7 @@ function isComparisonResult(value: unknown): value is DashboardComparisonResult 
 }
 function isDashboardField(value: unknown): boolean {
   return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
+    (value.previousName === undefined || value.type === 'identifier' && isString(value.previousName) && /^[A-Za-z][A-Za-z0-9]*$/.test(value.previousName)) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
     (value.admin === undefined || isDashboardFieldAdmin(value.admin, value.type)) &&

@@ -75,6 +75,31 @@ export type ContentSchema = CheckSchema<{
           "toc": true
         },
         {
+          "name": "illustration",
+          "type": "assetUsage",
+          "dataType": "json",
+          "localized": true,
+          "required": false,
+          "nullable": true,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "media": [
+            "url",
+            "mimeType",
+            "width",
+            "height",
+            "size",
+            "duration",
+            "alt",
+            "caption",
+            "framing",
+            "crop",
+            "focalPoint",
+            "poster"
+          ]
+        },
+        {
           "name": "category",
           "type": "relationship",
           "dataType": "relationship",
@@ -172,13 +197,17 @@ export type ContentSchema = CheckSchema<{
       "singleton": false,
       "publishing": true,
       "localization": "field",
+      "hierarchy": true,
+      "path": {
+        "mode": "path"
+      },
       "fields": [
         {
-          "name": "code",
-          "type": "text",
+          "name": "identifier",
+          "type": "identifier",
           "dataType": "string",
           "localized": false,
-          "required": false,
+          "required": true,
           "nullable": true,
           "filterable": true,
           "filter": [
@@ -200,11 +229,234 @@ export type ContentSchema = CheckSchema<{
             "startsWith"
           ],
           "sort": true
+        },
+        {
+          "name": "slug",
+          "type": "text",
+          "dataType": "string",
+          "localized": true,
+          "required": false,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals"
+          ],
+          "sort": false
+        },
+        {
+          "name": "products",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": false,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "relationTo": "products",
+          "hasMany": true,
+          "hierarchyScope": "subtree"
+        },
+        {
+          "name": "path",
+          "type": "text",
+          "dataType": "string",
+          "localized": true,
+          "required": false,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals"
+          ],
+          "sort": true,
+          "hierarchyOperation": "path"
+        },
+        {
+          "name": "parent",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": true,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "relationTo": "categories",
+          "hierarchyOperation": "parent"
+        },
+        {
+          "name": "children",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": false,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "relationTo": "categories",
+          "hasMany": true,
+          "hierarchyOperation": "children"
+        },
+        {
+          "name": "ancestors",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": false,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "relationTo": "categories",
+          "hasMany": true,
+          "hierarchyOperation": "ancestors"
+        },
+        {
+          "name": "descendants",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": false,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "relationTo": "categories",
+          "hasMany": true,
+          "hierarchyOperation": "descendants"
         }
       ],
       "search": true,
       "searchFields": [
         "name"
+      ]
+    },
+    {
+      "id": "products",
+      "singleton": false,
+      "publishing": true,
+      "localization": "field",
+      "path": {
+        "mode": "slug"
+      },
+      "fields": [
+        {
+          "name": "identifier",
+          "type": "identifier",
+          "dataType": "string",
+          "localized": false,
+          "required": true,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals"
+          ],
+          "sort": true
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "dataType": "string",
+          "localized": true,
+          "required": true,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals",
+            "contains"
+          ],
+          "sort": true
+        },
+        {
+          "name": "slug",
+          "type": "text",
+          "dataType": "string",
+          "localized": true,
+          "required": true,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals"
+          ],
+          "sort": false
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "dataType": "number",
+          "localized": false,
+          "required": true,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals",
+            "gte",
+            "lte"
+          ],
+          "sort": true
+        },
+        {
+          "name": "images",
+          "type": "array",
+          "dataType": "array",
+          "localized": false,
+          "required": false,
+          "nullable": true,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "fields": [
+            {
+              "name": "image",
+              "type": "assetUsage",
+              "dataType": "json",
+              "localized": false,
+              "required": false,
+              "nullable": true,
+              "filterable": false,
+              "filter": [],
+              "sort": false,
+              "media": [
+                "alt",
+                "url",
+                "width",
+                "height"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "categories",
+          "type": "relationship",
+          "dataType": "relationship",
+          "localized": false,
+          "required": false,
+          "nullable": false,
+          "filterable": false,
+          "filter": [],
+          "sort": false,
+          "hasMany": true,
+          "relationTo": "categories"
+        },
+        {
+          "name": "path",
+          "type": "text",
+          "dataType": "string",
+          "localized": true,
+          "required": false,
+          "nullable": true,
+          "filterable": true,
+          "filter": [
+            "equals"
+          ],
+          "sort": true,
+          "hierarchyOperation": "path"
+        }
+      ],
+      "search": true,
+      "searchFields": [
+        "title"
       ]
     },
     {

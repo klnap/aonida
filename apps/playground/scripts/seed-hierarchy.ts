@@ -57,7 +57,7 @@ const products: readonly Product[] = [
 ]
 
 const locales = ['en', 'pl', 'fr'] as const
-const seedCode = (key: string) => `playground-hierarchy-${key}`
+const seedIdentifier = (key: string) => `playground-hierarchy-${key}`
 
 export async function seedHierarchy(runtime: Runtime) {
   const project = await runtime.project.get()
@@ -73,14 +73,14 @@ export async function seedHierarchy(runtime: Runtime) {
   const categoryIds = new Map<string, string>()
   const pending = new Set<string>()
   for (const [key, parent, localized] of categories) {
-    const code = seedCode(key)
-    const existing = await runtime.api.findOne({ model: 'categories', locale: primary, where: { code: { eq: code } } })
+    const identifier = seedIdentifier(key)
+    const existing = await runtime.api.findOne({ model: 'categories', locale: primary, where: { identifier: { eq: identifier } } })
     const document = existing ?? await runtime.hierarchy.createChild({
       model: 'categories', locale: primary, parentId: parent ? categoryIds.get(parent)! : null,
-      data: { code, name: localized[locales.indexOf(primary)]![0], slug: code },
+      data: { identifier, name: localized[locales.indexOf(primary)]![0], slug: identifier },
     })
     categoryIds.set(key, document.id)
-    if (document.slug === code) pending.add(key)
+    if (document.slug === identifier) pending.add(key)
   }
 
   const first = await runtime.hierarchy.snapshot({ model: 'categories', locale: primary, stage: 'draft' })
@@ -114,23 +114,23 @@ export async function seedHierarchy(runtime: Runtime) {
     await runtime.api.transaction(api => seedTranslations(api, 'categories', categoryIds.get(key)!, categoryLocales, locale => {
       const [name, slug] = localized[locales.indexOf(locale)]!
       return { name, slug }
-    }, seedCode(key)))
+    }, seedIdentifier(key)))
   }
 
   const images = await seedMedia(runtime)
   const availableMedia = new Set<string>()
   for (const [index, [slug, en, pl, fr, price, categoryKeys]] of products.entries()) {
-    const code = seedCode(slug)
+    const identifier = seedIdentifier(slug)
     const locale = productLocales[0]!
     const title = { en, pl, fr }
     const offsets = index % 3 === 0 ? [0, 7, 13] : [0, 7]
     const media = offsets.map(offset => images[(index + offset) % images.length]!)
     media.forEach(image => availableMedia.add(image.id))
     await runtime.api.transaction(async api => {
-      if (await api.findOne({ model: 'products', locale, where: { code: { eq: code } } })) return
+      if (await api.findOne({ model: 'products', locale, where: { identifier: { eq: identifier } } })) return
       const document = await api.create({
         model: 'products', locale, data: {
-          code, title: title[locale], slug, price,
+          identifier, title: title[locale], slug, price,
           categories: categoryKeys.map(key => categoryIds.get(key)!),
           images: media.map(image => ({ image: { model: image.model, assetId: image.id, alt: en } })),
         },

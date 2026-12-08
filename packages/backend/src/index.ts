@@ -307,3 +307,7 @@ export type { LocalizedDashboardText, TranslationMessages, DashboardI18nConfig, 
 
 export { publicQuerySchema } from './content/query-presets.js'
 export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } from './content/query-presets.js'
+
+export { identifier } from './identifier.js'
+export type { IdentifierOptions } from './identifier.js'
+export type { IdentifierField } from './types.js'

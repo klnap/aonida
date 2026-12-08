@@ -1727,7 +1727,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           whereParts.push({ [fieldId]: { [filter.operator]: filter.value } })
         } else {
           const filter = parseFilterValue(field, rawValue)
-          whereParts.push({ [fieldId]: field.type === 'text' || field.type === 'textarea' ? { contains: String(filter) } : { eq: filter } })
+          whereParts.push({ [fieldId]: field.type === 'text' || field.type === 'textarea' || field.type === 'identifier' ? { contains: String(filter) } : { eq: filter } })
         }
       }
       const result = await runtime.api.find({
@@ -2220,6 +2220,7 @@ function projectField(field: CompiledField): DashboardField {
     name: field.name,
     path: field.path,
     type: field.type,
+    ...(field.previousName ? { previousName: field.previousName } : {}),
     dataType: field.dataType,
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,

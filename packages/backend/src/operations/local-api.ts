@@ -288,7 +288,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       }
     }
     const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
-    const split = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
+    const split = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
     await connection.createDocument({ model: model.id, id, data: split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
@@ -390,7 +390,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
     if (!current) {
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
-      const split = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
+      const split = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
       const id = createDocumentId()
       await connection.createDocument({ model: model.id, id, data: split.document })

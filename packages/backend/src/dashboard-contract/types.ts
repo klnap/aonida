@@ -14,6 +14,7 @@ export interface DashboardField {
   readonly name: string
   readonly path: string
   readonly type: string
+  readonly previousName?: string
   readonly dataType: string
   readonly rendererModule?: string
   readonly localized: boolean

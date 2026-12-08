@@ -1,3 +1,4 @@
+import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconBookmarks as Bookmarks } from '@tabler/icons-react'
@@ -37,13 +38,31 @@ export function legacySavedViewKey(endpoint: string, actor: string, model: strin
     return `tbd-studio:${encodeURIComponent(window.location.origin)}:${model}:saved-views:v1`
 }
 
-export function readSavedViews(scope: string, model: string, legacyKey?: string) {
+export function readSavedViews(scope: string, model: string, legacyKey?: string, fields: readonly DashboardField[] = []) {
   const stored = localStorage.getItem(storageKey(scope, model))
   const previous = stored === null ? localStorage.getItem(previousStorageKey(scope, model)) : null
   const legacy = stored === null && previous === null && legacyKey ? localStorage.getItem(legacyKey) : null
   const raw: unknown = JSON.parse(stored ?? previous ?? legacy ?? '[]')
-  const views = Array.isArray(raw) ? raw.slice(0, 100).filter(isSavedView) : []
-  return { views, needsMigration: previous !== null || legacy !== null || Array.isArray(raw) && views.length !== raw.length }
+  const source = Array.isArray(raw) ? raw.slice(0, 100).filter(isSavedView) : []
+  const renames = collectionFieldRenames(fields)
+  const views = source.map(view => {
+    const state = renameViewState(view.state, renames)
+    return state === view.state ? view : { ...view, state }
+  })
+  return { views, needsMigration: previous !== null || legacy !== null || Array.isArray(raw) && views.length !== raw.length ||
+    views.some((view, index) => view !== source[index]) }
+}
+
+function renameViewState(state: ViewState, renames: ReadonlyMap<string, string>): ViewState {
+  const filters = state.filters && typeof state.filters === 'object' && !Array.isArray(state.filters)
+    ? renameFieldKeys(state.filters, renames) : state.filters
+  const columnVisibility = state.columnVisibility && typeof state.columnVisibility === 'object' && !Array.isArray(state.columnVisibility)
+    ? renameFieldKeys(state.columnVisibility, renames) : state.columnVisibility
+  const columnOrder = Array.isArray(state.columnOrder) && state.columnOrder.some(id => renames.has(id))
+    ? [...new Set(state.columnOrder.map(id => renames.get(id) ?? id))] : state.columnOrder
+  const sort = typeof state.sort === 'string' ? renameCollectionSort(state.sort, renames) : state.sort
+  if (filters === state.filters && columnVisibility === state.columnVisibility && columnOrder === state.columnOrder && sort === state.sort) return state
+  return { ...state, filters, sort, ...(columnVisibility === undefined ? {} : { columnVisibility }), ...(columnOrder === undefined ? {} : { columnOrder }) }
 }
 
 function stateForPerspective(state: ViewState, availability: ViewAvailability): ViewState {
@@ -64,12 +83,13 @@ function viewSorts(fields: readonly DashboardField[]) {
 }
 
 export function prepareSavedView(view: SavedView, fields: readonly DashboardField[], availability: ViewAvailability, columns: readonly string[]) {
-  const state = sanitizeState(view.state, viewFields(fields), viewSorts(fields), columns)
-  const criteriaUnavailable = Object.keys(state.filters ?? {}).length !== Object.keys(view.state.filters ?? {}).length ||
-    Boolean(view.state.sort && view.state.sort !== '-updatedAt' && view.state.sort !== state.sort) ||
-    Boolean(Array.isArray(view.state.columnOrder) && view.state.columnOrder.some(id => !columns.includes(id))) ||
-    Boolean(view.state.columnVisibility && typeof view.state.columnVisibility === 'object' &&
-      Object.keys(view.state.columnVisibility).some(id => !columns.includes(id)))
+  const previous = renameViewState(view.state, collectionFieldRenames(fields))
+  const state = sanitizeState(previous, viewFields(fields), viewSorts(fields), columns)
+  const criteriaUnavailable = Object.keys(state.filters ?? {}).length !== Object.keys(previous.filters ?? {}).length ||
+    Boolean(previous.sort && previous.sort !== '-updatedAt' && previous.sort !== state.sort) ||
+    Boolean(Array.isArray(previous.columnOrder) && previous.columnOrder.some(id => !columns.includes(id))) ||
+    Boolean(previous.columnVisibility && typeof previous.columnVisibility === 'object' &&
+      Object.keys(previous.columnVisibility).some(id => !columns.includes(id)))
   return { state: stateForPerspective(state, availability), criteriaUnavailable }
 }
 
@@ -94,11 +114,11 @@ export function SavedViews({ storageScope, modelId, legacyKey, fields, columns, 
 
   useEffect(() => {
     try {
-      const { views, needsMigration } = readSavedViews(storageScope, modelId, legacyKey)
+      const { views, needsMigration } = readSavedViews(storageScope, modelId, legacyKey, fields)
       setViews(views)
       if (needsMigration) localStorage.setItem(key, JSON.stringify(views))
     } catch { setViews([]) }
-  }, [key, legacyKey, modelId, storageScope])
+  }, [fields, key, legacyKey, modelId, storageScope])
 
   const availability = { publicationAvailable, translationAvailable, publicationTranslationAvailable }
   const forPerspective = (state: ViewState) => stateForPerspective(state, availability)
