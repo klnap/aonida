@@ -133,7 +133,16 @@ function Forbidden() {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
+  const [signingOut, setSigningOut] = useState(false)
+  const signOut = async () => {
+    if (signingOut) return
+    setSigningOut(true)
+    try {
+      await client.signOut().catch(() => undefined)
+      await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+    } finally { setSigningOut(false) }
+  }
   return <AuthLayout title={t('auth.forbiddenTitle')} description={t('auth.forbidden')}>
-    <Button type="button" variant="secondary" onClick={() => void client.signOut().catch(() => undefined).then(() => queryClient.invalidateQueries({ queryKey: bootstrapKey }))}>{t('auth.signOut')}</Button>
+    <Button type="button" variant="secondary" loading={signingOut} onClick={() => void signOut()}>{t('auth.signOut')}</Button>
   </AuthLayout>
 }

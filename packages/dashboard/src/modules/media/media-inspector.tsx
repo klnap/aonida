@@ -96,7 +96,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
         }} />} /> : <MediaThumbnail asset={{ ...asset, file, kind: file.kind }} client={client} />
     ) : <div className="grid justify-items-center gap-2 rounded-lg bg-muted px-3 py-6 text-muted-foreground" role="status">
       {metadata.error && 'status' in metadata.error && metadata.error.status === 404 ? t('media.unavailableStorage') : t('media.previewFailed')}
-      <Button type="button" size="sm" variant="ghost" onClick={() => void metadata.refetch()}>{t('media.retry')}</Button>
+      <Button type="button" size="sm" variant="ghost" loading={metadata.isFetching} onClick={() => void metadata.refetch()}>{t('media.retry')}</Button>
     </div>
   const metadataSection = <>
     <div className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere"><Heading level="h3">{file?.filename ?? asset.filename}</Heading>{kindLabel && <Badge>{kindLabel}</Badge>}</div>
@@ -173,7 +173,7 @@ function MediaReferences({ client, asset, bootstrap, suspended = false }: { clie
     {query.isPending && <Skeleton className="h-10 w-full" />}
     {query.isError && <div className="flex flex-wrap items-center gap-2">
       <Text size="small" role="alert" className="text-destructive">{t('media.usageUnavailable')}</Text>
-      <Button type="button" size="sm" variant="ghost" onClick={() => void query.refetch()}>{t('media.retry')}</Button>
+        <Button type="button" size="sm" variant="ghost" loading={query.isFetching} onClick={() => void query.refetch()}>{t('media.retry')}</Button>
     </div>}
     {data && <>
       {!data.ready ? <p role="status">{t('media.usageBlocked')}</p> : <>

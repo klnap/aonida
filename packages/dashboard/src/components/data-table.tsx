@@ -13,6 +13,7 @@ import { Checkbox } from './ui/checkbox.js'
 import { Input } from './ui/input.js'
 import { Select } from './ui/select.js'
 import { DropdownMenu } from './ui/dropdown-menu.js'
+import { SearchInput } from './ui/search-input.js'
 import { Skeleton } from './ui/skeleton.js'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty.js'
 import { ButtonGroup } from './ui/button-group.js'
@@ -144,9 +145,9 @@ function useInstance() {
 function Root<T extends RowData>({ instance, children, className }: { instance: UseDataTableReturn<T>; children: ReactNode; className?: string }) {
   return <TableContext.Provider value={instance as unknown as UseDataTableReturn<any>}><div className={className}>{children}</div></TableContext.Provider>
 }
-function Search(props: Pick<ComponentProps<typeof Input>, 'placeholder' | 'aria-label'>) {
+function Search(props: Pick<ComponentProps<typeof SearchInput>, 'aria-label'>) {
   const instance = useInstance()
-  return <Input {...props} type="search" value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
+  return <SearchInput {...props} value={instance.query} onChange={event => instance.changeSearch(event.target.value)} />
 }
 function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?: string | undefined; alt?: string; fallback?: ReactNode }) {
   const [failedSource, setFailedSource] = useState<string>()

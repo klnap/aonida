@@ -236,8 +236,9 @@ export function PlaygroundOverlays() {
     <Container className="grid gap-4 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{t('developer.uiPlayground.interactions.command')}</Heading><Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.interactions.commandDescription')}</Text></div>
       <Command label={t('developer.uiPlayground.interactions.command')} className="max-w-xl border border-border">
-        <CommandInput aria-label={t('productivity.searchActions')} placeholder={t('productivity.searchPlaceholder')}
-          className="w-full border-b border-border px-3 py-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" />
+        <div className="border-b border-border px-3 py-2">
+          <CommandInput aria-label={t('productivity.searchActions')} />
+        </div>
         <CommandList className="p-1">
           <CommandEmpty>{t('productivity.noMatches')}</CommandEmpty>
           <CommandItem className="cursor-pointer" onSelect={() => void navigator.clipboard.writeText(sampleCommand)

@@ -101,7 +101,7 @@ export function ContentHealthRoute() {
     <DataTable instance={table} className="min-w-0">
       <CollectionLayout heading={<PageHeading title={t('navigation.contentHealth')} subtitle={t('integrity.health.description')} />}
         toolbar={candidates.length > 0 && <CollectionToolbar instance={table}
-          searchPlaceholder={model?.titleField ? t('integrity.health.search') : undefined}
+          searchLabel={model?.titleField ? t('integrity.health.search') : undefined}
           refreshing={health.isFetching && !health.isPending}
           views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5">
             <Select size="small" value={model?.id ?? ''} onValueChange={value => void navigate({ search: { ...search, model: value, q: '', page: 1 } })}>
@@ -311,7 +311,7 @@ export function TrashRoute() {
     <DataTable instance={table} className="min-w-0">
       <CollectionLayout heading={<PageHeading title={t('trash.title')} subtitle={t('trash.description')} />}
         toolbar={working && collections.length > 0 && <CollectionToolbar instance={table}
-          searchPlaceholder={eligibleScope ? t('trash.search') : undefined}
+          searchLabel={eligibleScope ? t('trash.search') : undefined}
           refreshing={result.isFetching && !result.isPending}
           views={<Select size="small" value={search.model ? `model:${search.model}` : 'all'} onValueChange={value => void navigate({
             search: { ...search, model: value === 'all' ? undefined : value.slice('model:'.length), page: 1 },

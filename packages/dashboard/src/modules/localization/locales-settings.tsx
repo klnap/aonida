@@ -451,7 +451,7 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   return <Section aria-busy={instance.options.isLoading} className="overflow-hidden">
     <DataTable instance={instance}>
       <Section.Header>
-        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} placeholder={searchLabel} /></div>
+        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div>
       </Section.Header>
       <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
       {!instance.options.isLoading && <DataTable.Pagination translations={{

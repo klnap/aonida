@@ -12,6 +12,7 @@ import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { RadioGroup } from "../../components/ui/radio-group.js"
@@ -121,7 +122,7 @@ export function PlaygroundForms() {
     <Container className="grid gap-6 p-4 sm:p-6">
       <div className="grid gap-1"><Heading level="h2">{label('inputs')}</Heading><Text size="small" className="text-muted-foreground">{label('inputsDescription')}</Text></div>
       <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
-        <div className="grid gap-1"><Label htmlFor="playground-search">{label('search')}</Label><Input id="playground-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder={label('searchPlaceholder')} /></div>
+        <div className="grid gap-1"><Label htmlFor="playground-search">{label('search')}</Label><SearchInput id="playground-search" value={search} onChange={event => setSearch(event.target.value)} /></div>
         <div className="grid gap-1"><Label htmlFor="playground-disabled">{label('disabled')}</Label><Input id="playground-disabled" disabled value={label('disabledValue')} /></div>
         <div className="grid gap-1 sm:col-span-2"><Label htmlFor="playground-textarea">{label('description')}</Label><Textarea id="playground-textarea" rows={3} placeholder={label('descriptionPlaceholder')} /></div>
         <div className="flex items-center gap-3"><Checkbox id="playground-checkbox" checked={checked} onCheckedChange={state => setChecked(state === true)} /><Label htmlFor="playground-checkbox">{label('checkbox')} · {checked ? label('on') : label('off')}</Label></div>

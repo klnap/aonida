@@ -748,7 +748,9 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
   const [field, setField] = useState<FieldHistoryRequest>()
   const [fieldRevision, setFieldRevision] = useState<string>()
   const [checkpointName, setCheckpointName] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'save-checkpoint' | 'remove-checkpoint' | 'restore-field' | `restore-revision-${string}`>()
+  const busy = pendingAction !== undefined
+  const changingHistory = useRef(false)
   const [error, setError] = useState<unknown>()
   const scopedLocale = field?.localized ? field.locale ?? historyLocale : historyLocale
   const revisionsKey = ['dashboard', 'revisions', model.id, document.id] as const
@@ -791,13 +793,19 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
     if (!fieldHistoryRequest) return
     setField(fieldHistoryRequest); setFieldRevision(undefined); setPage(1); setError(undefined); setView('history')
   }, [fieldHistoryRequest])
-  const run = async (operation: () => Promise<void>) => {
-    setBusy(true); setError(undefined)
+  const run = async (action: NonNullable<typeof pendingAction>, operation: () => Promise<void>) => {
+    if (changingHistory.current) return
+    changingHistory.current = true
+    setPendingAction(action)
+    setError(undefined)
     try { await operation() }
     catch (cause) { setError(cause) }
-    finally { setBusy(false) }
+    finally {
+      changingHistory.current = false
+      setPendingAction(undefined)
+    }
   }
-  const saveCheckpoint = (name: string | null) => run(async () => {
+  const saveCheckpoint = (name: string | null) => run(name === null ? 'remove-checkpoint' : 'save-checkpoint', async () => {
     if (!selected) return
     const saved = await client.saveRevisionCheckpoint(model.id, document.id, selected.id, name)
     queryClient.setQueryData(checkpointKey, saved)
@@ -911,7 +919,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{revision.changedFields.join(', ')}</Text> : null}
                     <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}>{t('editor.document.viewRevision')}</Button>
                       <Button size="sm" variant="ghost" onClick={() => compare(revision)}>{t('editor.document.compare')}</Button>
-                      {canMutate && revision.operation !== 'unpublish' && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => {
+                      {canMutate && revision.operation !== 'unpublish' && <Button size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
                         if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: revision.scope === 'shared'
                           ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
                         confirmText: t('editor.document.restoreRevisionAction'), cancelText: t('common.actions.cancel') }))) return
@@ -927,10 +935,10 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                         {checkpointName === undefined ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCheckpointName(checkpoint.data.checkpoint?.name ?? '')}>
                           {checkpoint.data.checkpoint ? t('editor.document.renameCheckpoint') : t('editor.document.nameCheckpoint')}</Button> : <>
                           <Input aria-label={t('editor.document.checkpointName')} maxLength={80} value={checkpointName} onChange={event => setCheckpointName(event.target.value)} />
-                          <Button size="sm" disabled={!checkpointName.trim() || busy} onClick={() => void saveCheckpoint(checkpointName)}>{t('editor.document.saveCheckpoint')}</Button>
+                          <Button size="sm" loading={pendingAction === 'save-checkpoint'} disabled={!checkpointName.trim() || busy} onClick={() => void saveCheckpoint(checkpointName)}>{t('editor.document.saveCheckpoint')}</Button>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCheckpointName(undefined)}>{t('common.actions.cancel')}</Button>
                         </>}
-                        {checkpoint.data.checkpoint && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveCheckpoint(null)}>{t('editor.document.removeCheckpoint')}</Button>}
+                        {checkpoint.data.checkpoint && <Button size="sm" variant="ghost" loading={pendingAction === 'remove-checkpoint'} disabled={busy} onClick={() => void saveCheckpoint(null)}>{t('editor.document.removeCheckpoint')}</Button>}
                       </div>}
                     </div>}
                   </div>)}
@@ -950,8 +958,8 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                   : <div className="grid gap-2 rounded-md bg-muted p-3">
                     <RevisionChangeList changes={[{ field: historyField, path: field.identity, key: fieldRevision, scope: { key: '' }, name: field.path, before: historicalValue, after: currentValue, details: [] }]}
                       before={detail.data?.version === undefined ? t('editor.document.viewRevision') : t('editor.document.revisionNumber', { version: detail.data.version })} after={t('editor.document.latestSavedValue')} />
-                    {canMutate && recoveryField(historyField) && historicalValue !== undefined && !equalContent(historicalValue, currentValue) && <Button size="sm" disabled={busy}
-                      onClick={() => void run(async () => {
+                    {canMutate && recoveryField(historyField) && historicalValue !== undefined && !equalContent(historicalValue, currentValue) && <Button size="sm" loading={pendingAction === 'restore-field'} disabled={busy}
+                      onClick={() => void run('restore-field', async () => {
                         if (!await prompt(t => ({ title: t('editor.document.restoreFieldTitle'), description: t('editor.document.restoreFieldDescription'), confirmText: t('editor.document.restoreFieldAction'), cancelText: t('common.actions.cancel') }))) return
                         await restoreField(field.identity!, field.localized ? scopedLocale : undefined, historicalValue)
                         await queryClient.invalidateQueries({ queryKey: revisionsKey })

@@ -11,7 +11,7 @@ import { displayValue, formatDate } from '../../components/dashboard-format.js'
 import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Heading } from '../../components/ui/typography.js'
@@ -200,7 +200,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     {!results.length && <Text size="small" className="text-muted-foreground">{t('editor.document.outline.noMatches')}</Text>}
   </>
   const content = inspecting ? <DocumentInspector {...inspector} /> : <div className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-3">
-    <Input type="search" aria-label={t('editor.document.outline.find')} placeholder={t('editor.document.outline.search')} value={query}
+    <SearchInput aria-label={t('editor.document.outline.find')} value={query}
       onChange={event => setQuery(event.target.value)} onKeyDown={event => {
         if (event.nativeEvent.isComposing || !results.length) return
         if (event.key === 'Enter' && query.trim()) {

@@ -6,6 +6,8 @@ import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { icons } from '../icons.js'
 import { cn } from "cn"
+import { InputGroupInput } from './input-group.js'
+import { SearchField } from './search-input.js'
 
 function Command({
   className,
@@ -23,8 +25,12 @@ function Command({
   )
 }
 
-function CommandInput({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Input>) {
-  return <CommandPrimitive.Input data-slot="command-input" className={cn("min-w-0 flex-1 text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50", className)} {...props} />
+function CommandInput({ className, ...props }: Omit<React.ComponentProps<typeof CommandPrimitive.Input>, 'asChild' | 'children' | 'placeholder'>) {
+  return <SearchField className={className}>
+    {placeholder => <CommandPrimitive.Input {...props} asChild placeholder={placeholder}>
+      <InputGroupInput {...(props['aria-label'] ? { 'aria-labelledby': props['aria-labelledby'] } : {})} />
+    </CommandPrimitive.Input>}
+  </SearchField>
 }
 
 function CommandList({

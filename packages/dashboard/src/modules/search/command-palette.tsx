@@ -5,7 +5,7 @@ import { Shortcut } from '../../components/shortcut.js'
 import { icons as dashboardIcons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Spinner } from '../../components/ui/spinner.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Heading } from '../../components/ui/typography.js'
@@ -180,11 +180,9 @@ function SearchDialog(props: PaletteProps & { open: boolean }) {
           <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border px-4 py-3 sm:gap-3 sm:px-5" onKeyDown={event => {
             if (event.target !== inputRef.current && event.key !== 'Escape') event.stopPropagation()
           }}>
-            <dashboardIcons.navigation.search className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
-            <CommandInput ref={inputRef} data-slot="command-input" value={query} onValueChange={changeQuery} maxLength={120}
-              placeholder={t('productivity.searchPlaceholder')} aria-label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')}
-              className="h-8 min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground" />
-            {pending && <Spinner className="shrink-0 text-muted-foreground" />}
+            <CommandInput ref={inputRef} value={query} onValueChange={changeQuery} maxLength={120}
+              aria-label={t(props.searchEnabled ? 'productivity.search' : 'productivity.searchActions')} className="min-w-0 flex-1" />
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{pending && <Spinner />}</span>
             {query && <IconButton type="button" size="icon-xs" variant="ghost" aria-label={t('productivity.clearSearch')} onClick={() => {
               changeQuery('')
               inputRef.current?.focus()
@@ -285,7 +283,7 @@ export function ShortcutsDialog({ open, entries, onClose, restoreFocus }: {
           <DialogTitle render={<Heading />}>{t('productivity.shortcuts')}</DialogTitle>
         </DialogHeader>
         <div className="shrink-0 border-b border-border px-6 py-3">
-          <Input ref={inputRef} type="search" value={query} onChange={event => {
+          <SearchInput ref={inputRef} value={query} onChange={event => {
             setQuery(event.target.value)
             listRef.current?.scrollTo({ top: 0 })
           }} aria-label={t('productivity.searchShortcuts')} />

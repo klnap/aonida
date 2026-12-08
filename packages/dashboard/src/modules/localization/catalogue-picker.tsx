@@ -47,7 +47,7 @@ export function CataloguePicker({ label, optional, searchLabel, empty, options, 
         </span>
       </Combobox.Trigger>
       <Combobox.Content finalFocus={() => focusAfterPick?.() ?? true}>
-        <Combobox.Input aria-label={searchLabel} placeholder={searchLabel} />
+        <Combobox.Input aria-label={searchLabel} />
         <Combobox.Empty>{empty}</Combobox.Empty>
         <Combobox.List>
           <Combobox.Collection>{(option: CatalogueOption) => <Combobox.Item key={option.id} value={option}>

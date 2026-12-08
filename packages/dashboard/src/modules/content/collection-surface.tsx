@@ -15,10 +15,10 @@ import type { DataTableRowData } from '../../components/data-table.js'
 import type { UseDataTableReturn } from '../../components/data-table.js'
 import { useTranslation } from 'react-i18next'
 
-export function CollectionToolbar({ instance, views, searchPlaceholder, refreshing, filterRow }: {
+export function CollectionToolbar({ instance, views, searchLabel, refreshing, filterRow }: {
   instance: Pick<UseDataTableReturn<DataTableRowData>, 'getFilters' | 'getFiltering' | 'addFilter' | 'clearFilters'>
   views: ReactNode
-  searchPlaceholder?: string | undefined
+  searchLabel?: string | undefined
   refreshing?: boolean
   filterRow?: ReactNode
 }) {
@@ -42,8 +42,8 @@ export function CollectionToolbar({ instance, views, searchPlaceholder, refreshi
   return <div className="min-w-0">
     <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-5 gap-y-3">
       <div className="flex min-w-0 flex-[1_1_auto] flex-wrap items-center gap-3">
-        {searchPlaceholder && <div className="w-64 min-w-0 max-w-full shrink">
-          <DataTable.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} />
+        {searchLabel && <div className="w-64 min-w-0 max-w-full shrink">
+          <DataTable.Search aria-label={searchLabel} />
         </div>}
         {refreshing && <Text size="xsmall" className="text-muted-foreground" role="status">{t('collections.table.updating')}</Text>}
       </div>

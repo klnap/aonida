@@ -68,6 +68,7 @@ export function AccessTokens() {
   const [secret, setSecret] = useState<string>()
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
+  const [revokingId, setRevokingId] = useState<string>()
   const modelIds = bootstrap?.models.map(model => model.id) ?? []
   const localeCodes = bootstrap?.locales ?? []
   const complete = Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0)
@@ -91,8 +92,11 @@ export function AccessTokens() {
   }
   async function revoke(id: string, label: string) {
     if (!await prompt(t => ({ title: t('account.tokens.revokeTitle', { name: label }), description: t('account.tokens.revokeDescription'), confirmText: t('account.tokens.revoke'), cancelText: t('common.actions.cancel') }))) return
-    await client.revokeCredential(id).catch(() => undefined)
-    await refresh()
+    setRevokingId(id)
+    try {
+      await client.revokeCredential(id).catch(() => undefined)
+      await refresh()
+    } finally { setRevokingId(undefined) }
   }
   const summary = (scope: Scope, all: string) => scope.all ? all : [...scope.selected].join(', ')
 
@@ -155,7 +159,7 @@ export function AccessTokens() {
           <Text size="xsmall" className="text-muted-foreground">{credential.permissions.map(permission => permissionLabel(t, permission)).join(', ')}</Text>
           <Text size="xsmall" className="text-muted-foreground">{credential.models === '*' ? t('account.tokens.allModels') : credential.models.join(', ')} · {credential.locales === '*' ? t('account.tokens.allLocales') : credential.locales.join(', ')}</Text>
         </div>
-        {credential.status === 'active' && <Button type="button" size="sm" variant="secondary" onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
+        {credential.status === 'active' && <Button type="button" size="sm" variant="secondary" loading={revokingId === credential.id} disabled={revokingId !== undefined} onClick={() => void revoke(credential.id, credential.name)}>{t('account.tokens.revoke')}</Button>}
       </li>)}
     </ul>}
   </Container>

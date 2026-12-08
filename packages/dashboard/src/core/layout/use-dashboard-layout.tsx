@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '../../components/ui/button.js'
 import { Container } from '../../components/ui/surface.js'
@@ -26,7 +26,9 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     enabled: available,
   })
   const [draft, setDraft] = useState<{ preference: LayoutPreference; projectRevision: number | null }>()
-  const [saving, setSaving] = useState(false)
+  const [pendingAction, setPendingAction] = useState<'save-personal' | 'save-project' | 'reset-personal' | 'reset-project'>()
+  const saving = pendingAction !== undefined
+  const savingLayout = useRef(false)
   const [error, setError] = useState<unknown>()
   useEffect(() => {
     setDraft(undefined)
@@ -49,13 +51,19 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     dialog?.close()
   }
 
-  async function persist(operation: () => Promise<unknown>) {
-    setSaving(true); setError(undefined)
+  async function persist(action: NonNullable<typeof pendingAction>, operation: () => Promise<unknown>) {
+    if (savingLayout.current) return
+    savingLayout.current = true
+    setPendingAction(action)
+    setError(undefined)
     try { await operation(); setDraft(undefined); dialog?.close() }
     catch (reason) { setError(reason) }
     finally {
       try { await queryClient.invalidateQueries({ queryKey: layoutQueryKey }) }
-      finally { setSaving(false) }
+      finally {
+        savingLayout.current = false
+        setPendingAction(undefined)
+      }
     }
   }
   function change(entry: LayoutEntry, direction: 'up' | 'down' | 'toggle') {
@@ -84,20 +92,20 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
       cancelText: t('common.actions.cancel'),
     }))) return
     if (reset) {
-      if (revision !== null) await persist(() => client.resetProjectLayout(definition.id, revision))
-    } else await persist(() => client.saveProjectLayout(definition.id, draft.preference, revision))
+      if (revision !== null) await persist('reset-project', () => client.resetProjectLayout(definition.id, revision))
+    } else await persist('save-project', () => client.saveProjectLayout(definition.id, draft.preference, revision))
   }
   async function savePersonal(reset = false) {
-    if (reset) await persist(() => client.resetPersonalLayout(definition.id))
-    else if (draft) await persist(() => client.savePersonalLayout(definition.id, draft.preference))
+    if (reset) await persist('reset-personal', () => client.resetPersonalLayout(definition.id))
+    else if (draft) await persist('save-personal', () => client.savePersonalLayout(definition.id, draft.preference))
   }
 
   const entries = [...Object.values(resolved.zones).flat(), ...resolved.hidden]
-  const personal = <Button size="sm" variant={dialog ? 'default' : 'secondary'} disabled={!canEdit || saving} onClick={() => void savePersonal()}>{t('navigation.home.savePersonal')}</Button>
-  const project = <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void saveProject()}>{t('navigation.home.saveProject')}</Button>
+  const personal = <Button size="sm" variant={dialog ? 'default' : 'secondary'} loading={pendingAction === 'save-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal()}>{t('navigation.home.savePersonal')}</Button>
+  const project = <Button size="sm" variant="secondary" loading={pendingAction === 'save-project'} disabled={!canEdit || saving} onClick={() => void saveProject()}>{t('navigation.home.saveProject')}</Button>
   const secondaryActions = <>
-    {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void savePersonal(true)}>{t('navigation.home.resetPersonal')}</Button>}
-    {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => void saveProject(true)}>{t('navigation.home.resetProject')}</Button>}
+    {state?.personal && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-personal'} disabled={!canEdit || saving} onClick={() => void savePersonal(true)}>{t('navigation.home.resetPersonal')}</Button>}
+    {state?.project && <Button size="sm" variant="ghost" loading={pendingAction === 'reset-project'} disabled={!canEdit || saving} onClick={() => void saveProject(true)}>{t('navigation.home.resetProject')}</Button>}
     <Button size="sm" variant="ghost" disabled={saving} onClick={cancelEditing}>{t('common.actions.cancel')}</Button>
   </>
   const actions = !draft ? null : dialog

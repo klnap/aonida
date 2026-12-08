@@ -25,6 +25,7 @@ export function RecordNavigator({ model, id, locale, allLocales, stage }: {
   const contextMatches = context?.model === model.id && context.anchor === locale && context.search.stage === stage
     && (model.localization === 'none' || (context.search.locale === allLocaleOption) === allLocales)
   const [busy, setBusy] = useState(false)
+  const [pendingDirection, setPendingDirection] = useState<'previous' | 'next'>()
   const pending = useRef(false)
   const pageNumber = context?.search.page ?? 1
   const options = (page: number) => collectionOptions(client, model.id, { ...context?.search, stage, page }, locale, allLocales,
@@ -60,23 +61,24 @@ export function RecordNavigator({ model, id, locale, allLocales, stage }: {
   const before = neighbor(-1), after = neighbor(1)
   const recordPosition = matchedPage && position >= 0
     ? t('collections.navigator.position', { current: (matchedPage.page - 1) * matchedPage.limit + position + 1, total: matchedPage.totalDocs }) : undefined
-  const navigateRecord = async (target: { id: string; page: number }) => {
+  const navigateRecord = async (target: { id: string; page: number }, direction: 'previous' | 'next') => {
     if (pending.current) return
     pending.current = true
+    setPendingDirection(direction)
     setBusy(true)
     try {
       await navigate({ to: dashboardRoutes.document, params: { model: model.id, id: target.id },
         search: { locale: context.search.locale, stage }, state: { collectionNavigation: { ...context, search: { ...context.search, page: target.page } } } })
     } catch (cause) { toast.error(cause instanceof Error ? cause : message('errors.unexpected')) }
-    finally { pending.current = false; setBusy(false) }
+    finally { pending.current = false; setBusy(false); setPendingDirection(undefined) }
   }
   return <div className="flex shrink-0 items-center gap-1">
-    <Tooltip content={t('collections.navigator.previous')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.previous')} disabled={!before || busy} onClick={() => before && void navigateRecord(before)}>
+    <Tooltip content={t('collections.navigator.previous')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.previous')} loading={pendingDirection === 'previous'} disabled={!before || busy} onClick={() => before && void navigateRecord(before, 'previous')}>
       <icons.control.left aria-hidden="true" /></IconButton></Tooltip>
     <Text size="xsmall" className="whitespace-nowrap tabular-nums text-muted-foreground" aria-live="polite">
       {recordPosition ?? <><span className="sr-only">{current.isFetching || previous.isFetching || next.isFetching ? t('collections.navigator.findingPosition') : t('collections.navigator.positionUnavailable')}</span><span aria-hidden="true">—</span></>}
     </Text>
-    <Tooltip content={t('collections.navigator.next')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.next')} disabled={!after || busy} onClick={() => after && void navigateRecord(after)}>
+    <Tooltip content={t('collections.navigator.next')}><IconButton size="icon-sm" variant="ghost" aria-label={t('collections.navigator.next')} loading={pendingDirection === 'next'} disabled={!after || busy} onClick={() => after && void navigateRecord(after, 'next')}>
       <icons.control.right aria-hidden="true" /></IconButton></Tooltip>
   </div>
 }

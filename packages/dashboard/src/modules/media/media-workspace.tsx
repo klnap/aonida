@@ -287,7 +287,7 @@ export function MediaWorkspace(props: Props) {
   const inspector = activeResolved && inspectorPlacement && <MediaInspector key={mediaKey(activeResolved)} asset={activeResolved} client={client} bootstrap={bootstrap} placement={inspectorPlacement}
         onClose={() => setInspection(undefined)} registerModal={open => { setNestedModal(open); props.onNestedModal?.(open) }}
         showRecord={library} onDelete={library && writable ? () => setPendingDeletion([activeResolved]) : undefined} />
-  const toolbar = <CollectionToolbar instance={instance} searchPlaceholder={t('media.searchPlaceholder')}
+  const toolbar = <CollectionToolbar instance={instance} searchLabel={t('media.search')}
     filterRow={<div role="region" tabIndex={0} aria-label={t('media.activeFilters')}
       className="mt-2 flex max-w-full flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 focus-visible:ring-3 focus-visible:ring-ring/30">
       {definitions.map(definition => Object.hasOwn(filterValues, definition.id) && <MediaFilter key={definition.id}

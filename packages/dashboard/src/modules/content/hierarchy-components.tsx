@@ -7,7 +7,7 @@ import { Virtualizer, ListLayout } from 'react-aria-components/Virtualizer'
 import { Button as AriaButton } from 'react-aria-components/Button'
 import { IconCategory, IconMapPin, IconShirt, IconDeviceLaptop, IconTag, IconBuildingStore, IconBox, IconRun, IconShoppingBag, IconLuggage } from '@tabler/icons-react'
 import { Button } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover.js'
 import { icons } from '../../components/icons.js'
 import { Drawer } from '../../components/ui/drawer.js'
@@ -71,7 +71,7 @@ export function IconPicker({ value, onChange, label }: { value: string | null; o
   return <Popover>
     <PopoverTrigger asChild><Button type="button" variant="outline" size="sm" aria-label={label}><HierarchyIcon name={value} />{t(selected ? `hierarchy.icons.names.${selected.key}` : 'hierarchy.icons.names.folder')}<icons.control.down aria-hidden="true" /></Button></PopoverTrigger>
     <PopoverContent align="start" className="w-64 p-2">
-      <Input aria-label={t('hierarchy.icons.search')} placeholder={t('hierarchy.icons.search')} value={query} onChange={event => setQuery(event.target.value)} />
+      <SearchInput aria-label={t('hierarchy.icons.search')} value={query} onChange={event => setQuery(event.target.value)} />
       <div className="mt-2 grid max-h-52 grid-cols-4 gap-1 overflow-y-auto" role="group" aria-label={t('hierarchy.icons.title')}>
         {options.map(({ id, key, Icon }) => <button key={id} type="button" aria-label={t(`hierarchy.icons.names.${key}`)} aria-pressed={value === id}
           className="flex size-10 items-center justify-center rounded-md text-interactive hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-accent"
@@ -238,7 +238,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
     onClickCapture={event => {
       if (organizer && event.detail > 0 && event.target instanceof Element && event.target.closest('[data-hierarchy-drag-handle]')) event.stopPropagation()
     }}>
-    {searchable && <div className="sticky top-0 z-10 border-b border-border bg-background p-3"><Input aria-label={t('hierarchy.search')} placeholder={t('hierarchy.search')} value={query} onChange={event => setQuery(event.target.value)} /></div>}
+    {searchable && <div className="sticky top-0 z-10 border-b border-border bg-background p-3"><SearchInput aria-label={t('hierarchy.search')} value={query} onChange={event => setQuery(event.target.value)} /></div>}
     <Virtualizer layout={treeLayout}>
       <Tree ref={treeRef} aria-label={label} items={filtered} dependencies={itemDependencies} selectionMode={selectionMode} {...(selectedIds ? { selectedKeys: selectedIds } : {})} expandedKeys={visibleBranches} onExpandedChange={keys => {
         const next = new Set(Array.from(keys, String))

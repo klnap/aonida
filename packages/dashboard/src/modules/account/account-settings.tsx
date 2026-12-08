@@ -49,6 +49,10 @@ export function AccountSettings() {
   const [confirmation, setConfirmation] = useState('')
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const [busy, setBusy] = useState(false)
+  const [revokingSession, setRevokingSession] = useState<string>()
+  const [revokingOthers, setRevokingOthers] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const sessionActionPending = revokingSession !== undefined || revokingOthers || signingOut
   const minimum = account?.minPasswordLength ?? 15
 
   async function changePassword(event: FormEvent) {
@@ -67,9 +71,23 @@ export function AccountSettings() {
     } finally { setBusy(false) }
   }
   const refresh = () => sessions.refetch()
+  const revokeSession = async (token: string) => {
+    setRevokingSession(token)
+    try { await client.revokeSession(token); await refresh() }
+    finally { setRevokingSession(undefined) }
+  }
+  const revokeOtherSessions = async () => {
+    setRevokingOthers(true)
+    try { await client.revokeOtherSessions(); await refresh() }
+    finally { setRevokingOthers(false) }
+  }
   const signOut = async () => {
-    await client.signOut().catch(() => undefined)
-    await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+    if (sessionActionPending) return
+    setSigningOut(true)
+    try {
+      await client.signOut().catch(() => undefined)
+      await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+    } finally { setSigningOut(false) }
   }
 
   const sections: Record<string, ReactNode> = {
@@ -98,12 +116,12 @@ export function AccountSettings() {
               <Text size="small" weight="plus" className="truncate">{session.userAgent ?? t('account.unknownDevice')}{session.current ? ` · ${t('account.thisSession')}` : ''}</Text>
               <Text size="xsmall" className="text-muted-foreground">{t('account.expires', { date: new Date(session.expiresAt).toLocaleString() })}</Text>
             </div>
-            {!session.current && <Button type="button" size="sm" variant="secondary" onClick={() => void client.revokeSession(session.token).then(refresh)}>{t('account.revoke')}</Button>}
+            {!session.current && <Button type="button" size="sm" variant="secondary" loading={revokingSession === session.token} disabled={sessionActionPending} onClick={() => void revokeSession(session.token)}>{t('account.revoke')}</Button>}
           </li>)}
         </ul>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" onClick={() => void client.revokeOtherSessions().then(refresh)}>{t('account.revokeOthers')}</Button>
-          <Button type="button" variant="secondary" onClick={() => void signOut()}>{t('auth.signOut')}</Button>
+          <Button type="button" variant="secondary" loading={revokingOthers} disabled={sessionActionPending} onClick={() => void revokeOtherSessions()}>{t('account.revokeOthers')}</Button>
+          <Button type="button" variant="secondary" loading={signingOut} disabled={sessionActionPending} onClick={() => void signOut()}>{t('auth.signOut')}</Button>
         </div>
       </Section.Body>
     </Section>,

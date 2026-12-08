@@ -81,6 +81,7 @@ export const en = {
       restore: 'Restore',
       retry: 'Try again',
       save: 'Save',
+      search: 'Search',
     },
     pagination: {
       label: 'Pagination',

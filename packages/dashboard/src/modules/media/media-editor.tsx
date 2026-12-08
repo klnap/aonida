@@ -56,7 +56,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
   const [caption, setCaption] = useState(initialUsage?.caption ?? '')
   const initial = useRef({ framing, poster, posterModel, posterFrame, alt, caption })
   const confirmingClose = useRef(false)
-  const [operation, setOperation] = useState<'save' | 'export' | 'poster'>()
+  const [operation, setOperation] = useState<'save' | 'export' | 'poster-upload' | 'capture-frame' | 'poster-edit'>()
   const busy = operation !== undefined
   const [error, setError] = useState<unknown>()
   const retainError = (reason: unknown, fallback: StandaloneMessageKey) =>
@@ -132,9 +132,10 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     finally { setOperation(undefined) }
   }
   const queryClient = useQueryClient()
-  const uploadPoster = async (file?: File) => {
+  const uploadPoster = async (file?: File, trackOperation = true) => {
     if (!file || !destination) return
-    setOperation('poster'); setError(undefined)
+    if (trackOperation) setOperation('poster-upload')
+    setError(undefined)
     try {
       const result = await client.uploadAsset(destination, file, 'image')
       if (!result.document) { setError(message('media.errors.posterUploadMissing')); return }
@@ -144,12 +145,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       setPosterModel(destination)
       setPosterFrame({})
     } catch (reason) { setError(retainError(reason, 'media.errors.posterUploadFailed')) }
-    finally { setOperation(undefined); if (fileRef.current) fileRef.current.value = '' }
+    finally { if (trackOperation) setOperation(undefined); if (fileRef.current) fileRef.current.value = '' }
   }
   const captureFrame = async () => {
     const video = videoRef.current
     if (!video || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) { setError(message('media.errors.frameUnavailable')); return }
-    setOperation('poster'); setError(undefined)
+    setOperation('capture-frame'); setError(undefined)
     try {
       if (video.videoWidth * video.videoHeight > 16_777_216) { setError(message('media.errors.frameTooLarge')); return }
       let blob: Blob
@@ -168,12 +169,13 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       }
       if (blob.size > 20 * 1024 * 1024) throw new DashboardMessageError('media.errors.posterTooLarge')
       const file = new File([blob], `${metadata.filename.replace(/\.[^.]+$/, '')}-poster.png`, { type: 'image/png' })
-      await uploadPoster(file)
+      await uploadPoster(file, false)
     } catch (error) { setError(error instanceof DashboardMessageError ? error : message('media.errors.frameCapture')) }
     finally { setOperation(undefined) }
   }
   const editPoster = async () => {
     if (!poster) return
+    setOperation('poster-edit')
     setError(undefined)
     try {
       const metadata = await client.getAssetMetadata(posterModel, poster)
@@ -181,6 +183,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       if (!result.document || metadata.kind !== 'image') { setError(message('media.errors.posterUnavailable')); return }
       setPosterEditor({ document: result.document, metadata })
     } catch (reason) { setError(retainError(reason, 'media.errors.posterMetadata')) }
+    finally { setOperation(undefined) }
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (mode === 'focal' && event.buttons === 1 && surface.current) {
@@ -323,10 +326,10 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
             </div>}
             <div className="flex flex-wrap gap-1">
               <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => setPickingPoster(true)}>{t('media.chooseImage')}</Button>
-              <Button type="button" variant="secondary" size="sm" disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={busy || !destination} onClick={() => void captureFrame()}>{t('media.captureFrame')}</Button>
+              <Button type="button" variant="secondary" size="sm" loading={operation === 'poster-upload'} disabled={busy || !destination} onClick={() => fileRef.current?.click()}>{poster ? t('media.uploadReplacement') : t('media.uploadPoster')}</Button>
+              <Button type="button" variant="ghost" size="sm" loading={operation === 'capture-frame'} disabled={busy || !destination} onClick={() => void captureFrame()}>{t('media.captureFrame')}</Button>
               {poster && <>
-                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void editPoster()}>{t('media.editPosterFraming')}</Button>
+                <Button type="button" variant="ghost" size="sm" loading={operation === 'poster-edit'} disabled={busy} onClick={() => void editPoster()}>{t('media.editPosterFraming')}</Button>
                 <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setPoster(''); setPosterFrame({}) }}>{t('media.removePoster')}</Button>
               </>}
             </div>

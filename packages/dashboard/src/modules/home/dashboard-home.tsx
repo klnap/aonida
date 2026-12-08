@@ -111,7 +111,9 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     enabled: bootstrap.authentication?.status === 'authenticated' && Boolean(scopeIdentity),
   })
   const [draft, setDraft] = useState<{ preference: LayoutPreference; projectRevision: number | null }>()
-  const [saving, setSaving] = useState(false)
+  const [layoutAction, setLayoutAction] = useState<'savePersonal' | 'saveProject' | 'resetPersonal' | 'resetProject'>()
+  const saving = layoutAction !== undefined
+  const savingLayout = useRef(false)
   const [error, setError] = useState<unknown>()
   const definition: LayoutDefinition = {
     ...homeLayout,
@@ -138,8 +140,10 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     return widget ? t(widget.label) : entry.id
   }
 
-  async function persist(operation: () => Promise<unknown>) {
-    setSaving(true)
+  async function persist(action: NonNullable<typeof layoutAction>, operation: () => Promise<unknown>) {
+    if (savingLayout.current) return
+    savingLayout.current = true
+    setLayoutAction(action)
     setError(undefined)
     try {
       await operation()
@@ -147,7 +151,10 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     } catch (reason) { setError(reason) }
     finally {
       try { await queryClient.invalidateQueries({ queryKey: layoutQueryKey }) }
-      finally { setSaving(false) }
+      finally {
+        savingLayout.current = false
+        setLayoutAction(undefined)
+      }
     }
   }
 
@@ -213,8 +220,8 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     }))) return
     const revision = edit.projectRevision
     if (reset) {
-      if (revision !== null) await persist(() => client.resetProjectLayout(homeLayout.id, revision))
-    } else await persist(() => client.saveProjectLayout(homeLayout.id, edit.preference, revision))
+      if (revision !== null) await persist('resetProject', () => client.resetProjectLayout(homeLayout.id, revision))
+    } else await persist('saveProject', () => client.saveProjectLayout(homeLayout.id, edit.preference, revision))
   }
 
   const render = (entry: LayoutEntry) => {
@@ -283,13 +290,15 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
         })}</ul>
       </section>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void persist(() => client.savePersonalLayout(homeLayout.id, draft.preference))}>
+        <Button size="sm" variant="secondary" loading={layoutAction === 'savePersonal'} disabled={!canEdit || saving}
+          onClick={() => void persist('savePersonal', () => client.savePersonalLayout(homeLayout.id, draft.preference))}>
           {t('navigation.home.savePersonal')}
         </Button>
-        <Button size="sm" variant="secondary" disabled={!canEdit || saving} onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
-        {state?.personal && <Button size="sm" variant="ghost" disabled={!canEdit || saving}
-          onClick={() => void persist(() => client.resetPersonalLayout(homeLayout.id))}>{t('navigation.home.resetPersonal')}</Button>}
-        {state?.project && <Button size="sm" variant="ghost" disabled={!canEdit || saving}
+        <Button size="sm" variant="secondary" loading={layoutAction === 'saveProject'} disabled={!canEdit || saving}
+          onClick={() => void updateProject(draft)}>{t('navigation.home.saveProject')}</Button>
+        {state?.personal && <Button size="sm" variant="ghost" loading={layoutAction === 'resetPersonal'} disabled={!canEdit || saving}
+          onClick={() => void persist('resetPersonal', () => client.resetPersonalLayout(homeLayout.id))}>{t('navigation.home.resetPersonal')}</Button>}
+        {state?.project && <Button size="sm" variant="ghost" loading={layoutAction === 'resetProject'} disabled={!canEdit || saving}
           onClick={() => void updateProject(draft, true)}>{t('navigation.home.resetProject')}</Button>}
         <Button size="sm" variant="ghost" disabled={saving} onClick={() => { setError(undefined); setDraft(undefined) }}>{t('common.actions.cancel')}</Button>
       </div>
@@ -423,10 +432,8 @@ function CreatePicker({ models, destinations, onSelect }: {
       initialFocus={() => input.current}>
       <Command label={t('navigation.home.createCollection')} shouldFilter={false} loop>
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <dashboardIcons.navigation.search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <CommandInput ref={input} value={search} onValueChange={setSearch} maxLength={120}
-            placeholder={t('navigation.home.searchCollections')} aria-label={t('navigation.home.searchCollections')}
-            className="h-7 min-w-0 flex-1 rounded-sm bg-transparent text-sm outline-hidden placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/30" />
+            aria-label={t('navigation.home.searchCollections')} />
         </div>
         <CommandList label={t('navigation.home.createCollection')} className="max-h-[min(16rem,40dvh)] overflow-x-hidden overflow-y-auto overscroll-contain p-1">
           {items.length ? items.map(({ id, label, icon: Icon }) => <CommandItem key={id} value={id}

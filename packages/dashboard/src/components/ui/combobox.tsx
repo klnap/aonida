@@ -1,7 +1,8 @@
 import { Combobox as Primitive } from '@base-ui/react/combobox'
 import { icons } from '../icons.js'
 import { cn } from 'cn'
-import { InputGroup, InputGroupInput } from './input-group.js'
+import { InputGroupInput } from './input-group.js'
+import { SearchField } from './search-input.js'
 import { SelectionDot } from './selection-dot.js'
 
 // Adapted from the shadcn Base UI Rhea registry. MIT, see SHADCN-LICENSE.txt.
@@ -14,10 +15,10 @@ function Trigger({ className, children, ...props }: Primitive.Trigger.Props) {
   </Primitive.Trigger>
 }
 
-function Input({ disabled, ...props }: Primitive.Input.Props) {
-  return <InputGroup className="m-1 mb-0 w-auto">
-    <Primitive.Input render={<InputGroupInput disabled={disabled} />} {...props} />
-  </InputGroup>
+function Input({ disabled, ...props }: Omit<Primitive.Input.Props, 'placeholder'>) {
+  return <SearchField className="m-1 mb-0 w-auto">
+    {placeholder => <Primitive.Input {...props} placeholder={placeholder} render={<InputGroupInput disabled={disabled} />} />}
+  </SearchField>
 }
 
 function Content({ className, ...props }: Primitive.Popup.Props) {

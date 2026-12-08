@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
-import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -388,7 +388,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
     })}</ul>}
     {historyTools}
     {disabled ? !selected.length && <Text size="small" className="text-muted-foreground">{t('editor.relationships.empty')}</Text> : <>
-      <div className="flex flex-wrap items-center gap-2"><Input ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" type="search" value={query.search} maxLength={200} aria-label={t('editor.relationships.searchField', { field: label })} placeholder={t('editor.relationships.search')} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
+      <div className="flex flex-wrap items-center gap-2"><SearchInput ref={searchInput} id={inputId} aria-describedby={describedBy} aria-invalid={invalid} className="min-w-0 flex-[1_1_10rem]" value={query.search} maxLength={200} aria-label={t('editor.relationships.searchField', { field: label })} onChange={event => setQuery({ search: event.target.value, page: 1 })} />
       {!linkOnly && related?.canCreate(model) && <Button type="button" size="sm" variant="secondary" onClick={event =>
         related.open({ kind: 'create', model, locale: targetLocale, opener: searchInput.current ?? event.currentTarget, select: record => {
           rememberLabel(record)
@@ -400,7 +400,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
           onChange={ids => change([...ids])} />
         : hierarchy.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, hierarchy.error)}</div>
         : results.isPending || target.hierarchy && hierarchy.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
-        : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" onClick={() => void results.refetch()}>{t('common.actions.retry')}</Button></div>
+        : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" loading={results.isFetching} onClick={() => void results.refetch()}>{t('common.actions.retry')}</Button></div>
         : !rows.length ? <Text size="small" className="text-muted-foreground" role="status">{query.search ? t('editor.relationships.noMatches') : t('editor.relationships.noAvailable')}</Text>
         : multiple ? <div className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" role="group" aria-label={label}>{rows}</div>
         : <RadioGroup className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" aria-label={label} value={selected[0] ?? ''} onValueChange={recordId => {

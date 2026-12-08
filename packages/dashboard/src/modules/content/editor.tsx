@@ -28,6 +28,7 @@ import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -1522,7 +1523,8 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const [visible, setVisible] = useState(defaults)
   const [detail, setDetail] = useState<{ row: string; code: string }>()
   const [help, setHelp] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [commitAction, setCommitAction] = useState<'save' | 'saveClose'>()
+  const busy = commitAction !== undefined
   const locked = useRef(false)
   const [failure, setFailure] = useState('')
   const features = useRichTextFeatures()
@@ -1542,7 +1544,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
   const commit = async (andClose: boolean) => {
     if (readOnly || locked.current) return
     locked.current = true
-    setBusy(true)
+    setCommitAction(andClose ? 'saveClose' : 'save')
     setFailure('')
     let saving = ''
     try {
@@ -1560,7 +1562,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
       if (andClose) dismiss()
     } catch (error) {
       setFailure([saving && localeName(saving, metadata), dashboardErrorMessage(t, error)].filter(Boolean).join(' · '))
-    } finally { locked.current = false; setBusy(false) }
+    } finally { locked.current = false; setCommitAction(undefined) }
   }
   const variants = new Map(workspace.locales.map(item => [item.locale, item]))
   const detailRow = rows.find(row => row.id === detail?.row)
@@ -1615,8 +1617,8 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         }} />
       <FocusModal.Footer><Text role="status" size="small" className="me-auto">{failure || (busy ? t('common.status.saving') : changed.length ? t('localization.grid.pending', { languages: changed.map(code => localeName(code, metadata)).join(', ') }) : t('common.status.saved'))}</Text>
         <Button variant="secondary" disabled={busy} onClick={() => void close()}>{t('common.actions.cancel')}</Button>
-        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={busy} onClick={() => void commit(false)}>{t('common.actions.save')}</Button>
-          <Button disabled={busy} onClick={() => void commit(true)}>{t('localization.grid.saveClose')}</Button></>}
+        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={commitAction === 'save'} onClick={() => void commit(false)}>{t('common.actions.save')}</Button>
+          <Button disabled={busy} loading={commitAction === 'saveClose'} onClick={() => void commit(true)}>{t('localization.grid.saveClose')}</Button></>}
       </FocusModal.Footer>
     </FocusModal.Content>
     {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || source === detail.code}
@@ -2672,7 +2674,9 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
   const [inserting, setInserting] = useState(false)
   const [insertionIndex, setInsertionIndex] = useState<number>()
   const [search, setSearch] = useState('')
-  const [busy, setBusy] = useState(false)
+  const insertionResults = useRef<HTMLDivElement>(null)
+  const [listAction, setListAction] = useState<'duplicate' | 'paste' | 'remove'>()
+  const busy = listAction !== undefined
   const [focusedItem, setFocusedItem] = useState<string>()
   const itemActionButtons = useRef(new Map<string, HTMLButtonElement>())
   const focusReturn = useRef<HTMLButtonElement | null>(null)
@@ -2865,7 +2869,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
     if (disabled || operation.current || hasInvalidInput()) return
     if (action === 'remove' && !canRemove(indexes.length)) return
     operation.current = true
-    setBusy(true)
+    setListAction(action)
     const before = structuredClone(currentRows())
     const options = { features, loadFeatures, append: true }
     try {
@@ -2895,7 +2899,7 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
       array.insert(offset, items as Rows, { shouldFocus: false })
     } catch (error) {
       dashboardToast.error(error instanceof EditorialClipboardError ? uiMessage(`editor.document.clipboard.${error.reason}`) : uiMessage('editor.fields.array.editFailed'))
-    } finally { operation.current = false; if (mounted.current) setBusy(false) }
+    } finally { operation.current = false; if (mounted.current) setListAction(undefined) }
   }
   const error = useFieldError(errors, field.name, t)
   const itemCount = field.maxRows === undefined ? t('editor.fields.array.itemCount', { count: ids.length })
@@ -2966,13 +2970,13 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
               if (event.key === '/' && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); setInserting(true) }
             }}>{t('editor.fields.blocks.add')}</Button></Popover.Trigger>
           <Popover.Content>
-            <Input autoFocus type="search" aria-label={t('editor.fields.blocks.find')} placeholder={t('editor.fields.blocks.search')} value={search}
+            <SearchInput autoFocus aria-label={t('editor.fields.blocks.find')} value={search}
               onChange={event => setSearch(event.target.value)} onKeyDown={event => {
                 if (event.nativeEvent.isComposing) return
                 if (event.key === 'Enter' && insertionChoices.length) { event.preventDefault(); add(insertionChoices[0]!.id) }
-                if (event.key === 'ArrowDown') { event.preventDefault(); event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[data-block-choice]')?.focus() }
+                if (event.key === 'ArrowDown') { event.preventDefault(); insertionResults.current?.querySelector<HTMLButtonElement>('[data-block-choice]')?.focus() }
               }} />
-            <div className="mt-2 grid max-h-56 gap-1 overflow-auto">{insertionChoices.map(block =>
+            <div ref={insertionResults} className="mt-2 grid max-h-56 gap-1 overflow-auto">{insertionChoices.map(block =>
               <Button key={block.id} type="button" size="sm" variant="ghost" className="justify-start" data-block-choice
                 onKeyDown={event => {
                   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -2996,8 +3000,8 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
     {!disabled && selected.length > 0 && <div role="group" aria-label={t('editor.fields.array.selectedActions')} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
       <Text size="small">{t('editor.fields.array.selected', { count: selected.length })}</Text>
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => copy(selected)}>{t('common.actions.copy')}</Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy || !canInsert(selected.length)} onClick={() => void changeItems('duplicate', selected)}>{t('common.actions.duplicate')}</Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy || !canRemove(selected.length)} onClick={() => void changeItems('remove', selected)}>{t(attachment ? 'media.gallery.removeSelected' : 'common.actions.delete')}</Button>
+      <Button type="button" size="sm" variant="ghost" loading={listAction === 'duplicate'} disabled={busy || !canInsert(selected.length)} onClick={() => void changeItems('duplicate', selected)}>{t('common.actions.duplicate')}</Button>
+      <Button type="button" size="sm" variant="ghost" loading={listAction === 'remove'} disabled={busy || !canRemove(selected.length)} onClick={() => void changeItems('remove', selected)}>{t(attachment ? 'media.gallery.removeSelected' : 'common.actions.delete')}</Button>
       <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index > 0 && !selection.has(ids[index - 1]!))} onClick={() => moveSelection(-1)}>{t('editor.fields.array.moveUp')}</Button>
       <Button type="button" size="sm" variant="ghost" disabled={busy || !selected.some(index => index + 1 < ids.length && !selection.has(ids[index + 1]!))} onClick={() => moveSelection(1)}>{t('editor.fields.array.moveDown')}</Button>
       <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>{t('editor.fields.array.clearSelection')}</Button>

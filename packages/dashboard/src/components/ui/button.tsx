@@ -62,7 +62,7 @@ function Button({
       className={typeof className === "function"
         ? state => cn(baseClassName, className(state))
         : cn(baseClassName, className)}
-      aria-busy={loading || props["aria-busy"]}
+      aria-busy={loading ? true : props["aria-busy"]}
       aria-labelledby={labelledBy}
       disabled={loading || disabled}
     >

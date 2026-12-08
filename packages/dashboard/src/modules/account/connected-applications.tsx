@@ -27,6 +27,7 @@ export function ConnectedApplications() {
   const [uris, setUris] = useState('')
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [removingId, setRemovingId] = useState<string>()
   const refresh = () => queryClient.invalidateQueries({ queryKey })
   const redirectUris = uris.split('\n').map(line => line.trim()).filter(Boolean)
 
@@ -44,8 +45,11 @@ export function ConnectedApplications() {
   }
   async function remove(id: string, label: string) {
     if (!await prompt(t => ({ title: t('account.apps.removeTitle', { name: label }), description: t('account.apps.removeDescription'), confirmText: t('account.apps.remove'), cancelText: t('common.actions.cancel') }))) return
-    await client.removeApplication(id).catch(() => undefined)
-    await refresh()
+    setRemovingId(id)
+    try {
+      await client.removeApplication(id).catch(() => undefined)
+      await refresh()
+    } finally { setRemovingId(undefined) }
   }
   const remote = applications.data?.remote
 
@@ -82,7 +86,7 @@ export function ConnectedApplications() {
               <Text size="xsmall" className="text-muted-foreground">{grant.models === '*' ? t('account.tokens.allModels') : grant.models.join(', ')} · {grant.locales === '*' ? t('account.tokens.allLocales') : grant.locales.join(', ')}</Text>
             </div>)}
           </div>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void remove(application.id, application.name)}>{t('account.apps.remove')}</Button>
+          <Button type="button" size="sm" variant="secondary" loading={removingId === application.id} disabled={removingId !== undefined} onClick={() => void remove(application.id, application.name)}>{t('account.apps.remove')}</Button>
         </li>)}
       </ul>
     </>}

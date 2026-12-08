@@ -16,6 +16,7 @@ import { icons as dashboardIcons } from '../../components/icons.js'
 import { Badge } from '../../components/ui/badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Tabs } from "../../components/ui/tabs.js"
 import { Container } from '../../components/ui/surface.js'
 import { Heading } from '../../components/ui/typography.js'
@@ -121,7 +122,7 @@ function ExportInventory({ onOpen }: { onOpen(panel: Panel): void }) {
   return <Container className="grid min-w-0 gap-4">
     <Heading level="h2">{t('developer.uiPlayground.inventory')}</Heading>
     <Text size="small" className="text-muted-foreground">{t('developer.uiPlayground.componentCount', { shown: matching.length, total: names.length, package: '@aonida/dashboard' })}</Text>
-    <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.searchExports')} value={query} onChange={event => setQuery(event.target.value)} />
+    <SearchInput className="max-w-sm" aria-label={t('developer.uiPlayground.searchExports')} value={query} onChange={event => setQuery(event.target.value)} />
     {matching.length === 0 && <Text size="small" role="status">{t('developer.uiPlayground.noExamples')}</Text>}
     <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-2">
       {matching.map(name => {
@@ -201,7 +202,7 @@ function FoundationPanel() {
         <div>{typographyScale.map(token => <TypographyUtilityRow key={token} token={token} />)}</div>
       </Tabs.Content>
       <Tabs.Content value="colors" className="grid gap-4 pt-4">
-        <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.colors') })} value={query} onChange={event => setQuery(event.target.value)} />
+        <SearchInput className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.colors') })} value={query} onChange={event => setQuery(event.target.value)} />
         <Text size="small" role="status" className="text-muted-foreground">{t('developer.uiPlayground.colorCount', { count: colors.length })}</Text>
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
           {colors.map(({ token, source }) => <li key={token}>
@@ -227,7 +228,7 @@ function FoundationPanel() {
         </div>
       </Tabs.Content>
       <Tabs.Content value="icons" className="grid gap-4 pt-4">
-        <Input type="search" className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.icons') })} value={query} onChange={event => { setQuery(event.target.value); setShown(96) }} />
+        <SearchInput className="max-w-sm" aria-label={t('developer.uiPlayground.search', { section: t('developer.uiPlayground.icons') })} value={query} onChange={event => { setQuery(event.target.value); setShown(96) }} />
         <Text size="small" role="status" className="text-muted-foreground">{iconsError ? t('developer.uiPlayground.iconLoadFailed') : !icons ? t('developer.uiPlayground.loadingIcons') :
           t('developer.uiPlayground.iconCount', { shown: Math.min(shown, filteredIcons.length), matching: filteredIcons.length, total: Object.keys(icons).length })}</Text>
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,9rem),1fr))] gap-2">
@@ -365,7 +366,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
             if (view.columnVisibility) setColumnVisibility({ ...view.columnVisibility })
             if (view.columnOrder) setColumnOrder([...view.columnOrder])
             reset()
-          }} />} searchPlaceholder={t('developer.uiPlayground.searchArticles')} refreshing={display === 'refreshing'} />}>
+          }} />} searchLabel={t('developer.uiPlayground.searchArticles')} refreshing={display === 'refreshing'} />}>
         {display === 'loading' ? <CollectionSkeleton />
           : display === 'failure' ? <ErrorPanel title={t('collections.unavailable.loadFailed')}
             error={message('errors.offline')} retry={() => setDisplay('ready')} /> : <>

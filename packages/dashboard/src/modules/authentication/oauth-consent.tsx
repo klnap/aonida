@@ -5,7 +5,7 @@ import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { Text } from '../../components/ui/typography.js'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Permission } from '@aonida/backend/browser'
 import { permissionLabel } from '../account/access-tokens.js'
@@ -33,7 +33,9 @@ export function OAuthConsent() {
   const [models, setModels] = useState<Scope>({ all: false, selected: new Set() })
   const [locales, setLocales] = useState<Scope>({ all: false, selected: new Set() })
   const [offline, setOffline] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [decision, setDecision] = useState<boolean>()
+  const busy = decision !== undefined
+  const submitting = useRef(false)
   const [error, setError] = useState<string>()
 
   if (view.isPending) return <AuthLayout title={t('oauth.consent.loading')}><Text size="small" className="text-muted-foreground">{t('oauth.consent.loading')}</Text></AuthLayout>
@@ -44,8 +46,9 @@ export function OAuthConsent() {
   const complete = selection.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0)
 
   async function decide(accept: boolean) {
-    if (busy) return
-    setBusy(true)
+    if (submitting.current) return
+    submitting.current = true
+    setDecision(accept)
     setError(undefined)
     try {
       const result = await client.decideAuthorization(accept
@@ -54,7 +57,8 @@ export function OAuthConsent() {
       window.location.assign(result.redirectUrl)
     } catch (reason) {
       setError(reason instanceof DashboardRequestError && reason.status === 400 ? t('oauth.consent.invalid') : t('oauth.consent.failed'))
-      setBusy(false)
+      submitting.current = false
+      setDecision(undefined)
     }
   }
 
@@ -89,8 +93,8 @@ export function OAuthConsent() {
       {!complete && <Text size="xsmall" className="text-muted-foreground">{t('oauth.consent.choose')}</Text>}
       {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
       <div className="flex gap-2">
-        <Button type="button" loading={busy} disabled={busy || !complete} onClick={() => void decide(true)}>{t('oauth.consent.approve')}</Button>
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => void decide(false)}>{t('oauth.consent.deny')}</Button>
+        <Button type="button" loading={decision === true} disabled={busy || !complete} onClick={() => void decide(true)}>{t('oauth.consent.approve')}</Button>
+        <Button type="button" variant="secondary" loading={decision === false} disabled={busy} onClick={() => void decide(false)}>{t('oauth.consent.deny')}</Button>
       </div>
     </div>
   </AuthLayout>

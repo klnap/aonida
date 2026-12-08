@@ -6,6 +6,7 @@ import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { SearchInput } from '../../components/ui/search-input.js'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../components/ui/collapsible.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
@@ -173,7 +174,8 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
   const [name, setName] = useState('')
   const [feedback, setFeedback] = useState<DashboardMessageKey>()
   const [storageFailed, setStorageFailed] = useState(!session.persistenceAvailable)
-  const [busy, setBusy] = useState(false)
+  const [pendingMutation, setPendingMutation] = useState<string>()
+  const busy = pendingMutation !== undefined
   const [status, setStatus] = useState<'idle' | 'running' | 'done' | 'cancelled' | 'failed'>('idle')
   const [validation, setValidation] = useState<DashboardMessageKey>()
   const [diagnostic, setDiagnostic] = useState<QuerySyntaxError | undefined>()
@@ -349,11 +351,11 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
     running.current = false
     setStatus('cancelled')
   }
-  async function mutation(action: Record<string, unknown>, after?: (result: QueryPlaygroundData, createdPresetId?: string) => void) {
+  async function mutation(action: Record<string, unknown> & { action: string }, after?: (result: QueryPlaygroundData, createdPresetId?: string) => void) {
     if (writing.current || !canWrite()) return
     libraryGeneration.current++
     writing.current = true
-    setBusy(true)
+    setPendingMutation(action.action)
     setFeedback(undefined)
     const operation = (async () => {
       try {
@@ -387,7 +389,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         }
       } finally {
         writing.current = false
-        if (mounted.current) setBusy(false)
+        if (mounted.current) setPendingMutation(undefined)
       }
     })()
     session.trackPresetWrite(operation)
@@ -592,7 +594,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         {nameAction && <form className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-popover px-4 py-2" onSubmit={event => { event.preventDefault(); submitName() }}>
           <label className="text-sm" htmlFor={sidebarId + '-name'}>{t(`developer.queryPlayground.presets.${nameAction.action}`)}</label>
           <Input id={sidebarId + '-name'} autoFocus maxLength={100} value={name} onChange={event => setName(event.target.value)} />
-          <Button size="sm" type="submit" disabled={busy || !name.trim()}>{t('common.actions.apply')}</Button>
+          <Button size="sm" type="submit" loading={busy && pendingMutation === nameAction.action} disabled={busy || !name.trim()}>{t('common.actions.apply')}</Button>
           <Button size="sm" variant="ghost" type="button" onClick={() => setNameAction(undefined)}>{t('common.actions.cancel')}</Button>
         </form>}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:flex-row lg:overflow-visible"
@@ -611,7 +613,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                     </DropdownMenu.Content>
                   </DropdownMenu>
                 </div>
-                <Input type="search" aria-label={t('developer.queryPlayground.presets.filterPresets')} placeholder={t('developer.queryPlayground.presets.filterPresets')} value={search}
+                <SearchInput aria-label={t('developer.queryPlayground.presets.filterPresets')} value={search}
                   onChange={event => { setSearch(event.target.value); setCollapsedMatches([]) }} />
               </div>
               <ScrollArea className="flex-1" contentClassName="min-w-0 space-y-4 px-3 pt-1 pb-3"
@@ -745,14 +747,16 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
         {conflict && <Text size="xsmall" className="text-destructive">{t(preset ? 'developer.queryPlayground.presets.conflict' : 'developer.queryPlayground.presets.deleted')}</Text>}
         {storageFailed && <Text size="xsmall" className="text-destructive">{t('developer.queryPlayground.recoveryFailed')}</Text>}
       </div>
-      <div className="ms-auto flex shrink-0 items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}>{t('developer.queryPlayground.presets.save')}</Button>
-        {status === 'running' ? <Button type="button" size="sm" variant="secondary" onClick={cancel}>{t('developer.queryPlayground.execution.cancelQuery')}</Button> :
-          <Button type="button" size="sm" onClick={() => void run()}>
-            <IconPlayerPlay data-icon="inline-start" aria-hidden="true" />
-            {t('developer.queryPlayground.execution.run')}
-            <Shortcut shortcut={runShortcut} className="ms-1 hidden shrink-0 items-center gap-0.5 sm:inline-flex [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:border [&_kbd]:border-current/30 [&_kbd]:bg-transparent [&_kbd]:text-primary-foreground" />
-          </Button>}
+      <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+        <Button type="button" size="sm" variant="secondary" loading={pendingMutation === 'updatePreset'}
+          disabled={busy || Boolean(preset && conflict) || !dirty} onClick={save}>{t('developer.queryPlayground.presets.save')}</Button>
+        <Button type="button" size="sm" variant="secondary" className={status === 'running' ? undefined : 'invisible'}
+          disabled={status !== 'running'} onClick={cancel}>{t('developer.queryPlayground.execution.cancelQuery')}</Button>
+        <Button type="button" size="sm" loading={status === 'running'} onClick={() => void run()}>
+          <IconPlayerPlay data-icon="inline-start" aria-hidden="true" />
+          {t('developer.queryPlayground.execution.run')}
+          <Shortcut shortcut={runShortcut} className="ms-1 hidden shrink-0 items-center gap-0.5 sm:inline-flex [&_kbd]:h-4 [&_kbd]:min-w-4 [&_kbd]:border [&_kbd]:border-current/30 [&_kbd]:bg-transparent [&_kbd]:text-primary-foreground" />
+        </Button>
       </div>
     </FocusModal.Footer>
   </>
