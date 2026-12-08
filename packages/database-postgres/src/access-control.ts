@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessRoleMember, AccessRoleRecord } from '@aonida/backend/database'
+import type { AccessControlDatabaseOperations, AccessRoleMember, AccessRoleRecord, AccessUserRecord } from '@aonida/backend/database'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 
@@ -13,6 +13,27 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     createdAt: asIso(row.created_at),
     updatedAt: asIso(row.updated_at),
   })
+  const user = (row: Record<string, unknown>, roles: readonly AccessRoleRecord[]): AccessUserRecord => ({
+    userId: String(row.user_id), email: String(row.email), name: String(row.name),
+    firstName: String(row.first_name ?? ''), lastName: String(row.last_name ?? ''),
+    profile: parseProfile(row.profile), status: row.status === 'active' ? 'active' : 'inactive',
+    owner: row.owner === true, roles, version: Number(row.version),
+    createdAt: asIso(row.created_at), updatedAt: asIso(row.updated_at),
+  })
+  const rolesFor = async (tx: Database, userIds: readonly string[]) => {
+    if (!userIds.length) return new Map<string, AccessRoleRecord[]>()
+    const rows = await tx.execute(sql`SELECT ur.user_id, r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
+      FROM public.cms_user_roles ur JOIN public.cms_roles r ON r.id = ur.role_id
+      WHERE ur.user_id IN (${sql.join(userIds.map(id => sql`${id}`))}) ORDER BY lower(r.name), r.id`)
+    const grouped = new Map<string, AccessRoleRecord[]>()
+    for (const row of rows) {
+      const userId = String(row.user_id)
+      const values = grouped.get(userId) ?? []
+      values.push(role(row))
+      grouped.set(userId, values)
+    }
+    return grouped
+  }
 
   return {
     async listRoles() {
@@ -70,10 +91,69 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true, roles: roleRows.map(role) }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
+    async listUsers(query) {
+      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user list bounds.')
+      return db.transaction(async tx => {
+        const conditions = [sql`true`]
+        if (query.status) conditions.push(sql`c.status = ${query.status}`)
+        if (query.roleId) conditions.push(sql`EXISTS (SELECT 1 FROM public.cms_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ${query.roleId})`)
+        const search = query.query?.trim()
+        if (search) {
+          const pattern = `%${search}%`
+          conditions.push(sql`(u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})`)
+        }
+        const where = sql.join(conditions, sql` AND `)
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM auth."user" u
+          JOIN public.cms_users c ON c.user_id = u.id WHERE ${where}`)
+        const rows = await tx.execute(sql`SELECT u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
+          c.version, c.created_at, c.updated_at,
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE ${where}
+          ORDER BY lower(c.last_name), lower(c.first_name), lower(u.email), u.id
+          LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        const assigned = await rolesFor(tx, rows.map(row => String(row.user_id)))
+        return { users: rows.map(row => user(row, assigned.get(String(row.user_id)) ?? [])), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async updateUser(input) {
+      return db.transaction(async tx => {
+        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${input.userId} FOR UPDATE OF u, c`)
+        if (!existing) return 'not-found'
+        if (existing.owner === true) return 'protected-owner'
+        const [row] = await tx.execute(sql`UPDATE public.cms_users SET first_name = ${input.firstName.trim()}, last_name = ${input.lastName.trim()},
+          profile = ${JSON.stringify(input.profile)}::jsonb, version = version + 1, updated_at = clock_timestamp()
+          WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
+          RETURNING user_id, first_name, last_name, profile, status, version, created_at, updated_at`)
+        if (!row) return 'conflict'
+        const name = [input.firstName.trim(), input.lastName.trim()].filter(Boolean).join(' ')
+        await tx.execute(sql`UPDATE auth."user" SET name = ${name}, "updatedAt" = clock_timestamp() WHERE id = ${input.userId}`)
+        const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
+        const assigned = await rolesFor(tx, [input.userId])
+        return user({ ...row, email: identity?.email, name: identity?.name, owner: false }, assigned.get(input.userId) ?? [])
+      })
+    },
+    async setUserStatus(input) {
+      return db.transaction(async tx => {
+        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${input.userId} FOR UPDATE OF u, c`)
+        if (!existing) return 'not-found'
+        if (existing.owner === true) return 'protected-owner'
+        const [row] = await tx.execute(sql`UPDATE public.cms_users SET status = ${input.status}, version = version + 1, updated_at = clock_timestamp()
+          WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
+          RETURNING user_id, first_name, last_name, profile, status, version, created_at, updated_at`)
+        if (!row) return 'conflict'
+        const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
+        const assigned = await rolesFor(tx, [input.userId])
+        return user({ ...row, email: identity?.email, name: identity?.name, owner: false }, assigned.get(input.userId) ?? [])
+      })
+    },
     async replaceUserRoles(input) {
       return db.transaction(async tx => {
-        const [user] = await tx.execute(sql`SELECT id FROM auth."user" WHERE id = ${input.userId} FOR UPDATE`)
-        if (!user) return 'not-found'
+        const [target] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          FROM auth."user" u WHERE u.id = ${input.userId} FOR UPDATE`)
+        if (!target) return 'not-found'
+        if (target.owner === true) return 'protected-owner'
         const ids = [...new Set(input.roleIds)]
         const existing = ids.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(ids.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
         if (existing.length !== ids.length) return 'role-not-found'
@@ -93,6 +173,15 @@ function parsePermissionIds(value: unknown): readonly string[] {
   }
   if (!Array.isArray(parsed)) return []
   return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string' && entry.length <= 256))]
+}
+
+function parseProfile(value: unknown): Readonly<Record<string, import('@aonida/backend/database').JsonValue>> {
+  let parsed = value
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value) } catch { return {} }
+  }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? parsed as Readonly<Record<string, import('@aonida/backend/database').JsonValue>> : {}
 }
 
 function asIso(value: unknown): string {

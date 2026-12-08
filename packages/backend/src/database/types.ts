@@ -354,6 +354,30 @@ export interface AccessUserState {
   readonly roles: readonly AccessRoleRecord[]
 }
 
+export interface AccessUserRecord extends AccessUserState {
+  readonly email: string
+  readonly name: string
+  readonly firstName: string
+  readonly lastName: string
+  readonly profile: Readonly<Record<string, JsonValue>>
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AccessUserListQuery {
+  readonly query?: string
+  readonly status?: 'active' | 'inactive'
+  readonly roleId?: string
+  readonly page: number
+  readonly limit: number
+}
+
+export interface AccessUserListResult {
+  readonly users: readonly AccessUserRecord[]
+  readonly total: number
+}
+
 /** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
 export interface AccessControlDatabaseOperations {
   listRoles(): Promise<readonly AccessRoleRecord[]>
@@ -363,7 +387,10 @@ export interface AccessControlDatabaseOperations {
   deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
   getUserAuthorization(userId: string): Promise<AccessUserState | null>
-  replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found'>
+  listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
+  updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner'>
+  setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
+  replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
 }
 
 export interface MigrationStatus {

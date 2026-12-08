@@ -14,6 +14,9 @@ const store = {
   async updateRole() { return roles[0]! },
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
+  async listUsers() { return { users: [], total: 0 } },
+  async updateUser() { throw new Error('not used') },
+  async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
     if (id === 'missing') return null
     return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: id === 'owner' ? [] : roles }

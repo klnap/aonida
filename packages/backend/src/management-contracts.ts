@@ -54,6 +54,13 @@ export const managementInputSchemas = {
   roleAssignments: { type: 'object', properties: {
     roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
   }, required: ['roleIds'], additionalProperties: false },
+  userUpdate: { type: 'object', properties: {
+    expectedVersion: expectedVersionSchema,
+    firstName: { type: 'string', maxLength: 120 },
+    lastName: { type: 'string', maxLength: 120 },
+    profile: { type: 'object', additionalProperties: true },
+  }, required: ['expectedVersion', 'firstName', 'lastName', 'profile'], additionalProperties: false },
+  userStatus: { type: 'object', properties: { expectedVersion: expectedVersionSchema, status: { enum: ['active', 'inactive'] } }, required: ['expectedVersion', 'status'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 64 },
     redirectUris: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 2048 } },

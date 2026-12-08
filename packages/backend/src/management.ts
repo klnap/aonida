@@ -64,6 +64,23 @@ export interface ManagementAccessRole {
   readonly createdAt: string
   readonly updatedAt: string
 }
+export interface ManagementAccessUser {
+  readonly userId: string
+  readonly email: string
+  readonly name: string
+  readonly firstName: string
+  readonly lastName: string
+  readonly profile: Readonly<Record<string, JsonValue>>
+  readonly status: 'active' | 'inactive'
+  readonly owner: boolean
+  readonly roles: readonly ManagementAccessRole[]
+  readonly permissions: readonly string[]
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
 export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }
 export interface ManagementAccessRoleDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
@@ -441,6 +458,8 @@ type ManagementInputMap = {
   roleCreate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }
   roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }
   roleAssignments: { readonly roleIds: readonly string[] }
+  userUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
+  userStatus: { readonly expectedVersion: number; readonly status: 'active' | 'inactive' }
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput

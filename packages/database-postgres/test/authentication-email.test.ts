@@ -42,6 +42,13 @@ describe('Better Auth Email Service integration', () => {
         const source = await readFile(`${playgroundMigrations}/${file}`, 'utf8')
         for (const statement of source.split('--> statement-breakpoint')) if (statement.trim()) await sql.unsafe(statement)
       }
+      await sql.unsafe(`CREATE TABLE public.cms_users (
+        user_id text PRIMARY KEY REFERENCES auth."user" (id) ON DELETE CASCADE,
+        first_name text NOT NULL DEFAULT '', last_name text NOT NULL DEFAULT '',
+        status text NOT NULL DEFAULT 'active', profile jsonb NOT NULL DEFAULT '{}'::jsonb,
+        version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )`)
       const events: LogEntry[] = []
       const email = createEmailService({ adapter: { name: 'failing-provider', delivers: true, async send() { throw new Error('provider credential must stay private') } } })
       const auth = createAuthentication({

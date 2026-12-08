@@ -30,6 +30,16 @@ describe('native access-control persistence', () => {
           expect(await access.listRoleMembers(publisher.id)).toEqual([{ id: 'editor-user', name: 'Editor', email: 'editor@example.test' }])
           expect(await access.deleteRole(publisher.id)).toBe('assigned')
           expect((await access.getUserAuthorization('owner-user'))?.owner).toBe(true)
+          expect((await access.listUsers({ page: 1, limit: 10, query: 'editor@example.test' })).users).toMatchObject([
+            { userId: 'editor-user', firstName: 'Editor', status: 'active', owner: false, roles: [{ id: 'publisher-role' }, { id: 'editor-role' }] },
+          ])
+          const updated = await access.updateUser({ userId: 'editor-user', expectedVersion: 1, firstName: 'Alex', lastName: 'Editor', profile: { title: 'Reviewer' }, actorId: 'owner-user' })
+          expect(updated).toMatchObject({ firstName: 'Alex', lastName: 'Editor', name: 'Alex Editor', profile: { title: 'Reviewer' }, version: 2 })
+          expect(await access.updateUser({ userId: 'editor-user', expectedVersion: 1, firstName: 'Stale', lastName: '', profile: {}, actorId: 'owner-user' })).toBe('conflict')
+          expect(await access.setUserStatus({ userId: 'editor-user', expectedVersion: 2, status: 'inactive', actorId: 'owner-user' })).toMatchObject({ status: 'inactive', version: 3 })
+          expect((await access.getUserAuthorization('editor-user'))?.status).toBe('inactive')
+          expect(await access.setUserStatus({ userId: 'owner-user', expectedVersion: 1, status: 'inactive', actorId: 'owner-user' })).toBe('protected-owner')
+          expect(await access.replaceUserRoles({ userId: 'owner-user', roleIds: [], actorId: 'owner-user' })).toBe('protected-owner')
           expect(await access.replaceUserRoles({ userId: 'editor-user', roleIds: [], actorId: 'owner-user' })).toBe('updated')
           expect(await access.deleteRole(publisher.id)).toBe('deleted')
         } finally { await orm.close() }

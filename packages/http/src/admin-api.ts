@@ -277,6 +277,40 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
     catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/access/users', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const roleId = context.req.query('roleId')
+      const status = context.req.query('status')
+      if (status !== undefined && status !== 'active' && status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
+      const result = await runtime.accessManagement.listUsers({
+        ...(query ? { query } : {}),
+        ...(status ? { status } : {}),
+        ...(roleId ? { roleId } : {}), page, limit,
+      })
+      const users = await Promise.all(result.users.map(async user => {
+        const effective = await runtime.accessManagement.resolveUser(user.userId)
+        return { ...user, roles: effective?.roles ?? [], permissions: effective?.permissions ?? [] }
+      }))
+      return context.json({ contractVersion: 1, users, total: result.total, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userUpdate')
+      const user = await runtime.accessManagement.updateUser({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userStatus')
+      const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
+    } catch (error) { return handleError(context, error) }
+  })
   app.put('/api/admin/management/v1/access/users/:userId/roles', async context => {
     try {
       const userId = context.req.param('userId')

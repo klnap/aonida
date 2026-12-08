@@ -1,4 +1,5 @@
-import type { AccessRoleRecord, AccessUserState, DatabaseAdapter } from './database/types.js'
+import type { AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, DatabaseAdapter } from './database/types.js'
+import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
 
@@ -15,6 +16,9 @@ export interface AccessManagementAPI {
   updateRole(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
   deleteRole(input: { readonly id: string; readonly actorId: string }): Promise<void>
   roleMembers(id: string): Promise<readonly { readonly id: string; readonly name: string; readonly email: string }[]>
+  listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly AccessUserRecord[]; readonly total: number }>
+  updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
+  setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
 }
 
@@ -96,6 +100,34 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (!role) throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
       return requireStore().listRoleMembers(id)
     },
+    listUsers(query) {
+      const { page = 1, limit = 20 } = query
+      if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OperationError('INVALID_OPERATION', 'User pagination is invalid.')
+      if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
+      if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
+      return requireStore().listUsers({ ...query, page, limit })
+    },
+    async updateUser(input) {
+      await requireOwner(input.actorId)
+      if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
+      if (!validPersonName(input.firstName) || !validPersonName(input.lastName)) throw new OperationError('INVALID_OPERATION', 'First and last names must be at most 120 characters and cannot contain line breaks.')
+      if (!isJsonObject(input.profile) || JSON.stringify(input.profile).length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
+      const result = await requireStore().updateUser(input)
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
+      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot be edited here.')
+      if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This user changed. Reload the user and apply your changes again.')
+      return result
+    },
+    async setUserStatus(input) {
+      await requireOwner(input.actorId)
+      if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.status !== 'active' && input.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'A positive expectedVersion and valid user status are required.')
+      const result = await requireStore().setUserStatus(input)
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
+      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner cannot be deactivated or changed through user lifecycle controls.')
+      if (result === 'lockout') throw new OperationError('INVALID_OPERATION', 'This status change would remove the last administrator.')
+      if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This user changed. Reload the user and apply the status change again.')
+      return result
+    },
     async assignRoles(input) {
       await requireOwner(input.actorId)
       if (!Array.isArray(input.roleIds) || input.roleIds.length > 64 || new Set(input.roleIds).size !== input.roleIds.length || input.roleIds.some(id => typeof id !== 'string' || id.length > 128)) {
@@ -104,6 +136,10 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       const result = await requireStore().replaceUserRoles(input)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
+      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner role assignments cannot be replaced.')
     },
   }
 }
+
+function validPersonName(value: string): boolean { return typeof value === 'string' && value.trim().length <= 120 && !/[\r\n]/.test(value) }
+function isJsonObject(value: unknown): value is Readonly<Record<string, JsonValue>> { return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype }

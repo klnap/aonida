@@ -29,6 +29,9 @@ const schemas: Record<string, Schema> = {
   AccessRoleDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   AccessRoleMembersResponse: envelope({ members: list(obj({ id: str, name: str, email: str })) }),
   AccessUserRolesResponse: envelope({ userId: str, roles: list(ref('AccessRole')), permissions: list(str) }),
+  AccessUser: obj({ userId: str, email: str, name: str, firstName: str, lastName: str, profile: { type: 'object', additionalProperties: true }, status: { enum: ['active', 'inactive'] }, owner: bool, roles: list(ref('AccessRole')), permissions: list(str), version: int, createdAt: str, updatedAt: str }),
+  AccessUserListResponse: envelope({ users: list(ref('AccessUser')), total: int, page: int, limit: int }),
+  AccessUserResponse: envelope({ user: ref('AccessUser') }),
   DiagnosticsResponse: envelope({ components: obj({
     process: { const: 'available' },
     database: { enum: ['available', 'unavailable', 'unconfigured'] },

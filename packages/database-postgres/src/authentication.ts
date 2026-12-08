@@ -258,7 +258,9 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const granted = await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [session.user.id])
+      const granted = await pool.query(`SELECT 1 FROM public.cms_administrators a
+        JOIN public.cms_users u ON u.user_id = a.user_id
+        WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
       return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true } }
@@ -383,7 +385,16 @@ export function createAuthentication(options: AuthenticationOptions) {
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM public.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
-        await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+        await client.query('BEGIN')
+        try {
+          await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
+            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [created.user.id, name.trim().slice(0, 120)])
+          await client.query('COMMIT')
+        } catch (error) {
+          await client.query('ROLLBACK')
+          throw error
+        }
       } catch (error) {
         if (error instanceof ProvisioningError) throw error
         options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'PROVISIONING_FAILED' })
