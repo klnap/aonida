@@ -1,3 +1,5 @@
+import { createElement, type ComponentProps } from 'react'
+import { cn } from 'cn'
 import {
   IconAdjustmentsHorizontal,
   IconAlertCircle,
@@ -68,6 +70,10 @@ import {
 } from '@tabler/icons-react'
 import { FolderIcon, FolderOpenIcon } from './folder-icons.js'
 
+function SelectorIcon({ className, ...props }: ComponentProps<typeof IconCaretUpDownFilled>) {
+  return createElement(IconCaretUpDownFilled, { ...props, className: cn('scale-x-75', className) })
+}
+
 export const icons = {
   action: {
     create: IconPlus,
@@ -117,7 +123,7 @@ export const icons = {
     translation: IconLanguage,
   },
   control: {
-    selector: IconCaretUpDownFilled,
+    selector: SelectorIcon,
     menu: IconDots,
     close: IconX,
     expand: IconArrowsDiagonal,
