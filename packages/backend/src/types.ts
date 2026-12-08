@@ -160,6 +160,8 @@ export interface BlocksField extends FieldBase<'blocks'> {
 export interface RelationshipField extends FieldBase<'relationship'> {
   readonly relationTo: string
   readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
 }
 
 export interface CustomField extends FieldBase {
@@ -188,6 +190,8 @@ export interface BaseModel {
   readonly search?: import('./search.js').ModelSearch | false
   readonly fields: readonly Field[]
   readonly localization?: LocalizationMode
+  readonly hierarchy?: true
+  readonly path?: { readonly mode: 'slug' | 'path' }
   /** Enables independent working and published states with immutable revision history. */
   readonly publishing?: boolean
   readonly publicationCompleteness?: PublicationCompleteness

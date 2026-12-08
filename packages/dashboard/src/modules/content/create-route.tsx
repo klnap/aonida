@@ -68,7 +68,7 @@ export function CreateRoute(): UI {
     </FocusModal.Content>
   </FocusModal>
 
-  return <CreateDocumentForm key={JSON.stringify([id, locale])} model={model} client={client} locale={locale} localeMetadata={bootstrap.data?.localeMetadata}
+  return <CreateDocumentForm key={JSON.stringify([id, locale, search.parent])} model={model} client={client} locale={locale} parentId={search.parent} localeMetadata={bootstrap.data?.localeMetadata}
     modal={{ title: creationTitle(model, t), dismiss, restoreFocus }}
     onCreated={async document => {
       void refreshEditorialFeed(queryClient)

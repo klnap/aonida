@@ -14,6 +14,7 @@ export interface ContentNestedSelect {
   readonly $where?: ContentWhere
   readonly $sort?: string | readonly string[]
   readonly $limit?: number
+  readonly scope?: 'direct' | 'subtree'
   readonly $on?: Readonly<Record<string, ContentSelect>>
 }
 export type ContentPagination =
@@ -66,8 +67,10 @@ export type ContentPredicate =
   | { readonly kind: 'not'; readonly predicate: ContentPredicate }
   | { readonly kind: 'condition'; readonly field: CompiledField; readonly path: readonly string[]; readonly operator: ContentFilterOperator; readonly value?: JsonValue }
   | { readonly kind: 'relation'; readonly field: CompiledField; readonly path: readonly string[]; readonly target: CompiledModel; readonly predicate: ContentPredicate }
-  | { readonly kind: 'quantifier'; readonly field: CompiledField; readonly path: readonly string[]; readonly quantifier: 'some' | 'none' | 'every'; readonly predicate: ContentPredicate }
+  | { readonly kind: 'quantifier'; readonly field: CompiledField; readonly path: readonly string[]; readonly quantifier: 'some' | 'none' | 'every'; readonly target?: CompiledModel; readonly predicate: ContentPredicate }
   | { readonly kind: 'identity'; readonly operator: 'equals' | 'notEquals' | 'in'; readonly value: string | readonly string[] }
+  | { readonly kind: 'hierarchy-path'; readonly operator: 'equals'; readonly value: string }
+  | { readonly kind: 'hierarchy-relation'; readonly field: CompiledField; readonly target: CompiledModel; readonly predicate: ContentPredicate }
 export interface ContentSort {
   readonly field: CompiledField
   readonly path: readonly string[]
@@ -79,7 +82,9 @@ export interface ContentProjection {
 export interface ContentProjectionField {
   readonly field?: CompiledField
   readonly name: string
-  readonly mode: 'identity' | 'value' | 'nested' | 'relation' | 'media'
+  readonly mode: 'identity' | 'value' | 'nested' | 'relation' | 'media' | 'hierarchy'
+  readonly hierarchyOperation?: 'path' | 'parent' | 'children' | 'ancestors' | 'descendants' | 'inverse'
+  readonly hierarchyScope?: 'direct' | 'subtree'
   readonly identity?: true
   readonly media?: readonly string[]
   readonly projection?: ContentProjection

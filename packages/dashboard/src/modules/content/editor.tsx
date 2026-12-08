@@ -245,6 +245,7 @@ export function DocumentEditor(props: {
   readonly client: DashboardClient
   readonly document: DashboardDocument
   readonly locale?: string | undefined
+  readonly parentId?: string | null | undefined
   readonly readOnly: boolean
   readonly canEdit?: boolean
   readonly resetKey?: number | undefined
@@ -2100,6 +2101,7 @@ export function CreateDocumentForm(props: {
   readonly model: DashboardModel
   readonly client: DashboardClient
   readonly locale?: string | undefined
+  readonly parentId?: string | null | undefined
   readonly localeMetadata?: DashboardBootstrap['localeMetadata']
   readonly singleton?: boolean | undefined
   readonly initialValues?: Readonly<Record<string, unknown>> | undefined
@@ -2159,7 +2161,7 @@ export function CreateDocumentForm(props: {
     setError(undefined)
     let document: DashboardDocument | null
     try {
-      const input = { ...(props.locale ? { locale: props.locale } : {}), data: persistedStructureData(props.model.fields, values) }
+      const input = { ...(props.locale ? { locale: props.locale } : {}), ...(props.model.hierarchy ? { parentId: props.parentId ?? null } : {}), data: persistedStructureData(props.model.fields, values) }
       const result = upload && file ? await props.client.uploadAsset(props.model.id, file)
         : props.singleton ? await props.client.createSingleton(props.model.id, input) : await props.client.createDocument(props.model.id, input)
       document = result.document
@@ -3131,7 +3133,7 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
   return <RelationshipPicker client={client} model={model} label={field.label ?? model} inputId={`field-${field.path}`} describedBy={describedBy} invalid={invalid}
     locale={locale} multiple={field.hasMany} ordered={field.hasMany} disabled={disabled} value={input.value}
     getCurrent={() => getValues(field.name)} onChange={input.onChange} renderSurface={renderSurface}
-    fieldName={field.name} transferScope={transferScope} canWrite={() => !hasUnparsedField({ field: getFieldState(field.name).error })}
+    fieldName={field.name} transferScope={transferScope} {...(field.assignment ? { assignment: field.assignment } : {})} canWrite={() => !hasUnparsedField({ field: getFieldState(field.name).error })}
     onCreate={id => input.onChange(id)} />
 }
 

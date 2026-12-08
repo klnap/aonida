@@ -164,14 +164,15 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
       const field = item.field
       const entry = value[item.name] ?? null
       if (item.mode === 'identity') output[item.name] = entry
-      else if (item.mode === 'relation' || field?.type === 'array' || field?.type === 'blocks' || field?.type === 'group') {
+      else if (item.hierarchyOperation === 'path') output[item.name] = entry
+      else if (item.mode === 'relation' || item.mode === 'hierarchy' || field?.type === 'array' || field?.type === 'blocks' || field?.type === 'group') {
         if (record(entry) && entry.$contentLimit === true) throw new ContentError(422, 'QUERY_LIMIT', 'A nested field exceeds its result budget.')
         const nestedRecord = (child: JsonValue) => {
           const type = field?.type === 'blocks' && record(child) && typeof child.type === 'string' ? child.type : undefined
           const projected = project(child, type ? item.blocks?.[type] : item.projection, view, collecting)
           return type && record(projected) ? { type, ...projected } : projected
         }
-        if (collecting && item.mode === 'relation') {
+        if (collecting && (item.mode === 'relation' || item.mode === 'hierarchy')) {
           expanded += Array.isArray(entry) ? entry.length : entry === null ? 0 : 1
           if (expanded > CONTENT_QUERY_LIMITS.relationExpansions) throw new ContentError(422, 'QUERY_LIMIT', 'Relationship expansion exceeds the request budget.', { limit: CONTENT_QUERY_LIMITS.relationExpansions })
         }

@@ -5,6 +5,7 @@
   "dependencies": {
     "@aonida/cms": "workspace:*",
     "@aonida/example-module": "workspace:*",
+    "@aonida/sdk": "workspace:*",
     "@tabler/icons-react": "3.55.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

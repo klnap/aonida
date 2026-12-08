@@ -37,6 +37,8 @@ export interface CompiledField {
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -55,6 +57,8 @@ export interface CompiledBlock {
 export interface CompiledModel {
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
+  readonly hierarchy?: true
+  readonly path?: { readonly mode: 'slug' | 'path' }
   readonly id: string
   readonly singleton: boolean
   readonly publicationCompleteness?: import('./types.js').PublicationCompleteness
@@ -164,6 +168,13 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     if (field.type === 'relationship' && field.relationTo && !modelIds.has(field.relationTo)) {
       fail('INVALID_FIELD', `Relationship "${model.id}.${field.path}" targets unknown model "${field.relationTo}".`)
     }
+    if (field.type === 'relationship' && field.assignment === 'non-overlapping' && !compiledModels.some(target => target.id === field.relationTo && target.hierarchy)) {
+      fail('INVALID_FIELD', `Non-overlapping relationship "${model.id}.${field.path}" must target a hierarchy-enabled collection.`)
+    }
+  }
+  for (const model of compiledModels) if (model.path) {
+    const slug = model.fields.find(field => field.name === 'slug' && field.dataType === 'string' && !field.hasMany)
+    if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
   }
   return {
     version: 1,
@@ -225,6 +236,8 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
       ...(model.admin !== undefined ? { admin: compileModelAdmin(model, compiledFields) } : {}),
       ...('upload' in model && model.upload ? { upload: model.upload === true ? { storage: 'local', mimeTypes: ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: 100 * 1024 * 1024 } : { storage: model.upload.storage ?? 'local', mimeTypes: model.upload.mimeTypes ?? ['image/*', 'video/*', 'audio/*', 'application/pdf', 'application/octet-stream'], maxSizeBytes: model.upload.maxSizeBytes ?? 100 * 1024 * 1024 } } : {}),
       fields: compiledFields,
+      ...(model.hierarchy ? { hierarchy: true as const } : {}),
+      ...(model.path ? { path: { ...model.path } } : {}),
       ...(manualOrderField !== undefined ? { manualOrderField } : {}),
     }
   })
@@ -309,7 +322,12 @@ function compileField(
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
-    ...(isRelationshipField(field) ? { relationTo: field.relationTo, hasMany: field.hasMany === true } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    ...(isRelationshipField(field) ? {
+      relationTo: field.relationTo,
+      hasMany: field.hasMany === true,
+      ...(field.inverse ? { inverse: field.inverse } : {}),
+      ...(field.assignment ? { assignment: field.assignment } : {}),
+    } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),

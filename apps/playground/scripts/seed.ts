@@ -5,10 +5,15 @@ import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, Runti
 import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'
 import { seedMedia } from './seed-media.js'
+import { seedHierarchy } from './seed-hierarchy.js'
 
 async function main(databaseUrl: string) {
   const runtime = await createRuntime({ ...config, database: postgres({ url: databaseUrl, maxConnections: 2 }) })
   try {
+    if (process.argv.includes('--hierarchy')) {
+      await seedHierarchy(runtime)
+      return
+    }
     if (!runtime.database?.documents.comments) throw new Error('The active demo database does not provide the comment storage required by the editorial seed.')
     await prepareLocales(runtime)
     const images = await seedMedia(runtime)

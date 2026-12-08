@@ -119,6 +119,7 @@ const collectionRoute = createRoute({
   path: dashboardRoutes.model,
   validateSearch: (search: Record<string, unknown>): SearchState => ({
     stage: search.stage === 'published' ? 'published' : 'draft',
+    parent: typeof search.parent === 'string' ? search.parent : undefined,
     page: positive(search.page),
     publication: search.publication === 'draft' || search.publication === 'published' || search.publication === 'modified' ? search.publication : undefined,
     savedView: typeof search.savedView === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(search.savedView) ? search.savedView : undefined,

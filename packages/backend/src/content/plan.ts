@@ -68,14 +68,18 @@ function projectionBudget(projection: ContentProjection | undefined, parents: nu
   if (depth > CONTENT_QUERY_LIMITS.relationDepth + CONTENT_QUERY_LIMITS.selectionDepth) return CONTENT_QUERY_LIMITS.relationExpansions + 1
   let total = 0
   for (const item of projection.fields) {
-    if (item.mode === 'relation') {
+    if (item.mode === 'hierarchy' && item.hierarchyOperation !== 'path') {
+      const perParent = item.hierarchyOperation === 'parent' ? 1 : item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit + 1
+      const children = parents * perParent
+      total += children + projectionBudget(item.projection, children, depth + 1)
+    } else if (item.mode === 'relation') {
       const perParent = item.field?.hasMany ? item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit + 1 : 1
       const children = parents * perParent
       total += children + projectionBudget(item.projection, children, depth + 1)
     } else if (item.mode === 'nested' && item.field?.type === 'group') {
       total += projectionBudget(item.projection, parents, depth + 1)
     } else if (item.mode === 'nested' && item.field?.type === 'array') {
-      const children = parents * 201
+      const children = parents * (item.limit ?? 201)
       total += children + projectionBudget(item.projection, children, depth + 1)
     } else if (item.mode === 'nested' && item.field?.type === 'blocks') {
       const children = parents * 201
@@ -217,6 +221,12 @@ function parseSort(model: CompiledModel, value: unknown, key?: string): ContentS
     if (typeof entry !== 'string' || !entry || entry.length > 200) invalid('Invalid sort field.', key, `sort.${index}`)
     const descending = entry.startsWith('-')
     const path = (descending ? entry.slice(1) : entry).split('.')
+    if (model.path && path.length === 1 && path[0] === 'path') {
+      if (seen.has('path')) throw new ContentError(400, 'INVALID_SORT', 'Sort field is unavailable.', { path: `sort.${index}`, queryKey: key })
+      seen.add('path')
+      return { field: { name: 'path', path: 'path', type: 'text', dataType: 'string', localized: true,
+        required: true, unique: false, trackChanges: false }, path, direction: descending ? 'desc' : 'asc' }
+    }
     const field = fieldAt(model.fields, path)
     if (!field || !isPublicContentSortField(field) || seen.has(path.join('.'))) {
       throw new ContentError(400, 'INVALID_SORT', 'Sort field is unavailable.', { path: `sort.${index}`, queryKey: key })
@@ -276,6 +286,22 @@ function parseSelection(schema: CompiledSchema, model: CompiledModel, fields: re
       output.push({ name, mode: 'identity', identity: true })
       continue
     }
+    if (fields === model.fields && ((model.path && name === 'path') ||
+      (model.hierarchy && ['parent', 'children', 'ancestors', 'descendants'].includes(name)))) {
+      output.push(projectHierarchyField(schema, model, name as 'path' | 'parent' | 'children' | 'ancestors' | 'descendants',
+        selection, key, `${path}.${name}`, depth, relationDepth))
+      continue
+    }
+    if (model.hierarchy) {
+      const inverse = schema.models.flatMap(source => source.fields
+        .filter(field => field.type === 'relationship' && field.relationTo === model.id && field.inverse === name)
+        .map(field => ({ source, field })))[0]
+      if (inverse && !fields.some(field => field.name === name)) {
+        output.push(projectInverseField(schema, model, name, inverse.source, inverse.field, selection, key,
+          `${path}.${name}`, depth, relationDepth))
+        continue
+      }
+    }
     const field = fields.find(candidate => candidate.name === name)
     if (!field || !isPublicContentProjectionField(schema, field)) throw new ContentError(400, 'INVALID_SELECTION', 'Selected field is unavailable.', { path: `${path}.${name}`, queryKey: key })
     if (selection !== true && (!isRecord(selection) || !isPlainRecord(selection))) invalid('Field selection must be true or an object.', key, `${path}.${name}`)
@@ -305,8 +331,10 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
     const where = directives.$where === undefined ? undefined : parseWhere(schema, target, directives.$where, key, path + '.$where')
     const sort = directives.$sort === undefined ? undefined : parseSort(target, directives.$sort, key)
     const limit = directives.$limit === undefined ? undefined : normalizeNestedLimit(directives.$limit, key, path)
-    if (!field.hasMany && (where || sort?.length || limit !== undefined)) invalid('Nested query directives require a to-many relationship.', key, path)
-    return { name: field.name, field, mode: 'relation', target, projection, ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }) }
+    if (directives.scope !== undefined) invalid('Relation scope is available only for hierarchy inverse relations.', key, `${path}.scope`)
+    if (!field.hasMany && (where || sort?.length || limit !== undefined || directives.scope !== undefined)) invalid('Nested query directives require a to-many relationship.', key, path)
+    return { name: field.name, field, mode: 'relation', target, projection, ...(where ? { where } : {}),
+      ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }) }
   }
   if (field.type === 'richText') {
     if (selection && (Object.keys(selection).length !== 1 || selection.toc !== true)) {
@@ -316,11 +344,22 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
   }
   if (field.type === 'group' || field.type === 'array') {
     const publicChildren = (field.fields ?? []).filter(child => isPublicContentProjectionField(schema, child))
-    const childSelection = selection ?? Object.fromEntries(publicChildren.map(child => [child.name, true]))
-    if (field.type === 'array' && selection && Object.keys(selection).some(name => name.startsWith('$'))) invalid('Array query directives are unsupported.', key, path)
+    let childSelection: ContentSelect | undefined
+    let limit: number | undefined
+    if (field.type === 'array' && selection) {
+      const { directives, fields } = splitNested(selection)
+      if (directives.$where || directives.$sort || directives.scope) invalid('Arrays support only the $limit projection directive.', key, path)
+      limit = directives.$limit === undefined ? undefined : normalizeNestedLimit(directives.$limit, key, path)
+      childSelection = fields
+    } else {
+      if (field.type === 'group' && selection && Object.keys(selection).some(name => name.startsWith('$'))) {
+        invalid('Groups do not accept query directives.', key, path)
+      }
+      childSelection = (selection as ContentSelect | undefined) ?? Object.fromEntries(publicChildren.map(child => [child.name, true]))
+    }
     const projection = publicChildren.length || selection ? parseSelection(schema, model, field.fields ?? [], childSelection as ContentSelect, key, path, depth, false, relationDepth)
       : { fields: [] }
-    return { name: field.name, field, mode: 'nested', projection }
+    return { name: field.name, field, mode: 'nested', projection, ...(limit === undefined ? {} : { limit }) }
   }
   if (field.type === 'blocks') {
     if (!selection) {
@@ -347,8 +386,52 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
   return { name: field.name, field, mode: 'value' }
 }
 
-function splitNested(input: ContentNestedSelect): { directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number }; fields: ContentSelect } {
-  const directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number } = {}
+function projectHierarchyField(schema: CompiledSchema, model: CompiledModel,
+  operation: 'path' | 'parent' | 'children' | 'ancestors' | 'descendants', selection: true | ContentNestedSelect,
+  key: string | undefined, path: string, depth: number, relationDepth: number): ContentProjectionField {
+  if (operation === 'path') {
+    if (!model.path) throw new ContentError(400, 'INVALID_SELECTION', 'A path is unavailable for this collection.', { path, queryKey: key })
+    if (selection !== true) invalid('Generated paths do not accept nested selection.', key, path)
+    return { name: 'path', mode: 'hierarchy', hierarchyOperation: 'path' }
+  }
+  if (!selection || selection === true) {
+    return { name: operation, mode: 'hierarchy', hierarchyOperation: operation, target: model,
+      projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } }
+  }
+  if (relationDepth >= CONTENT_QUERY_LIMITS.relationDepth) limited(path, CONTENT_QUERY_LIMITS.relationDepth, key)
+  const { directives, fields } = splitNested(selection)
+  if (directives.scope) invalid('Relation scope is not available on hierarchy traversal fields.', key, `${path}.scope`)
+  const projection = parseSelection(schema, model, model.fields, fields, key, path, depth + 1, true, relationDepth + 1)
+  const where = directives.$where === undefined ? undefined : parseWhere(schema, model, directives.$where, key, path + '.$where')
+  if (directives.$sort !== undefined) invalid('Hierarchy traversal order follows the stored hierarchy.', key, path)
+  const limit = directives.$limit === undefined ? undefined : normalizeNestedLimit(directives.$limit, key, path)
+  if (['parent', 'ancestors'].includes(operation) && (where || limit !== undefined)) {
+    invalid('Nested query directives are supported only for children and descendants.', key, path)
+  }
+  return { name: operation, mode: 'hierarchy', hierarchyOperation: operation, target: model, projection,
+    ...(where ? { where } : {}), ...(limit === undefined ? {} : { limit }) }
+}
+
+function projectInverseField(schema: CompiledSchema, model: CompiledModel, name: string, target: CompiledModel,
+  field: CompiledField, selection: true | ContentNestedSelect, key: string | undefined, path: string, depth: number,
+  relationDepth: number): ContentProjectionField {
+  if (!field.content?.public || !target.contentPublic) throw new ContentError(400, 'INVALID_SELECTION', 'Related content is unavailable.', { path, queryKey: key })
+  if (selection === true) return { name, field, mode: 'hierarchy', hierarchyOperation: 'inverse', hierarchyScope: 'direct', target,
+    projection: { fields: [{ name: 'id', mode: 'identity', identity: true }] } }
+  if (relationDepth >= CONTENT_QUERY_LIMITS.relationDepth) limited(path, CONTENT_QUERY_LIMITS.relationDepth, key)
+  const { directives, fields } = splitNested(selection)
+  const projection = parseSelection(schema, target, target.fields, fields, key, path, depth + 1, true, relationDepth + 1)
+  const where = directives.$where === undefined ? undefined : parseWhere(schema, target, directives.$where, key, path + '.$where')
+  const sort = directives.$sort === undefined ? undefined : parseSort(target, directives.$sort, key)
+  const limit = directives.$limit === undefined ? undefined : normalizeNestedLimit(directives.$limit, key, path)
+  const scope = directives.scope ?? 'direct'
+  if (scope === 'subtree' && !model.hierarchy) invalid('Subtree scope requires a hierarchical source.', key, `${path}.scope`)
+  return { name, field, mode: 'hierarchy', hierarchyOperation: 'inverse', hierarchyScope: scope, target, projection,
+    ...(where ? { where } : {}), ...(sort ? { sort } : {}), ...(limit === undefined ? {} : { limit }) }
+}
+
+function splitNested(input: ContentNestedSelect): { directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number; scope?: 'direct' | 'subtree' }; fields: ContentSelect } {
+  const directives: { $where?: ContentWhere; $sort?: string | readonly string[]; $limit?: number; scope?: 'direct' | 'subtree' } = {}
   const fields: Record<string, true | ContentNestedSelect> = Object.create(null) as Record<string, true | ContentNestedSelect>
   for (const [name, value] of Object.entries(input)) {
     if (name === '$where') {
@@ -360,6 +443,9 @@ function splitNested(input: ContentNestedSelect): { directives: { $where?: Conte
     } else if (name === '$limit') {
       if (typeof value !== 'number') invalid('Nested $limit must be an integer.', undefined, name)
       directives.$limit = value
+    } else if (name === 'scope') {
+      if (value !== 'direct' && value !== 'subtree') invalid('Relation scope must be direct or subtree.', undefined, name)
+      directives.scope = value
     } else fields[name] = value as true | ContentNestedSelect
   }
   return { directives, fields }
@@ -375,23 +461,31 @@ function normalizeNestedLimit(value: number, key: string | undefined, path: stri
 function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string, path = 'where'): ContentPredicate {
   if (!isRecord(value) || !isPlainRecord(value)) invalid('where must be an object.', key, path)
   let count = 0
-  const parse = (fields: readonly CompiledField[], node: Record<string, unknown>, currentPath: string, depth: number, allowIdentity: boolean): ContentPredicate => {
+  const parse = (fields: readonly CompiledField[], owner: CompiledModel, node: Record<string, unknown>, currentPath: string, depth: number, allowIdentity: boolean): ContentPredicate => {
     count += Object.keys(node).length
     if (depth > CONTENT_QUERY_LIMITS.filterDepth || count > CONTENT_QUERY_LIMITS.filterNodes) limited(currentPath, depth > CONTENT_QUERY_LIMITS.filterDepth ? CONTENT_QUERY_LIMITS.filterDepth : CONTENT_QUERY_LIMITS.filterNodes, key)
     const parts: ContentPredicate[] = []
     for (const [name, condition] of Object.entries(node)) {
       if (forbiddenKeys.has(name)) invalid('Unsafe filter key.', key, `${currentPath}.${name}`)
+      if (allowIdentity && owner.path && name === 'path') {
+        const values = parseOperators(condition, ['equals'], `${currentPath}.path`, key)
+        for (const [, operand] of values) {
+          if (typeof operand !== 'string' || operand.length > 500) invalid('Path filters require a string path.', key, `${currentPath}.path`)
+          parts.push({ kind: 'hierarchy-path', operator: 'equals', value: operand })
+        }
+        continue
+      }
       if (name === 'and' || name === 'or') {
         if (!Array.isArray(condition) || !condition.length) invalid(`${name} requires a non-empty list.`, key, `${currentPath}.${name}`)
         parts.push({ kind: name, predicates: condition.map((item, index) => {
           if (!isRecord(item) || !isPlainRecord(item)) invalid('Logical filter branches must be objects.', key, `${currentPath}.${name}.${index}`)
-          return parse(fields, item, `${currentPath}.${name}.${index}`, depth + 1, allowIdentity)
+          return parse(fields, owner, item, `${currentPath}.${name}.${index}`, depth + 1, allowIdentity)
         }) })
         continue
       }
       if (name === 'not') {
         if (!isRecord(condition) || !isPlainRecord(condition)) invalid('not requires an object.', key, `${currentPath}.not`)
-        parts.push({ kind: 'not', predicate: parse(fields, condition, `${currentPath}.not`, depth + 1, allowIdentity) })
+        parts.push({ kind: 'not', predicate: parse(fields, owner, condition, `${currentPath}.not`, depth + 1, allowIdentity) })
         continue
       }
       if (name === 'id') {
@@ -409,11 +503,20 @@ function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown
       const fieldPath = `${currentPath}.${name}`
       if (field.type === 'group') {
         if (!isRecord(condition) || !isPlainRecord(condition)) invalid('Nested group filters must be objects.', key, fieldPath)
-        parts.push(parse(field.fields ?? [], condition, fieldPath, depth + 1, false))
+        parts.push(parse(field.fields ?? [], owner, condition, fieldPath, depth + 1, false))
         continue
       }
       if (field.type === 'blocks') {
         invalid('Filtering block content is not supported.', key, fieldPath)
+      }
+      if (field.type === 'relationship') {
+        const target = targetModel(schema, field, key, fieldPath)
+        if (target.hierarchy && isRecord(condition) && isPlainRecord(condition) && Object.keys(condition).length === 1 && 'subtree' in condition) {
+          const subtree = condition.subtree
+          if (!isRecord(subtree) || !isPlainRecord(subtree)) invalid('subtree requires a target filter object.', key, `${fieldPath}.subtree`)
+          parts.push({ kind: 'hierarchy-relation', field, target, predicate: parse(target.fields, target, subtree, `${fieldPath}.subtree`, depth + 1, true) })
+          continue
+        }
       }
       if (field.type === 'array' || field.type === 'relationship' && field.hasMany) {
         if (!isRecord(condition) || !isPlainRecord(condition)) invalid('To-many filters require some, none or every.', key, fieldPath)
@@ -422,8 +525,9 @@ function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown
         const [quantifier, nested] = quantifiers[0]!
         if (!isRecord(nested) || !isPlainRecord(nested)) invalid('Quantifier condition must be an object.', key, `${fieldPath}.${quantifier}`)
         const related = field.type === 'relationship'
-        const nestedFields = related ? targetModel(schema, field, key, fieldPath).fields : field.fields ?? []
-        parts.push({ kind: 'quantifier', field, path: [field.name], quantifier: quantifier as 'some' | 'none' | 'every', predicate: parse(nestedFields, nested, `${fieldPath}.${quantifier}`, depth + 1, related) })
+        const target = related ? targetModel(schema, field, key, fieldPath) : owner
+        const nestedFields = related ? target.fields : field.fields ?? []
+        parts.push({ kind: 'quantifier', field, path: [field.name], quantifier: quantifier as 'some' | 'none' | 'every', ...(related ? { target } : {}), predicate: parse(nestedFields, target, nested, `${fieldPath}.${quantifier}`, depth + 1, related) })
         continue
       }
       if (field.type === 'relationship') {
@@ -449,7 +553,7 @@ function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown
           }
           continue
         }
-        parts.push({ kind: 'relation', field, path: [field.name], target, predicate: parse(target.fields, condition, fieldPath, depth + 1, true) })
+        parts.push({ kind: 'relation', field, path: [field.name], target, predicate: parse(target.fields, target, condition, fieldPath, depth + 1, true) })
         continue
       }
       if (!scalarTypes.has(field.type)) invalid('This field type does not support scalar filtering.', key, fieldPath)
@@ -462,7 +566,7 @@ function parseWhere(schema: CompiledSchema, model: CompiledModel, value: unknown
     if (!parts.length) invalid('Filter groups cannot be empty.', key, currentPath)
     return parts.length === 1 ? parts[0]! : { kind: 'and', predicates: parts }
   }
-  return parse(model.fields, value, path, 1, true)
+  return parse(model.fields, model, value, path, 1, true)
 }
 
 function parseOperators(condition: unknown, allowed: readonly string[], path: string, key?: string): [string, unknown][] {

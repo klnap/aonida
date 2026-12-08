@@ -11,9 +11,9 @@ import { mediaKinds, mediaSorts } from '@aonida/backend/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/backend/media'
 import { createImageThumbnail } from '@aonida/backend/media/image-processing'
 import { Hono } from 'hono'
-import { OperationError, canonicalLocaleCode, searchFilename, diffContent, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
+import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
-import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
 import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
@@ -107,7 +107,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     ? runtime.database?.queryPresets : undefined
   const installation = presetStore?.installation().catch(() => undefined)
   const dashboardI18n = resolveDashboardI18n(runtime.config.dashboard?.i18n, runtime.modules.ordered)
-  const models = new Map(runtime.schema.models.map(model => [model.id, projectModel(model)]))
+  const models = new Map(runtime.schema.models.map(model => [model.id, projectModel(model, runtime.schema.models)]))
   // The trusted Playground is the only caller that grants all configured editorial fields.
   const searchGrants = runtime.schema.models.flatMap(model => model.search ? [{
     model: model.id, fields: [...model.search.fields.map(field => field.path), ...(model.search.filename ? [searchFilename] : [])],
@@ -1630,6 +1630,80 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
+  app.get('/api/admin/models/:model/hierarchy', async context => {
+    try {
+      const model = requireHierarchyModel(models, context.req.param('model'))
+      const locale = await hierarchyLocale(runtime, model, context.req.query('locale'))
+      const stage = resolveStage(model, context.req.query('stage'))
+      const snapshot = await runtime.hierarchy.snapshot({ model: model.id, ...(locale ? { locale } : {}), stage })
+      return context.json(projectHierarchySnapshot(snapshot))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/hierarchy', async context => {
+    try {
+      const model = requireHierarchyModel(models, context.req.param('model'))
+      if (resolveStage(model, context.req.query('stage')) === 'published') throw new OperationError('INVALID_OPERATION', 'The published hierarchy is read-only.')
+      const body = await readObjectBody(context.req.raw)
+      const requested = optionalString(body.locale, 'locale') ?? context.req.query('locale')
+      const locale = await hierarchyLocale(runtime, model, requested)
+      const input = readHierarchySave(body)
+      if (requested === 'all' && input.placements && (await runtime.hierarchy.snapshot({ model: model.id, ...(locale ? { locale } : {}) })).mode === 'per-locale') {
+        throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale to organize this hierarchy.', { errorReason: 'localeRequired' })
+      }
+      const snapshot = await runtime.hierarchy.save({
+        ...input, model: model.id, ...(locale ? { locale } : {}), context: dashboardContext,
+      })
+      return context.json(projectHierarchySnapshot(snapshot))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/hierarchy/mode', async context => {
+    try {
+      const model = requireHierarchyModel(models, context.req.param('model'))
+      if (resolveStage(model, context.req.query('stage')) === 'published') throw new OperationError('INVALID_OPERATION', 'The published hierarchy is read-only.')
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['expectedVersion', 'mode', 'referenceLocale', 'locale'])
+      if (body.mode !== 'global' && body.mode !== 'per-locale') throw new OperationError('INVALID_OPERATION', 'Choose a hierarchy mode.')
+      const referenceLocale = body.referenceLocale === undefined ? undefined : canonicalLocaleCode(body.referenceLocale)
+      const locale = await hierarchyLocale(runtime, model, optionalString(body.locale, 'locale') ?? context.req.query('locale'))
+      const snapshot = await runtime.hierarchy.setMode({
+        model: model.id, mode: body.mode, expectedVersion: hierarchyVersion(body.expectedVersion),
+        ...(locale ? { locale } : {}), ...(referenceLocale ? { referenceLocale } : {}), context: dashboardContext,
+      })
+      return context.json(projectHierarchySnapshot(snapshot))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/hierarchy/:id/related', async context => {
+    try {
+      const model = requireHierarchyModel(models, context.req.param('model'))
+      const id = readHierarchyId(context.req.param('id'), 'id')
+      const relation = model.inverseRelations?.find(item => item.name === context.req.query('relation'))
+      if (!relation) throw new OperationError('OPERATION_NOT_FOUND', 'The inverse relation does not exist.')
+      const source = requireModel(models, relation.model)
+      const scope = context.req.query('scope') ?? 'direct'
+      if (scope !== 'direct' && scope !== 'subtree') throw new OperationError('QUERY_VALIDATION_ERROR', 'scope must be direct or subtree.')
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
+      const requested = context.req.query('locale')
+      const locale = await hierarchyLocale(runtime, model, requested)
+      const sourceLocale = source.localization === 'none' ? undefined : await resolveLocale(source, requested === 'all' ? undefined : requested, runtime)
+      const stage = resolveStage(model, context.req.query('stage'))
+      const ids = await runtime.hierarchy.relatedIds({
+        model: model.id, id, ...(locale ? { locale } : {}), stage, scope, sourceModel: source.id, field: relation.field,
+        ...(sourceLocale ? { sourceLocale } : {}),
+      })
+      if (ids.length === 0) return context.json({ docs: [], totalDocs: 0, page, limit, totalPages: 0, translations: {} })
+      const result = await runtime.api.find({
+        model: source.id, ...(sourceLocale ? { locale: sourceLocale } : {}), stage: source.publishing ? stage : 'draft',
+        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit,
+      })
+      return context.json({ ...result, translations: {} })
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/models/:model/documents', async context => {
     try {
       const model = requireModel(models, context.req.param('model'))
@@ -1810,10 +1884,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       if (model.singleton) return errorResponse(context, 400, 'COLLECTION_REQUIRED', `Model "${model.id}" is a singleton.`)
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['locale', 'data'])
+      assertKeys(body, ['locale', 'data', 'parentId'])
       const data = requireData(body.data)
-      const locale = await requestedLocale(model, optionalString(body.locale, 'locale'), runtime)
-      const document = await runtime.api.create({ model: model.id, ...(locale ? { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> })
+      if (body.parentId !== undefined && !model.hierarchy) {
+        throw new OperationError('INVALID_OPERATION', 'Parent selection requires a hierarchical collection.')
+      }
+      const requested = optionalString(body.locale, 'locale')
+      const locale = model.hierarchy ? await hierarchyLocale(runtime, model, requested) : await requestedLocale(model, requested, runtime)
+      if (model.hierarchy && requested === 'all' && (await runtime.hierarchy.snapshot({ model: model.id, ...(locale ? { locale } : {}) })).mode === 'per-locale') {
+        throw new OperationError('INVALID_LOCALIZATION', 'Choose a locale to create a node.', { errorReason: 'localeRequired' })
+      }
+      const input = { model: model.id, ...(locale ? model.localization === 'none' ? { hierarchyLocale: locale } : { locale } : {}), context: dashboardContext, data: data as Record<string, JsonValue> }
+      const document = model.hierarchy
+        ? await runtime.hierarchy.createChild({ ...input, parentId: body.parentId == null ? null : readHierarchyId(body.parentId, 'parentId') })
+        : await runtime.api.create(input)
       return context.json(await readDocumentResult(runtime, model, document.id, document.locale ?? locale, 'draft'), 201)
     } catch (error) { return handleError(context, error) }
   })
@@ -2072,13 +2156,15 @@ function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<Runti
     project,
     projectInitialized: project.initialized,
     setupAvailable: false,
-    models: schema.models.map(model => projectModel(model, project)),
+    models: schema.models.map(model => projectModel(model, schema.models, project)),
   }
 }
 
-function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime['project']['get']>>): DashboardModel {
+function projectModel(model: CompiledModel, models: readonly CompiledModel[], project?: Awaited<ReturnType<Runtime['project']['get']>>): DashboardModel {
   const titleField = model.fields.find(field => field.name === model.search?.titleField) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
     ?? model.fields.find(field => field.type !== 'group' && field.type !== 'array' && field.type !== 'blocks' && field.dataType === 'string')
+  const inverseRelations = models.flatMap(source => source.fields.flatMap(field =>
+    field.relationTo === model.id && field.inverse ? [{ name: field.inverse, model: source.id, field: field.name }] : []))
   return {
     id: model.id,
     label: resolveDashboardText(model.label, 'en') ?? humanize(model.id),
@@ -2093,6 +2179,9 @@ function projectModel(model: CompiledModel, project?: Awaited<ReturnType<Runtime
     } : {}),
     publishing: Boolean(model.publishing),
     searchable: Boolean(model.search),
+    ...(model.hierarchy ? { hierarchy: true } : {}),
+    ...(model.path ? { path: model.path } : {}),
+    ...(inverseRelations.length ? { inverseRelations } : {}),
     ...(model.upload ? { upload: { mimeTypes: model.upload.mimeTypes, maxSizeBytes: model.upload.maxSizeBytes } } : {}),
     fields: model.fields.map(projectField),
     ...(model.admin ? { admin: {
@@ -2157,6 +2246,7 @@ function projectField(field: CompiledField): DashboardField {
       label: resolveDashboardText(option.label, 'en') ?? option.value, ...projectDisplayText({ label: option.label }) })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo } : {}),
     ...(field.hasMany ? { hasMany: field.hasMany } : {}),
+    ...(field.assignment ? { assignment: field.assignment } : {}),
     ...(field.min !== undefined ? { min: field.min } : {}),
     ...(field.max !== undefined ? { max: field.max } : {}),
     ...(field.minLength !== undefined ? { minLength: field.minLength } : {}),
@@ -2428,6 +2518,82 @@ function requireModel(models: ReadonlyMap<string, DashboardModel>, id: string): 
   const model = models.get(id)
   if (!model) throw new OperationError('OPERATION_NOT_FOUND', `Model "${id}" does not exist.`)
   return model
+}
+
+function requireHierarchyModel(models: ReadonlyMap<string, DashboardModel>, id: string): DashboardModel {
+  const model = requireModel(models, id)
+  if (!model.hierarchy) throw new OperationError('OPERATION_NOT_FOUND', 'This collection has no hierarchy.')
+  return model
+}
+
+function projectHierarchySnapshot(snapshot: Awaited<ReturnType<Runtime['hierarchy']['snapshot']>>): HierarchySnapshot {
+  return {
+    mode: snapshot.mode,
+    version: snapshot.version,
+    nodes: snapshot.nodes.map(({ id, parentId, rank, title, icon, path }) => ({
+      id, parentId, rank, title: title ?? id, icon: icon ?? null, path: path ?? null,
+    })),
+  }
+}
+
+async function hierarchyLocale(runtime: Runtime, model: DashboardModel, requested?: string): Promise<string | undefined> {
+  let locale = requested
+  if (requested === 'all') {
+    const project = await runtime.project.get()
+    const applicable = model.localization === 'none' ? project.locales.map(item => item.code) : effectiveModelLocales(model, project)
+    locale = applicable.find(code => code === project.defaultLocale) ?? applicable[0]
+  }
+  if (model.localization !== 'none') return resolveLocale(model, locale, runtime)
+  if (locale === undefined) return undefined
+  const canonical = canonicalLocaleCode(locale)
+  if (!(await runtime.project.get()).locales.some(item => item.code === canonical)) {
+    throw new OperationError('INVALID_LOCALIZATION', 'Choose a registered locale.')
+  }
+  return canonical
+}
+
+function readHierarchyId(value: unknown, name: string): string {
+  if (!isDocumentId(value)) throw new OperationError('INVALID_OPERATION', `${name} must be a document ID.`)
+  return value
+}
+
+function hierarchyVersion(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new OperationError('CONCURRENCY_CONFLICT', 'A valid hierarchy version is required.')
+  }
+  return value
+}
+
+function readHierarchySave(body: Record<string, unknown>) {
+  assertKeys(body, ['expectedVersion', 'placements', 'icon', 'locale'])
+  const expectedVersion = hierarchyVersion(body.expectedVersion)
+  let placements: HierarchyPlacement[] | undefined
+  if (body.placements !== undefined) {
+    if (!Array.isArray(body.placements) || body.placements.length > 10_000) {
+      throw new OperationError('INVALID_OPERATION', 'placements must contain up to 10,000 rows.')
+    }
+    placements = body.placements.map(value => {
+      if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'A placement must be an object.')
+      assertKeys(value, ['id', 'parentId', 'rank'])
+      const { rank } = value
+      if (typeof rank !== 'number' || !Number.isInteger(rank) || rank < 0 || rank > 2_147_483_647) {
+        throw new OperationError('INVALID_OPERATION', 'rank must be a non-negative integer.')
+      }
+      return { id: readHierarchyId(value.id, 'id'), parentId: value.parentId === null ? null : readHierarchyId(value.parentId, 'parentId'), rank }
+    })
+  }
+  let icon: { id: string; value: string | null } | undefined
+  if (body.icon !== undefined) {
+    if (!isRecord(body.icon)) throw new OperationError('INVALID_OPERATION', 'icon must be an object.')
+    assertKeys(body.icon, ['id', 'value'])
+    const { value } = body.icon
+    if (value !== null && (typeof value !== 'string' || !/^Icon[A-Z][A-Za-z0-9]{0,80}$/.test(value))) {
+      throw new OperationError('INVALID_OPERATION', 'Use a Tabler icon identifier or clear the icon.')
+    }
+    icon = { id: readHierarchyId(body.icon.id, 'icon.id'), value }
+  }
+  if (!placements && !icon) throw new OperationError('INVALID_OPERATION', 'Provide placements or an icon change.')
+  return { expectedVersion, ...(placements ? { placements } : {}), ...(icon ? { icon } : {}) }
 }
 
 function humanize(value: string): string {

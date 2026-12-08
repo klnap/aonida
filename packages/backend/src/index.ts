@@ -2,11 +2,11 @@ import { resolveDashboardI18n } from './i18n.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from './registry.js'
 import { compileLogicalSchema } from './schema.js'
 import type { ArrayField, BlocksField, Config, Field, GroupField, MediaAPI, Model, Module, SelectField } from './types.js'
-import type { DatabaseAdapter } from './database/types.js'
+import type { DatabaseAdapter, DatabaseTransaction } from './database/types.js'
 import type { CompiledSchema } from './schema.js'
 import type { RunLocalTransaction } from './operations/local-api.js'
 import { createLocalAPI } from './operations/local-api.js'
-import type { LocalAPI } from './operations/types.js'
+import type { LocalAPI, LocalDocument } from './operations/types.js'
 import { RichTextFeatureRegistry } from './rich-text/features.js'
 import { createMediaAPI } from './media/api.js'
 import { localStorage } from './storage/local.js'
@@ -57,12 +57,14 @@ export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
 export { OperationError as CMSError } from './errors.js'
 export { createArrayItemId, createBlockInstanceId, createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from './identity.js'
+export { hierarchySegment } from './hierarchy.js'
 export type { ArrayItemId, BlockInstanceId, DocumentId, LocalizedDocumentId, OperationId, OperationRecordId, RevisionId } from './identity.js'
 export { FieldRegistry, ModelRegistry, ModuleRegistry }
 export { BlockRegistry }
 export { compileLogicalSchema }
 export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails } from './database/types.js'
+export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
 export { canonicalLocaleCode, defaultLocaleLabel, effectiveModelLocales, inferDirection, modelLocalePolicy, prepareContentLocale } from './localization.js'
 export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult, ProjectAPI } from './localization.js'
@@ -87,6 +89,13 @@ export interface Runtime {
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
   readonly database?: DatabaseAdapter
+  readonly hierarchy: {
+    snapshot(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<import('./database/types.js').HierarchySnapshot>
+    save(input: { readonly model: string; readonly locale?: string; readonly expectedVersion: number; readonly placements?: readonly import('./database/types.js').HierarchyPlacement[]; readonly icon?: { readonly id: string; readonly value: string | null }; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./database/types.js').HierarchySnapshot>
+    setMode(input: { readonly model: string; readonly locale?: string; readonly expectedVersion: number; readonly mode: import('./database/types.js').HierarchyMode; readonly referenceLocale?: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./database/types.js').HierarchySnapshot>
+    relatedIds(input: { readonly model: string; readonly id: string; readonly locale?: string; readonly sourceLocale?: string; readonly stage?: 'draft' | 'published'; readonly scope: 'direct' | 'subtree'; readonly sourceModel: string; readonly field: string }): Promise<readonly string[]>
+    createChild(input: import('./operations/types.js').CreateInput & { readonly parentId: string | null }): Promise<LocalDocument>
+  }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
   readonly api: LocalAPI
@@ -190,6 +199,24 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
   const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI)
   cleanupMedia = cleanup
+  const hierarchy = {
+    snapshot(input: { model: string; locale?: string; stage?: 'draft' | 'published' }) {
+      return requireHierarchy(database).snapshot(input)
+    },
+    save(input: Parameters<NonNullable<DatabaseAdapter['hierarchy']>['save']>[0] & { context?: import('./operations/types.js').OperationContext }) {
+      return requireHierarchy(database).save(input)
+    },
+    async setMode(input: Omit<Parameters<NonNullable<DatabaseAdapter['hierarchy']>['setMode']>[0], 'locales'>) {
+      const state = await database?.localization?.read()
+      return requireHierarchy(database).setMode({ ...input, locales: state?.locales.map(locale => locale.code) ?? [] })
+    },
+    relatedIds(input: Parameters<NonNullable<DatabaseAdapter['hierarchy']>['relatedIds']>[0]) {
+      return requireHierarchy(database).relatedIds(input)
+    },
+    createChild(input: import('./operations/types.js').CreateInput & { readonly parentId: string | null }) {
+      return api.create(input)
+    },
+  }
   return {
     config: normalized,
     fields,
@@ -204,6 +231,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
+    hierarchy,
     ...(database ? { database } : {}),
     logger,
     signal: lifecycle.signal,
@@ -219,6 +247,12 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       return closing
     },
   }
+}
+
+function requireHierarchy(source: DatabaseAdapter | DatabaseTransaction | undefined): NonNullable<DatabaseAdapter['hierarchy']> {
+  const hierarchy = source && 'hierarchy' in source ? source.hierarchy : undefined
+  if (!hierarchy) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database adapter does not support hierarchy.')
+  return hierarchy
 }
 
 /** @deprecated Use Runtime. */

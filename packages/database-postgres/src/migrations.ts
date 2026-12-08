@@ -10,6 +10,7 @@ import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
+import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
 
 /**
  * Migration history. Every application owns a folder of immutable history:
@@ -236,7 +237,20 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
   try {
     const diff = await orm.schema.getUpdateSchemaMigrationSQL({ wrap: false, safe: true, dropTables: false })
     const split = (text: string) => text.split(/;\s*\n/).map(statement => statement.trim().replace(/;$/, '')).filter(Boolean)
-    return split(diff.up)
+    const hierarchical = options.schema.models.filter(entry => entry.model.hierarchy)
+    if (!hierarchical.length) return split(diff.up)
+    const db = databaseOf(orm.em)
+    const [existing] = await db.execute(sql`SELECT
+      to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS settings,
+      to_regclass('public.cms_hierarchy_nodes') IS NOT NULL AS nodes`)
+    if (!existing || existing.settings !== existing.nodes) {
+      throw new MigrationHistoryError('Hierarchy storage is incomplete. Resolve the existing hierarchy migration before generating another migration.')
+    }
+    const configured = existing.settings
+      ? new Set((await db.execute(sql`SELECT model FROM cms_hierarchy_settings`)).map(row => String(row.model)))
+      : new Set<string>()
+    const roots = hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements)
+    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots]
   } finally { await orm.close() }
 }
 

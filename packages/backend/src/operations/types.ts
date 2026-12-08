@@ -35,6 +35,7 @@ export interface LifecycleLocaleMetadata {
   readonly publishedAt?: string
   readonly hasLocalizedChanges: boolean
   readonly hasSharedChanges: boolean
+  readonly hasHierarchyChanges?: boolean
 }
 
 export interface LifecycleMetadata {
@@ -81,6 +82,7 @@ export interface LocalizationWorkspace {
 
 export interface LocalizationVariant {
   readonly locale: string
+  readonly hasHierarchyChanges?: boolean
   readonly values: Readonly<Record<string, JsonValue>> | null
   readonly status: LifecycleStatus
   readonly published: boolean
@@ -144,6 +146,9 @@ export interface CreateInput {
   readonly model: string
   /** Optional server-selected document identity; callers normally omit this. */
   readonly id?: string
+  readonly parentId?: string | null
+  /** Placement locale for a hierarchy whose content fields are shared. */
+  readonly hierarchyLocale?: string
   readonly locale?: string
   readonly metadata?: Readonly<Record<string, JsonValue>>
   readonly data: Readonly<Record<string, JsonValue>>

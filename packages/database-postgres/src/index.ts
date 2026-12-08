@@ -18,6 +18,7 @@ export type { MigrateOptions, MigrateResult, SchemaDiffOptions, CreateMigrationO
 import type { Database, Executor, SQL } from './orm/index.js'
 import { ContentError, OperationError, canonicalLocaleCode, effectiveModelLocales, prepareContentLocale, createArrayItemId, createBlockInstanceId, isDocumentId } from '@aonida/backend'
 import { postgresContentSession } from './content.js'
+import { postgresHierarchy, validateAssignmentsAfterMove, validatePostgresPaths } from './hierarchy.js'
 import { editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
 import type {
   CompiledField,
@@ -92,10 +93,12 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
   }
   const localization = makeLocalization(observeQueries(db, options.onQuery), models)
   const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
   return {
     id: 'postgres',
     capabilities,
     documents,
+    hierarchy,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     operations: {
@@ -474,6 +477,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   const localization = makeLocalization(executor, models)
   const media = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(executor, models, extractData) : undefined
   return {
+    hierarchy: postgresHierarchy(executor, models, atomic),
     localization,
     ...(media ? { media: media.operations } : {}),
     comments: postgresComments(executor),
@@ -595,7 +599,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
       return safeOperation('create document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const row = await insertDocument(transaction, model, model.document, 'document', input.id, undefined, undefined, input.data)
+        const row = await insertDocument(transaction, models, model, model.document, 'document', input.id, undefined, undefined, input.data)
         return storedDocument(transaction, input.model, model, model.document, row)
       }))
     },
@@ -611,7 +615,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
       return safeOperation('update document', () => atomic(async transaction => {
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
-        const row = await updateDocument(transaction, model, model.document, 'document', input.id, undefined, input.data)
+        const row = await updateDocument(transaction, models, model, model.document, 'document', input.id, undefined, input.data)
         return storedDocument(transaction, input.model, model, model.document, row)
       }))
     },
@@ -623,7 +627,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         const table = getLocalizedTable(model)
         const registry = makeLocalization(transaction, models)
         await assertLocaleAllowed(registry, model.model, input.locale)
-        const row = await insertDocument(transaction, model, table, 'localized', input.id, input.parentId, input.locale, input.data)
+        const row = await insertDocument(transaction, models, model, table, 'localized', input.id, input.parentId, input.locale, input.data)
         return storedLocalized(transaction, input.model, model, table, row)
       }))
     },
@@ -644,7 +648,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         const table = getLocalizedTable(model)
         const registry = makeLocalization(transaction, models)
         await assertLocaleAllowed(registry, model.model, input.locale)
-        const row = await updateDocument(transaction, model, table, 'localized', input.id, input.locale, input.data)
+        const row = await updateDocument(transaction, models, model, table, 'localized', input.id, input.locale, input.data)
         return storedLocalized(transaction, input.model, model, table, row)
       }))
     },
@@ -793,8 +797,8 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         const published = stageModel(model, 'published')
         const existing = await selectOne(transaction, published.document, input.id)
         if (!existing || input.includeShared || model.model.localization === 'none') {
-          if (existing) await updateDocument(transaction, published, published.document, 'document', input.id, undefined, input.shared)
-          else await insertDocument(transaction, published, published.document, 'document', input.id, undefined, undefined, input.shared)
+          if (existing) await updateDocument(transaction, models, published, published.document, 'document', input.id, undefined, input.shared)
+          else await insertDocument(transaction, models, published, published.document, 'document', input.id, undefined, undefined, input.shared)
           await transaction.execute(sql`UPDATE ${sql.identifier(published.document.name)} SET ${sql.identifier('published_at')} = ${input.publishedAt} WHERE ${sql.identifier('id')} = ${input.id}`)
         }
         if (input.locale) {
@@ -802,8 +806,8 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
           await assertLocaleAllowed(registry, model.model, locale)
           if (!input.localeId || !input.localized) throw new OperationError('DATABASE_OPERATION_ERROR', 'Localized publication requires the working locale ID and values.')
           const current = firstRow(await transaction.execute(sql`SELECT * FROM ${sql.identifier(published.localized!.name)} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} = ${locale} LIMIT 1`))
-          if (current) await updateDocument(transaction, published, published.localized!, 'localized', String(current.id), locale, input.localized)
-          else await insertDocument(transaction, published, published.localized!, 'localized', input.localeId, input.id, locale, input.localized)
+          if (current) await updateDocument(transaction, models, published, published.localized!, 'localized', String(current.id), locale, input.localized)
+          else await insertDocument(transaction, models, published, published.localized!, 'localized', input.localeId, input.id, locale, input.localized)
           await transaction.execute(sql`UPDATE ${sql.identifier(published.localized!.name)} SET ${sql.identifier('published_at')} = ${input.publishedAt} WHERE ${sql.identifier('parent_id')} = ${input.id} AND ${sql.identifier('locale')} = ${locale}`)
         }
       }))
@@ -942,7 +946,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
   }
 }
 
-async function insertDocument(executor: Executor, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, parentId: string | undefined, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
+async function insertDocument(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, parentId: string | undefined, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   const names = ['id', ...(parentId !== undefined ? ['parent_id'] : []), ...(locale !== undefined ? ['locale'] : []), ...columns.map(column => column.name)]
@@ -951,11 +955,12 @@ async function insertDocument(executor: Executor, model: PostgresModelSchema, ta
   const query = sql`INSERT INTO ${sql.identifier(table.name)} (${sql.join(names.map(name => sql.identifier(name)), sql`, `)}) VALUES (${sql.join(values, sql`, `)}) RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `Insert into "${table.name}" returned no row.`)
-  await writeRelations(executor, model.relations, table, id, flattened.relations)
+  await writeRelations(executor, models, model, model.relations, table, id, locale, flattened.relations)
+  if (model.model.path && flattened.values.has('slug')) await validatePostgresPaths(executor, models, model.model.id, locale, model.publishedDocument?.name === table.name || model.publishedLocalized?.name === table.name ? 'published' : 'draft')
   return row
 }
 
-async function updateDocument(executor: Executor, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
+async function updateDocument(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, model: PostgresModelSchema, table: PhysicalTable, scope: Scope, id: string, locale: string | undefined, data: DocumentData): Promise<Record<string, unknown>> {
   const flattened = flattenDocumentData(model.model.fields, data, scope)
   const columns = table.columns.filter(column => column.fieldPath && flattened.values.has(pathKey(column.fieldPath)))
   const relationChanges = [...flattened.relations.keys()]
@@ -980,19 +985,28 @@ async function updateDocument(executor: Executor, model: PostgresModelSchema, ta
   const query = sql`UPDATE ${sql.identifier(table.name)} SET ${sql.join(assignments, sql`, `)} WHERE ${where} RETURNING *`
   const row = firstRow(await executor.execute(query))
   if (!row) throw new OperationError('DATABASE_OPERATION_ERROR', `No document with id "${id}" exists in "${table.name}".`)
-  await writeRelations(executor, model.relations, table, id, flattened.relations)
+  await writeRelations(executor, models, model, model.relations, table, id, locale, flattened.relations)
+  if (model.model.path && flattened.values.has('slug')) await validatePostgresPaths(executor, models, model.model.id, locale, model.publishedDocument?.name === table.name || model.publishedLocalized?.name === table.name ? 'published' : 'draft')
   return row
 }
 
-async function writeRelations(executor: Executor, relations: readonly PhysicalRelation[], sourceTable: PhysicalTable, sourceId: string, values: ReadonlyMap<string, readonly string[]>): Promise<void> {
+async function writeRelations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, model: PostgresModelSchema, relations: readonly PhysicalRelation[], sourceTable: PhysicalTable, sourceId: string, locale: string | undefined, values: ReadonlyMap<string, readonly string[]>): Promise<void> {
   for (const relation of relations) {
     if (relation.sourceTable !== sourceTable.name || !values.has(pathKey(relation.path))) continue
     const ids = values.get(pathKey(relation.path))!
     if (new Set(ids).size !== ids.length) throw new OperationError('DATABASE_OPERATION_ERROR', `Relationship "${relation.sourceModel}.${relation.field.path}" contains duplicate targets.`)
+    if (relation.field.assignment === 'non-overlapping') {
+      await executor.execute(sql`INSERT INTO cms_hierarchy_settings (model) VALUES (${relation.targetModel}) ON CONFLICT DO NOTHING`)
+      await executor.execute(sql`SELECT model FROM cms_hierarchy_settings WHERE model = ${relation.targetModel} FOR SHARE`)
+    }
     const table = sql.identifier(relation.name)
     await executor.execute(sql`DELETE FROM ${table} WHERE ${sql.identifier('source_id')} = ${sourceId}`)
     for (const [position, targetId] of ids.entries()) {
       await executor.execute(sql`INSERT INTO ${table} (${sql.identifier('source_id')}, ${sql.identifier('target_id')}, ${sql.identifier('position')}) VALUES (${sourceId}, ${targetId}, ${position})`)
+    }
+    if (relation.field.assignment === 'non-overlapping') {
+      const stage = model.publishedDocument?.name === sourceTable.name || model.publishedLocalized?.name === sourceTable.name ? 'published' : 'draft'
+      await validateAssignmentsAfterMove(executor, models, relation.targetModel, locale, stage)
     }
   }
 }

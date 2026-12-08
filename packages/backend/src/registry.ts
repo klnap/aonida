@@ -222,6 +222,10 @@ function validateModelShape(model: Model): void {
   }
   if (model.localization !== undefined && !['none', 'field', 'document'].includes(model.localization)) fail('INVALID_MODEL', `Model "${model.id}" has invalid localization mode "${String(model.localization)}".`)
   if ('upload' in model && model.upload !== undefined && typeof model.upload !== 'boolean' && (typeof model.upload !== 'object' || model.upload === null)) fail('INVALID_MODEL', `Model "${model.id}" upload must be a boolean or options object.`)
+  if (model.hierarchy !== undefined && model.hierarchy !== true) fail('INVALID_MODEL', `Model "${model.id}" hierarchy must be true when configured.`)
+  if (model.path !== undefined && (!isObject(model.path) || Object.keys(model.path).some(key => key !== 'mode') || !['slug', 'path'].includes(model.path.mode as string))) fail('INVALID_MODEL', `Model "${model.id}" path.mode must be "slug" or "path".`)
+  if (model.hierarchy && (model.singleton || ('upload' in model && model.upload))) fail('INVALID_MODEL', `Hierarchy can only be enabled on an ordinary collection, not "${model.id}".`)
+  if (model.path?.mode === 'path' && !model.hierarchy) fail('INVALID_MODEL', `Path mode "path" requires hierarchy on "${model.id}".`)
   if (model.singleton && 'upload' in model && model.upload) fail('INVALID_MODEL', `Singleton "${model.id}" cannot enable uploads.`)
   if ('upload' in model && model.upload && model.publishing) fail('INVALID_MODEL', `Upload collection "${model.id}" cannot enable publishing until media file reference lifecycle is supported.`)
   if ('upload' in model && model.upload && (model.localization ?? 'document') !== 'none') fail('INVALID_MODEL', `Upload collection "${model.id}" currently requires localization: "none".`)
@@ -332,7 +336,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
-    relationship: ['relationTo', 'hasMany'],
+    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
   }
@@ -380,6 +384,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (!field.relationTo.trim()) fail('INVALID_FIELD', `relationTo at "${path}.${field.name}" cannot be empty.`)
     if (field.hasMany !== undefined && typeof field.hasMany !== 'boolean') fail('INVALID_FIELD', `hasMany at "${path}.${field.name}" must be a boolean.`)
     if (field.hasMany && field.unique) fail('INVALID_FIELD', `A hasMany relationship cannot be unique at "${path}.${field.name}".`)
+    if (field.inverse !== undefined && (typeof field.inverse !== 'string' || !/^[a-z][a-zA-Z0-9_]*$/.test(field.inverse))) fail('INVALID_FIELD', `inverse at "${path}.${field.name}" must be a field name.`)
+    if (field.assignment !== undefined && (field.assignment !== 'non-overlapping' || field.hasMany !== true)) fail('INVALID_FIELD', `assignment at "${path}.${field.name}" only supports "non-overlapping" on hasMany relationships.`)
   }
   if (field.defaultValue !== undefined) validateDefault(field.defaultValue, definition.dataType, field, path)
   if (field.type === 'richText' && 'editor' in field && field.editor !== undefined) {

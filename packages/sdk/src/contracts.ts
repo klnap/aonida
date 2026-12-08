@@ -25,6 +25,10 @@ export interface PublicQueryField {
   options?: readonly string[]
   relationTo?: string
   hasMany?: boolean
+  /** Operation-backed virtual field used by a hierarchy-enabled collection. */
+  hierarchyOperation?: 'path' | 'parent' | 'children' | 'ancestors' | 'descendants'
+  /** Optional relation result scope for hierarchical inverse relations. */
+  hierarchyScope?: 'direct' | 'subtree'
   fields?: readonly PublicQueryField[]
   blocks?: readonly { id: string; fields: readonly PublicQueryField[] }[]
   media?: readonly string[]
@@ -33,7 +37,7 @@ export interface PublicQuerySchema {
   locales: readonly string[]
   defaultLocale?: string
   cursor: boolean
-  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; fields: readonly PublicQueryField[] }[]
+  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
 }
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }

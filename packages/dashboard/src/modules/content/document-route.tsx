@@ -52,8 +52,10 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { Page } from '../../layouts/page.js'
+import { HierarchyIcon, IconPicker, TreePicker } from './hierarchy-components.js'
+import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
 import { RecordNavigator } from './record-navigator.js'
-import { RelatedDocuments } from './relationship-picker.js'
+import { HierarchyRelatedDocuments, RelatedDocuments } from './relationship-picker.js'
 import type { RelatedDocumentRequest } from './relationship-picker.js'
 import { DocumentJsonModal } from './document-json-modal.js'
 type UI = ReactNode
@@ -116,6 +118,11 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const dashboardClient = useDashboardClient()
   const bootstrap = useBootstrap().data
   const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true
+  const hierarchyQuery = useQuery({
+    queryKey: ['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, stage],
+    enabled: model.hierarchy === true && Boolean(documentId),
+    queryFn: ({ signal }) => dashboardClient.hierarchy(model.id, { locale: allLocales ? 'all' : locale, stage }, signal),
+  })
   const navigate = useNavigate()
   const router = useRouter()
   const prompt = useDashboardPrompt()
@@ -202,7 +209,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     }
     const includeShared = Boolean(savedWorkspace?.hasSharedChanges && (scope === allLocaleOption || variant?.hasLocalizedChanges === false))
     if (scope === allLocaleOption && savedWorkspace && !savedWorkspace.hasSharedChanges &&
-      !savedWorkspace.locales.some(item => item.values && (!item.published || item.hasLocalizedChanges))) {
+      !savedWorkspace.locales.some(item => item.values && (!item.published || item.hasLocalizedChanges || item.hasHierarchyChanges))) {
       toast.info(message('publishing.nothingToPublish'))
       return false
     }
@@ -385,6 +392,21 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }} /> : <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-muted-foreground [&>span]:max-w-96 [&>strong]:text-foreground min-h-56 justify-center rounded-md border border-border bg-background"><icons.content.file /><strong>{singleton ? t('editor.document.singletonMissing') : t('editor.document.notFound')}</strong><span>{singleton ? t('editor.document.singletonNotCreated') : stage === 'published' ? t('editor.document.publishedMissing') : t('errors.notFound')}</span>{stage === 'published' && <Button variant="secondary" onClick={() => setStage('draft')}>{t('editor.document.viewWorking')}</Button>}</div>
   const canWriteRelated = (id: string) => stage === 'draft' && bootstrap?.mutationsAllowed === true &&
     Boolean(bootstrap.models.some(candidate => candidate.id === id && !candidate.singleton && !candidate.upload))
+  const tree = hierarchyQuery.data
+  const hierarchyNode = tree?.nodes.find(node => node.id === documentId)
+  const activeTreeLocale = allLocales ? 'all' : locale
+  const editPlacement = writable && !onCloseGuard && (!allLocales || tree?.mode === 'global')
+  const updateHierarchy = (changes: Pick<Parameters<DashboardClient['saveHierarchy']>[1], 'placements' | 'icon'>) => {
+    if (!tree || !writable) return
+    void dashboardClient.saveHierarchy(model.id, { ...changes, locale: activeTreeLocale, expectedVersion: tree.version })
+      .then(snapshot => {
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy', model.id] })
+        queryClient.setQueryData(['dashboard', 'hierarchy', model.id, activeTreeLocale, stage], snapshot)
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'document', model.id] })
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
+        void queryClient.invalidateQueries({ queryKey: ['dashboard', 'hierarchy-related', model.id] })
+      }).catch(setActionError)
+  }
   return <Page>
     {actionError !== undefined && <Text size="small" className="text-destructive" role="alert">{messageText(t, actionError)}</Text>}
     <RelatedDocuments.Provider value={onCloseGuard ? null : {
@@ -405,6 +427,38 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           {editor}
         </>}
     </RelatedDocuments.Provider>
+    {tree && hierarchyNode && <section className="grid gap-3 border-t border-border py-5">
+      <div className="flex items-center justify-between gap-3">
+        <Heading level="h2" className="text-sm">{t('hierarchy.details')}</Heading>
+        {writable ? <IconPicker value={hierarchyNode.icon} label={t('hierarchy.icons.choose')}
+          onChange={value => updateHierarchy({ icon: { id: hierarchyNode.id, value } })} /> : <HierarchyIcon name={hierarchyNode.icon} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Text size="small" className="text-muted-foreground">{t('hierarchy.parent')}</Text>
+        <Text size="small">{tree.nodes.find(node => node.id === hierarchyNode.parentId)?.title ?? t('hierarchy.root')}</Text>
+        {editPlacement && <TreePicker label={t('hierarchy.chooseParent')} triggerLabel={t('hierarchy.chooseParent')} allowRoot
+          nodes={tree.nodes.filter(node => node.id !== hierarchyNode.id && !isHierarchyDescendant(tree.nodes, node.id, hierarchyNode.id))}
+          value={hierarchyNode.parentId ? [hierarchyNode.parentId] : []}
+          onChange={ids => {
+            const parentId = ids[0] ?? null
+            if (parentId === hierarchyNode.parentId) return
+            const rank = tree.nodes.filter(node => node.parentId === parentId).length
+            updateHierarchy({ placements: placeHierarchyNode(tree.nodes, hierarchyNode.id, parentId, rank).map(({ id, parentId, rank }) => ({ id, parentId, rank })) })
+          }} />}
+      </div>
+      {model.path && <div className="flex flex-wrap items-center gap-2 text-sm"><Text size="small" className="text-muted-foreground">{t('hierarchy.path')}</Text><code className="wrap-anywhere">{hierarchyNode.path ?? t('hierarchy.noPath')}</code></div>}
+      {tree.nodes.some(node => node.parentId === hierarchyNode.id) && <div className="grid gap-1">
+        <Text size="small" className="text-muted-foreground">{t('hierarchy.children')}</Text>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          {tree.nodes.filter(node => node.parentId === hierarchyNode.id).sort((a, b) => a.rank - b.rank)
+            .map(node => <li key={node.id}><Link to={dashboardRoutes.document} params={{ model: model.id, id: node.id }}
+              search={{ locale: activeTreeLocale, stage }} className="inline-flex items-center gap-1.5 text-sm hover:underline">
+              <HierarchyIcon name={node.icon} />{node.title}
+            </Link></li>)}
+        </ul>
+      </div>}
+    </section>}
+    {model.hierarchy && documentId && model.inverseRelations?.length && <HierarchyRelatedDocuments model={model} id={documentId} locale={allLocales ? 'all' : locale} stage={stage} />}
     {unpublishImpact && <RemovalImpactDrawer title={t('editor.document.unpublishBlocked')} impact={unpublishImpact} onClose={() => setUnpublishImpact(undefined)} />}
     {related && bootstrap && <RelatedDocumentOverlay key={JSON.stringify([related.model, related.locale, related.kind === 'create' ? null : related.id])}
       request={related} stage={stage} bootstrap={bootstrap} onClose={() => setRelated(null)} />}

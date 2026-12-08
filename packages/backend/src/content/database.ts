@@ -44,26 +44,50 @@ export function contentFieldUsage(input: ContentQuery): ReadonlyMap<string, Read
     if (!required.has(model)) required.set(model, new Set())
     required.get(model)!.add(field.path)
   }
-  const where = (model: string, test: ContentPredicate | undefined): void => {
-    if (!test || test.kind === 'identity') return
-    if (test.kind === 'and' || test.kind === 'or') { test.predicates.forEach(child => where(model, child)); return }
-    if (test.kind === 'not') { where(model, test.predicate); return }
+  const where = (model: string, test: ContentPredicate | undefined, definition: CompiledModel = input.model): void => {
+    if (!test || test.kind === 'identity' || test.kind === 'hierarchy-path') {
+      if (test?.kind === 'hierarchy-path') {
+        const slug = definition.id === model ? definition.fields.find(field => field.name === 'slug') : undefined
+        if (slug) add(model, slug)
+      }
+      return
+    }
+    if (test.kind === 'and' || test.kind === 'or') { test.predicates.forEach(child => where(model, child, definition)); return }
+    if (test.kind === 'not') { where(model, test.predicate, definition); return }
     if ('field' in test) add(model, test.field)
-    if (test.kind === 'relation') where(test.target.id, test.predicate)
-    if (test.kind === 'quantifier') where(test.field.type === 'relationship' && test.field.relationTo ? test.field.relationTo : model, test.predicate)
+    if (test.kind === 'relation') where(test.target.id, test.predicate, test.target)
+    if (test.kind === 'hierarchy-relation') where(test.target.id, test.predicate, test.target)
+    if (test.kind === 'quantifier') {
+      where(test.target?.id ?? model, test.predicate, test.target ?? definition)
+    }
   }
-  const project = (model: string, projection: ContentProjection | undefined): void => {
+  const project = (model: string, projection: ContentProjection | undefined, definition: CompiledModel = input.model): void => {
     for (const item of projection?.fields ?? []) {
-      if (item.field) add(model, item.field)
+      if (item.field) add(item.hierarchyOperation === 'inverse' && item.target ? item.target.id : model, item.field)
+      if (item.hierarchyOperation === 'path') {
+        const slug = definition.id === model ? definition.fields.find(field => field.name === 'slug') : undefined
+        if (slug) add(model, slug)
+      }
       const target = item.target?.id ?? model
-      project(target, item.projection)
-      where(target, item.where)
-      item.sort?.forEach(sort => add(target, sort.field))
+      const targetModel = item.target ?? definition
+      project(target, item.projection, targetModel)
+      where(target, item.where, targetModel)
+      item.sort?.forEach(sort => {
+        if (sort.path.join('.') === 'path') {
+          const slug = targetModel.id === target ? targetModel.fields.find(field => field.name === 'slug') : undefined
+          if (slug) add(target, slug)
+        } else add(target, sort.field)
+      })
       Object.values(item.blocks ?? {}).forEach(block => project(model, block))
     }
   }
-  where(input.model.id, input.where)
-  project(input.model.id, input.projection)
-  input.sort.forEach(sort => add(input.model.id, sort.field))
+  where(input.model.id, input.where, input.model)
+  project(input.model.id, input.projection, input.model)
+  input.sort.forEach(sort => {
+    if (sort.path.join('.') === 'path') {
+      const slug = input.model.fields.find(field => field.name === 'slug')
+      if (slug) add(input.model.id, slug)
+    } else add(input.model.id, sort.field)
+  })
   return required
 }

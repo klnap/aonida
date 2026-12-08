@@ -45,7 +45,28 @@ export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, local
   })
   return { locales: localization.locales, ...(localization.defaultLocale ? { defaultLocale: localization.defaultLocale } : {}), cursor, models: schema.models.filter(model => exposed.has(model.id)).map(model => {
     const searchFields = publicSearchFields(model).map(entry => entry.path)
+    const hierarchyFields: PublicQueryField[] = [
+      ...(model.path ? [{ name: 'path', type: 'text', dataType: 'string', localized: true, required: false,
+        nullable: true, filterable: true, filter: ['equals'], sort: true, hierarchyOperation: 'path' as const }] : []),
+      ...(model.hierarchy ? [
+      { name: 'parent', type: 'relationship', dataType: 'relationship', localized: false, required: false, nullable: true,
+        filterable: false, filter: [], sort: false, relationTo: model.id, hierarchyOperation: 'parent' as const },
+      { name: 'children', type: 'relationship', dataType: 'relationship', localized: false, required: false, nullable: false,
+        filterable: false, filter: [], sort: false, relationTo: model.id, hasMany: true, hierarchyOperation: 'children' as const },
+      { name: 'ancestors', type: 'relationship', dataType: 'relationship', localized: false, required: false, nullable: false,
+        filterable: false, filter: [], sort: false, relationTo: model.id, hasMany: true, hierarchyOperation: 'ancestors' as const },
+      { name: 'descendants', type: 'relationship', dataType: 'relationship', localized: false, required: false, nullable: false,
+        filterable: false, filter: [], sort: false, relationTo: model.id, hasMany: true, hierarchyOperation: 'descendants' as const },
+      ] : []),
+    ]
     return { id: model.id, singleton: model.singleton, publishing: model.publishing, localization: model.localization,
-      fields: fields(model.fields), search: searchFields.length > 0, searchFields }
+      ...(model.hierarchy ? { hierarchy: true as const } : {}), ...(model.path ? { path: model.path } : {}),
+      fields: [...fields(model.fields), ...(model.hierarchy ? schema.models.filter(source => source.contentPublic).flatMap(source => source.fields.filter(candidate =>
+        candidate.type === 'relationship' && candidate.relationTo === model.id && candidate.inverse && candidate.content?.public
+      ).map(candidate => ({
+        name: candidate.inverse!, type: 'relationship', dataType: 'relationship', localized: false, required: false,
+        nullable: false, filterable: false, filter: [], sort: false, relationTo: source.id, hasMany: true,
+        hierarchyScope: 'subtree' as const,
+      }))) : []), ...hierarchyFields], search: searchFields.length > 0, searchFields }
   }) }
 }

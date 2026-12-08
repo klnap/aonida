@@ -15,6 +15,7 @@ import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/br
 import type { ModelLocalePolicy } from '@aonida/backend/browser'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/backend/browser'
 import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@aonida/backend/dashboard-contract'
+import type { HierarchySnapshot } from '@aonida/backend/dashboard-contract'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/backend/browser'
 import { isDocumentId } from '@aonida/backend/browser'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
@@ -308,6 +309,27 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/documents?${query}`, signal, isFindResult)
   }
 
+  hierarchy(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published' }, signal?: AbortSignal): Promise<HierarchySnapshot> {
+    const query = new URLSearchParams()
+    if (params.locale) query.set('locale', params.locale)
+    if (params.stage) query.set('stage', params.stage)
+    return this.#request(`/models/${encodeURIComponent(model)}/hierarchy?${query}`, signal, isHierarchySnapshot)
+  }
+
+  saveHierarchy(model: string, input: { locale?: string | undefined; expectedVersion: number; placements?: readonly { id: string; parentId: string | null; rank: number }[]; icon?: { id: string; value: string | null } }): Promise<HierarchySnapshot> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/hierarchy`, 'PUT', input, isHierarchySnapshot)
+  }
+
+  setHierarchyMode(model: string, input: { expectedVersion: number; mode: 'global' | 'per-locale'; referenceLocale?: string; locale?: string }): Promise<HierarchySnapshot> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/hierarchy/mode`, 'PUT', input, isHierarchySnapshot)
+  }
+
+  relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; page: number }, signal?: AbortSignal): Promise<DashboardFindResult> {
+    const query = new URLSearchParams({ stage: params.stage, scope: params.scope, relation: params.relation, page: String(params.page) })
+    if (params.locale) query.set('locale', params.locale)
+    return this.#request(`/models/${encodeURIComponent(model)}/hierarchy/${encodeURIComponent(id)}/related?${query}`, signal, isFindResult)
+  }
+
   editorialFeed(mode: EditorialFeedMode, locale: string | undefined, allLocales: boolean, signal?: AbortSignal): Promise<{ entries: readonly EditorialFeedEntry[] }> {
     const query = new URLSearchParams({ mode })
     if (allLocales) query.set('workspace', 'all')
@@ -365,7 +387,7 @@ export class DashboardClient {
     return this.#request(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translations?stage=${stage}`, signal, isTranslationDetails)
   }
 
-  createDocument(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>> }): Promise<DashboardDocumentResult> {
+  createDocument(model: string, input: { locale?: string; data: Readonly<Record<string, unknown>>; parentId?: string | null }): Promise<DashboardDocumentResult> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, isDocumentResult)
   }
 
@@ -598,6 +620,11 @@ function isWorkspace(value: unknown): boolean {
 function isTranslationDetails(value: unknown): value is DashboardTranslationDetails { return isRecord(value) && isString(value.id) && Array.isArray(value.translations) && value.translations.every(isTranslation) }
 function isFindResult(value: unknown): value is DashboardFindResult {
   return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isDocument) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) && isRecord(value.translations) && Object.values(value.translations).every(isNumber)
+}
+function isHierarchySnapshot(value: unknown): value is HierarchySnapshot {
+  return isRecord(value) && (value.mode === 'global' || value.mode === 'per-locale') && isNumber(value.version) && Array.isArray(value.nodes) &&
+    value.nodes.every(node => isRecord(node) && isString(node.id) && (node.parentId === null || isString(node.parentId)) && isNumber(node.rank) &&
+      isString(node.title) && (node.icon === null || isString(node.icon)) && (node.path === null || isString(node.path)))
 }
 function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && isString(value.scope) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
 function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }

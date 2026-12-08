@@ -6,6 +6,7 @@ import { Settings } from './models/settings.js'
 import { Assets } from './models/assets.js'
 import { Downloads } from './models/downloads.js'
 import { Pages } from './models/pages.js'
+import { Products } from './models/products.js'
 
 const cursorSecret = process.env.CONTENT_CURSOR_SECRET
 if (cursorSecret !== undefined && Buffer.byteLength(cursorSecret) < 32) {
@@ -21,7 +22,7 @@ const articles: typeof Articles = localDeliveryEnabled ? {
 } : Articles
 
 export const config: Config = {
-  models: [articles, Categories, Pages, Settings, Assets, Downloads],
+  models: [articles, Categories, Products, Pages, Settings, Assets, Downloads],
   modules: [Example],
   ...(cursorSecret ? { contentAPI: { cursorSecret } } : {}),
 }

@@ -111,11 +111,21 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
   function predicate(entry: Scope, test: ContentPredicate, view: View, element?: Element): SQL {
     switch (test.kind) {
       case 'identity': return compare(qualified(entry.name, 'logical_id'), test.operator, test.value as JsonValue)
+      case 'hierarchy-path': return compare(publicPathValue(entry, view, element), test.operator, test.value)
       case 'relation': {
         const target = scope(test.target), edge = nextAlias()
         return sql`EXISTS (SELECT 1 FROM (${relation(entry, test.field, element)}) AS ${sql.identifier(edge)}
           JOIN ${source(target, view.locale, view.draft)} ON ${qualified(target.name, 'logical_id')} = ${qualified(edge, 'id')}
           WHERE ${predicate(target, test.predicate, view)})`
+      }
+      case 'hierarchy-relation': {
+        const target = scope(test.target), edge = nextAlias(), assigned = nextAlias(), root = nextAlias()
+        const matchingRoots = sql`EXISTS (SELECT 1 FROM ${hierarchyNode(target, view, root)}
+          JOIN ${source(target, view.locale, view.draft)} ON ${qualified(target.name, 'logical_id')} = ${qualified(root, 'document_id')}
+          WHERE ${predicate(target, test.predicate, view)} AND ${qualified(assigned, 'mpath')} <@ ${qualified(root, 'mpath')})`
+        return sql`EXISTS (SELECT 1 FROM (${relation(entry, test.field, element)}) AS ${sql.identifier(edge)}
+          JOIN ${hierarchyNode(target, view, assigned)} ON ${qualified(assigned, 'document_id')} = ${qualified(edge, 'id')}
+          WHERE ${matchingRoots})`
       }
       case 'and': return and(test.predicates.map(child => predicate(entry, child, view, element)))
       case 'or': return sql`(${sql.join(test.predicates.map(child => predicate(entry, child, view, element)), sql` OR `)})`
@@ -169,6 +179,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
 
   function fieldProjection(entry: Scope, item: ContentProjectionField, view: View, element?: Element): SQL {
     if (item.mode === 'identity') return qualified(entry.name, 'logical_id')
+    if (item.mode === 'hierarchy') return hierarchyProjection(entry, item, view)
     const { field } = item
     if (!field) throw new Error('Public projection field unavailable')
     if (item.mode === 'relation') {
@@ -178,7 +189,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       const position = qualified(edge, 'pos')
       const targetId = qualified(target.name, 'logical_id')
       const filtering = item.where ? sql`WHERE ${predicate(target, item.where, view)}` : sql``
-      const order = item.sort?.length ? [...item.sort.map(sort => orderBy(sortValue(target, sort), sort.direction)), sql`${targetId} ASC`] : [sql`${position} ASC`]
+      const order = item.sort?.length ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction)), sql`${targetId} ASC`] : [sql`${position} ASC`]
       const limit = field.hasMany ? (item.limit ?? 100) : 1
       const checkOverflow = field.hasMany === true && item.limit === undefined
       const ordering = sql.join(order, sql`, `)
@@ -216,12 +227,112 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
           ${project(entry, plan, view, childContext)} || jsonb_build_object('type', ${blockType})`), sql` `)} END`
         : project(entry, item.projection ?? { fields: [] }, view, childContext)
       const blockWhere = field.type === 'blocks' ? sql`WHERE ${blockType} = ANY(${array(blocks.map(([type]) => type))})` : sql``
+      const limit = item.limit ?? 200
       return sql`CASE WHEN ${noValue} THEN ${nullJson} ELSE
-        (SELECT ${aggregate(200, true)} FROM (SELECT ${value} AS value, ${qualified(child, 'pos')} AS position
+        (SELECT ${aggregate(limit, item.limit === undefined)} FROM (SELECT ${value} AS value, ${qualified(child, 'pos')} AS position
           FROM jsonb_array_elements(${jsonArray(sourceValue)}) WITH ORDINALITY AS ${sql.identifier(child)}(value, pos)
-          ${blockWhere} ORDER BY ${qualified(child, 'pos')} LIMIT 201) AS ${sql.identifier(rows)}) END`
+          ${blockWhere} ORDER BY ${qualified(child, 'pos')} LIMIT ${limit + Number(item.limit === undefined)}) AS ${sql.identifier(rows)}) END`
     }
     return sql`to_jsonb(${raw(entry, field, element)})`
+  }
+
+  function hierarchyLocale(model: CompiledModel, locale: string | undefined): SQL {
+    return sql`CASE WHEN COALESCE((SELECT mode FROM cms_hierarchy_settings WHERE model = ${model.id}), 'global') = 'global'
+      THEN '' ELSE ${locale ?? ''} END`
+  }
+
+  function hierarchyStage(model: CompiledModel, draft: boolean): 'draft' | 'published' {
+    return model.publishing && !draft ? 'published' : 'draft'
+  }
+
+  function hierarchyNode(entry: Scope, view: View, aliasName: string): SQL {
+    return sql`(SELECT * FROM cms_hierarchy_nodes AS ${sql.identifier(aliasName)} WHERE ${qualified(aliasName, 'model')} = ${entry.model.model.id}
+      AND ${qualified(aliasName, 'locale')} = ${hierarchyLocale(entry.model.model, view.locale)}
+      AND ${qualified(aliasName, 'stage')} = ${hierarchyStage(entry.model.model, view.draft)}) AS ${sql.identifier(aliasName)}`
+  }
+
+  function publicPathValue(entry: Scope, view: View, element?: Element): SQL {
+    const model = entry.model.model
+    const slug = model.fields.find(field => field.name === 'slug')
+    if (!model.path || !slug) return nullJson
+    const ownSlug = scalar(raw(entry, slug, element), slug, Boolean(element))
+    if (model.path.mode === 'slug') {
+      return sql`CASE WHEN NULLIF(btrim(${ownSlug}), '') IS NULL THEN NULL ELSE '/' || btrim(${ownSlug}) END`
+    }
+    const current = nextAlias(), ancestor = nextAlias(), values = scope(model)
+    const slugValue = scalar(raw(values, slug), slug, false)
+    return sql`(SELECT CASE WHEN count(NULLIF(btrim(${slugValue}), '')) = max(nlevel(${qualified(current, 'mpath')}))
+      THEN '/' || string_agg(btrim(${slugValue}), '/' ORDER BY nlevel(${qualified(ancestor, 'mpath')}))
+      ELSE NULL END
+      FROM ${hierarchyNode(entry, view, current)}
+      JOIN ${hierarchyNode(entry, view, ancestor)} ON ${qualified(ancestor, 'mpath')} @> ${qualified(current, 'mpath')}
+      JOIN ${source(values, view.locale, view.draft)} ON ${qualified(values.name, 'logical_id')} = ${qualified(ancestor, 'document_id')}
+      WHERE ${qualified(current, 'document_id')} = ${qualified(entry.name, 'logical_id')})`
+  }
+
+  function hierarchyProjection(entry: Scope, item: ContentProjectionField, view: View): SQL {
+    if (item.hierarchyOperation === 'path') return publicPathValue(entry, view)
+    const targetModel = item.target
+    if (!targetModel || !item.hierarchyOperation) return item.hierarchyOperation === 'parent' ? nullJson : emptyArray
+    const target = scope(targetModel)
+    const current = nextAlias(), node = nextAlias(), row = nextAlias()
+    const currentPath = sql`(SELECT ${qualified(current, 'mpath')} FROM ${hierarchyNode(entry, view, current)}
+      WHERE ${qualified(current, 'document_id')} = ${qualified(entry.name, 'logical_id')})`
+    const currentParent = sql`(SELECT ${qualified(current, 'parent_id')} FROM ${hierarchyNode(entry, view, current)}
+      WHERE ${qualified(current, 'document_id')} = ${qualified(entry.name, 'logical_id')})`
+
+    if (item.hierarchyOperation === 'inverse') {
+      const field = item.field
+      if (!field || field.type !== 'relationship' || !field.relationTo) return emptyArray
+      const relationAlias = nextAlias(), assigned = nextAlias()
+      const assignmentMatch = item.hierarchyScope === 'subtree'
+        ? sql`${qualified(assigned, 'mpath')} <@ ${currentPath}`
+        : sql`${qualified(assigned, 'document_id')} = ${qualified(entry.name, 'logical_id')}`
+      const matches = sql`EXISTS (SELECT 1 FROM (${relation(target, field)}) AS ${sql.identifier(relationAlias)}
+        JOIN ${hierarchyNode(entry, view, assigned)} ON ${qualified(assigned, 'document_id')} = ${qualified(relationAlias, 'id')}
+        WHERE ${assignmentMatch})`
+      const conditions = and([matches, ...(item.where ? [predicate(target, item.where, view)] : [])])
+      const id = qualified(target.name, 'logical_id')
+      const ordering = item.sort?.length
+        ? [...item.sort.map(sort => orderBy(sortValue(target, sort, view), sort.direction)), sql`${id} COLLATE "C" ASC`]
+        : [sql`${id} COLLATE "C" ASC`]
+      const limit = item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit
+      const candidates = sql`SELECT ${project(target, item.projection, view)} AS value,
+        row_number() OVER (ORDER BY ${sql.join(ordering, sql`, `)}) AS position
+        FROM ${source(target, view.locale, view.draft)} WHERE ${conditions}
+        ORDER BY ${sql.join(ordering, sql`, `)} LIMIT ${limit + Number(item.limit === undefined)}`
+      return sql`(SELECT ${aggregate(limit, item.limit === undefined)} FROM (${candidates}) AS ${sql.identifier(row)})`
+    }
+
+    let nodeFilter: SQL
+    let ordering: SQL
+    if (item.hierarchyOperation === 'parent') {
+      nodeFilter = sql`${qualified(node, 'document_id')} = ${currentParent}`
+      ordering = sql`${qualified(node, 'document_id')} COLLATE "C" ASC`
+    } else if (item.hierarchyOperation === 'children') {
+      nodeFilter = sql`${qualified(node, 'parent_id')} = ${qualified(entry.name, 'logical_id')}`
+      ordering = sql`${qualified(node, 'sibling_rank')} ASC, ${qualified(node, 'document_id')} COLLATE "C" ASC`
+    } else if (item.hierarchyOperation === 'ancestors') {
+      nodeFilter = sql`${qualified(node, 'mpath')} @> ${currentPath} AND ${qualified(node, 'document_id')} <> ${qualified(entry.name, 'logical_id')}`
+      ordering = sql`nlevel(${qualified(node, 'mpath')}) ASC`
+    } else {
+      nodeFilter = sql`${qualified(node, 'mpath')} <@ ${currentPath} AND ${qualified(node, 'document_id')} <> ${qualified(entry.name, 'logical_id')}`
+      const orderNode = nextAlias()
+      ordering = sql`ARRAY(SELECT ${qualified(orderNode, 'sibling_rank')} FROM ${hierarchyNode(entry, view, orderNode)}
+        WHERE ${qualified(orderNode, 'mpath')} @> ${qualified(node, 'mpath')}
+          AND ${qualified(orderNode, 'mpath')} <@ ${currentPath} ORDER BY nlevel(${qualified(orderNode, 'mpath')})) ASC`
+    }
+    const filtering = item.where ? sql`AND ${predicate(target, item.where, view)}` : sql``
+    const many = item.hierarchyOperation !== 'parent'
+    const limit = item.limit ?? CONTENT_QUERY_LIMITS.nestedLimit
+    const candidates = sql`SELECT ${project(target, item.projection, view)} AS value,
+      row_number() OVER (ORDER BY ${ordering}) AS position
+      FROM ${hierarchyNode(entry, view, node)}
+      JOIN ${source(target, view.locale, view.draft)} ON ${qualified(target.name, 'logical_id')} = ${qualified(node, 'document_id')}
+      WHERE ${nodeFilter} ${filtering}
+      ORDER BY ${ordering} LIMIT ${many ? limit + Number(item.limit === undefined) : 1}`
+    if (!many) return sql`(SELECT value FROM (${candidates}) AS ${sql.identifier(row)})`
+    return sql`(SELECT ${aggregate(limit, item.limit === undefined)} FROM (${candidates}) AS ${sql.identifier(row)})`
   }
 
   async function query(input: ContentQuery, after?: readonly CursorKey[]) {
@@ -253,7 +364,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       if (!Number.isSafeInteger(total)) throw new ContentError(422, 'QUERY_LIMIT', 'The exact count exceeds the supported range.')
     }
     if (input.operation === 'count') return { rows: [], ...(total === undefined ? {} : { total }) }
-    const values = input.sort.map(sort => ({ value: sortValue(root, sort), direction: sort.direction }))
+    const values = input.sort.map(sort => ({ value: sortValue(root, sort, input), direction: sort.direction }))
     if (search && !input.sort.length) values.push({ value: sql`matched.score`, direction: 'desc' })
     if (!input.sort.some(sort => sort.path.join('.') === 'id')) values.push({ value: id, direction: 'asc' })
     const limit = input.operation === 'find' ? (page?.limit ?? 20) + 1 : input.operation === 'findOne' ? 2 : 1
@@ -287,7 +398,8 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     }
   }
 
-  function sortValue(entry: Scope, sort: ContentSort): SQL {
+  function sortValue(entry: Scope, sort: ContentSort, view: View): SQL {
+    if (sort.path.join('.') === 'path') return sql`(${publicPathValue(entry, view)} COLLATE "C")`
     const value = column(entry, sort.path)
     return sort.field.dataType === 'string' || sort.path.join('.') === 'id' ? sql`(${value} COLLATE "C")` : value
   }

@@ -58,6 +58,21 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return model
   }
 
+  const hierarchyFor = (model: CompiledModel, connection: DatabaseOperations) => {
+    if (!model.hierarchy) return undefined
+    if (!connection.hierarchy) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not support hierarchy.')
+    return connection.hierarchy
+  }
+
+  async function hierarchyChanges(model: CompiledModel, connection: DatabaseOperations, ids: readonly string[], locales: readonly string[]) {
+    const hierarchy = hierarchyFor(model, connection)
+    if (!hierarchy) return new Map<string, Set<string>>()
+    const scopes = locales.length ? locales : ['']
+    return new Map(await Promise.all(scopes.map(async locale => [
+      locale, new Set(await hierarchy.pending({ model: model.id, ids, ...(locale ? { locale } : {}) })),
+    ] as const)))
+  }
+
   const projectLocalization = async (connection?: Pick<DatabaseOperations, 'localization'>) => {
     const repository = connection?.localization ?? database?.localization
     if (!repository) throw new OperationError('DATABASE_ADAPTER_ERROR', 'The database adapter does not provide the runtime locale registry.')
@@ -254,7 +269,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const createInternal = async (connection: DatabaseTransaction, after: AfterCommit[], input: CreateInput): Promise<LocalDocument> => {
     const model = resolveModel(input.model)
-      const locale = await resolveLocale(model, input.locale, connection)
+    const locale = await resolveLocale(model, input.locale, connection)
+    const hierarchy = hierarchyFor(model, connection)
+    if ((input.parentId !== undefined || input.hierarchyLocale !== undefined) && !hierarchy) throw new OperationError('INVALID_OPERATION', 'Parent selection requires a hierarchical collection.')
+    if (input.parentId != null) assertTypeId(input.parentId, 'doc')
+    const placementLocale = input.hierarchyLocale === undefined ? locale : canonicalLocaleCode(input.hierarchyLocale)
+    if (input.hierarchyLocale !== undefined && !(await projectLocalization(connection)).locales.some(item => item.code === placementLocale)) {
+      throw new OperationError('INVALID_LOCALIZATION', 'Choose a registered locale for the hierarchy.')
+    }
     const id = input.id ?? createDocumentId()
     assertTypeId(id, 'doc')
     const integrity = connection.integrity
@@ -270,6 +292,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
     await connection.createDocument({ model: model.id, id, data: split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
+    await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
     const result: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id, locale })
       : await connection.getDocument({ model: model.id, id }).then(document => document ? { document } : null)
@@ -301,6 +324,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: split.locale })
+    await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!result) throw new OperationError('DATABASE_OPERATION_ERROR', `Created locale "${locale}" could not be read back.`)
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
@@ -421,6 +445,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     const impact = await previewImpact({ ...identity, operation: 'trash' }, connection)
     assertImpact(impact, input.impactToken)
+    await hierarchyFor(model, connection)?.guardTrash(identity)
     if (version !== undefined) await connection.advanceLifecycleVersion({ ...identity, expectedVersion: version })
     const actorId = input.context?.actor?.id
     const entry = { ...identity, trashedAt: new Date().toISOString(), ...(actorId ? { actorId } : {}) }
@@ -509,11 +534,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const sharedChanged = includeShared && (!previousShared || !sameJson(previousShared.data, workingShared))
     const localizedWrite = locale && !sharedOnly && (!previous?.localeDocument || !sameJson(previous.localeDocument.data, localized))
       ? { locale, localeId: working.localeDocument!.id, localized } : undefined
-    if (!sharedChanged && !localizedWrite) return composeDocument(model, working, version)
+    const hierarchy = hierarchyFor(model, connection)
+    const placementChanged = await hierarchy?.publish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) }) ?? false
+    if (!sharedChanged && !localizedWrite && !placementChanged) return composeDocument(model, working, version)
     const publishedAt = batch?.publishedAt ?? new Date().toISOString()
-    await connection.writePublishedState({ model: model.id, id: input.id, shared: workingShared, ...localizedWrite, includeShared: sharedChanged, publishedAt })
+    if (sharedChanged || localizedWrite) await connection.writePublishedState({ model: model.id, id: input.id, shared: workingShared, ...localizedWrite, includeShared: sharedChanged, publishedAt })
+    if (model.path && placementChanged) await hierarchy?.validatePaths({ model: model.id, stage: 'published' })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
-    if (localizedWrite || !locale) await recordRevision(connection, model.id, input.id, locale ? 'locale' : 'document', locale, 'publish', nextVersion, locale ? localized : workingShared, input.context?.operationId)
+    if (localizedWrite || !locale || placementChanged) await recordRevision(connection, model.id, input.id, locale ? 'locale' : 'document', locale, 'publish', nextVersion, locale ? effectiveLocalized : workingShared, input.context?.operationId)
     if (sharedChanged && model.localization !== 'none' && Object.keys(workingShared).length) await recordRevision(connection, model.id, input.id, 'shared', undefined, 'publish', nextVersion, workingShared, input.context?.operationId)
     const reread: StoredDocumentResult | null = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -542,9 +570,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (input.impactToken) assertImpact(await previewImpact({ model: model.id, id: input.id, operation: 'publish-all',
       includeShared: input.confirmShared === true }, connection), input.impactToken)
     const variants = new Map(snapshot.locales.map(variant => [variant.locale, variant]))
+    const structural = await hierarchyChanges(model, connection, [input.id], localeCodes)
     const targets = new Set(localeCodes.filter(locale => {
       const variant = variants.get(locale)
-      return variant?.working && (!variant.published || !sameJson(variant.working.data, variant.published.data))
+      return variant?.working && (!variant.published || !sameJson(variant.working.data, variant.published.data) || structural.get(locale)?.has(input.id))
     }))
     const publishedBefore = await connection.listPublishedLocales({ model: model.id, id: input.id })
     const sharedChanged = !snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)
@@ -590,6 +619,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!exists) return false
     const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
     assertImpact(impact, input.impactToken)
+    await hierarchyFor(model, connection)?.unpublish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const deleted = await connection.deletePublishedLocale({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     if (!deleted) return false
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
@@ -615,6 +645,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const split = splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, richText, validateCustomField, ...(locale && !input.includeShared ? { scopes: ['localized'] } : {}) })
     if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
     if (locale && Object.keys(split.locale).length) await connection.updateLocalizedDocument({ model: model.id, id: current.localeDocument!.id, locale, data: split.locale })
+    await hierarchyFor(model, connection)?.discardDraft({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const reread: StoredDocumentResult | null = locale ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale }) : await connection.getDocument({ model: model.id, id: input.id }).then(document => document ? { document } : null)
     if (!reread) throw new OperationError('DATABASE_OPERATION_ERROR', 'Discarded draft could not be read back.')
@@ -892,6 +923,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const source = snapshot.locales.find(item => item.locale === sourceLocale)?.working
     const baselines = new Map(fields.map(field => [field.path, sourceBaseline(field, fieldValue(source?.data, field.path))]))
     const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
+    const structural = stage === 'draft' && model.publishing
+      ? await hierarchyChanges(model, connection, [input.id], localeCodes)
+      : new Map<string, Set<string>>()
     return {
       id: input.id,
       ...(stage === 'draft' && model.publishing && snapshot.working?.version !== undefined ? { version: snapshot.working.version } : {}),
@@ -907,7 +941,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
           documentId: input.id, locale, scope: 'localized', richText, validateCustomField,
         })
         const modified = item?.working && item.published && !sameJson(item.working.data, item.published.data)
-        const status = !stored ? 'missing' : stage === 'published' ? 'published' : !model.publishing || !item?.published ? 'draft' : modified || hasSharedChanges ? 'modified' : 'published'
+        const hasHierarchyChanges = structural.get(locale)?.has(input.id) ?? false
+        const status = !stored ? 'missing' : stage === 'published' ? 'published' : !model.publishing || !item?.published ? 'draft' : modified || hasSharedChanges || hasHierarchyChanges ? 'modified' : 'published'
         const fieldReviews: Record<string, TranslationReviewState> = {}
         if (sourceLocale && locale !== sourceLocale && stored) for (const field of fields) {
           if (!meaningful(field, fieldValue(values, field.path))) continue
@@ -920,6 +955,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
           }
         }
         return { locale, values, started, status, published: Boolean(item?.published),
+          ...(hasHierarchyChanges ? { hasHierarchyChanges } : {}),
           ...(stage === 'draft' ? { hasLocalizedChanges: Boolean(item?.working && (!item.published || modified)) } : {}),
           ...readiness,
           ...(Object.keys(fieldReviews).length ? { reviews: fieldReviews } : {}) }
@@ -1003,7 +1039,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const shared = includeShared ? working : snapshot.published?.data ?? working
     const selected: (string | undefined)[] = model.localization === 'none' ? [undefined] : mode === 'selected'
       ? locales.filter(item => item.locale === selectedLocale && item.working).map(item => item.locale)
-      : locales.filter(item => item.working && (!item.published || item.hasLocalizedChanges)).map(item => item.locale)
+      : locales.filter(item => item.working && (!item.published || item.hasLocalizedChanges || item.hasHierarchyChanges)).map(item => item.locale)
     const sharedOnly = mode === 'all' && sharedChanged && selected.length === 0
     if (sharedOnly) {
       const first = previouslyPublished.find(variant => variant.working)
@@ -1051,14 +1087,16 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return uniqueIssues(issues)
   }
 
-  function lifecycleLocales(model: CompiledModel, snapshot: LifecycleDocumentSnapshot, hasSharedChanges: boolean, localeCodes: readonly string[]): LifecycleLocaleMetadata[] {
+  function lifecycleLocales(model: CompiledModel, snapshot: LifecycleDocumentSnapshot, hasSharedChanges: boolean, localeCodes: readonly string[],
+    structural?: ReadonlyMap<string, ReadonlySet<string>>): LifecycleLocaleMetadata[] {
     return model.localization === 'none' ? [] : localeCodes.map(localeCode => {
       const working = snapshot.locales.find(item => item.locale === localeCode)?.working
       const published = snapshot.locales.find(item => item.locale === localeCode)?.published
       const hasLocalizedChanges = Boolean(working && (!published || !sameJson(working.data, published.data)))
       const isPublished = Boolean(published)
       const exists = Boolean(working || published)
-      const status = !exists ? 'missing' : !isPublished ? 'draft' : hasLocalizedChanges || hasSharedChanges ? 'modified' : 'published'
+      const hasHierarchyChanges = structural?.get(localeCode)?.has(snapshot.id) ?? false
+      const status = !exists ? 'missing' : !isPublished ? 'draft' : hasLocalizedChanges || hasSharedChanges || hasHierarchyChanges ? 'modified' : 'published'
       return {
         locale: localeCode,
         ...(working ? { localeId: working.id } : {}),
@@ -1068,6 +1106,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         ...(published?.publishedAt ? { publishedAt: published.publishedAt } : {}),
         hasLocalizedChanges,
         hasSharedChanges: isPublished && hasSharedChanges,
+        ...(hasHierarchyChanges ? { hasHierarchyChanges } : {}),
       }
     })
   }
@@ -1087,12 +1126,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     for (const id of ids) assertTypeId(id, 'doc')
     if (ids.length === 0) return []
     const snapshots = await connection.getLifecycleSnapshots({ model: model.id, ids })
+    const structural = await hierarchyChanges(model, connection, ids, localeCodes)
     const result: LifecycleMetadata[] = []
     for (const snapshot of snapshots) {
       const hasSharedChanges = Boolean(snapshot.working && (!snapshot.published || !sameJson(snapshot.working.data, snapshot.published.data)))
-      const locales = lifecycleLocales(model, snapshot, hasSharedChanges, localeCodes)
+      const locales = lifecycleLocales(model, snapshot, hasSharedChanges, localeCodes, structural)
       const selected = selectedLocale ? locales.find(item => item.locale === selectedLocale) : undefined
-      const documentStatus = !snapshot.working ? 'missing' : !snapshot.published ? 'draft' : hasSharedChanges ? 'modified' : 'published'
+      const documentStatus = !snapshot.working ? 'missing' : !snapshot.published ? 'draft' : hasSharedChanges || structural.get('')?.has(snapshot.id) ? 'modified' : 'published'
       const publishedAt = model.localization === 'none' ? snapshot.published?.publishedAt : selected?.publishedAt
       result.push({
         id: snapshot.id,

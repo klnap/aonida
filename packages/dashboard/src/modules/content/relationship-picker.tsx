@@ -12,10 +12,11 @@ import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { RadioGroup } from "../../components/ui/radio-group.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
-import { Text } from '../../components/ui/typography.js'
+import { Heading, Text } from '../../components/ui/typography.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import type { DashboardClient } from '../../core/api/client.js'
 import type { DashboardDocument } from '@aonida/backend/dashboard-contract'
+import { TreePicker } from './hierarchy-components.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import type { ReactNode } from 'react'
@@ -26,6 +27,56 @@ import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, use
 import type { ReferenceGallery } from '../../components/list-item-actions.js'
 import { GalleryItem } from '../media/gallery-item.js'
 import { AssetPicker } from '../media/media-picker.js'
+import { DataTable, createDataTableColumnHelper, useDataTable } from '../../components/data-table.js'
+import { Select } from '../../components/ui/select.js'
+import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import { useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { Link } from '@tanstack/react-router'
+import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
+
+type RelatedHierarchyRow = { id: string; title: string; document: DashboardDocument }
+const relatedHierarchyColumns = createDataTableColumnHelper<RelatedHierarchyRow>()
+
+export function HierarchyRelatedDocuments({ model, id, locale, stage }: { model: DashboardModel; id: string; locale?: string | undefined; stage: 'draft' | 'published' }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const [scope, setScope] = useState<'direct' | 'subtree'>('direct')
+  const [page, setPage] = useState(1)
+  const relations = model.inverseRelations ?? []
+  return <section className="grid gap-3 border-t border-border py-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><Heading level="h2" className="text-sm">{t('hierarchy.related.title')}</Heading><Text size="xsmall" className="text-muted-foreground">{t('hierarchy.related.description')}</Text></div>
+      <Select value={scope} onValueChange={value => { setScope(value === 'subtree' ? 'subtree' : 'direct'); setPage(1) }}>
+        <Select.Trigger className="w-36" aria-label={t('hierarchy.related.scope')}><Select.Value /></Select.Trigger>
+        <Select.Content><Select.Item value="direct">{t('hierarchy.related.direct')}</Select.Item><Select.Item value="subtree">{t('hierarchy.related.subtree')}</Select.Item></Select.Content>
+      </Select>
+    </div>
+    {relations.map(relation => <HierarchyRelatedRelation key={relation.name} model={model} relatedModel={relation.model} id={id} locale={locale} stage={stage} scope={scope} page={page} setPage={setPage} relation={relation.name} client={client} />)}
+  </section>
+}
+
+function HierarchyRelatedRelation({ model, relatedModel, id, locale, stage, scope, page, setPage, relation, client }: { model: DashboardModel; relatedModel: string; id: string; locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; page: number; setPage(page: number): void; relation: string; client: DashboardClient }) {
+  const { t } = useTranslation('dashboard')
+  const result = useQuery({
+    queryKey: ['dashboard', 'hierarchy-related', model.id, id, locale, stage, scope, relation, page],
+    queryFn: ({ signal }) => client.relatedHierarchyDocuments(model.id, id, { locale, stage, scope, relation, page }, signal),
+  })
+  const rows = (result.data?.docs ?? []).map(document => {
+    const title = typeof document.title === 'string' ? document.title : typeof document.name === 'string' ? document.name : document.id
+    return { id: document.id, title, document }
+  })
+  const table = useDataTable<RelatedHierarchyRow>({
+    data: rows, getRowId: row => row.id, rowCount: result.data?.totalDocs ?? 0,
+    pagination: { state: { pageIndex: page - 1, pageSize: result.data?.limit ?? 10 }, onPaginationChange: next => setPage(next.pageIndex + 1) },
+    columns: [relatedHierarchyColumns.accessor('title', { header: relation, cell: ({ row }) => <Link to={dashboardRoutes.document} params={{ model: relatedModel, id: row.original.id }} search={{ locale, stage }} className="text-sm font-medium underline-offset-4 hover:underline">{row.original.title}</Link> })],
+  })
+  return <div className="grid gap-2">
+    <Text size="xsmall" className="font-medium text-muted-foreground">{relation}</Text>
+    {result.isPending ? <Skeleton className="h-12 w-full" /> : result.isError ? <Text role="alert" size="small" className="text-destructive">{dashboardErrorMessage(t, result.error)}</Text>
+      : <DataTable instance={table}><DataTable.Table emptyState={{ empty: { heading: t('hierarchy.related.empty') }, filtered: { heading: t('hierarchy.related.empty') } }} />
+        {result.data && result.data.totalPages > 1 && <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('hierarchy.related.document'), pages: t('collections.table.pagination.pages'), prev: t('common.actions.previous'), next: t('common.actions.next') }} />}</DataTable>}
+  </div>
+}
 
 export type RelatedDocumentRequest = {
   model: string
@@ -40,7 +91,7 @@ export const RelatedDocuments = createContext<{
   open(request: RelatedDocumentRequest): void
 } | null>(null)
 
-export function RelationshipPicker({ client, model, label, locale, multiple, disabled, value, onChange, onCreate, inputId, describedBy, invalid, linkOnly, ordered, getCurrent, renderSurface, fieldName, transferScope, canWrite }: {
+export function RelationshipPicker({ client, model, label, locale, multiple, disabled, value, onChange, onCreate, inputId, describedBy, invalid, linkOnly, ordered, getCurrent, renderSurface, fieldName, transferScope, canWrite, assignment }: {
   client: DashboardClient
   model: string
   label: string
@@ -60,6 +111,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
   fieldName?: string
   transferScope?: string | undefined
   canWrite?(): boolean
+  assignment?: 'non-overlapping' | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const id = useId()
@@ -85,9 +137,15 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
   const [pickedLabels, setPickedLabels] = useState<Record<string, string>>({})
   const results = useQuery({
     queryKey: ['dashboard', 'collection', model, 'relationship', targetLocale, query],
-    enabled: !disabled && !gallery && Boolean(target),
+    enabled: !disabled && !gallery && Boolean(target) && target?.hierarchy !== true,
     staleTime: 20_000,
     queryFn: ({ signal }) => client.listDocuments(model, { locale: targetLocale, limit: 20, view: 'relationship', ...query }, signal),
+  })
+  const hierarchy = useQuery({
+    queryKey: ['dashboard', 'hierarchy', model, targetLocale, 'draft'],
+    enabled: !disabled && target?.hierarchy === true,
+    staleTime: 20_000,
+    queryFn: ({ signal }) => client.hierarchy(model, { locale: targetLocale, stage: 'draft' }, signal),
   })
   const selected = multiple
     ? Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
@@ -144,7 +202,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
     const before = currentIds()
     if (same(before, next)) return
     if (sortable) history.remember({ before, after: next })
-    onChange(next)
+    onChange(multiple ? next : next[0] ?? null)
   }
   const reorder = (next: string[]) => {
     const before = currentIds()
@@ -209,7 +267,8 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
     </DropdownMenu>
   const titleOf = (recordId: string) => {
     const match = docs.find(record => record.id === recordId)
-    return available ? pickedLabels[recordId] ?? (match ? name(match) : recordId) : recordId
+    const node = hierarchy.data?.nodes.find(item => item.id === recordId)
+    return available ? pickedLabels[recordId] ?? node?.title ?? (match ? name(match) : recordId) : recordId
   }
   const present = (content: ReactNode) => renderSurface ? renderSurface(content, gallery) : content
   const rows = docs.map((record, index) => {
@@ -313,8 +372,7 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
         </div>
       }} />}
     {!sortable && selected.length > 0 && <ul className="flex flex-wrap gap-1.5 [&>li]:flex [&>li]:min-w-0 [&>li]:max-w-full [&>li]:items-center [&>li]:rounded-md [&>li]:border [&>li]:border-border [&>li]:bg-muted" aria-label={t('editor.relationships.selectedForField', { field: label })}>{selected.map(recordId => {
-      const match = docs.find(record => record.id === recordId)
-      const title = available ? pickedLabels[recordId] ?? (match ? name(match) : recordId) : recordId
+      const title = titleOf(recordId)
       return <li key={recordId}>
         {!disabled && available && !linkOnly && related?.canEdit(model, recordId)
           ? <Button type="button" size="sm" variant="ghost" className="min-w-0" title={title} aria-label={t('editor.relationships.editSelected', { document: title })} aria-haspopup="dialog"
@@ -337,7 +395,11 @@ export function RelationshipPicker({ client, model, label, locale, multiple, dis
           if (onCreate && !sortable) onCreate(record.id)
           else select(record)
         } })}>{t('editor.relationships.createAndSelect')}</Button>}</div>
-      {!target ? <Text size="small" className="text-muted-foreground">{t('editor.relationships.noAvailable')}</Text> : results.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
+      {!target ? <Text size="small" className="text-muted-foreground">{t('editor.relationships.noAvailable')}</Text> : target.hierarchy && hierarchy.data
+        ? <TreePicker nodes={hierarchy.data.nodes} label={label} value={selected} multiple={Boolean(multiple)} nonOverlapping={assignment === 'non-overlapping'}
+          onChange={ids => change([...ids])} />
+        : hierarchy.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, hierarchy.error)}</div>
+        : results.isPending || target.hierarchy && hierarchy.isPending ? <div role="status" aria-label={t('editor.relationships.loading')}><Skeleton className="h-9 w-full" /></div>
         : results.isError ? <div role="alert" className="mt-1 text-xs text-destructive">{dashboardErrorMessage(t, results.error)}<Button type="button" variant="ghost" size="sm" onClick={() => void results.refetch()}>{t('common.actions.retry')}</Button></div>
         : !rows.length ? <Text size="small" className="text-muted-foreground" role="status">{query.search ? t('editor.relationships.noMatches') : t('editor.relationships.noAvailable')}</Text>
         : multiple ? <div className="grid max-h-56 divide-y divide-border overflow-auto rounded-md border border-border bg-background" role="group" aria-label={label}>{rows}</div>

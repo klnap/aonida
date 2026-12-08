@@ -30,6 +30,7 @@ export interface DashboardField {
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
+  readonly assignment?: 'non-overlapping'
   readonly min?: number
   readonly max?: number
   readonly minLength?: number
@@ -65,6 +66,27 @@ export interface DashboardModel {
   readonly fields: readonly DashboardField[]
   readonly titleField?: string
   readonly searchable?: boolean
+  readonly hierarchy?: true
+  readonly path?: { readonly mode: 'slug' | 'path' }
+  readonly inverseRelations?: readonly { readonly name: string; readonly model: string; readonly field: string }[]
+}
+
+export interface HierarchyPlacement {
+  readonly id: string
+  readonly parentId: string | null
+  readonly rank: number
+}
+
+export interface HierarchyNode extends HierarchyPlacement {
+  readonly title: string
+  readonly icon: string | null
+  readonly path: string | null
+}
+
+export interface HierarchySnapshot {
+  readonly mode: 'global' | 'per-locale'
+  readonly version: number
+  readonly nodes: readonly HierarchyNode[]
 }
 
 export interface DashboardBootstrap {

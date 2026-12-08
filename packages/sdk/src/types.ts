@@ -77,11 +77,12 @@ type WhereRecord<S extends ContentSchemaDefinition, F extends Fields, I extends 
     readonly equals: string; readonly notEquals: string; readonly in: readonly [string, ...string[]]
   }> } : {})
 type FieldWhere<S extends ContentSchemaDefinition, F, D extends readonly unknown[]> =
-  F extends { type: 'relationship'; hasMany: true } ? Quantifier<WhereRecord<S, Relation<S, F>, true, D>>
-  : F extends { type: 'relationship' } ? WhereRecord<S, Relation<S, F>, true, D> | Predicate<Operators<F>, string>
+  F extends { type: 'relationship'; hasMany: true } ? Quantifier<WhereRecord<S, Relation<S, F>, true, D>> | (Model<S, RelationModelId<F>> extends { hierarchy: true } ? { readonly subtree: WhereRecord<S, Relation<S, F>, true, D> } : never)
+  : F extends { type: 'relationship' } ? WhereRecord<S, Relation<S, F>, true, D> | Predicate<Operators<F>, string> | (Model<S, RelationModelId<F>> extends { hierarchy: true } ? { readonly subtree: WhereRecord<S, Relation<S, F>, true, D> } : never)
   : F extends { type: 'array' } ? Quantifier<WhereRecord<S, Children<F>, false, D>>
   : F extends { type: 'group' } ? WhereRecord<S, Children<F>, false, D>
   : Predicate<Operators<F>, Scalar<F>>
+type RelationModelId<F> = F extends { relationTo: infer N extends string } ? N : never
 
 type Selection<S extends ContentSchemaDefinition, F extends Fields, D extends readonly unknown[]> = {
   readonly [K in F[number]['name']]?: true | FieldSelection<S, Field<F, K>, Next<D>>
@@ -90,12 +91,17 @@ type FieldSelection<S extends ContentSchemaDefinition, F, D extends readonly unk
   D['length'] extends 8 ? never
   : F extends { toc: true } ? { readonly toc: true }
   : F extends { type: 'assetUsage' } ? NonEmpty<{ readonly [K in MediaKeys<F>]?: true }>
-  : F extends { type: 'group' | 'array' } ? NonEmpty<Selection<S, Children<F>, D>>
+  : F extends { type: 'group' } ? NonEmpty<Selection<S, Children<F>, D>>
+  : F extends { type: 'array' } ? NonEmpty<Selection<S, Children<F>, D>> & { readonly $limit?: number }
   : F extends { type: 'blocks' } ? { readonly $on: NonEmpty<{
     readonly [B in Blocks<F> as B extends { id: infer K extends string } ? K : never]?: NonEmpty<Selection<S, Children<B>, Next<D>>>
   }> }
+  : F extends { hierarchyOperation: 'children' | 'descendants' } ? NonEmpty<Identity & Selection<S, Relation<S, F>, D>> &
+    { readonly $where?: WhereRecord<S, Relation<S, F>, true>; readonly $limit?: number }
+  : F extends { hierarchyOperation: 'parent' | 'ancestors' } ? NonEmpty<Identity & Selection<S, Relation<S, F>, D>>
   : F extends { type: 'relationship' } ? NonEmpty<Identity & Selection<S, Relation<S, F>, D>> &
-    (F extends { hasMany: true } ? { readonly $where?: WhereRecord<S, Relation<S, F>, true>; readonly $sort?: Sort<Relation<S, F>>; readonly $limit?: number } : {})
+    (F extends { hasMany: true } ? { readonly $where?: WhereRecord<S, Relation<S, F>, true>; readonly $sort?: Sort<Relation<S, F>>; readonly $limit?: number } : {}) &
+    (F extends { hierarchyScope?: 'direct' | 'subtree' } ? { readonly scope?: 'direct' | 'subtree' } : {})
   : never
 
 export type Select<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> =
