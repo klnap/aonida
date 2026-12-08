@@ -50,7 +50,9 @@ export function FieldActions({ label, onHistory, onReview, onUseDefault, trigger
   return <DropdownMenu>
     <Tooltip content={t('editor.fields.actions')}>
       <DropdownMenu.Trigger asChild>
-        <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.fields.accessibleActions', { field: label })}>
+        <IconButton ref={trigger} type="button" size="icon-sm" variant="ghost"
+          className="text-field-placeholder hover:text-foreground focus-visible:text-foreground aria-expanded:text-foreground"
+          aria-label={t('editor.fields.accessibleActions', { field: label })}>
           <icons.control.menu aria-hidden="true" />
         </IconButton>
       </DropdownMenu.Trigger>

@@ -313,29 +313,25 @@
     }
   }
 
-  :where([data-slot="input"], [data-slot="input-group"]) {
+  [data-slot="input"], [data-slot="input-group"] {
     @apply bg-field-background shadow-input;
   }
 
-  :where([data-slot="input"]:hover, [data-slot="input-group"]:hover) {
+  [data-slot="input"]:hover, [data-slot="input-group"]:hover {
     @apply bg-field-hover;
   }
 
-  :where([data-slot="input"]:disabled, [data-slot="input-group"]:has(> [data-slot="input-group-control"]:disabled)) {
+  [data-slot="input"]:disabled, [data-slot="input-group"]:has(> [data-slot="input-group-control"]:disabled) {
     @apply bg-disabled-background;
   }
 
-  :where(
-    [data-slot="input"]:focus-visible,
-    [data-slot="input-group"]:has(> [data-slot="input-group-control"]:focus-visible)
-  ) {
+  [data-slot="input"]:focus-visible,
+  [data-slot="input-group"]:has(> [data-slot="input-group-control"]:focus-visible) {
     @apply shadow-input-focus;
   }
 
-  :where(
-    [data-slot="input"]:is([aria-invalid="true"], :invalid),
-    [data-slot="input-group"]:has(> [data-slot="input-group-control"]:is([aria-invalid="true"], :invalid))
-  ) {
+  [data-slot="input"]:is([aria-invalid="true"], :invalid),
+  [data-slot="input-group"]:has(> [data-slot="input-group-control"]:is([aria-invalid="true"], :invalid)) {
     @apply shadow-input-error;
   }
 
