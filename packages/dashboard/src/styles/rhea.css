@@ -342,11 +342,10 @@
     backdrop-filter: blur(2px);
   }
 
-  /* Prompts can be sibling portals even when opened from inside another modal. */
+  /* Keep the blur on stacked modals and use a lighter tint to limit cumulative dimming. */
   :where([data-slot$="-portal"]:has(> [data-modal-backdrop]:not([hidden]))) ~
     :where([data-slot$="-portal"]) > :where([data-modal-backdrop]) {
-    background-color: transparent;
-    backdrop-filter: none;
+    background-color: color-mix(in srgb, var(--overlay) 25%, transparent);
   }
 
   :where([data-slot="focus-modal"]) {
