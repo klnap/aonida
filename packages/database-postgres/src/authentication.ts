@@ -310,6 +310,10 @@ export function createAuthentication(options: AuthenticationOptions) {
     recoveryEnabled,
     otpEnabled,
     minPasswordLength,
+    /** Resolves a client address from the socket unless an explicitly trusted proxy header is configured. */
+    resolveClientAddress(request: Request, socketAddress: string | undefined): string | undefined {
+      return clientAddress(request, socketAddress)
+    },
     /** Invite-token-gated account establishment; the ordinary sign-up HTTP route remains disabled. */
     async establishInvitedAccount(input: { readonly email: string; readonly firstName: string; readonly lastName: string; readonly password: string }): Promise<string> {
       const email = input.email.trim().toLowerCase()
@@ -511,7 +515,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

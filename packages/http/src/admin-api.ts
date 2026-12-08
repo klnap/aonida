@@ -83,6 +83,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   const originPolicy = options.origin ? new URL(options.origin) : undefined
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const acceptHost = (host: string) => originPolicy ? host.toLowerCase() === originPolicy.host.toLowerCase() : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
+  const allowInvitationAttempt = attemptLimiter(10, 60_000)
   app.use('/api/admin/*', async (context, next) => {
     const requestId = crypto.randomUUID()
     context.header('X-Request-Id', requestId)
@@ -223,6 +224,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if (fetchSite && fetchSite !== 'same-origin') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin invitation requests are not accepted.')
     const length = context.req.header('content-length')
     if (length && (!/^\d+$/.test(length) || Number(length) > 16_384)) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The invitation request exceeds its size limit.')
+    const server = context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined
+    const address = authentication.resolveClientAddress(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
+    if (address && !allowInvitationAttempt(address)) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many invitation attempts. Wait a minute and try again.')
     await next()
   })
   app.post('/api/invitations/accept', async context => {
