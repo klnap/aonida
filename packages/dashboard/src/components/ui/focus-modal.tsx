@@ -13,6 +13,7 @@ type FocusLifecycleHandler = (event: Event) => void;
 type KeyLifecycleHandler = (event: React.KeyboardEvent<HTMLDivElement>) => void;
 
 type FocusModalContentProps = ComponentProps<typeof Dialog.Popup> & {
+  fullWidth?: boolean;
   onCloseAutoFocus?: FocusLifecycleHandler | undefined;
   onOpenAutoFocus?: FocusLifecycleHandler | undefined;
   onEscapeKeyDown?: KeyLifecycleHandler | undefined;
@@ -37,6 +38,7 @@ function FocusModalRoot(props: ComponentProps<typeof Dialog.Root>) {
 function FocusModalContent({
   children,
   className,
+  fullWidth = false,
   finalFocus,
   initialFocus,
   onCloseAutoFocus,
@@ -48,11 +50,12 @@ function FocusModalContent({
   return (
     <DialogPortal>
       <DialogOverlay />
-      <Dialog.Viewport className="rhea fixed inset-0 z-[61] grid grid-cols-1 grid-rows-1 overflow-hidden [--focus-modal-inset:0px] sm:[--focus-modal-inset:0.5rem]
-        pt-[max(var(--focus-modal-inset),env(safe-area-inset-top))]
-        pr-[max(var(--focus-modal-inset),env(safe-area-inset-right))]
-        pb-[max(var(--focus-modal-inset),env(safe-area-inset-bottom))]
-        pl-[max(var(--focus-modal-inset),env(safe-area-inset-left))]">
+      <Dialog.Viewport className={cn(
+        "rhea fixed inset-0 z-[61] grid grid-cols-1 grid-rows-1 overflow-hidden [--focus-modal-inset:0px] sm:[--focus-modal-inset:0.5rem] pt-[max(var(--focus-modal-inset),env(safe-area-inset-top))] pb-[max(var(--focus-modal-inset),env(safe-area-inset-bottom))]",
+        fullWidth
+          ? "pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
+          : "pr-[max(var(--focus-modal-inset),env(safe-area-inset-right))] pl-[max(var(--focus-modal-inset),env(safe-area-inset-left))]",
+      )}>
         <Dialog.Popup
           {...props}
           data-slot="focus-modal"
