@@ -21,6 +21,7 @@ import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
 import { Text } from '../../components/ui/typography.js'
 import { DataTable } from '../../components/data-table.js'
+import { TruncatedText } from '../../components/truncated-text.js'
 import { Empty, EmptyHeader, EmptyTitle } from '../../components/ui/empty.js'
 import { createDataTableColumnHelper } from '../../components/data-table.js'
 import { useDataTable } from '../../components/data-table.js'
@@ -415,7 +416,9 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     helper.display({ id: 'selection', header: '', size: 48, cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
       disabled={!selectable(row.original)} checked={selection.has(mediaKey(row.original))} onCheckedChange={value => toggle(row.original, value === true)} /> }),
     helper.display({ id: 'thumb', header: '', cell: ({ row }) => <MediaThumbnail asset={row.original} client={client} compact /> }),
-    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) => <button type="button" data-table-row-link className="block max-w-56 truncate text-start hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/30" disabled={!rowsCurrent} onClick={() => activate(row.original)}>{row.original.filename}</button> }),
+    helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) =>
+      <TruncatedText text={row.original.filename} className="block max-w-56 text-start hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/30"
+        render={props => <button {...props} type="button" data-table-row-link disabled={!rowsCurrent} onClick={() => activate(row.original)} />} /> }),
     helper.accessor('kind', { header: t('media.type'), cell: ({ getValue }) => { const kind = getValue(); return kind ? t(`media.kindNames.${kind}`) : t('media.unavailableValue') } }),
     helper.accessor('model', { header: t('media.collection'), cell: ({ getValue }) => models.find(model => model.id === getValue())?.label ?? getValue() }),
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),

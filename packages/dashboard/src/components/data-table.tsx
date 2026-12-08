@@ -9,6 +9,7 @@ import type { ColumnDef, ColumnSort, PaginationState, RowData } from '@tanstack/
 import { useTranslation } from 'react-i18next'
 import { cn } from 'cn'
 import { icons } from './icons.js'
+import { TruncatedText } from './truncated-text.js'
 import { Button } from './ui/button.js'
 import { Checkbox } from './ui/checkbox.js'
 import { Container } from './ui/surface.js'
@@ -27,6 +28,13 @@ const features = tableFeatures({
   rowPaginationFeature, rowSelectionFeature, rowSortingFeature,
 })
 type Features = typeof features
+const defaultColumn = {
+  enableSorting: false,
+  cell: ({ renderValue }: { renderValue(): unknown }) => {
+    const text = renderValue()?.toString?.()
+    return text ? <TruncatedText text={text} className="block" /> : null
+  },
+}
 export type DataTableRowData = RowData
 export type DataTableRowSelectionState = Record<string, boolean>
 export type DataTableFilteringState = Record<string, unknown>
@@ -88,7 +96,7 @@ export function useDataTable<T extends RowData>(options: Options<T>) {
   }
   const table = useTable({
     features, data, columns, ...(getRowId ? {getRowId} : {}),
-    defaultColumn: { enableSorting: false }, manualSorting: true, manualPagination: true, autoResetPageIndex: false, enableSorting: Boolean(sorting),
+    defaultColumn, manualSorting: true, manualPagination: true, autoResetPageIndex: false, enableSorting: Boolean(sorting),
     enableSortingRemoval: false, enableMultiSort: false, enableRowSelection: rowSelection?.enableRowSelection ?? Boolean(rowSelection),
     rowCount: options.rowCount ?? data.length,
     state: { rowSelection: selection, columnVisibility: columnVisibility?.state ?? {},

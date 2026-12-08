@@ -7,6 +7,7 @@ import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
+import { TruncatedText } from "../../components/truncated-text.js"
 import { Text } from '../../components/ui/typography.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardDocument, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
@@ -311,11 +312,16 @@ export function SpreadsheetCell({ model, document, field, locale, referenceLocal
       onCommit={direction => { if (sheet.commit()) { if (direction) moveFocus(direction); else focusTrigger() } }}
       onCancel={() => { sheet.cancel(); focusTrigger() }} />
       : active ? <Text size="xsmall" role="status">{t('collections.editCells.loadingCell')}</Text>
-      : editable ? <Button data-cell-trigger type="button" className="min-w-0 flex-1 justify-start" size="sm" variant="ghost"
-        aria-label={label} aria-describedby={change?.error ? issueId : undefined}
-        onClick={() => void sheet.start(cell, referenceLocale)} loading={change?.pending ?? false} disabled={change?.pending ?? false}>
-        <span className="truncate">{shown || '—'}</span>
-      </Button> : <span className="truncate">{shown || '—'}{translationMissing && <span className="sr-only"> {t('collections.editCells.translationRequired')}</span>}</span>}
+      : editable ? <TruncatedText text={shown || '—'} render={props =>
+        <Button data-slot="button" data-cell-trigger type="button" className="min-w-0 flex-1 justify-start" size="sm" variant="ghost"
+          aria-label={label} {...(change?.error ? { 'aria-describedby': issueId } : {})}
+          onClick={() => void sheet.start(cell, referenceLocale)} loading={change?.pending ?? false} disabled={change?.pending ?? false}>
+          <span {...props} />
+        </Button>} />
+      : <TruncatedText text={shown || '—'} render={(props, truncated) =>
+        <span {...props} tabIndex={truncated ? 0 : undefined}>
+          {props.children}{translationMissing && <span className="sr-only"> {t('collections.editCells.translationRequired')}</span>}
+        </span>} />}
     {change?.error !== undefined && <>
       <span className="sr-only" id={issueId} role="alert">{errorText}</span>
       <Tooltip content={change.review ? t('collections.editCells.reviewError', { error: errorText }) : errorText}>

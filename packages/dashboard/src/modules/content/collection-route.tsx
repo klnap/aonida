@@ -14,6 +14,7 @@ import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
+import { TruncatedText } from "../../components/truncated-text.js"
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
@@ -456,9 +457,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
           referenceLocale={locale} sheet={sheet} allowEdit={!refreshing && !staleRows && !listError} translationMissing={translationMissing} />
       }
       if (spreadsheet || !title) return formatCell(title ? getDocumentTitle(model, document) ?? document.id : field ? document[field.name] : undefined, t, i18n.language, field, !spreadsheet && field?.type === 'number')
-      return <Link to={dashboardRoutes.document} params={{ model: model.id, id: document.id }} data-collection-row-id={document.id}
-        search={(previous: SearchState) => ({ locale: allLocales ? allLocaleOption : locale ?? previous.locale, stage })} state={{ collectionNavigation: navigation }}
-        className="block max-w-64 truncate hover:text-foreground hover:underline">{getDocumentTitle(model, document) ?? document.id}</Link>
+      return <TruncatedText text={getDocumentTitle(model, document) ?? document.id} className="block max-w-64 hover:text-foreground hover:underline"
+        render={props => <Link {...props} to={dashboardRoutes.document} params={{ model: model.id, id: document.id }} data-collection-row-id={document.id}
+          search={(previous: SearchState) => ({ locale: allLocales ? allLocaleOption : locale ?? previous.locale, stage })} state={{ collectionNavigation: navigation }} />} />
     },
     translations: (document: DashboardDocument) => <TranslationCount model={model} id={document.id} count={result.translations[document.id] ?? 0} locale={locale} stage={stage} />,
     status: (document: DashboardDocument) => {
@@ -882,5 +883,5 @@ function formatCell(value: unknown, t: ReturnType<typeof useTranslation<'dashboa
   const label = typeof value === 'boolean' ? t(value ? 'collections.filters.yes' : 'collections.filters.no')
     : typeof value === 'string' && (field?.type === 'date' || field?.type === 'datetime') ? formatDate(value, language)
       : field?.options?.find(option => option.value === value)?.label ?? displayValue(value, t)
-  return <span className={numeric ? 'block truncate text-end tabular-nums' : 'block max-w-56 truncate'}>{label}</span>
+  return <TruncatedText text={label} className={numeric ? 'block text-end tabular-nums' : 'block max-w-56'} />
 }
