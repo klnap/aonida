@@ -2,7 +2,6 @@ import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboa
 import { isRecord } from '../../components/dashboard-format.js'
 
 export const allLocaleOption = 'all'
-export const chooseModelLocaleOption = 'choose-locale'
 
 export function readLocaleSearch(search: Record<string, unknown>): string | undefined {
   return search.localeMode === allLocaleOption ? allLocaleOption : typeof search.locale === 'string' ? search.locale : undefined
@@ -32,17 +31,23 @@ export function isContentLocale(bootstrap: DashboardBootstrap, locale: unknown):
 
 export function resolveLocaleScope(bootstrap: DashboardBootstrap | undefined, model: DashboardModel | undefined, requested?: string): LocalePreference & { activeLocale?: string | undefined } {
   if (!bootstrap) return {}
-  const available = model?.localization === 'none' ? [] : model?.effectiveLocales ?? bootstrap.locales
   const stored = readLocalePreference()
-  const legacy = model ? localStorageLocale(model.id, available) : undefined
-  const lastLocale = isAvailable(available, stored.lastLocale) ? stored.lastLocale : legacy ?? (isAvailable(available, bootstrap.defaultLocale) ? bootstrap.defaultLocale : undefined)
-  const valid = (locale: string | undefined) => locale === allLocaleOption || isAvailable(available, locale)
-  // An explicit stale URL selection must not silently open another locale.
-  const selection = requested !== undefined && !valid(requested)
-    ? chooseModelLocaleOption
-    : valid(requested) ? requested : valid(stored.selection) ? stored.selection : lastLocale
-  const anchor = selection === allLocaleOption ? lastLocale : selection === chooseModelLocaleOption ? undefined : selection
-  return { selection, lastLocale: anchor ?? lastLocale, activeLocale: model?.localization === 'none' || selection === chooseModelLocaleOption ? undefined : anchor }
+  const valid = (locale: string | undefined) => locale === allLocaleOption || isContentLocale(bootstrap, locale)
+  const defaultLocale = defaultModelLocale(bootstrap, undefined)
+  const remembered = isContentLocale(bootstrap, stored.lastLocale) ? stored.lastLocale
+    : (model ? localStorageLocale(model.id, bootstrap.locales) : undefined) ?? defaultLocale
+  const selection = valid(requested) ? requested : valid(stored.selection) ? stored.selection : remembered
+  const lastLocale = isContentLocale(bootstrap, selection) ? selection : remembered
+  const available = model?.localization === 'none' ? [] : model?.effectiveLocales ?? bootstrap.locales
+  const activeLocale = isAvailable(available, lastLocale) ? lastLocale
+    : selection === allLocaleOption ? defaultModelLocale(bootstrap, model) : undefined
+  return { selection, lastLocale, activeLocale }
+}
+
+export function defaultModelLocale(bootstrap: DashboardBootstrap | undefined, model: DashboardModel | undefined): string | undefined {
+  if (!bootstrap || model?.localization === 'none') return undefined
+  const available = model?.effectiveLocales ?? bootstrap.locales
+  return isAvailable(available, bootstrap.defaultLocale) ? bootstrap.defaultLocale : available[0]
 }
 
 function isAvailable(locales: readonly string[], locale: string | undefined): locale is string {

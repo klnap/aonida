@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext } from 'react'
 import { QueryClient, queryOptions, useQuery } from '@tanstack/react-query'
 import type { TranslationFilter } from '@aonida/backend/browser'
 import { DashboardClient } from './client.js'
-import { allLocaleOption, resolveLocaleScope } from '../workspace/locale-scope.js'
+import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../workspace/locale-scope.js'
 import type { MediaViewState } from './media-state.js'
 import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
 import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
@@ -99,13 +99,13 @@ function withBootstrap(context: DashboardRouteContext, load: (bootstrap: Dashboa
   })
 }
 
-function prefetchModel(context: DashboardRouteContext, modelId: string, search: SearchState, prefetch: (model: DashboardModel, locale: string | undefined, allLocales: boolean) => void) {
+function prefetchModel(context: DashboardRouteContext, modelId: string, search: SearchState, prefetch: (model: DashboardModel, locale: string | undefined, allLocales: boolean, bootstrap: DashboardBootstrap) => void) {
   withBootstrap(context, bootstrap => {
     const model = bootstrap.models.find(item => item.id === modelId)
     if (!model || !modelInPerspective(model, search.stage ?? 'draft')) return
     const scope = resolveLocaleScope(bootstrap, model, search.locale)
     if (model.localization !== 'none' && !scope.activeLocale) return
-    prefetch(model, scope.activeLocale, model.localization !== 'none' && scope.selection === allLocaleOption)
+    prefetch(model, scope.activeLocale, model.localization !== 'none' && scope.selection === allLocaleOption, bootstrap)
   })
 }
 
@@ -118,9 +118,10 @@ export function prefetchMedia(context: DashboardRouteContext, state: MediaViewSt
 }
 
 export function prefetchCollection(context: DashboardRouteContext, id: string, search: SearchState, staying: boolean) {
-  prefetchModel(context, id, search, (model, locale, allLocales) => {
+  prefetchModel(context, id, search, (model, locale, allLocales, bootstrap) => {
     if (model.singleton) return
-    const options = collectionOptions(context.client, id, model.publishing ? search : { ...search, publication: undefined }, locale, allLocales, collectionTranslation(model, search.translation))
+    const options = collectionOptions(context.client, id, model.publishing ? search : { ...search, publication: undefined },
+      allLocales ? defaultModelLocale(bootstrap, model) : locale, allLocales, collectionTranslation(model, search.translation))
     // Opening the child create route leaves the observed list in place.
     if (staying && context.queryClient.getQueryData(options.queryKey)) return
     void context.queryClient.prefetchQuery(options)

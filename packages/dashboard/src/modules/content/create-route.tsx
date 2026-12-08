@@ -93,7 +93,7 @@ export function CreateRoute(): UI {
         dashboardToast.success(message('common.status.documentCreated'), {
           contextAction: {
             label: message('common.actions.openDocument'),
-            run: () => navigate({ ...target, replace: false, search: { ...target.search, locale: document.locale ?? locale } }),
+            run: () => navigate({ ...target, replace: false }),
           },
         })
       }

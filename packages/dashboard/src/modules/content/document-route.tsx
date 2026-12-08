@@ -45,7 +45,7 @@ import type { CollectionNavigation } from '../../core/api/dashboard-queries.js'
 import type { ReactNode } from 'react'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardRevision } from '@aonida/backend/dashboard-contract'
-import { allLocaleOption, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
+import { allLocaleOption, readLocaleSearch, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { displayValue, formatDate, formatFileSize, humanize, isRecord } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
@@ -323,10 +323,10 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
         void refreshEditorialFeed(queryClient)
         void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] })
         const destination = { to: dashboardRoutes.document, params: { model: model.id, id: duplicate.id },
-          search: { locale: duplicate.locale ?? (allLocales ? allLocaleOption : locale), stage: 'draft' as const }, state: { collectionNavigation } }
+          search: { locale: allLocales ? allLocaleOption : locale, stage: 'draft' as const }, state: { collectionNavigation } }
         toast.success(message('common.status.draftDuplicated'), { contextAction: {
           label: message('common.actions.openDraft'),
-          run: () => navigate({ ...destination, search: { ...destination.search, locale: duplicate.locale ?? locale } }),
+          run: () => navigate(destination),
         } })
         return navigate(destination)
       }}
@@ -449,7 +449,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
         <ul className="flex flex-wrap gap-x-4 gap-y-1">
           {tree.nodes.filter(node => node.parentId === hierarchyNode.id).sort((a, b) => a.rank - b.rank)
             .map(node => <li key={node.id}><Link to={dashboardRoutes.document} params={{ model: model.id, id: node.id }}
-              search={{ locale: activeTreeLocale, stage }} className="inline-flex items-center gap-1.5 text-sm hover:underline">
+              search={{ locale: allLocales ? allLocaleOption : locale, stage }} className="inline-flex items-center gap-1.5 text-sm hover:underline">
               <icons.content.folder aria-hidden="true" />{node.title}
             </Link></li>)}
         </ul>
@@ -1108,8 +1108,9 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const canCreateAnother = editable && !contextual && !reviewOnly && !model.singleton && !model.upload
   const collectionContext = (): { search: CollectionNavigation['search']; state?: CollectionNavigation | undefined } => {
     const stored = router.state.location.state.collectionNavigation
-    if (stored?.model === model.id) return { search: { ...stored.search, page: stored.originPage }, state: stored }
-    return { search: { ...(locale ? { locale } : {}), stage: 'draft' } }
+    const selection = readLocaleSearch(router.state.location.search)
+    if (stored?.model === model.id) return { search: { ...stored.search, page: stored.originPage, locale: selection }, state: stored }
+    return { search: { locale: selection, stage: 'draft' } }
   }
   const saveAndContinue = async () => {
     if (!editable || busy) return
@@ -1217,8 +1218,9 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
         : await client.deleteDocument(modelId, id, version, impact?.token))
       if (!removed) { onError(message('editor.document.unavailableForOperation')); return }
       const origin = router.state.location.state.collectionNavigation
+      const selection = readLocaleSearch(router.state.location.search)
       const originSearch = origin?.model === model.id && origin.search.stage === 'draft'
-        ? { ...origin.search, page: origin.originPage } : { locale: allLocales ? allLocaleOption : locale, stage: 'draft' as const }
+        ? { ...origin.search, page: origin.originPage, locale: selection } : { locale: selection, stage: 'draft' as const }
       const editorialRefresh = refreshEditorialFeed(queryClient)
       await navigate({ to: dashboardRoutes.model, params: { model: model.id }, search: originSearch })
       await Promise.all([

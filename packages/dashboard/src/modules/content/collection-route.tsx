@@ -39,7 +39,7 @@ import { ContextActions } from '../../components/context-actions.js'
 import { collectionOptions, collectionTranslation, refreshEditorialFeed, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
 import type { ReactNode } from 'react'
 import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardFindResult, DashboardModel } from '@aonida/backend/dashboard-contract'
-import { allLocaleOption, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
+import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { HierarchyTree } from './hierarchy-components.js'
 import { HierarchyOrganizer } from './hierarchy-organizer.js'
 import { HierarchySettings } from './hierarchy-settings.js'
@@ -77,13 +77,14 @@ export function CollectionRoute(): UI {
   const navigate = useNavigate({ from: dashboardRoutes.model })
   const bootstrap = useBootstrap()
   const model = bootstrap.data?.models.find(candidate => candidate.id === id)
-  const { activeLocale: locale, selection } = resolveLocaleScope(bootstrap.data, model, search.locale)
+  const { activeLocale, selection } = resolveLocaleScope(bootstrap.data, model, search.locale)
   const stage = search.stage ?? 'draft'
   const allLocales = model?.localization !== 'none' && selection === allLocaleOption
+  const locale = allLocales ? defaultModelLocale(bootstrap.data, model) : activeLocale
   const listSearch = model?.publishing && stage === 'draft' ? search : { ...search, publication: undefined }
   const translation = collectionTranslation(model, search.translation)
   const collectionNavigation: CollectionNavigation = { model: id, search: { ...listSearch, locale: selection, stage, translation },
-    originIndex: location.state.__TSR_index, originPage: search.page ?? 1, anchor: locale }
+    originIndex: location.state.__TSR_index, originPage: search.page ?? 1, anchor: activeLocale }
   const creating = useRouterState({ select: state => state.matches.some(match => match.routeId === dashboardRoutes.create) })
   const query = useQuery({ ...collectionOptions(dashboardClient, id, listSearch, locale, allLocales, translation),
     enabled: Boolean(model && !model.singleton && modelInPerspective(model, stage) && (model.localization === 'none' || locale)),

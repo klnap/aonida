@@ -22,7 +22,7 @@ type Action = Omit<RegisteredPageAction, 'shortcut'> & { readonly shortcut?: Das
 export type WorkspaceDestination =
   | { readonly kind: 'home' | 'media' | 'health' | 'trash' | 'playground' }
   | ({ readonly kind: 'asset' } & MediaIdentity)
-  | { readonly kind: 'model'; readonly model: string; readonly singleton: boolean; readonly id?: string | undefined; readonly locale?: string | undefined; readonly openMatchedLocale?: boolean }
+  | { readonly kind: 'model'; readonly model: string; readonly singleton: boolean; readonly id?: string | undefined }
   | { readonly kind: 'extension' | 'page'; readonly path: string; readonly settings?: true }
 
 export type WorkspaceNavigationEntry = Pick<CommandEntry, 'id' | 'label' | 'icon' | 'detail'> & {
@@ -207,10 +207,10 @@ export function useDashboardProductivity(options: {
     ...entry, shortcut: navigationActions.find(action => action.id === entry.id)?.shortcut,
   }, value))
 
-  function openDocument(result: Pick<DashboardSearchResult, 'model' | 'id' | 'singleton' | 'stage' | 'locale'>, openMatchedLocale = true) {
+  function openDocument(result: Pick<DashboardSearchResult, 'model' | 'id' | 'singleton' | 'stage'>) {
     const model = models.get(result.model)
     if (!searchEnabled || !model || model.upload || model.singleton !== result.singleton || stage !== result.stage) return
-    const navigate = () => options.navigate({ kind: 'model', model: result.model, singleton: result.singleton, id: result.id, locale: result.locale, openMatchedLocale })
+    const navigate = () => options.navigate({ kind: 'model', model: result.model, singleton: result.singleton, id: result.id })
     if (mode) afterClose(navigate)
     else navigate()
   }
@@ -254,8 +254,8 @@ export function useDashboardProductivity(options: {
                 if (model.upload) openMedia({ model: current.model, id: current.id })
                 else openDocument({
                   model: current.model, id: current.id,
-                  singleton: model.singleton, stage: current.stage, ...(current.locale ? { locale: current.locale } : {}),
-                }, false)
+                  singleton: model.singleton, stage: current.stage,
+                })
               } else { void resolved.refetch(); toast.info(message('productivity.commandNotAvailable')) }
             }, () => { if (!request.signal.aborted) toast.error(message('productivity.actionFailed')) })
         },

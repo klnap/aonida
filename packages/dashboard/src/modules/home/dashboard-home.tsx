@@ -561,7 +561,7 @@ function RecoveryNotice({ bootstrap, recents, actor, locale }: {
     const reference = entry.reference
     const model = canonical?.models.find(candidate => candidate.id === reference?.model)
     if (!reference?.id || !model?.publishing || model.upload) return []
-    const scope = resolveLocaleScope(bootstrap, model, locale === allLocaleOption ? locale : reference.locale ?? locale)
+    const scope = resolveLocaleScope(bootstrap, model, locale)
     const editorLocale = model.localization !== 'none' && scope.selection === allLocaleOption ? allLocaleOption : scope.activeLocale ?? ''
     return [{ entry: entry.id, document: reference.id, model, editorLocale }]
   })

@@ -524,22 +524,28 @@ function RootRoute(): UI {
   const currentDocument = isUnavailableResource(observedDocument.error) ? undefined : observedDocument.data
   const { selection, lastLocale } = scope
   const hasLegacyLocale = Object.hasOwn(rawSearch, 'localeMode')
-  const localizedRoute = scope.model !== undefined && scope.model.localization !== 'none'
   const creating = currentMatch?.routeId === collectionCreateRoute.id
   useEffect(() => {
     if (!bootstrap.data || !selection) return
-    const explicit = rawSearch.locale === allLocaleOption || isContentLocale(bootstrap.data, rawSearch.locale)
-    if (localizedRoute || explicit) {
-      const legacyAnchor = hasLegacyLocale && isContentLocale(bootstrap.data, rawSearch.locale) ? rawSearch.locale : undefined
-      saveLocalePreference(selection, legacyAnchor ?? lastLocale)
-    }
-    if (hasLegacyLocale || !creating && localizedRoute && !explicit) {
+    const legacyAnchor = hasLegacyLocale && isContentLocale(bootstrap.data, rawSearch.locale) ? rawSearch.locale : undefined
+    saveLocalePreference(selection, legacyAnchor ?? lastLocale)
+    if (hasLegacyLocale || !creating && rawSearch.locale !== selection) {
       const url = new URL(router.state.location.publicHref, window.location.origin)
       url.searchParams.delete('localeMode')
       url.searchParams.set('locale', selection)
       void router.navigate({ href: url.pathname + url.search + url.hash, state: true, replace: true, resetScroll: false })
     }
-  }, [bootstrap.data, selection, lastLocale, creating, hasLegacyLocale, localizedRoute, rawSearch.locale])
+  }, [bootstrap.data, selection, lastLocale, creating, hasLegacyLocale, rawSearch.locale, router])
+  const pickLocale = (locale: string) => {
+    if (locale === selection) return
+    const url = new URL(router.state.location.publicHref, window.location.origin)
+    url.searchParams.delete('localeMode')
+    url.searchParams.set('locale', locale)
+    if (currentMatch?.routeId === collectionIndexRoute.id || currentMatch?.routeId === contentHealthRoute.id || currentMatch?.routeId === trashRoute.id) {
+      url.searchParams.delete('page')
+    }
+    void router.navigate({ href: url.pathname + url.search + url.hash, state: true, replace: true, resetScroll: false })
+  }
   const openedId = currentDocument?.document?.id ?? (selection === allLocaleOption ? currentDocument?.workspace?.id : undefined)
   const sourceSearch = currentMatch?.search as SearchState | undefined
   const registry = useContext(DashboardNavigationContext)!
@@ -569,11 +575,17 @@ function RootRoute(): UI {
   const settingsOrigin = inSettings ? historyState.settingsOrigin : undefined
   const originHref = settingsOrigin?.href
   const settingsBackHref = originHref === dashboardBasePath || originHref?.startsWith(`${dashboardBasePath}/`) ? originHref : undefined
-  const editorialHref = settingsBackHref ?? router.buildLocation({ to: dashboardRoutes.home }).publicHref
+  const editorialUrl = new URL(settingsBackHref ?? router.buildLocation({ to: dashboardRoutes.home }).publicHref, window.location.origin)
+  const canRestoreSettingsOrigin = readLocaleSearch(Object.fromEntries(editorialUrl.searchParams)) === selection
+  if (selection) {
+    editorialUrl.searchParams.delete('localeMode')
+    editorialUrl.searchParams.set('locale', selection)
+  }
+  const editorialHref = editorialUrl.pathname + editorialUrl.search + editorialUrl.hash
 
   function returnToEditorial() {
     const distance = historyState.__TSR_index - (settingsOrigin?.index ?? historyState.__TSR_index)
-    if (settingsBackHref && distance > 0 && router.history.canGoBack()) {
+    if (settingsBackHref && canRestoreSettingsOrigin && distance > 0 && router.history.canGoBack()) {
       router.history.go(-distance)
     } else {
       void router.navigate({ href: editorialHref, replace: true })
@@ -588,9 +600,7 @@ function RootRoute(): UI {
         search: { ...sourceSearch, locale: selection, stage: scope.stage, translation: collectionTranslation(scope.model, sourceSearch.translation) },
         originPage: sourceSearch.page ?? 1, originIndex: historyState.__TSR_index, anchor: scope.activeLocale,
       } satisfies CollectionNavigation : undefined
-    const locale = destination.kind === 'model' && (selection !== allLocaleOption || destination.openMatchedLocale)
-      ? destination.locale ?? selection : selection
-    const target = destinationTarget(destination, { stage: scope.stage, locale }, collectionNavigation)
+    const target = destinationTarget(destination, { stage: scope.stage, locale: selection }, collectionNavigation)
     if ((destination.kind === 'page' || destination.kind === 'extension') && destination.settings) {
       return {
         ...target,
@@ -744,9 +754,9 @@ function RootRoute(): UI {
           <BreadcrumbItem className="min-w-0 truncate">{routeId === mediaDetailRoute.id
             ? <BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.media} search={normalizeMediaView(rawSearch)} />}>{locationName}</BreadcrumbLink>
             : breadcrumbCollection ? <BreadcrumbLink className="min-w-0 truncate" render={<Link to={dashboardRoutes.model} params={{ model: breadcrumbCollection.id }}
-              search={listContext ? { ...listContext.search, page: listContext.originPage } : { locale: scope.selection, stage: scope.stage }}
+              search={listContext ? { ...listContext.search, page: listContext.originPage, locale: selection } : { locale: selection, stage: scope.stage }}
               onClick={event => {
-                if (listContext?.originIndex === undefined || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+                if (listContext?.originIndex === undefined || listContext.search.locale !== selection || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
                 const distance = historyState.__TSR_index - listContext.originIndex
                 if (distance > 0 && router.history.canGoBack()) {
                   event.preventDefault()
@@ -756,15 +766,11 @@ function RootRoute(): UI {
         </>}
         {detail && <><BreadcrumbSeparator className="max-[479px]:hidden" /><BreadcrumbItem className="min-w-0 truncate"><BreadcrumbPage className="min-w-0 truncate">{detail}</BreadcrumbPage></BreadcrumbItem></>}
       </BreadcrumbList></Breadcrumb>}>
-      {!inSettings && <>
-        <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
+      {!inSettings && <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
           if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
           else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })
-        } : undefined} />
-        <LocaleSwitcher bootstrap={data} scope={scope} document={currentDocument} onPick={routeId === homeRoute.id ? locale => {
-          void navigate({ to: dashboardRoutes.home, search: { ...rawSearch, stage: scope.stage, locale } })
-        } : undefined} />
-      </>}
+        } : undefined} />}
+      <LocaleSwitcher bootstrap={data} selection={selection} document={currentDocument} onPick={pickLocale} />
     </Shell>
     </DashboardHomeContext.Provider>
     </WorkspaceMenuActions.Provider>
@@ -788,7 +794,7 @@ function destinationTarget(destination: WorkspaceDestination, search: Pick<Searc
   switch (destination.kind) {
     case 'home': return { to: dashboardRoutes.home, search }
     case 'media': return { to: dashboardRoutes.media, search: { ...search, stage: 'draft' as const } }
-    case 'asset': return { to: dashboardRoutes.mediaDetail, params: { id: dashboardMediaId(destination.model, destination.id) }, search: { stage: 'draft' as const } }
+    case 'asset': return { to: dashboardRoutes.mediaDetail, params: { id: dashboardMediaId(destination.model, destination.id) }, search: { ...search, stage: 'draft' as const } }
     case 'health': return { to: dashboardRoutes.health, search }
     case 'trash': return { to: dashboardRoutes.trash, search: { ...search, stage: 'draft' as const } }
     case 'playground': return { to: dashboardRoutes.playground, search }
@@ -1093,7 +1099,7 @@ function HeaderPattern() {
     <Heading level="h2">{t('developer.uiPlayground.header')}</Heading>
     <Topbar published={stage === 'published'} navigation={<Text size="small">{t('navigation.dashboard')}</Text>}>
       <PerspectiveSwitcher scope={scope} onPick={setStage} />
-      <LocaleSwitcher bootstrap={data} scope={scope} onPick={setLocale} />
+      <LocaleSwitcher bootstrap={data} selection={scope.selection} onPick={setLocale} />
     </Topbar>
     <div className="mt-4 grid max-w-xl items-start gap-4 sm:grid-cols-2">
       <LocalePicker code={previewCode} onChange={code => { setPreviewCode(code); setPreviewFlag(suggestLocaleFlag(code)) }} />
@@ -1162,7 +1168,7 @@ function HomeView(): UI {
     }}
     onEditorialEntry={(entry, singleton, mode) => void navigate(destinationTarget({
       kind: 'model', model: entry.model, id: entry.id, singleton,
-    }, { locale: entry.locale, stage: mode === 'published' ? 'published' : 'draft' }))}
+    }, { locale: selection, stage: mode === 'published' ? 'published' : 'draft' }))}
     onSavedView={(model, search) => void navigate({ to: dashboardRoutes.model, params: { model },
       search: { ...search, locale: selection, stage, page: 1 } })} />
 }
@@ -1179,30 +1185,18 @@ type LocaleScope = {
   stage: 'draft' | 'published'
 }
 
-function LocaleSwitcher({ bootstrap, scope, document, onPick }: { bootstrap: DashboardBootstrap; onPick?: ((locale: string) => void) | undefined; scope: LocaleScope; document?: DashboardDocumentResult | undefined }): UI {
+function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap: DashboardBootstrap; onPick(locale: string): void; selection?: string | undefined; document?: DashboardDocumentResult | undefined }): UI {
   const { t, i18n } = useTranslation('dashboard')
-  const router = useRouter<DashboardRouterInstance>()
-  const navigate = useNavigate()
-  const model = scope.model
-  const locales = model?.effectiveLocales ?? bootstrap.locales
-  if ((!model && !onPick) || model?.localization === 'none' || !locales.length) return null
-  const current = scope.activeLocale
-  const selected = scope.selection === allLocaleOption ? allLocaleOption : current ? localeOption(current) : 'choose-locale'
+  const locales = bootstrap.locales
+  if (!locales.length) return null
+  const current = isContentLocale(bootstrap, selection) ? selection : undefined
+  const selected = selection === allLocaleOption ? allLocaleOption : current ? localeOption(current) : null
   const metadata = bootstrap.localeMetadata
   const pick = (value: string): void => {
     const all = value === allLocaleOption
     const option = value.slice('locale:'.length)
     if (!all && (!value.startsWith('locale:') || !locales.includes(option))) return
-    const locale = all ? allLocaleOption : option
-    if (onPick) { onPick(locale); return }
-    if (!model) return
-    const { localeMode: _legacy, ...previous } = router.state.location.search as SearchState & { localeMode?: unknown }
-    const search: SearchState = { ...previous, locale, stage: scope.stage, ...(!scope.documentId && !scope.singleton ? { page: 1 } : {}) }
-    const options = scope.documentId
-      ? { to: dashboardRoutes.document, params: { model: model.id, id: scope.documentId }, search,
-          state: { collectionNavigation: router.state.location.state.collectionNavigation } }
-      : { to: dashboardRoutes.model, params: { model: model.id }, search }
-    void navigate(options)
+    onPick(all ? allLocaleOption : option)
   }
   const allLanguages = t('localization.allLocales')
   const chooseLocale = t('localization.chooseModelLocale')
@@ -1212,7 +1206,7 @@ function LocaleSwitcher({ bootstrap, scope, document, onPick }: { bootstrap: Das
   </span>
   const selectedLabel = selected === allLocaleOption ? allLanguages : current ? localeName(current, metadata, i18n.language) : chooseLocale
   const itemClass = 'min-h-9 px-3 py-1.5 focus:bg-foreground/5 data-highlighted:bg-foreground/5 data-selected:bg-foreground/5 data-selected:font-medium [&>span:first-child]:min-w-0 [&>span:first-child]:shrink'
-  return <Select value={selected === 'choose-locale' ? null : selected} onValueChange={pick}>
+  return <Select value={selected} onValueChange={pick}>
     <Tooltip content={<span className="wrap-anywhere">{selectedLabel}</span>}>
       <Select.Trigger className="w-24 min-w-0 shrink-0 gap-1.5 px-2 text-xs data-[size=default]:h-9 min-[360px]:w-32 sm:w-52 sm:gap-2 sm:px-3 sm:text-sm"
         aria-label={t('localization.contentLocale', { locale: selectedLabel })}>

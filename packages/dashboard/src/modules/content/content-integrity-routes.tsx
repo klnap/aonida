@@ -22,7 +22,7 @@ import { createDataTableColumnHelper } from '../../components/data-table.js'
 import { useDataTable } from '../../components/data-table.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { Drawer } from '../../components/ui/drawer.js'
-import { resolveLocaleScope } from '../../core/workspace/locale-scope.js'
+import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { LocaleFlag } from '../../components/locale-flag.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
@@ -61,8 +61,9 @@ export function ContentHealthRoute() {
   const collectionPicker = useRef<HTMLButtonElement>(null)
   const stage = search.stage
   const page = search.page ?? 1
-  const input = {
-    model: model?.id ?? '', stage, page, locale: scope.activeLocale, workspace: scope.selection === 'all' && model?.localization !== 'none' ? 'all' as const : undefined,
+  const allLocales = scope.selection === allLocaleOption && model?.localization !== 'none'
+  const input: Parameters<typeof client.contentHealth>[0] = {
+    model: model?.id ?? '', stage, page, locale: allLocales ? defaultModelLocale(bootstrap, model) : scope.activeLocale, workspace: allLocales ? allLocaleOption : undefined,
     q: model?.titleField ? search.q?.trim() || undefined : undefined, severity: search.severity,
   }
   const context = JSON.stringify(input)
