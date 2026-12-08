@@ -300,6 +300,7 @@ export const en = {
     invitationFailed: 'The invitation could not be sent or updated.',
     expiresOn: 'Expires {{date}}',
     ownerProtected: 'Protected Owner',
+    details: 'Details',
     sessions: 'Sessions',
     sessionsDescription: 'Active sessions for this account. Revocation takes effect immediately.',
     sessionsFailed: 'Sessions could not be loaded.',

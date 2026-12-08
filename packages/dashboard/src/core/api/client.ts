@@ -255,6 +255,10 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
       (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
   }
+  updateAccessUser(userId: string, input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccessUser> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+  }
   listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
     const params = new URLSearchParams({ status, page: '1', limit: '100' })
     return this.#request(`/management/v1/access/invitations?${params}`, signal, isAccessInvitationList)

@@ -58,7 +58,7 @@ export function AccessManagement() {
     } }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
   ], [t, selectedRoles, roles.data, pending, client])
   const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
 
@@ -94,6 +94,35 @@ export function AccessManagement() {
       </Page.Body>
     </Page>
   </div>
+}
+
+function UserDetails({ user }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; owner: boolean; version: number } }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const [firstName, setFirstName] = useState(user.firstName)
+  const [lastName, setLastName] = useState(user.lastName)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  return <details className="relative">
+    <summary className="cursor-pointer rounded-md px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.details')}</summary>
+    <form className="absolute end-0 z-20 mt-2 grid w-72 gap-3 rounded-md border border-border bg-popover p-3 shadow-md" onSubmit={async event => {
+      event.preventDefault()
+      if (busy || user.owner) return
+      setBusy(true); setError(false)
+      try {
+        await client.updateAccessUser(user.userId, { expectedVersion: user.version, firstName, lastName, profile: user.profile })
+        await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'users'] })
+      } catch { setError(true) } finally { setBusy(false) }
+    }}>
+      <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.owner} onChange={event => setFirstName(event.target.value)} /></label>
+      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.owner} onChange={event => setLastName(event.target.value)} /></label>
+      {Object.keys(user.profile).length > 0 && <dl className="grid gap-1 border-t border-border pt-2">{Object.entries(user.profile).map(([key, value]) => <div key={key} className="grid grid-cols-[7rem_1fr] gap-2 text-xs"><dt className="truncate text-muted-foreground">{key}</dt><dd className="break-words text-foreground">{typeof value === 'string' ? value : JSON.stringify(value)}</dd></div>)}</dl>}
+      {error && <p role="alert" className="text-xs text-destructive">{t('access.saveFailed')}</p>}
+      {!user.owner && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
+    </form>
+  </details>
 }
 
 function UserSessions({ userId }: { userId: string }) {
