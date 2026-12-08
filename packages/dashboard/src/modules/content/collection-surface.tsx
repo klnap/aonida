@@ -98,19 +98,16 @@ export function CollectionSurface({ title, children, stickyHeaders, ref }: {
   </Container>
 }
 
-/** Keeps the table header in its horizontal scrollport and follows the outer sticky toolbar. */
+/** Keeps the table header in its horizontal scrollport, below the workspace top bar. */
 export function CollectionLayout({ heading, toolbar, beforeTable, children, tableSurface = true, tableToolbar = tableSurface }: {
   heading: ReactNode; toolbar?: ReactNode; beforeTable?: ReactNode; children: ReactNode; tableSurface?: boolean; tableToolbar?: boolean
 }) {
   const layoutRef = useRef<HTMLDivElement>(null)
-  const toolbarRef = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
-  const hasToolbar = Boolean(toolbar)
   useLayoutEffect(() => {
     const layout = layoutRef.current
-    const toolbarElement = toolbarRef.current
     const surface = surfaceRef.current
-    if (!layout || !surface) return
+    if (!layout || !surface || !tableToolbar) return
     const scrollContainer = layout.closest('[data-scroll-restoration-id="dashboard-main"]')
     const topbar = scrollContainer?.querySelector('[data-slot="workspace-topbar"]')
     const scrollOwner = scrollContainer ?? window
@@ -120,8 +117,7 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
       const scrollport = surface.querySelector('table')?.parentElement
       if (!scrollport) return
       // Sticky top is relative to the table's scrollport, even when only the Dashboard main scrolls vertically.
-      const boundary = toolbarElement?.getBoundingClientRect().bottom
-        ?? topbar?.getBoundingClientRect().bottom ?? scrollContainer?.getBoundingClientRect().top ?? 0
+      const boundary = topbar?.getBoundingClientRect().bottom ?? scrollContainer?.getBoundingClientRect().top ?? 0
       const offset = Math.max(0, boundary - scrollport.getBoundingClientRect().top - scrollport.clientTop)
       if (offset === previousOffset) return
       previousOffset = offset
@@ -132,7 +128,6 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
     }
     const resize = new ResizeObserver(update)
     resize.observe(layout)
-    if (toolbarElement) resize.observe(toolbarElement)
     if (topbar) resize.observe(topbar)
     resize.observe(surface)
     scrollOwner.addEventListener('scroll', schedule, { passive: true })
@@ -143,10 +138,10 @@ export function CollectionLayout({ heading, toolbar, beforeTable, children, tabl
       cancelAnimationFrame(frame)
       surface.style.removeProperty('--collection-header-offset')
     }
-  }, [hasToolbar, tableSurface, tableToolbar])
+  }, [tableToolbar])
 
-  const toolbarElement = toolbar && <div ref={toolbarRef} className={clx('sticky top-[var(--workspace-header-height,0px)] z-20 min-w-0 bg-background',
-    !tableToolbar && 'border-b border-b-transparent py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border')}>{toolbar}</div>
+  const toolbarElement = toolbar && <div className={clx('min-w-0 bg-background',
+    !tableToolbar && 'sticky top-[var(--workspace-header-height,0px)] z-20 border-b border-b-transparent py-4 after:pointer-events-none after:absolute after:-bottom-px after:start-[calc((100%-100cqw)/2)] after:w-[calc(100cqw+var(--scroll-area-gutter,0px))] after:border-b after:border-border')}>{toolbar}</div>
 
   return <div ref={layoutRef} className="flex w-full min-w-0 flex-col gap-y-4 sm:gap-y-5">
     {heading}
