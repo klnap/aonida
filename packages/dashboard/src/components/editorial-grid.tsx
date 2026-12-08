@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, memo, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TranslationGridPreference } from '../core/workspace/workspace-preferences.js'
 
@@ -13,7 +13,34 @@ const cellBorder = 'border-e border-b border-border align-middle'
 type GridRowsProps = {
   columns: readonly EditorialGridColumn[]
   rows: EditorialGridRow[]
-  renderCell(rowId: string, columnId: string): ReactNode
+  renderCell(rowId: string, columnId: string, position: EditorialGridCellPosition): ReactNode
+}
+
+export type EditorialGridCellPosition = { row: number; column: number; language: string }
+
+function isCellSurface(event: MouseEvent<HTMLTableCellElement>) {
+  const { currentTarget, target } = event
+  return target instanceof Element && currentTarget.contains(target) && !target.closest('button, a, input, textarea, select')
+}
+
+export function EditorialGridCell({ position, editing = false, onEdit, ...props }:
+  Pick<ComponentProps<'td'>, 'children' | 'onBlur' | 'onKeyDown'> & {
+    position: EditorialGridCellPosition
+    editing?: boolean
+    onEdit?: (() => void) | undefined
+  }) {
+  return <td {...props} role="gridcell" tabIndex={0} aria-keyshortcuts={onEdit ? 'Enter F2' : undefined}
+    data-grid-row={position.row} data-grid-column={position.column} data-grid-language={position.language} data-editing={editing}
+    className={`group/cell bg-background px-4 py-3 wrap-anywhere not-focus-within:hover:bg-background-hover data-[editing=false]:focus-within:bg-selection focus-within:ring-2 focus-within:ring-interactive focus-within:ring-inset outline-hidden forced-colors:focus-within:outline-2 forced-colors:focus-within:-outline-offset-2 ${cellBorder}`}
+    onClick={event => {
+      if (!editing && isCellSurface(event)) event.currentTarget.focus({ preventScroll: true })
+    }}
+    onDoubleClick={event => {
+      if (!editing && onEdit && isCellSurface(event)) {
+        event.preventDefault()
+        onEdit()
+      }
+    }} />
 }
 
 type ColumnEdge = 'before' | 'after'
@@ -84,7 +111,7 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || !(event.target instanceof HTMLElement)) return
     const cell = event.target.closest<HTMLElement>('[data-grid-row][data-grid-column]')
-    if (!cell) return
+    if (event.target !== cell) return
     const row = Number(cell.dataset.gridRow)
     const column = Number(cell.dataset.gridColumn)
     let nextRow = row
@@ -93,11 +120,7 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
     else if (event.key === 'ArrowDown') nextRow++
     else if (event.key === 'ArrowLeft') nextColumn--
     else if (event.key === 'ArrowRight') nextColumn++
-    else if (event.key === 'Enter' && event.target === cell) {
-      event.preventDefault()
-      cell.querySelector<HTMLElement>('input:not([type=hidden]),textarea,button,[tabindex="0"]')?.focus()
-      return
-    } else return
+    else return
     event.preventDefault()
     root.current?.querySelector<HTMLElement>(`[data-grid-row="${nextRow}"][data-grid-column="${nextColumn}"]`)?.focus()
   }
@@ -207,10 +230,8 @@ export function EditorialGrid({ columns, rows, renderCell, label, layout, onLayo
 const GridRows = memo(function GridRows({ columns, rows, renderCell }: GridRowsProps) {
   return <tbody>{rows.map((row, rowIndex) => <tr key={row.id} className="h-14">
     <th scope="row" className={`sticky start-0 z-10 bg-muted px-4 py-3 text-start font-medium wrap-anywhere ${cellBorder}`}>{row.label}</th>
-    {columns.map((column, columnIndex) => <td key={column.id} role="gridcell" tabIndex={0}
-      data-grid-row={rowIndex} data-grid-column={columnIndex} data-grid-language={column.id}
-      className={`group/cell bg-background px-4 py-3 wrap-anywhere not-focus-within:hover:bg-background-hover focus-within:bg-selection focus-within:ring-2 focus-within:ring-interactive focus-within:ring-inset outline-hidden forced-colors:focus-within:outline-2 forced-colors:focus-within:-outline-offset-2 ${cellBorder}`}>
-      {renderCell(row.id, column.id)}
-    </td>)}
+    {columns.map((column, columnIndex) => <Fragment key={column.id}>
+      {renderCell(row.id, column.id, { row: rowIndex, column: columnIndex, language: column.id })}
+    </Fragment>)}
   </tr>)}</tbody>
 })

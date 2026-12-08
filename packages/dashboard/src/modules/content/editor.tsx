@@ -57,7 +57,7 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/backend/browser'
 import type { FieldIssue } from '@aonida/backend/browser'
 import { matchesCondition } from '@aonida/backend/browser'
-import { EditorialGrid } from '../../components/editorial-grid.js'
+import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
 import { allLocaleOption } from '../../core/workspace/locale-scope.js'
@@ -1570,7 +1570,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         const language = localeName(code, metadata, i18n.language)
         return { id: code, label: language, header: <LocaleLabel locale={code} metadata={metadata} label={language} size={20} /> }
       })}
-        renderCell={(id, code) => {
+        renderCell={(id, code, position) => {
           const row = rows.find(item => item.id === id)!
           const name = pathFor(code) + '.' + id
           const disabled = row.conditions.some(({ path, condition }) => {
@@ -1580,7 +1580,8 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
           })
           const value = valueAt(values, name)
           const src = source && source !== code ? valueAt(values, pathFor(source) + '.' + id) : undefined
-          return disabled ? <span aria-label={t('errors.methodUnavailable')}>—</span> : <TranslationCell field={row.field} name={name} label={row.label + ' — ' + localeName(code, metadata)}
+          return disabled ? <EditorialGridCell position={position}><span aria-label={t('errors.methodUnavailable')}>—</span></EditorialGridCell>
+            : <TranslationCell position={position} field={row.field} name={name} label={row.label + ' — ' + localeName(code, metadata)}
             readOnly={readOnly || busy} preview={Array.isArray(value) ? t('localization.grid.items', { count: value.length }) : displayValue(value, t)}
             onFocus={() => setDetail({ row: id, code })} {...(!source || src == null || readOnly || busy ? {} : { onCopySource: async () => {
               if (value != null && !await prompt(t => ({ title: t('localization.copyOverwriteTitle', { field: row.label }), description: t('localization.copyOverwriteDescription', { source: localeName(source, metadata), target: localeName(code, metadata) }), confirmText: t('localization.copyValue'), cancelText: t('common.actions.cancel') }))) return

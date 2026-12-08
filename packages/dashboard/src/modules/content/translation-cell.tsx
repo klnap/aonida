@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import { useFormContext, useWatch } from 'react-hook-form'
+import { useCallback, useState } from 'react'
 import type { ReactNode, KeyboardEvent } from 'react'
+import { EditorialGridCell, type EditorialGridCellPosition } from '../../components/editorial-grid.js'
 import { Button } from '../../components/ui/button.js'
 import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
 import { Input } from '../../components/ui/input.js'
@@ -10,7 +12,8 @@ import type { DashboardField } from '@aonida/backend/dashboard-contract'
 
 const cellInputClass = 'rounded-none bg-transparent p-0 shadow-none'
 
-export function TranslationCell({ field, name, label, readOnly, preview, onFocus, onCopySource }: {
+export function TranslationCell({ position, field, name, label, readOnly, preview, onFocus, onCopySource }: {
+  position: EditorialGridCellPosition
   field: DashboardField
   name: string
   label: string
@@ -22,40 +25,56 @@ export function TranslationCell({ field, name, label, readOnly, preview, onFocus
   const { t } = useTranslation('dashboard')
   const { getValues, setValue } = useFormContext()
   const value = useWatch({ name })
+  const [editing, setEditing] = useState(false)
+  const focusEditor = useCallback((element: HTMLInputElement | HTMLTextAreaElement | null) => {
+    element?.focus({ preventScroll: true })
+  }, [])
   const complex = ['richText', 'relationship', 'upload', 'array', 'blocks', 'group'].includes(field.type)
-  const edit = () => complex ? onFocus() : undefined
+  const editingValue = editing && !readOnly
+  if (readOnly && editing) setEditing(false)
+  const edit = () => {
+    if (complex) onFocus()
+    else setEditing(true)
+  }
   const clear = () => setValue(name, field.type === 'checkbox' ? false : '', { shouldDirty: true, shouldValidate: true })
-  const keys = (event: KeyboardEvent<HTMLElement>) => {
-    if (readOnly || complex || event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.target === event.currentTarget) {
+  const keys = (event: KeyboardEvent<HTMLTableCellElement>) => {
+    if (readOnly || event.nativeEvent.isComposing) return
+    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === 'F2')) {
       event.preventDefault()
-      event.currentTarget.querySelector<HTMLElement>('input, textarea')?.focus()
+      edit()
+    } else if (editingValue && (event.key === 'Escape' ||
+      event.key === 'Enter' && event.target instanceof HTMLInputElement)) {
+      event.preventDefault()
+      if (event.key === 'Escape') event.stopPropagation()
+      event.currentTarget.focus({ preventScroll: true })
+      setEditing(false)
     }
-    if (event.key === 'Escape' && event.target instanceof HTMLInputElement) { event.preventDefault(); event.target.blur() }
   }
   const update = (next: string | boolean) => setValue(name, next, { shouldDirty: true, shouldValidate: true })
-  return <div tabIndex={0} onKeyDown={keys} className="flex min-w-0 items-center gap-2 outline-hidden">
-    <div className="min-w-0 flex-1">
-      {readOnly ? <span className="whitespace-pre-wrap wrap-anywhere">{preview}</span>
-        : complex ? <Button type="button" variant="ghost" className="h-auto min-h-5 w-full justify-start rounded-none p-0 text-[13px] leading-5 font-normal hover:bg-transparent"
-          onClick={edit}><span className="min-w-0 text-start whitespace-pre-wrap wrap-anywhere">{preview}</span></Button>
-        : field.type === 'checkbox' ? <label className="flex min-w-0 items-center gap-2">
-          {preview}
-          <input aria-label={label} type="checkbox" checked={Boolean(value)} onChange={event => update(event.target.checked)} />
-        </label>
-        : field.type === 'textarea' ? <Textarea aria-label={label} className={`min-h-5 overflow-hidden wrap-anywhere ${cellInputClass}`}
-          value={value ?? ''} onChange={event => update(event.target.value)} />
-        : <Input aria-label={label} type={field.type === 'number' ? 'number' : 'text'} className={`h-5 ${cellInputClass}`}
-          value={value ?? ''} onChange={event => update(event.target.value)} />}
+  const display = readOnly || (value != null && value !== '') ? preview : undefined
+  return <EditorialGridCell position={position} editing={editingValue} onEdit={readOnly ? undefined : edit} onKeyDown={keys}
+    onBlur={event => {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) setEditing(false)
+    }}>
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="min-h-5 min-w-0 flex-1">
+        {!editingValue ? <span className="whitespace-pre-wrap wrap-anywhere">{display}</span>
+          : field.type === 'checkbox' ? <input ref={focusEditor} aria-label={label} type="checkbox"
+            checked={Boolean(value)} onChange={event => update(event.target.checked)} />
+          : field.type === 'textarea' ? <Textarea ref={focusEditor} aria-label={label} className={`min-h-5 overflow-hidden wrap-anywhere ${cellInputClass}`}
+            value={value ?? ''} onChange={event => update(event.target.value)} />
+          : <Input ref={focusEditor} aria-label={label} type={field.type === 'number' ? 'number' : 'text'} className={`h-5 ${cellInputClass}`}
+            value={value ?? ''} onChange={event => update(event.target.value)} />}
+      </div>
+      {!readOnly && <DropdownMenu><DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon-sm"
+        className="[@media(hover:hover)]:opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
+        aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu aria-hidden="true" /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
+        <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
+        {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
+        <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={()=>void navigator.clipboard?.readText().then(text=>setValue(name,text,{shouldDirty:true,shouldValidate:true}))}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={clear}><icons.action.delete />{t('localization.grid.clearValue')}</DropdownMenu.Item>
+      </DropdownMenu.Content></DropdownMenu>}
     </div>
-    {!readOnly && <DropdownMenu><DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon-sm"
-      className="[@media(hover:hover)]:opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100"
-      aria-label={t('localization.grid.fieldActions', { field: label })}><icons.control.menu aria-hidden="true" /></Button></DropdownMenu.Trigger><DropdownMenu.Content>
-      <DropdownMenu.Item onSelect={onFocus}><icons.action.edit />{t('editor.fields.focus')}</DropdownMenu.Item>
-      {onCopySource&&<DropdownMenu.Item onSelect={onCopySource}><icons.action.copy />{t('localization.grid.copySource')}</DropdownMenu.Item>}
-      <DropdownMenu.Item onSelect={()=>{const text=String(getValues(name)??'');void navigator.clipboard?.writeText(text)}}><icons.action.copy />{t('editor.fields.copyValue')}</DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={()=>void navigator.clipboard?.readText().then(text=>setValue(name,text,{shouldDirty:true,shouldValidate:true}))}><icons.action.paste />{t('editor.fields.pasteValue')}</DropdownMenu.Item>
-      <DropdownMenu.Item onSelect={clear}><icons.action.delete />{t('localization.grid.clearValue')}</DropdownMenu.Item>
-    </DropdownMenu.Content></DropdownMenu>}
-  </div>
+  </EditorialGridCell>
 }
