@@ -1617,7 +1617,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
         }} />
       <FocusModal.Footer><Text role="status" size="small" className="me-auto">{failure || (busy ? t('common.status.saving') : changed.length ? t('localization.grid.pending', { languages: changed.map(code => localeName(code, metadata)).join(', ') }) : t('common.status.saved'))}</Text>
         <Button variant="secondary" disabled={busy} onClick={() => void close()}>{t('common.actions.cancel')}</Button>
-        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={commitAction === 'save'} onClick={() => void commit(false)}>{t('common.actions.save')}</Button>
+        {!readOnly && <><Button variant="secondary" disabled={!dirty || busy} loading={commitAction === 'save'} onClick={() => void commit(false)}>{t('common.actions.saveChanges')}</Button>
           <Button disabled={busy} loading={commitAction === 'saveClose'} onClick={() => void commit(true)}>{t('localization.grid.saveClose')}</Button></>}
       </FocusModal.Footer>
     </FocusModal.Content>

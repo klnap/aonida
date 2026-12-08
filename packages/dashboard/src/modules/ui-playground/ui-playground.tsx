@@ -555,7 +555,7 @@ function FocusModalPatterns() {
         </FocusModal.Body>
         <FocusModal.Footer>
           <FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close>
-          <Button type="submit" form="pattern-key-form">{t('common.actions.save')}</Button>
+          <Button type="submit" form="pattern-key-form">{t('common.actions.saveChanges')}</Button>
         </FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
@@ -594,7 +594,7 @@ function FocusModalPatterns() {
         <FocusModal.Body className="min-h-0">
           <div className="mx-auto grid w-full max-w-lg gap-5 px-4 py-6 sm:px-6 sm:py-8"><FocusModal.Description className="text-sm">{t('developer.uiPlayground.nestedDescription')}</FocusModal.Description><Text size="small">{t(poster === 'still-life' ? 'developer.uiPlayground.fixtures.fixtureImage' : 'developer.uiPlayground.fixtures.fixtureImageTwo')}</Text><Button type="button" variant="secondary" ref={nestedOpener} onClick={() => { setSelectedPoster(poster); setNestedOpen(true) }}>{t('developer.uiPlayground.choosePoster')}</Button></div>
         </FocusModal.Body>
-        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}>{t('common.actions.save')}</Button></FocusModal.Footer>
+        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.cancel')}</Button></FocusModal.Close><Button type="button" onClick={() => { setSavedName(t('developer.uiPlayground.videoExample')); setExample(null) }}>{t('common.actions.saveChanges')}</Button></FocusModal.Footer>
       </FocusModal.Content>
       {nestedOpen && <FocusModal open onOpenChange={open => { if (!open) setNestedOpen(false) }}>
         <FocusModal.Content aria-describedby="pattern-nested-description" onCloseAutoFocus={event => {

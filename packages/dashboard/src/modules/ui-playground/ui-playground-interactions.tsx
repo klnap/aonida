@@ -227,7 +227,7 @@ export function PlaygroundOverlays() {
                 </Dialog>
               </div>
             </Drawer.Body>
-            <Drawer.Footer><Drawer.Close render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.close')}</Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}>{t('developer.uiPlayground.interactions.saveChanges')}</Button></Drawer.Footer>
+            <Drawer.Footer><Drawer.Close render={<Button variant="secondary" />}>{t('developer.uiPlayground.interactions.close')}</Drawer.Close><Button disabled={!input.trim()} onClick={() => save(setDrawerOpen)}>{t('common.actions.saveChanges')}</Button></Drawer.Footer>
           </Drawer.Content>
         </Drawer>
         <Button variant="secondary" onClick={() => toast.success(t('developer.uiPlayground.interactions.toastSuccess'))}>{t('developer.uiPlayground.interactions.showToast')}</Button>

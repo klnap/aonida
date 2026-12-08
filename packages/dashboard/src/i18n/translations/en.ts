@@ -74,6 +74,7 @@ export const en = {
       restore: 'Restore',
       retry: 'Try again',
       save: 'Save',
+      saveChanges: 'Save changes',
       search: 'Search',
     },
     pagination: {
@@ -1890,7 +1891,6 @@ export const en = {
     metadata: 'Metadata',
     alternativeText: 'Alternative text',
     caption: 'Caption',
-    save: 'Save',
     cancel: 'Cancel',
     retryAction: 'Retry',
     errors: {
@@ -2669,7 +2669,6 @@ export const en = {
         drawerDescription: 'Inspect and edit secondary query metadata.',
         drawerBody: 'The drawer keeps secondary editing in context while preserving the workspace behind it.',
         close: 'Close',
-        saveChanges: 'Save changes',
         deletePromptTitle: 'Delete this query?',
         deletePromptDescription: 'This fixture action demonstrates a destructive confirmation. It does not delete a saved query.',
         cancel: 'Cancel',

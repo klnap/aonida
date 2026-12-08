@@ -348,7 +348,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       </FocusModal.Body>
       <FocusModal.Footer>
         <FocusModal.Close asChild><Button type="button" variant="secondary" size="sm" disabled={busy}>{t('media.cancel')}</Button></FocusModal.Close>
-        <Button type="button" size="sm" loading={operation === 'save'} disabled={busy} onClick={() => void save()}>{t('media.save')}</Button>
+        <Button type="button" size="sm" loading={operation === 'save'} disabled={busy} onClick={() => void save()}>{t('common.actions.saveChanges')}</Button>
       </FocusModal.Footer>
     </FocusModal.Content>
     {pickingPoster && <ChooseAssetModal client={client} model={initialUsage ? undefined : target} kind="image" initialSelection={poster ? [{ model: posterModel, id: poster }] : undefined} onClose={() => setPickingPoster(false)} onSelect={choice => {
