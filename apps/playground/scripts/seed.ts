@@ -6,6 +6,7 @@ import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'
 import { seedMedia } from './seed-media.js'
 import { seedHierarchy } from './seed-hierarchy.js'
+import { playgroundDatabaseUrl } from '../local-postgres.js'
 
 async function main(databaseUrl: string) {
   const runtime = await createRuntime({ ...config, database: postgres({ url: databaseUrl, maxConnections: 2 }) })
@@ -314,15 +315,6 @@ function requiredVersion(document: { readonly version?: number }) {
   return document.version
 }
 
-function assertLocalDemoDatabase(value: string): void {
-  let url: URL
-  try { url = new URL(value) } catch { throw new Error('AONIDA_DEMO_DATABASE_URL must be a PostgreSQL URL for the local demo database.') }
-  if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.port !== '55432' || url.pathname !== '/tbdcms') {
-    throw new Error('The editorial seed only runs against the dedicated local tbdcms database on loopback. Set AONIDA_DEMO_DATABASE_URL to postgres://...@127.0.0.1:55432/tbdcms.')
-  }
-}
-
 const pad = (value: number) => String(value).padStart(2, '0')
 type SeedImage = { readonly model: string; readonly id: string }
 type SeedCategory = { readonly id: string; readonly created: boolean }
@@ -499,9 +491,7 @@ const pages = [
   { slug: 'incident-communications', pl: 'Komunikaty w sytuacji kryzysowej', en: 'Incident communications', body: 'Komunikat wskazuje aktualny stan, działanie odbiorcy, źródło i godzinę następnej aktualizacji.\n\nUtrzymuj jeden zatwierdzony punkt odniesienia dla wszystkich kanałów.', bodyEn: 'State the current situation, reader action, source and time of the next update.\n\nMaintain one approved source of truth across channels.' },
 ] as const
 
-const databaseUrl = process.env.AONIDA_DEMO_DATABASE_URL
-if (!databaseUrl) throw new Error('Set AONIDA_DEMO_DATABASE_URL to the explicitly selected local Playground demo database.')
-assertLocalDemoDatabase(databaseUrl)
+const databaseUrl = playgroundDatabaseUrl(process.env.AONIDA_DEMO_DATABASE_URL)
 const lockConnection = new SQL(databaseUrl, { max: 1, idleTimeout: 0 })
 try {
   // Use one database-scoped lock across asset uploads, content writes and comments.

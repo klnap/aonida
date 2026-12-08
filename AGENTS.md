@@ -93,7 +93,7 @@
 
 ## Dashboard handoff
 
-- For a live Dashboard handoff, leave the local Dashboard running in the background. Implementation-only tasks do not require a live handoff. Reuse a healthy source-based instance started with `PORT=4176 bun run dashboard` for live handoffs. Vite reloads browser extensions and Bun watches loaded server modules. Use a compiled build only when checking package output or the static serving path. Verify HTTP responses for `/dashboard/`, `/dashboard/ui-playground` and `/api/admin/bootstrap`, then include the working local URLs in the final response. Preserve loopback binding and use another free port if needed.
+- For a live Dashboard handoff, leave the local Dashboard running in the background. Implementation-only tasks do not require a live handoff. Reuse the source-based instance started with `bun run dashboard` on port 4178 against the persistent local `aonida` database. Vite reloads browser extensions and Bun watches loaded server modules. Use a compiled build only when checking package output or the static serving path. Verify HTTP responses for `/dashboard/`, `/dashboard/ui-playground` and `/api/admin/bootstrap`, then include the working local URLs in the final response. Preserve loopback binding.
 
 ## Dashboard language and copy
 

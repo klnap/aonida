@@ -2,18 +2,18 @@ import { createHash } from 'node:crypto'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { SQL } from 'bun'
+import { playgroundPostgres, playgroundPostgresBinding } from '../../../apps/playground/local-postgres.js'
 
 export const playgroundMigrations = resolve(import.meta.dir, '../../../apps/playground/migrations')
-const base = 'postgres://tbdcms:tbdcms-local@127.0.0.1:55432'
+export const playgroundAdminUrl = playgroundPostgres.adminUrl
 
-/** Creates and drops a uniquely named database, only inside the labelled local Playground container. Never touches `tbdcms`. */
+/** Creates and drops a uniquely named database in the labelled local Playground container. */
 export async function withDatabase<T>(run: (url: string, sql: SQL) => Promise<T>): Promise<T> {
-  const inspected = Bun.spawnSync(['docker', 'inspect', '--format', '{{index .Config.Labels "com.tbdcms.playground"}} {{.State.Running}}{{range index .NetworkSettings.Ports "5432/tcp"}} {{.HostIp}}:{{.HostPort}}{{end}}', 'tbd-cms-playground-postgres'])
-  if (inspected.exitCode !== 0 || inspected.stdout.toString().trim() !== 'true true 127.0.0.1:55432') throw new Error('Start the labelled local Playground PostgreSQL container with bun run db:up.')
-  const name = `tbdcms_test_${crypto.randomUUID().replaceAll('-', '')}`
-  const admin = new SQL(`${base}/postgres`, { max: 1 })
+  if (playgroundPostgresBinding() !== `true true ${playgroundPostgres.host}:${playgroundPostgres.port}`) throw new Error('Start the labelled local Playground PostgreSQL container with bun run db:up.')
+  const name = `aonida_test_${crypto.randomUUID().replaceAll('-', '')}`
+  const admin = new SQL(playgroundAdminUrl, { max: 1 })
   await admin.unsafe(`CREATE DATABASE ${name}`)
-  const url = `${base}/${name}`
+  const url = new URL(name, playgroundAdminUrl).href
   const sql = new SQL(url, { max: 1 })
   try { return await run(url, sql) }
   finally {

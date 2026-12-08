@@ -106,13 +106,15 @@ Application storage and translation adapters implement the exported `StorageAdap
 
 In **Settings → Localization**, pick a language preset or enter a custom BCP 47 code. aonida suggests a display name and a local Circle Flag. Administrators can change or clear the flag independently of the content locale. The workspace locale and publication perspective are separate controls.
 
-To populate a migrated and initialized local Playground database, pass its URL explicitly and run from the repository root.
+The local Playground uses the `aonida` database at `127.0.0.1:55432`. To start it from the repository root, run:
 
 ```sh
-AONIDA_DEMO_DATABASE_URL="$DEMO_DB_URL" bun run db:seed
+bun run db:up
+bun run db:migrate
+bun run dashboard
 ```
 
-The editorial seed uses the local media fixtures and preserves existing records and administrator credentials.
+Open [Dashboard](http://127.0.0.1:4178/dashboard/). On an initialized project, `bun run db:seed` adds editorial examples to the same database using local media fixtures and preserves existing records and administrator credentials.
 
 ## Commands and production
 

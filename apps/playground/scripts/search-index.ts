@@ -1,13 +1,10 @@
 import { createRuntime } from '@aonida/cms'
 import { backfillPostgresSearch, preparePostgresSearch } from '@aonida/database-postgres'
 import { config } from '../config.js'
+import { playgroundDatabaseUrl } from '../local-postgres.js'
 
 if (process.env.NODE_ENV === 'production') throw new Error('The Playground search command is restricted to local development.')
-const url = process.env.DATABASE_URL ?? 'postgres://tbdcms:tbdcms-local@127.0.0.1:55432/tbdcms'
-const target = new URL(url)
-if (!['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) || target.port !== '55432' || target.pathname !== '/tbdcms') {
-  throw new Error('Search provisioning is restricted to the dedicated local tbdcms Playground database.')
-}
+const url = playgroundDatabaseUrl()
 const [command, argument, ...extra] = process.argv.slice(2)
 if (extra.length || command === 'prepare' && argument !== undefined && argument !== '--rebuild' ||
     command === 'backfill' && argument !== undefined && !/^\d+$/.test(argument) ||

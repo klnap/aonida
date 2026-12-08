@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { EntitySchema, MikroORM } from '@mikro-orm/postgresql'
 import { sql } from 'kysely'
 import { createOrm, databaseOf, sql as tagged } from '../src/orm/index.js'
-import { withDatabase } from './support.js'
+import { playgroundAdminUrl, withDatabase } from './support.js'
 
 interface Note { id: string; title: string; body: string }
 const Note = new EntitySchema<Note>({ name: 'Note', tableName: 'notes', properties: { id: { type: 'string', primary: true }, title: { type: 'string' }, body: { type: 'string' } } })
@@ -123,7 +123,7 @@ describe('identity map precautions', () => {
   })
 
   test('the adapter ORM refuses managed access through the global context', async () => {
-    const orm = await createOrm({ url: 'postgres://tbdcms:tbdcms-local@127.0.0.1:55432/postgres', maxConnections: 1 })
+    const orm = await createOrm({ url: playgroundAdminUrl, maxConnections: 1 })
     try { await expect(orm.em.find('Missing' as never, {})).rejects.toThrow() } finally { await orm.close() }
   })
 })

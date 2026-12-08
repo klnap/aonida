@@ -13,7 +13,7 @@ const origin = process.env.AUTH_BASE_URL
 const proxy = process.env.AUTH_TRUSTED_PROXY_HEADER
 const remote = process.env.REMOTE_MCP_URL
 const trustedOrigins = process.env.AUTH_TRUSTED_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean)
-if (process.env.DASHBOARD_PORT !== undefined) process.env.PORT ??= process.env.DASHBOARD_PORT
+process.env.PORT ??= process.env.DASHBOARD_PORT ?? '4178'
 for (const name of ['DASHBOARD_NAVIGATION', 'DASHBOARD_HOME']) {
   const value = process.env[`TBD_PUBLIC_${name}`] ?? process.env[`VITE_${name}`]
   if (value !== undefined) process.env[`PUBLIC_${name}`] ??= value

@@ -27,7 +27,7 @@ let cached: WebsiteConfig | undefined
 export function websiteConfig(): WebsiteConfig {
   if (cached) return cached
   const url = process.env.CMS_URL
-  if (!url) throw new Error('CMS_URL is required, for example http://127.0.0.1:4176.')
+  if (!url) throw new Error('CMS_URL is required, for example http://127.0.0.1:4178.')
   const parsed = new URL(url)
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) throw new Error('CMS_URL must be an HTTP(S) origin without credentials.')
   const namespace = process.env.CMS_NAMESPACE ?? 'default'
