@@ -609,8 +609,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
-      const { key: _key, ...safeMetadata } = metadata
-      const response: ManagementMediaMetadataResponse = { contractVersion: 1, metadata: safeMetadata }
+      const response: ManagementMediaMetadataResponse = { contractVersion: 1, metadata }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -661,8 +660,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!body) throw new OperationError('INVALID_OPERATION', 'Upload body is required.')
       const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream',
         body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
-      const { key: _key, ...file } = uploaded.file
-      const response: ManagementMediaUploadResponse = { contractVersion: 1, model: model.id, id: uploaded.document.id, file }
+      const response: ManagementMediaUploadResponse = { contractVersion: 1, model: model.id, id: uploaded.document.id, file: uploaded.file }
       return context.json(response, 201)
     } catch (error) { return handleError(context, error) }
   })

@@ -72,7 +72,7 @@ export type { ActivityFindResult, ActivityQueryInput, ActivityRecord, CreateInpu
 export { diffContent } from './operations/diff.js'
 export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from './operations/diff.js'
 export { RichTextFeatureRegistry } from './rich-text/features.js'
-export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StoragePutInput } from './storage/types.js'
+export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './storage/types.js'
 export { localStorage } from './storage/local.js'
 export type { LocalStorageOptions } from './storage/local.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'

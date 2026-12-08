@@ -1,4 +1,5 @@
 import { parseMediaFilterExpression } from './catalog.js'
+import { randomUUID } from 'node:crypto'
 import { mediaKinds, mediaSorts } from './catalog.js'
 import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
 import { imageMeta } from 'image-meta'
@@ -12,9 +13,9 @@ import type { ContentAPIOptions, MediaAPI, MediaReconcileReport, MediaUploadInpu
 import type { DatabaseAdapter, DatabaseTransaction, MediaObjectRecord } from '../database/types.js'
 import type { RunLocalTransaction } from '../operations/local-api.js'
 import type { LocalAPI, LocalDocument } from '../operations/types.js'
-import type { StorageAdapter, StorageObjectBody, StorageObjectMetadata } from '../storage/types.js'
+import type { StorageAdapter, StorageObjectMetadata } from '../storage/types.js'
 
-export type MediaMetadata = StorageObjectMetadata & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
+export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAdapters: readonly StorageAdapter[], transaction: RunLocalTransaction,
   database?: DatabaseAdapter, contentOptions?: ContentAPIOptions) {
@@ -39,9 +40,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     const { model, adapter } = modelFor(modelId)
     if (!await assertDocument(model.id, id)) return null
     const delivery = await deliveryAdapter(model.id, id, adapter)
-    const metadata = await delivery?.stat(id)
-    if (!metadata) return null
     const stored = await database?.documents.media?.findObject({ model: model.id, id })
+    const metadata = await delivery?.stat(stored?.objectKey ?? id)
+    if (!metadata) return null
     return { ...enrich(metadata), ...(stored?.file ?? {}) }
   }
   const dbMedia = (db: DatabaseTransaction) => {
@@ -59,7 +60,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     // A committed document is authoritative even when the upload acknowledgement was lost.
     if (await tx.findById({ model, id })) return 'staged' as const
     const adapter = adapters.get(object.storage)
-    if (!adapter || await adapter.delete(id).then(() => false, () => true)) return 'cleanup-failed' as const
+    if (!adapter || await adapter.delete(object.objectKey).then(() => false, () => true)) return 'cleanup-failed' as const
     await media.removeObject({ model, id })
     return 'cleaned' as const
   })
@@ -190,7 +191,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
         if (!adapter) { issues.push({ ...asset, storage, status: 'storage-unavailable' }); continue }
 
         let metadata: StorageObjectMetadata | null
-        try { metadata = await adapter.stat(asset.id) }
+        try { metadata = await adapter.stat(existing?.objectKey ?? asset.id) }
         catch { issues.push({ ...asset, storage, status: 'storage-unavailable' }); continue }
 
         if (!metadata) {
@@ -218,7 +219,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           const current = await media.lockObject(asset)
           if (current && current.state !== 'ready') return current
           const file = { ...(current?.file ?? existing?.file ?? {}), ...fileDetails(metadata) }
-          const next = { ...asset, storage: current?.storage ?? storage, state: 'ready' as const,
+          const next = { ...asset, objectKey: current?.objectKey ?? existing?.objectKey ?? asset.id, storage: current?.storage ?? storage, state: 'ready' as const,
             kind: enrich(metadata).kind, createdAt: current?.createdAt ?? metadata.createdAt, file }
           if (current?.state === 'ready' && current.kind === next.kind && current.createdAt === next.createdAt && sameFileDetails(current.file, file)) {
             return current
@@ -245,7 +246,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       }
       // A new reservation may have committed while reconciliation was checking older objects.
       const current = await database?.documents.media?.listObjects() ?? []
-      const reported = new Set([...known.values(), ...current].map(object => `${object.storage}/${object.id}`))
+      const reported = new Set([...known.values(), ...current].map(object => `${object.storage}/${object.objectKey}`))
       for (const adapter of adapters.values()) {
         try {
           for await (const id of adapter.listKeys?.() ?? []) {
@@ -281,15 +282,15 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
         if (detected.mime.startsWith('image/') && imageDimensions.width !== undefined && imageDimensions.height !== undefined && (imageDimensions.width < 1 || imageDimensions.height < 1)) throw new OperationError('INVALID_OPERATION', 'Image dimensions are invalid.', { errorReason: 'mediaImageDimensionsInvalid' })
         if (imageDimensions.width && imageDimensions.height && (imageDimensions.width > 100_000 || imageDimensions.height > 100_000 || imageDimensions.width * imageDimensions.height > 200_000_000)) throw new OperationError('INVALID_OPERATION', 'Image dimensions exceed the supported preview limits.', { errorReason: 'mediaPreviewDimensionsExceeded' })
         const reference = { model: model.id, id }
-        const reservation: MediaObjectRecord = { ...reference, state: 'staged', storage: adapter.id, createdAt: new Date().toISOString() }
+        const reservation: MediaObjectRecord = { ...reference, objectKey: randomUUID(), state: 'staged', storage: adapter.id, createdAt: new Date().toISOString() }
         await transaction(async (_tx, db) => dbMedia(db).putObject(reservation))
         return await transaction(async (tx, db) => {
           const journal = dbMedia(db)
           const reserved = await journal.lockObject(reference)
           if (reserved?.state !== 'staged') throw new OperationError('UPLOAD_FAILED', 'The upload reservation is unavailable.', { errorReason: 'mediaUploadReservationUnavailable' })
-          const metadata = await adapter.put({ key: id, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
+          const metadata = await adapter.put({ key: reservation.objectKey, body: stream, contentType: detected.mime, filename, maxBytes: model.upload!.maxSizeBytes, ...imageDimensions })
           const mediaDetails = detected.mime.startsWith('video/') || detected.mime.startsWith('audio/')
-            ? await inspectStoredAudioVideo(adapter, id, metadata.size)
+            ? await inspectStoredAudioVideo(adapter, reservation.objectKey, metadata.size)
             : {}
           const storedDetails = { ...fileDetails(metadata), ...imageDimensions, ...mediaDetails }
           const file = { ...enrich(metadata), ...storedDetails }
@@ -303,13 +304,18 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
         await stream.cancel().catch(() => undefined)
       }
     },
-    async get(input): Promise<StorageObjectBody | null> {
+    async get(input) {
       const { model, adapter: fallback } = modelFor(input.model)
       if (!await assertDocument(model.id, input.id)) return null
       const adapter = await deliveryAdapter(model.id, input.id, fallback)
       if (!adapter) return null
       if ((input.start !== undefined || input.end !== undefined) && !adapter.capabilities.rangeReads) throw new OperationError('INVALID_OPERATION', `Storage adapter "${adapter.id}" does not support byte-range reads.`, { errorReason: 'mediaRangeReadUnavailable' })
-      return adapter.get({ key: input.id, ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}) })
+      const object = await database?.documents.media?.findObject({ model: model.id, id: input.id })
+      if (object && object.state !== 'ready') return null
+      const stored = await adapter.get({ key: object?.objectKey ?? input.id, ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}) })
+      if (!stored) return null
+      const { key: _key, ...safeObject } = stored
+      return safeObject
     },
     stat: ({ model, id }) => stat(model, id),
   }
@@ -318,7 +324,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
 
 function enrich(value: StorageObjectMetadata & { width?: number; height?: number }): MediaMetadata {
   const kind = mimeKind(value.contentType)
-  return { ...value, kind, ...(value.width ? { width: value.width } : {}), ...(value.height ? { height: value.height } : {}) }
+  const { key: _key, ...safeValue } = value
+  return { ...safeValue, kind, ...(value.width ? { width: value.width } : {}), ...(value.height ? { height: value.height } : {}) }
 }
 function mimeKind(contentType: string) {
   if (contentType.startsWith('image/')) return 'image'

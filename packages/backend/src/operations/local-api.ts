@@ -437,7 +437,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const media = connection.media!
       await media.checkDeletion(identity)
       const existing = await media.lockObject(identity)
-      await media.putObject({ ...identity, storage: existing?.storage ?? model.upload.storage, state: 'pending', createdAt: new Date().toISOString() })
+      await media.putObject({ ...identity, objectKey: existing?.objectKey ?? input.id, storage: existing?.storage ?? model.upload.storage, state: 'pending', createdAt: new Date().toISOString() })
       const deleted = await connection.deleteDocument(identity)
       if (deleted && cleanupMedia) after.push(() => cleanupMedia(model.id, input.id))
       if (deleted) queueAfter(after, model.id, 'delete', hook)

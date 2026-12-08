@@ -27,6 +27,7 @@
     "playground:lifecycle": "bun run lifecycle.ts",
     "db:up": "bun run scripts/db-up.ts",
     "media:reconcile": "bun run scripts/reconcile-media.ts",
+    "media:check": "bun run scripts/media-storage-check.ts",
     "content:typegen": "aonida types:generate .generated/cms.generated.ts",
     "search:index": "bun scripts/search-index.ts",
     "db:seed": "bun run scripts/seed.ts",

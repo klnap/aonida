@@ -376,6 +376,8 @@ export interface DatabaseAdapterConfig {
 }
 
 export interface MediaObjectRecord extends DocumentReference {
+  /** Opaque identifier owned by the selected storage provider; never derived from the asset ID. */
+  readonly objectKey: string
   readonly storage: string
   readonly state: 'staged' | 'ready' | 'pending'
   readonly kind?: 'image' | 'video' | 'audio' | 'file'

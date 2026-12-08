@@ -41,6 +41,8 @@ export interface StorageObjectBody extends StorageObjectMetadata {
 export interface StorageAdapter {
   readonly id: string
   readonly capabilities: StorageCapabilities
+  /** True only when deployment explicitly guarantees this provider uses durable storage. */
+  readonly durable?: boolean
   put(input: StoragePutInput): Promise<StorageObjectMetadata>
   get(input: StorageGetInput): Promise<StorageObjectBody | null>
   stat(key: string): Promise<StorageObjectMetadata | null>
@@ -48,3 +50,6 @@ export interface StorageAdapter {
   listKeys?(): AsyncIterable<string>
   delete(key: string): Promise<void>
 }
+
+/** Public implementation contract for custom binary storage providers. */
+export type StorageProvider = StorageAdapter

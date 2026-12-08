@@ -62,6 +62,10 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
     }, { root: options.root })
     runtime = cms
+    if (options.production && cms.schema.models.some(model => model.upload?.storage === 'local') &&
+      !config.storage?.some(provider => provider.id === 'local' && provider.durable === true)) {
+      throw new Error('Production LocalStorage requires an explicitly configured durable filesystem provider, for example localStorage({ directory, durable: true }).')
+    }
     const usable = async () => {
       const [databaseStatus, authStatus] = await Promise.all([cms.ready(), authentication.status()])
       return databaseStatus.ready && authStatus.schema === 'available'

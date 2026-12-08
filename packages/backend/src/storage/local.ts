@@ -12,6 +12,8 @@ const META_SUFFIX = '.meta.json'
 export interface LocalStorageOptions {
   readonly id?: string
   readonly directory?: string
+  /** Explicitly attest that the configured filesystem is durable in this deployment. */
+  readonly durable?: boolean
 }
 
 /** Local, persistent storage. The directory is created lazily and is never exposed as a static root. */
@@ -46,6 +48,7 @@ export function localStorage(options: LocalStorageOptions = {}): StorageAdapter 
   }
   return {
     id,
+    durable: options.durable === true,
     capabilities: { rangeReads: true, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false },
     async put(input: StoragePutInput): Promise<StorageObjectMetadata> {
       assertKey(input.key)

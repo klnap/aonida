@@ -333,6 +333,7 @@ CREATE TABLE public.media_objects (
     model text NOT NULL,
     id text NOT NULL,
     storage text NOT NULL,
+    object_key text NOT NULL,
     state text NOT NULL,
     kind text,
     created_at timestamp with time zone NOT NULL,
@@ -558,6 +559,8 @@ CREATE INDEX ix_comment_threads_document ON public.editorial_comment_threads USI
 CREATE INDEX ix_comment_threads_model_locale ON public.editorial_comment_threads USING btree (model, ((anchor ->> 'locale'::text)));
 
 CREATE INDEX ix_media_references_locale_owner ON public.media_references USING btree (locale, owner_model);
+
+CREATE INDEX media_objects_storage_object_key ON public.media_objects USING btree (storage, object_key);
 
 CREATE INDEX ix_media_references_owner ON public.media_references USING btree (owner_model, owner_id, scope);
 

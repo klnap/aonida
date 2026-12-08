@@ -105,8 +105,8 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       const conflict = input.state === 'staged'
         ? sql`ON CONFLICT DO NOTHING`
         : sql`ON CONFLICT (model, id) DO UPDATE SET state = EXCLUDED.state, kind = COALESCE(EXCLUDED.kind, media_objects.kind), file = CASE WHEN ${input.file !== undefined} THEN EXCLUDED.file ELSE media_objects.file END`
-      const written = rows(await db.execute(sql`INSERT INTO media_objects (model, id, storage, state, kind, created_at, file)
-        VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
+      const written = rows(await db.execute(sql`INSERT INTO media_objects (model, id, storage, object_key, state, kind, created_at, file)
+        VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.objectKey}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
         ${conflict} RETURNING id`))
       if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The media asset identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
     },
@@ -167,7 +167,7 @@ function rows(result: unknown): Row[] { return result as Row[] }
 
 function objectRecord(row: Row): MediaObjectRecord {
   return {
-    model: String(row.model), id: String(row.id), storage: String(row.storage), state: row.state as MediaObjectRecord['state'],
+    model: String(row.model), id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key ?? row.id), state: row.state as MediaObjectRecord['state'],
     ...(row.kind ? { kind: row.kind as NonNullable<MediaObjectRecord['kind']> } : {}),
     ...(row.file ? { file: row.file as NonNullable<MediaObjectRecord['file']> } : {}),
     createdAt: new Date(String(row.created_at)).toISOString(),
