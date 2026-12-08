@@ -1,4 +1,4 @@
-import type { AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, DatabaseAdapter } from './database/types.js'
+import type { AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
@@ -17,6 +17,9 @@ export interface AccessManagementAPI {
   deleteRole(input: { readonly id: string; readonly actorId: string }): Promise<void>
   roleMembers(id: string): Promise<readonly { readonly id: string; readonly name: string; readonly email: string }[]>
   listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly AccessUserRecord[]; readonly total: number }>
+  /** Bounded active-recipient directory. Exposes only identity fields and rechecks status on every call. */
+  lookupActiveUsers(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly ActiveAccessUser[]>
+  isEligibleRecipient(userId: string): Promise<boolean>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
@@ -106,6 +109,16 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
       return requireStore().listUsers({ ...query, page, limit })
+    },
+    async lookupActiveUsers(input = {}) {
+      const { limit = 50 } = input
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'Active-user lookup accepts at most 100 results and 120 search characters.')
+      return requireStore().listEligibleUsers({ ...(input.query === undefined ? {} : { query: input.query }), limit })
+    },
+    async isEligibleRecipient(userId) {
+      if (typeof userId !== 'string' || !userId || userId.length > 128) return false
+      const user = await requireStore().getUserAuthorization(userId)
+      return user?.status === 'active'
     },
     async updateUser(input) {
       await requireOwner(input.actorId)

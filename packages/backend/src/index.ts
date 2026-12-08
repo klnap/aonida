@@ -37,6 +37,7 @@ export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permissi
 export { PermissionRegistry, corePermissions } from './permissions.js'
 export { createAccessManagementAPI } from './access-management.js'
 export type { AccessManagementAPI, EffectiveUserAccess } from './access-management.js'
+export type { ActiveAccessUser } from './database/types.js'
 export { consoleEmailAdapter, createEmailService } from './email.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent, TransactionalEmailCopy, TransactionalEmailDataByKind, TransactionalEmailInput, TransactionalEmailKind, TransactionalEmailTemplateInput } from './email.js'
 export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessUser, ManagementAccessUserListResponse, ManagementAccessUserResponse, ManagementAccessUserRolesResponse } from './management.js'

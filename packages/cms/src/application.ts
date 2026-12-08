@@ -93,7 +93,11 @@ export async function startApplication(config: ApplicationConfig, options: Appli
         const resolved = await auth.humanPrincipal(request)
         if (resolved.status !== 'ok') return undefined
         const actor = { id: resolved.principal.id, name: resolved.principal.name }
-        return { actor, allows: (_subject, action) => action === 'read' || allowWrites, mentionable: async () => [actor] }
+        return {
+          actor,
+          allows: (_subject, action) => action === 'read' || allowWrites,
+          mentionable: async (_subject, _anchor, query) => (await cms.accessManagement.lookupActiveUsers({ ...(query ? { query } : {}), limit: 100 })).map(user => ({ id: user.id, name: user.name })),
+        }
       },
     })
     const health = createHealthHandler(async () => ({ ready: await usable() }))

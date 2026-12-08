@@ -15,6 +15,7 @@ const store = {
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
   async listUsers() { return { users: [], total: 0 } },
+  async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
   async updateUser() { throw new Error('not used') },
   async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
@@ -40,6 +41,11 @@ describe('native access management', () => {
     expect((await api.resolveUser('inactive'))?.permissions).toEqual([])
     expect(await api.resolveUser('missing')).toBeNull()
     expect(await api.canUser('inactive', 'documents:read')).toBe(false)
+    expect(await api.isEligibleRecipient('inactive')).toBe(false)
+    expect(await api.isEligibleRecipient('missing')).toBe(false)
+    expect(await api.isEligibleRecipient('editor')).toBe(true)
+    expect(await api.lookupActiveUsers()).toEqual([{ id: 'editor', name: 'Editor', email: 'editor@example.test' }])
+    await expect(api.lookupActiveUsers({ limit: 101 })).rejects.toThrow('at most 100 results')
   })
 
   test('the protected Owner resolves all registered permissions and only Owner can mutate roles', async () => {

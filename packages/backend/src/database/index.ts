@@ -5,6 +5,7 @@ export type {
   AccessRoleMember,
   AccessUserState,
   AccessUserRecord,
+  ActiveAccessUser,
   AccessUserListQuery,
   AccessUserListResult,
   DatabaseAdapterConfig,

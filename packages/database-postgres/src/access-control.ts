@@ -115,6 +115,15 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         return { users: rows.map(row => user(row, assigned.get(String(row.user_id)) ?? [])), total: Number(count?.total ?? 0) }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
+    async listEligibleUsers(query) {
+      if (!Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100 || query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new TypeError('Invalid eligible-user lookup bounds.')
+      const search = query.query?.trim()
+      const rows = await db.execute(sql`SELECT u.id, u.name, u.email FROM auth."user" u
+        JOIN public.cms_users c ON c.user_id = u.id WHERE c.status = 'active'
+        AND (${search ?? null}::text IS NULL OR u.email ILIKE ${search ? `%${search}%` : null} OR u.name ILIKE ${search ? `%${search}%` : null})
+        ORDER BY lower(u.name), u.id LIMIT ${query.limit}`)
+      return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
+    },
     async updateUser(input) {
       return db.transaction(async tx => {
         const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner

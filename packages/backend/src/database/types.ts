@@ -378,6 +378,9 @@ export interface AccessUserListResult {
   readonly total: number
 }
 
+/** Least-privilege identity data for server-side mentions and notification delivery. */
+export interface ActiveAccessUser { readonly id: string; readonly name: string; readonly email: string }
+
 /** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
 export interface AccessControlDatabaseOperations {
   listRoles(): Promise<readonly AccessRoleRecord[]>
@@ -388,6 +391,7 @@ export interface AccessControlDatabaseOperations {
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
   getUserAuthorization(userId: string): Promise<AccessUserState | null>
   listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
+  listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner'>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
   replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
