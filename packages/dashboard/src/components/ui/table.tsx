@@ -67,7 +67,7 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b transition-colors hover:bg-background-hover has-aria-expanded:bg-background-hover data-[state=selected]:bg-selection data-[state=selected]:hover:bg-selection-hover",
+        "border-b transition-colors hover:bg-background-hover has-aria-expanded:bg-background-hover [&:is([data-state=selected],[data-context-active])]:bg-selection [&:is([data-state=selected],[data-context-active]):hover]:bg-selection-hover",
         !grid && "border-border bg-background focus-visible:bg-background-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring has-[:is(a,[data-table-row-link]):focus-visible]:bg-background-hover data-[state=selected]:focus-visible:bg-selection-hover data-[state=selected]:has-[:is(a,[data-table-row-link]):focus-visible]:bg-selection-hover motion-reduce:transition-none",
         className
       )}

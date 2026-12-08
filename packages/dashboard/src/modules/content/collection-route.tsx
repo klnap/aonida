@@ -805,18 +805,18 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
                 ? <HierarchyTree nodes={hierarchy.nodes} label={model.labels?.plural ?? model.label} onOpen={openDocument} search={treeSearch} {...(canOrganize ? { onCreateChild: createChild } : {})} />
                 : <CollectionSkeleton label={t('hierarchy.tree')} />
           : staleRows ? !editing && listError : <CollectionCells.Provider value={cells}><ContextActions actions={rowActions}>
-          <div className="min-w-0" onContextMenuCapture={event => {
+          {open => <div className="min-w-0" onContextMenuCapture={event => {
             const id = rowIdAt(event.target)
             if (!id) { event.stopPropagation(); return }
             setContextRowId(id)
           }} onPointerDownCapture={event => {
             if (event.pointerType !== 'mouse') setContextRowId(rowIdAt(event.target))
           }}>
-            <DataTable.Table emptyState={{
+            <DataTable.Table contextRowId={open ? contextRow?.id : undefined} emptyState={{
               empty: { heading: t('collections.table.empty', { collection: (model.labels?.plural ?? model.label).toLocaleLowerCase(i18n.language) }) },
               filtered: { heading: t('collections.table.noMatches'), description: t('collections.table.adjustSearch') },
             }} />
-          </div>
+          </div>}
         </ContextActions></CollectionCells.Provider>}
         {!hierarchyView && !staleRows && <DataTable.Pagination translations={{ of: t('collections.table.pagination.of'), results: t('collections.table.pagination.results'), pages: t('collections.table.pagination.pages'), prev: t('collections.table.pagination.previous'), next: t('collections.table.pagination.next') }} />}
       </CollectionLayout>

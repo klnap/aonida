@@ -166,7 +166,9 @@ function Thumbnail({ src, alt = '', fallback = <icons.content.image /> }: { src?
   </span>
 }
 type EmptyTable = { heading: ReactNode; description?: ReactNode }
-function Table({ emptyState, appearance = 'table' }: { emptyState?: { empty: EmptyTable; filtered: EmptyTable }; appearance?: 'table' | 'grid' }) {
+function Table({ emptyState, appearance = 'table', contextRowId }: {
+  emptyState?: { empty: EmptyTable; filtered: EmptyTable }; appearance?: 'table' | 'grid'; contextRowId?: string | undefined
+}) {
   const { t } = useTranslation('dashboard')
   const { table, options, query, getFiltering } = useInstance()
   const rows = table.getRowModel().rows
@@ -195,6 +197,7 @@ function Table({ emptyState, appearance = 'table' }: { emptyState?: { empty: Emp
     </TableHeader>
     <TableBody>{rows.length ? rows.map(row => <TableRow key={row.id} className={cn(grid && 'h-[3.25rem] border-border', options.onRowClick && 'cursor-pointer')}
       data-state={(options.isRowSelected?.(row.original) ?? row.getIsSelected()) ? 'selected' : undefined}
+      data-context-active={row.id === contextRowId ? '' : undefined}
       tabIndex={options.onRowClick ? 0 : undefined}
       onKeyDown={options.onRowClick ? event => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
