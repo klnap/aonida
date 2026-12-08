@@ -1,3 +1,4 @@
+import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react'
 import {
@@ -72,7 +73,7 @@ interface Options<T extends RowData> {
   commands?: DataTableCommand[]
   rowSelection?: { state: DataTableRowSelectionState; onRowSelectionChange(state: DataTableRowSelectionState): void; enableRowSelection?: boolean | ((row: import('@tanstack/react-table').Row<Features,T>) => boolean) }
   sorting?: { state: ColumnSort | null; onSortingChange(state: ColumnSort): void }
-  filtering?: { state: DataTableFilteringState; onFilteringChange(state: DataTableFilteringState): void; validate?(state: DataTableFilteringState): string | undefined }
+  filtering?: { state: DataTableFilteringState; expression?: FilterExpression; onFilteringChange(state: DataTableFilteringState, expression: FilterExpression): void; validate?(state: DataTableFilteringState): string | undefined }
   search?: { state: string; onSearchChange(state: string): void; debounce?: number }
   pagination?: { state: PaginationState; onPaginationChange(state: PaginationState): void }
   columnVisibility?: { state: Record<string, boolean>; onColumnVisibilityChange(state: Record<string, boolean>): void }
@@ -119,7 +120,7 @@ export function useDataTable<T extends RowData>(options: Options<T>) {
     setQuery(search?.state ?? '')
   }, [search?.state])
   useEffect(() => () => clearTimeout(timer.current), [])
-  const changeFilters = (state: DataTableFilteringState) => { reset(); filtering?.onFilteringChange(state) }
+  const changeFilters = (state: DataTableFilteringState, expression: FilterExpression) => { reset(); filtering?.onFilteringChange(state, expression) }
   return {
     table, options, query,
     changeSearch(value: string) {
@@ -174,7 +175,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
   const { t } = useTranslation('dashboard')
   const { table, options, query, getFiltering } = useInstance()
   const rows = table.getRowModel().rows
-  const empty = query || Object.keys(getFiltering()).length ? emptyState?.filtered : emptyState?.empty
+  const empty = query || (Object.keys(getFiltering()).length || options.filtering?.expression?.length) ? emptyState?.filtered : emptyState?.empty
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
   const grid = appearance === 'grid'
   const selectionSpacing = '[&_[role=checkbox]]:align-middle [&:has([role=checkbox])]:pe-2'
@@ -265,7 +266,7 @@ function Pagination({ translations, appearance = 'table' }: { translations: { of
 function Filters({ triggerRef }: { triggerRef?: Ref<HTMLButtonElement> | undefined }) {
   const { options, getFiltering, changeFilters } = useInstance()
   if (!options.filters?.length || !options.filtering) return null
-  return <DataTableFilters fields={options.filters} applied={getFiltering()} onApply={changeFilters}
+  return <DataTableFilters fields={options.filters} applied={getFiltering()} expression={options.filtering.expression} onApply={changeFilters}
     {...(options.filtering.validate ? { validate: options.filtering.validate } : {})} triggerRef={triggerRef} />
 }
 

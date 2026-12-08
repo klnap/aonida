@@ -1,3 +1,4 @@
+import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import type { TranslationSuggestion } from '@aonida/backend/browser'
 import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
 import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@aonida/backend/browser'
@@ -295,7 +296,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'DELETE', { expectedPolicy }, isModelLocalePolicyResult)
   }
 
-  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/backend/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/backend/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
     const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
@@ -305,6 +306,7 @@ export class DashboardClient {
     if (params.view) query.set('view', params.view)
     if (params.allLocales) query.set('workspace', 'all')
     if (params.translation) query.set('translation', params.translation)
+    if (params.filterExpression?.length) query.set('filterExpression', JSON.stringify(params.filterExpression))
     for (const [field, value] of Object.entries(params.filters ?? {})) query.set(`filter.${field}`, value)
     return this.#request(`/models/${encodeURIComponent(model)}/documents?${query}`, signal, isFindResult)
   }
@@ -407,7 +409,7 @@ export class DashboardClient {
 
   mediaCatalog(input: MediaCatalogQuery, signal?: AbortSignal): Promise<MediaCatalogPage> {
     const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, String(value))
+    for (const [key, value] of Object.entries(input)) if (value !== undefined) params.set(key, key === 'filterExpression' ? JSON.stringify(value) : String(value))
     return this.#request(`/media?${params}`, signal, isMediaCatalog)
   }
 

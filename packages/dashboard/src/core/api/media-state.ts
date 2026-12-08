@@ -1,12 +1,15 @@
+import { prependFilterConditions } from '@aonida/backend/dashboard-contract'
+import type { FilterCondition, FilterExpression } from '@aonida/backend/dashboard-contract'
 import { queryOptions } from '@tanstack/react-query'
 import type { DashboardClient } from './client.js'
-import { mediaKinds, mediaSorts } from '@aonida/backend/browser'
+import { mediaKinds, mediaSorts, parseMediaFilterExpression } from '@aonida/backend/browser'
 import type { MediaIdentity, MediaKind, MediaSort } from '@aonida/backend/browser'
 
 export const mediaQueryKey = ['dashboard', 'media'] as const
 export const mediaUsageKey = ['dashboard', 'media-usage'] as const
 
 export interface MediaViewState {
+  readonly filterExpression?: FilterExpression
   readonly collection?: string
   readonly kind?: MediaKind
   readonly q?: string
@@ -25,6 +28,17 @@ export function invalidMediaFilterRange({ from, to, minBytes, maxBytes }: Record
     typeof minBytes === 'number' && typeof maxBytes === 'number' && minBytes > maxBytes
 }
 
+export function mediaViewExpression(state: MediaViewState, collection: string | undefined, kind: string | undefined): FilterExpression {
+  const fixed: FilterCondition[] = []
+  if (collection) fixed.push({ field: 'collection', operator: 'eq', value: collection })
+  if (kind) fixed.push({ field: 'kind', operator: 'eq', value: kind })
+  if (state.from) fixed.push({ field: 'createdAt', operator: 'gte', value: state.from })
+  if (state.to) fixed.push({ field: 'createdAt', operator: 'lte', value: state.to })
+  if (state.minBytes !== undefined) fixed.push({ field: 'size', operator: 'gte', value: String(state.minBytes) })
+  if (state.maxBytes !== undefined) fixed.push({ field: 'size', operator: 'lte', value: String(state.maxBytes) })
+  return prependFilterConditions(fixed, state.filterExpression ?? [])
+}
+
 export function mediaCatalogOptions(client: DashboardClient, state: MediaViewState, models: readonly string[], allowedKinds?: readonly MediaKind[]) {
   const collection = state.collection && models.includes(state.collection) ? state.collection : undefined
   const kind = state.kind && (!allowedKinds || allowedKinds.includes(state.kind)) ? state.kind : undefined
@@ -32,6 +46,7 @@ export function mediaCatalogOptions(client: DashboardClient, state: MediaViewSta
   const invalidRange = invalidMediaFilterRange(state)
   const input = {
     models: collection ? [collection] : models,
+    ...(state.filterExpression?.length ? { filterExpression: state.filterExpression } : {}),
     ...(kind ? { kinds: [kind] } : allowedKinds ? { kinds: allowedKinds } : {}),
     page: state.page ?? 1, limit: mediaPageSize,
     ...(state.sort ? { sort: state.sort } : {}), ...(state.q ? { search: state.q } : {}),
@@ -51,7 +66,9 @@ export function normalizeMediaView(raw: Record<string, unknown>): MediaViewState
   const minBytes = boundedInteger(raw.minBytes, 0)
   const maxBytes = boundedInteger(raw.maxBytes, 0)
   const from = day(raw.from), to = day(raw.to)
+  const filterExpression = parseMediaFilterExpression(raw.filterExpression)
   return {
+    ...(filterExpression?.length ? { filterExpression } : {}),
     ...(typeof raw.collection === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(raw.collection) ? { collection: raw.collection } : {}),
     ...(mediaKinds.includes(raw.kind as MediaKind) ? { kind: raw.kind as MediaKind } : {}),
     ...(typeof raw.q === 'string' && raw.q ? { q: raw.q.replaceAll('\0', '').slice(0, 200) } : {}),

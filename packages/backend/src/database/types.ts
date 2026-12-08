@@ -94,7 +94,7 @@ export interface StoredLocalizedDocument extends LocalizedDocumentReference {
   readonly publishedAt?: string
 }
 
-export type QueryOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'notIn' | 'contains' | 'containsInsensitive' | 'isNull'
+export type QueryOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'notIn' | 'contains' | 'notContains' | 'startsWith' | 'endsWith' | 'containsInsensitive' | 'isNull'
 export interface DatabasePredicateCondition {
   readonly kind: 'condition'
   readonly path: readonly string[]

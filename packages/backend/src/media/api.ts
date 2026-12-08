@@ -1,3 +1,4 @@
+import { parseMediaFilterExpression } from './catalog.js'
 import { mediaKinds, mediaSorts } from './catalog.js'
 import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
 import { imageMeta } from 'image-meta'
@@ -85,13 +86,17 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       }
       const from = mediaDate(input.from)
       const to = mediaDate(input.to)
+      const filterExpression = parseMediaFilterExpression(input.filterExpression)
+      if (input.filterExpression !== undefined && !filterExpression) {
+        throw new OperationError('INVALID_OPERATION', 'Invalid media filter expression.')
+      }
       const minBytes = input.minBytes === undefined ? undefined : mediaInteger(input.minBytes, 0, Number.MAX_SAFE_INTEGER)
       const maxBytes = input.maxBytes === undefined ? undefined : mediaInteger(input.maxBytes, 0, Number.MAX_SAFE_INTEGER)
       if (from && to && from >= to) throw new OperationError('INVALID_OPERATION', 'Invalid media date range.', { errorReason: 'mediaDateRangeInvalid' })
       if (minBytes !== undefined && maxBytes !== undefined && minBytes > maxBytes) throw new OperationError('INVALID_OPERATION', 'Invalid media size range.', { errorReason: 'mediaSizeRangeInvalid' })
       if (!modelsToQuery.length) return { docs: [], total: 0, page, limit }
       return queryMedia().listCatalog({
-        ...input, ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit, models: [...new Set(modelsToQuery)],
+        ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit, models: [...new Set(modelsToQuery)],
       })
     },
     async usage(input) {

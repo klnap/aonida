@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ElementType, ReactNode } from 'react'
 import type { ColumnSort } from '@tanstack/react-table'
-import type { DataTableFilteringState, DataTableRowSelectionState } from '../../components/data-table.js'
+import type { DataTableRowSelectionState } from '../../components/data-table.js'
 import { Switch } from '../../components/ui/switch.js'
 import { Label } from '../../components/ui/label.js'
 import { DropdownMenu } from '../../components/ui/dropdown-menu.js'
@@ -34,7 +34,8 @@ import { TableSelectionCommandBar } from '../content/selection-command-bar.js'
 import { SavedViews } from '../content/saved-views.js'
 import { FormProvider, useForm } from 'react-hook-form'
 import { FieldFocusModal, LocalizationFields, TranslationsModal } from '../content/editor.js'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardModel, FilterCondition, FilterExpression } from '@aonida/backend/dashboard-contract'
+import { filterGroups, filterOperators, prependFilterConditions } from '@aonida/backend/dashboard-contract'
 import type { LocalizationWorkspace } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
@@ -261,7 +262,7 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
   const { t, i18n } = useTranslation('dashboard')
   const [query, setQuery] = useState('')
   const [selectedView, setSelectedView] = useState('')
-  const [filters, setFilters] = useState<DataTableFilteringState>({})
+  const [expression, setExpression] = useState<FilterExpression>([])
   const [sorting, setSorting] = useState<ColumnSort | null>({ id: 'title', desc: false })
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const [selection, setSelection] = useState<DataTableRowSelectionState>({})
@@ -297,9 +298,24 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
       status: index >= 32 ? 'draft' : index % 8 === 0 ? 'modified' : 'published',
     })),
   ]
+  const groups = filterGroups(expression)
+  const matches = (row: PatternRow, condition: FilterCondition) => {
+    const actual = condition.field === '$publication' ? row.status : row[condition.field as keyof PatternRow]
+    const value = typeof condition.value === 'string' ? condition.value : ''
+    switch (condition.operator) {
+      case 'contains': return actual.includes(value)
+      case 'notContains': return !actual.includes(value)
+      case 'eq': return actual === value
+      case 'ne': return actual !== value
+      case 'startsWith': return actual.startsWith(value)
+      case 'endsWith': return actual.endsWith(value)
+      case 'isEmpty': return actual === ''
+      case 'isNotEmpty': return actual !== ''
+      default: return false
+    }
+  }
   const filtered = displayedRows.map(row => changed.includes(row.id) ? { ...row, status: 'published' as const } : row).filter(row =>
-    normalize(row.title).includes(normalize(query)) && (!filters.status || row.status === filters.status) &&
-    textFields.every(({ id }) => typeof filters[id] !== 'string' || normalize(row[id]).includes(normalize(filters[id]))))
+    normalize(row.title).includes(normalize(query)) && (!groups.length || groups.some(group => group.every(condition => matches(row, condition)))))
   const sorted = sorting ? [...filtered].sort((a, b) => {
     const key = sorting.id === 'slug' ? 'slug' : 'title'
     const result = a[key].localeCompare(b[key], i18n.language)
@@ -313,22 +329,17 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
     sorting: { state: sorting, onSortingChange: value => { setSorting(value); reset() } },
     columnVisibility: { state: columnVisibility, onColumnVisibilityChange: setColumnVisibility },
     columnOrder: { state: ['select', ...columnOrder], onColumnOrderChange: value => setColumnOrder(value.filter(id => id !== 'select')) },
-    filtering: { state: filters, onFilteringChange: value => { setFilters(value); reset() } },
+    filtering: { state: {}, expression, onFilteringChange: (_values, next) => { setExpression(next); reset() } },
     rowSelection: { state: selection, onRowSelectionChange: setSelection, enableRowSelection: display === 'ready' },
     commands: [{ label: t('publishing.publish'), shortcut: 'p', action: selected => {
       setChanged(previous => [...new Set([...previous, ...Object.keys(selected).filter(id => selected[id])])])
       reset()
     } }],
-    filters: [...textFields.map(field => ({ ...field, type: 'string' as const, placeholder: t('collections.filters.enterText') })),
-      { id: 'status', type: 'radio', label: t('developer.uiPlayground.statusLabel'), options: [
+    filters: [...textFields.map(field => ({ ...field, type: 'string' as const, operators: filterOperators(fixtureViewFields.find(item => item.name === field.id)!), placeholder: t('collections.filters.enterText') })),
+      { id: '$publication', type: 'radio', label: t('developer.uiPlayground.statusLabel'), operators: ['eq'], options: [
       { label: t('common.status.draft'), value: 'draft' }, { label: t('common.status.published'), value: 'published' }, { label: t('common.status.modified'), value: 'modified' },
     ] }],
   })
-  const status = filters.status === 'draft' || filters.status === 'modified' || filters.status === 'published' ? filters.status : undefined
-  const savedFilters = Object.fromEntries(textFields.flatMap(({ id }) => {
-    const value = filters[id]
-    return typeof value === 'string' && value ? [[id, value] as const] : []
-  }))
   return <section className="grid min-w-0 gap-3">
     <Heading level="h2">{t('developer.uiPlayground.collectionExample')}</Heading>
     <DataTable instance={instance} className="min-w-0">
@@ -340,12 +351,13 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
           <DropdownMenu.Content align="start">
             <DropdownMenu.Item onSelect={() => {
               setDisplay('ready'); setQuery(''); reset()
-              setFilters({ status: campaign.status, title: campaign.title, slug: campaign.slug, summary: campaign.summary, topic: campaign.topic })
+              setExpression([{ field: '$publication', operator: 'eq', value: campaign.status },
+                ...textFields.map(({ id }) => ({ field: id, operator: 'contains' as const, value: campaign[id] }))])
             }}>{t('developer.uiPlayground.showCollectionFilters')}</DropdownMenu.Item>
             <DropdownMenu.Separator />
             <DropdownMenu.RadioGroup value={display} onValueChange={value => {
               setDisplay(value)
-              setFilters({})
+              setExpression([])
               setQuery(value === 'noResults' ? 'fixture-no-matching-document' : '')
               reset()
             }}>
@@ -357,11 +369,13 @@ function CollectionPatterns({ storageScope }: { storageScope: string }) {
         }}>{t('common.actions.create')}</Button>} />}
         toolbar={<CollectionToolbar views={<SavedViews storageScope={storageScope} modelId="fixture-articles" fields={fixtureViewFields} columns={['title', 'slug', 'status']}
           translationAvailable={false} selected={selectedView}
-          value={{ q: query, filters: savedFilters, publication: status, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
+          value={{ q: query, filterExpression: expression, sort: sorting ? (sorting.desc ? '-' : '') + sorting.id : undefined,
             columnVisibility, columnOrder }}
           onApply={(view, id) => {
             setSelectedView(id ?? ''); setQuery(view.q ?? '')
-            setFilters({ ...view.filters, ...(view.publication ? { status: view.publication } : {}) })
+            const legacy: FilterCondition[] = Object.entries(view.filters ?? {}).map(([field, value]) => ({ field, operator: 'contains', value }))
+            if (view.publication) legacy.unshift({ field: '$publication', operator: 'eq', value: view.publication })
+            setExpression(prependFilterConditions(legacy, view.filterExpression ?? []))
             setSorting(view.sort ? { id: view.sort.replace(/^-/, ''), desc: view.sort.startsWith('-') } : null)
             if (view.columnVisibility) setColumnVisibility({ ...view.columnVisibility })
             if (view.columnOrder) setColumnOrder([...view.columnOrder])

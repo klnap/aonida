@@ -4,11 +4,11 @@ import type { JsonValue } from '../types.js'
 import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from '../database/types.js'
 import type { FindInput, Where } from './types.js'
 
-const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'containsInsensitive', 'isNull'])
+const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'notContains', 'startsWith', 'endsWith', 'containsInsensitive', 'isNull'])
 const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
 type QueryableField = Pick<CompiledField, 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
-export function compileWhere(model: CompiledModel, where?: Where): DatabasePredicate | undefined {
+export function compileWhere(model: CompiledModel, where?: Where, stage?: FindInput['stage']): DatabasePredicate | undefined {
   if (where === undefined) return undefined
   if (!isRecord(where)) throw queryError('where must be an object')
   const predicates: DatabasePredicate[] = []
@@ -17,7 +17,7 @@ export function compileWhere(model: CompiledModel, where?: Where): DatabasePredi
       if (!Array.isArray(value) || value.length === 0) throw queryError(`where.${key} must be a non-empty array`)
       const nested = value.map((child, index) => {
         if (!isRecord(child)) throw queryError(`where.${key}[${index}] must be an object`)
-        const compiled = compileWhere(model, child as Where)
+        const compiled = compileWhere(model, child as Where, stage)
         if (!compiled) throw queryError(`where.${key}[${index}] cannot be empty`)
         return compiled
       })
@@ -25,6 +25,16 @@ export function compileWhere(model: CompiledModel, where?: Where): DatabasePredi
       continue
     }
     if (!isRecord(value)) throw queryError(`where.${key} must contain operator conditions`)
+    if (key === '$publication' || key === '$translation') {
+      const expected = value.eq
+      const available = key === '$publication'
+        ? model.publishing && stage !== 'published' && ['draft', 'published', 'modified'].includes(String(expected))
+        : model.localization !== 'none' && (['missing', 'exists'].includes(String(expected)) ||
+          model.publishing && ['published', 'unpublished'].includes(String(expected)))
+      if (Object.keys(value).length !== 1 || typeof expected !== 'string' || !available) throw queryError(`Invalid filter for "${key}".`)
+      predicates.push({ kind: 'condition', path: [key], localized: false, operator: 'eq', value: expected })
+      continue
+    }
     const field = resolveQueryableField(model, key)
     const conditions: DatabasePredicate[] = []
     for (const [operatorName, operand] of Object.entries(value)) {
@@ -47,6 +57,12 @@ export function compileWhere(model: CompiledModel, where?: Where): DatabasePredi
   if (predicates.length === 0) return undefined
   if (predicates.length === 1) return predicates[0]
   return { kind: 'and', predicates }
+}
+
+export function includesMissingLocale(condition: DatabasePredicate | undefined): boolean {
+  if (!condition) return false
+  if ('predicates' in condition) return condition.predicates.some(includesMissingLocale)
+  return condition.path[0] === '$translation' && (condition.value === 'missing' || condition.value === 'unpublished')
 }
 
 export function compileSort(model: CompiledModel, sort?: readonly string[]): readonly DatabaseSort[] {
@@ -107,7 +123,7 @@ function validateOperator(field: QueryableField, operator: QueryOperator, value:
     if (typeof value !== 'boolean') throw queryError(`${path} expects a boolean`)
     return
   }
-  if (operator === 'contains' || operator === 'containsInsensitive') {
+  if (['contains', 'notContains', 'startsWith', 'endsWith', 'containsInsensitive'].includes(operator)) {
     if (field.dataType !== 'string' || typeof value !== 'string') throw queryError(`${path} is only supported for string fields`)
     return
   }

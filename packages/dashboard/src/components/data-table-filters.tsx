@@ -1,6 +1,8 @@
 import { Fragment, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
+import { filterConditionLimit, filterOperandKind, isFilterOperator, parseFilterExpression } from '@aonida/backend/dashboard-contract'
+import type { FilterCondition, FilterExpression, FilterOperator } from '@aonida/backend/dashboard-contract'
 import { equalContent } from '@aonida/backend/browser'
 import { icons } from './icons.js'
 import { Button } from './ui/button.js'
@@ -11,46 +13,41 @@ import { Select } from './ui/select.js'
 import { Tooltip } from './ui/tooltip.js'
 
 export type DataTableFilteringState = Record<string, unknown>
-type Operator = 'eq' | 'contains' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'onOrAfter' | 'onOrBefore'
 type FilterOption = { value: string; label: string; disabled?: boolean }
 type FilterValue = string | string[]
 export type DataTableFilter = {
   id: string
   label: string
-  operator?: Operator
+  operator?: FilterOperator
+  operators?: readonly FilterOperator[]
+  validateCondition?(condition: FilterCondition): boolean
   appliedOnly?: boolean
   validate?(value: unknown): boolean
 } & (
   | { type: 'radio' | 'select' | 'multiselect'; options: FilterOption[] }
-  | { type: 'number'; placeholder?: string; includeOperators?: boolean; min?: number; max?: number; step?: number }
-  | { type: 'string' | 'date'; placeholder?: string }
-  | { type: 'relationship'; renderValue(props: { label: string; value: string; onChange(value: string): void }): ReactNode }
+  | { type: 'number'; placeholder?: string; min?: number; max?: number; step?: number }
+  | { type: 'string' | 'date' | 'datetime'; placeholder?: string }
+  | { type: 'relationship'; renderValue(props: { label: string; value: FilterValue; multiple: boolean; onChange(value: FilterValue): void }): ReactNode }
 )
 
-type Condition = { key: number; field: string; operator: string; value: FilterValue }
-const numberOperators = ['eq', 'gt', 'gte', 'lt', 'lte'] as const
+type Condition = { key: number; field: string; operator: string; value: FilterValue; join?: 'or' | undefined }
 const missing = { field: '', operator: '', value: '' } as const
 
-function operators(field: DataTableFilter | undefined): readonly Operator[] {
+function operators(field: DataTableFilter | undefined): readonly FilterOperator[] {
   if (!field) return []
-  if (field.type === 'number' && field.includeOperators) return numberOperators
+  if (field.operators) return field.operators
   return [field.operator ?? (field.type === 'string' ? 'contains' : field.type === 'multiselect' ? 'in' : 'eq')]
 }
 
 function readCondition(key: number, field: DataTableFilter, value: unknown): Condition {
-  const options = operators(field)
-  const entry = field.type === 'number' && field.includeOperators && value && typeof value === 'object'
-    ? Object.entries(value)[0] : undefined
-  const operator = entry?.[0].slice(1) ?? options[0] ?? ''
-  const raw = entry ? entry[1] : value
-  return { key, field: field.id, operator, value: Array.isArray(raw)
-    ? raw.filter((item): item is string => typeof item === 'string')
-    : typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '' }
+  return { key, field: field.id, operator: operators(field)[0] ?? '', value: Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : typeof value === 'string' || typeof value === 'number' ? String(value) : '' }
 }
 
 function conditionValue(field: DataTableFilter | undefined, condition: Condition): unknown {
   if (!field || !operators(field).some(operator => operator === condition.operator)) return
-  const { value, operator } = condition
+  const { value } = condition
   let parsed: unknown
   if (field.type === 'multiselect') {
     if (!Array.isArray(value) || !value.length || !value.every(item => field.options.some(option => option.value === item))) return
@@ -66,7 +63,7 @@ function conditionValue(field: DataTableFilter | undefined, condition: Condition
     if (field.type === 'number') {
       const amount = Number(value)
       if (!Number.isFinite(amount)) return
-      parsed = field.includeOperators ? { [`$${operator}`]: amount } : amount
+      parsed = amount
     } else {
       parsed = value
     }
@@ -74,23 +71,24 @@ function conditionValue(field: DataTableFilter | undefined, condition: Condition
   if (!field.validate || field.validate(parsed)) return parsed
 }
 
-function ConditionSelect({ label, value, options, disabled, focusOnMount, onChange }: {
-  label: string; value: string; options: readonly FilterOption[]; disabled?: boolean; focusOnMount?: boolean; onChange(value: string): void
+function ConditionSelect({ label, value, options, disabled, focusOnMount, connector, onChange }: {
+  label: string; value: string; options: readonly FilterOption[]; disabled?: boolean; focusOnMount?: boolean; connector?: boolean; onChange(value: string): void
 }) {
   return <Select value={value || null} disabled={disabled ?? false} items={Object.fromEntries(options.map(option => [option.value, option.label]))} onValueChange={onChange}>
-    <Select.Trigger autoFocus={focusOnMount ?? false} aria-label={label} className="w-full min-w-0"><Select.Value placeholder={label} /></Select.Trigger>
+    <Select.Trigger autoFocus={focusOnMount ?? false} aria-label={label} size={connector ? "sm" : "default"}
+      className={connector ? "w-fit text-xs font-medium data-[size=sm]:h-6" : "w-full min-w-0"}><Select.Value placeholder={label} /></Select.Trigger>
     <Select.Content>
       {options.map(option => <Select.Item key={option.value} value={option.value} disabled={option.disabled ?? false}>{option.label}</Select.Item>)}
     </Select.Content>
   </Select>
 }
 
-function ValueEditor({ label, field, value, disabled, onChange }: {
-  label: string; field: DataTableFilter | undefined; value: FilterValue; disabled: boolean; onChange(value: FilterValue): void
+function ValueEditor({ label, field, value, disabled, multiple, onChange }: {
+  label: string; field: DataTableFilter | undefined; value: FilterValue; disabled: boolean; multiple?: boolean; onChange(value: FilterValue): void
 }) {
   const text = typeof value === 'string' ? value : ''
-  if (field?.type === 'relationship' && !disabled) return field.renderValue({ label, value: text, onChange })
-  if (field?.type === 'multiselect') {
+  if (field?.type === 'relationship' && !disabled) return field.renderValue({ label, value, multiple: multiple ?? false, onChange })
+  if (field && 'options' in field && (field.type === 'multiselect' || multiple)) {
     const selected = Array.isArray(value) ? value : []
     const choice = field.options.filter(option => selected.includes(option.value)).map(option => option.label).join(', ')
     return <DropdownMenu>
@@ -107,6 +105,14 @@ function ValueEditor({ label, field, value, disabled, onChange }: {
     </DropdownMenu>
   }
   if (field && 'options' in field) return <ConditionSelect label={label} value={text} options={field.options} disabled={disabled} onChange={onChange} />
+  if (field?.type === 'datetime') {
+    const date = new Date(text)
+    const local = Number.isFinite(date.getTime()) ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, -1) : ''
+    return <Input aria-label={label} type="datetime-local" disabled={disabled} step="0.001" value={local} onChange={event => {
+      const date = new Date(event.currentTarget.value)
+      onChange(Number.isFinite(date.getTime()) ? date.toISOString() : '')
+    }} />
+  }
   const numeric = field?.type === 'number' ? field : undefined
   return <Input aria-label={label} type={numeric ? 'number' : field?.type === 'date' ? 'date' : 'text'} disabled={disabled}
     placeholder={field && 'placeholder' in field ? field.placeholder ?? label : label}
@@ -114,10 +120,11 @@ function ValueEditor({ label, field, value, disabled, onChange }: {
     value={text} onChange={event => onChange(event.currentTarget.value)} />
 }
 
-export function DataTableFilters({ fields, applied, onApply, validate, triggerRef }: {
+export function DataTableFilters({ fields, applied, expression, onApply, validate, triggerRef }: {
   fields: readonly DataTableFilter[]
   applied: DataTableFilteringState
-  onApply(next: DataTableFilteringState): void
+  expression?: FilterExpression | undefined
+  onApply(next: DataTableFilteringState, expression: FilterExpression): void
   validate?(next: DataTableFilteringState): string | undefined
   triggerRef?: Ref<HTMLButtonElement> | undefined
 }) {
@@ -126,28 +133,49 @@ export function DataTableFilters({ fields, applied, onApply, validate, triggerRe
   const [conditions, setConditions] = useState<Condition[]>([])
   const nextKey = useRef(0)
   const fieldsById = new Map(fields.map(field => [field.id, field]))
-  const appliedConditions = fields.flatMap((field, index) => {
-    if (!Object.hasOwn(applied, field.id)) return []
+  const supportsExpression = (id: string) => Boolean(fieldsById.get(id)?.operators)
+  const appliedConditions: Condition[] = fields.flatMap((field, index) => {
+    if (field.operators || !Object.hasOwn(applied, field.id)) return []
     const value = applied[field.id]
     return value == null || value === '' || Array.isArray(value) && !value.length ? [] : [readCondition(index, field, value)]
   })
-  const count = appliedConditions.filter(condition => conditionValue(fieldsById.get(condition.field), condition) !== undefined).length
-  const pending = Object.fromEntries(conditions.flatMap(condition => {
-    const value = conditionValue(fieldsById.get(condition.field), condition)
-    return value === undefined ? [] : [[condition.field, value]]
-  }))
-  const incomplete = Object.keys(pending).length !== conditions.length
-  const error = !incomplete && validate?.(pending)
-  const editableFields = fields.filter(field => !field.appliedOnly)
+  for (const [index, condition] of (expression ?? []).entries()) {
+    appliedConditions.push({ ...condition, key: fields.length + index,
+      value: typeof condition.value === 'string' ? condition.value : condition.value ? [...condition.value] : '' })
+  }
+  const parse = (condition: Condition, previous?: Condition) => {
+    const field = fieldsById.get(condition.field)
+    if (!field?.operators) return { value: conditionValue(field, condition) }
+    const { operator, value } = condition
+    if (!isFilterOperator(operator) || !field.operators.includes(operator)) return {}
+    const next: FilterCondition = { field: condition.field, operator,
+      ...(filterOperandKind(operator) === 'none' ? {} : { value }),
+      ...(condition.join === 'or' && previous && supportsExpression(previous.field) ? { join: 'or' } : {}) }
+    if (!parseFilterExpression([{ ...next, join: undefined }]) || field.validateCondition && !field.validateCondition(next)) return {}
+    return { condition: next }
+  }
+  const ordered = [...conditions.filter(condition => condition.field && !supportsExpression(condition.field)),
+    ...conditions.filter(condition => !condition.field || supportsExpression(condition.field))]
+  const parsed = ordered.map((condition, index) => parse(condition, ordered[index - 1]))
+  const count = appliedConditions.filter((condition, index) => {
+    const result = parse(condition, appliedConditions[index - 1])
+    return result.condition !== undefined || result.value !== undefined
+  }).length
+  const pending = Object.fromEntries(parsed.flatMap((result, index) => result.value === undefined ? [] : [[ordered[index]!.field, result.value]]))
+  const nextExpression = parsed.flatMap(entry => entry.condition ? [entry.condition] : [])
+  const incomplete = Object.keys(pending).length + nextExpression.length !== conditions.length
+  const error = !incomplete && (!parseFilterExpression(nextExpression)
+    ? t('collections.filterBuilder.expressionTooLong') : validate?.(pending))
   const usedFields = new Set(conditions.map(condition => condition.field))
-  const canAdd = editableFields.some(field => !usedFields.has(field.id)) && !usedFields.has('')
+  const canAdd = conditions.length < filterConditionLimit && !usedFields.has('') &&
+    fields.some(field => !field.appliedOnly && (field.operators || !usedFields.has(field.id)))
   function update(key: number, patch: Partial<Condition>) {
     setConditions(current => current.map(condition => condition.key === key ? { ...condition, ...patch } : condition))
   }
 
   return <Drawer open={open} onOpenChange={next => {
     if (next) {
-      nextKey.current = fields.length
+      nextKey.current = fields.length + (expression?.length ?? 0)
       setConditions(appliedConditions)
     }
     setOpen(next)
@@ -162,39 +190,60 @@ export function DataTableFilters({ fields, applied, onApply, validate, triggerRe
     <Drawer.Content>
       <Drawer.Header><Drawer.Title>{t('collections.filterBuilder.title')}</Drawer.Title></Drawer.Header>
       <Drawer.Body>
-        {conditions.map((condition, index) => {
+        {ordered.map((condition, index) => {
           const field = fieldsById.get(condition.field)
           const operatorOptions = operators(field)
           const operatorSelected = operatorOptions.some(operator => operator === condition.operator)
-          const invalidValue = field && operatorSelected && condition.value.length > 0 && !Object.hasOwn(pending, condition.field)
-          const fieldOptions = fields.filter(option => option.id === condition.field || !option.appliedOnly && !usedFields.has(option.id))
+          const operandKind = filterOperandKind(condition.operator)
+          const advanced = Boolean(field?.operators)
+          const parsedCondition = parsed[index]
+          const invalidValue = field && operatorSelected && condition.value.length > 0 &&
+            parsedCondition?.value === undefined && parsedCondition?.condition === undefined
+          const connectorEnabled = advanced && Boolean(ordered[index - 1] && supportsExpression(ordered[index - 1]!.field))
+          const fieldOptions = fields.filter(option => option.id === condition.field || !option.appliedOnly && (option.operators || !usedFields.has(option.id)))
             .map(option => ({ value: option.id, label: option.label }))
+          const range = typeof condition.value === 'string' ? ['', ''] : condition.value
           return <Fragment key={condition.key}>
-            {index > 0 && <div className="flex flex-col items-start ps-5 text-muted-foreground">
-              <div aria-hidden className="ms-3 h-2 border-s border-dotted border-border" />
-              <span className="rounded border border-border bg-muted px-1.5 text-[10px] leading-4 font-medium uppercase">{t('collections.filterBuilder.and')}</span>
-              <div aria-hidden className="ms-3 h-2 border-s border-dotted border-border" />
+            {index > 0 && <div className="flex flex-col items-center">
+              <div aria-hidden className="h-2 border-s border-dotted border-border" />
+              <ConditionSelect connector label={t('collections.filterBuilder.connector')} disabled={!connectorEnabled}
+                options={[{ value: 'and', label: t('collections.filterBuilder.and') }, { value: 'or', label: t('collections.filterBuilder.or') }]}
+                value={connectorEnabled && condition.join === 'or' ? 'or' : 'and'}
+                onChange={value => update(condition.key, { join: value === 'or' ? 'or' : undefined })} />
+              <div aria-hidden className="h-2 border-s border-dotted border-border" />
             </div>}
-            <div className="grid gap-2 rounded-lg border border-border bg-muted p-2">
-              <ConditionSelect label={t('collections.filterBuilder.field')} options={fieldOptions} value={condition.field} focusOnMount={!condition.field}
-                onChange={id => {
-                  const nextOperators = operators(fieldsById.get(id))
-                  update(condition.key, { field: id, operator: nextOperators.length === 1 ? nextOperators[0]! : '', value: '' })
-                }} />
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-muted p-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <ConditionSelect label={t('collections.filterBuilder.field')} options={fieldOptions} value={condition.field} focusOnMount={!condition.field}
+                  onChange={id => {
+                    const nextOperators = operators(fieldsById.get(id))
+                    update(condition.key, { field: id, operator: nextOperators.length === 1 ? nextOperators[0]! : '', value: '', join: supportsExpression(id) ? condition.join : undefined })
+                  }} />
                 <ConditionSelect label={t('collections.filterBuilder.operator')} value={condition.operator} disabled={!field}
                   options={operatorOptions.map(operator => ({ value: operator, label: t(`collections.filterBuilder.operators.${operator}`) }))}
-                  onChange={operator => update(condition.key, { operator })} />
-                <ValueEditor key={condition.field} label={t('collections.filterBuilder.value')} field={field} disabled={!operatorSelected} value={condition.value}
-                  onChange={value => update(condition.key, { value })} />
-                <Button type="button" size="icon-sm" variant="ghost" className="text-muted-foreground"
-                  aria-label={t('collections.filterBuilder.remove', { number: index + 1 })}
-                  onClick={() => setConditions(current => current.filter(item => item.key !== condition.key))}><icons.control.close aria-hidden="true" /></Button>
+                  onChange={operator => update(condition.key, {
+                    operator, value: filterOperandKind(operator) === operandKind ? condition.value : '',
+                  })} />
+                {advanced && operandKind === 'range' ? <>
+                  {(['from', 'to'] as const).map((bound, position) => <ValueEditor key={bound} label={t(`collections.filterBuilder.${bound}`)}
+                    field={field} disabled={false} value={range[position] ?? ''} onChange={value => {
+                      if (typeof value !== 'string') return
+                      update(condition.key, { value: position === 0 ? [value, range[1] ?? ''] : [range[0] ?? '', value] })
+                    }} />)}
+                </> : (!advanced || operandKind !== 'none') && <ValueEditor key={condition.field} label={t('collections.filterBuilder.value')}
+                  field={field} disabled={!operatorSelected} value={condition.value} multiple={operandKind === 'list'}
+                  onChange={value => update(condition.key, { value })} />}
+                {invalidValue && <p className="text-[13px] leading-5 text-destructive" role="status">{t('collections.filters.invalidValue', { field: field.label })}</p>}
               </div>
-              {invalidValue && <p className="text-[13px] leading-5 text-destructive" role="status">{t('collections.filters.invalidValue', { field: field.label })}</p>}
+              <Button type="button" size="icon-sm" variant="ghost" className="text-muted-foreground"
+                aria-label={t('collections.filterBuilder.remove', { number: index + 1 })}
+                onClick={() => setConditions(current => current.filter(item => item.key !== condition.key))}><icons.control.close aria-hidden="true" /></Button>
             </div>
           </Fragment>
         })}
+        {nextExpression.some(condition => condition.join === 'or') && <p className="mt-3 text-xs text-muted-foreground">
+          {t('collections.filterBuilder.grouping')}
+        </p>}
         {error && <p role="alert" className="mt-3 text-[13px] leading-5 text-destructive">{error}</p>}
         <div className={conditions.length ? 'mt-3 flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
           <Button type="button" variant="secondary" disabled={!canAdd}
@@ -209,7 +258,7 @@ export function DataTableFilters({ fields, applied, onApply, validate, triggerRe
       <Drawer.Footer>
         <Drawer.Close render={<Button type="button" variant="secondary" />}>{t('common.actions.cancel')}</Drawer.Close>
         <Button type="button" disabled={incomplete || Boolean(error)} onClick={() => {
-          if (!equalContent(applied, pending)) onApply(pending)
+          if (!equalContent(applied, pending) || !equalContent(expression ?? [], nextExpression)) onApply(pending, nextExpression)
           setOpen(false)
         }}>{t('collections.filterBuilder.apply')}</Button>
       </Drawer.Footer>

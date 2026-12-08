@@ -1,3 +1,5 @@
+import { filterGroups } from '@aonida/backend/dashboard-contract'
+import { mediaFilterComparison } from '@aonida/backend/browser'
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -150,8 +152,23 @@ class FixtureDashboardClient extends DashboardClient {
     return { document, translations: [] }
   }
 
-  override async mediaCatalog({ models, kinds, search = '', sort, page = 1, limit = 24, from, to, minBytes, maxBytes }: MediaCatalogQuery): Promise<MediaCatalogPage> {
-    const docs = this.assets.filter(asset => (!models?.length || models.includes(asset.model)) &&
+  override async mediaCatalog({ models, kinds, search = '', sort, page = 1, limit = 24, from, to, minBytes, maxBytes, filterExpression }: MediaCatalogQuery): Promise<MediaCatalogPage> {
+    const groups = filterGroups(filterExpression ?? [])
+    const matchesExpression = (asset: MediaCatalogEntry) => !groups.length || groups.some(group => group.every(condition => {
+      const comparison = mediaFilterComparison(condition)
+      const value = condition.field === 'collection' ? asset.model : condition.field === 'kind' ? asset.kind
+        : condition.field === 'createdAt' ? asset.createdAt.slice(0, 10) : asset.file?.size
+      if (!comparison || value == null) return false
+      return (comparison.eq === undefined || value === comparison.eq) &&
+        (comparison.ne === undefined || value !== comparison.ne) &&
+        (comparison.in === undefined || comparison.in.includes(value)) &&
+        (comparison.notIn === undefined || !comparison.notIn.includes(value)) &&
+        (comparison.gt === undefined || value > (comparison.gt as string | number)) &&
+        (comparison.gte === undefined || value >= (comparison.gte as string | number)) &&
+        (comparison.lt === undefined || value < (comparison.lt as string | number)) &&
+        (comparison.lte === undefined || value <= (comparison.lte as string | number))
+    }))
+    const docs = this.assets.filter(asset => matchesExpression(asset) && (!models?.length || models.includes(asset.model)) &&
       (!kinds?.length || (asset.kind !== null && kinds.includes(asset.kind))) &&
       asset.filename.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
       (!from || asset.createdAt >= from) && (!to || asset.createdAt <= to) &&

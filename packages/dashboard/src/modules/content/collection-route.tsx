@@ -1,3 +1,4 @@
+import type { FilterCondition } from '@aonida/backend/dashboard-contract'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { isUnavailableResource, modelInPerspective } from '../../core/workspace/workspace-access.js'
@@ -29,7 +30,7 @@ import type { DataTableFilteringState } from '../../components/data-table.js'
 import type { TranslationFilter } from '@aonida/backend/browser'
 import type { CollectionNavigation, SearchState } from '../../core/api/dashboard-queries.js'
 import { CollectionOperations, collectionEditable } from './collection-editing.js'
-import { canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionSortFields, isCollectionFilterValue, readNumericCollectionFilter, replaceableText, supportsTrash } from '@aonida/backend/dashboard-contract'
+import { canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionFilterWhere, collectionSortFields, filterOperators, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from '@aonida/backend/dashboard-contract'
 import type { CollectionChange, CollectionChangeRecord } from '@aonida/backend/dashboard-contract'
 import { legacySavedViewKey, SavedViews } from './saved-views.js'
 import { useWorkspacePreferences } from '../../core/workspace/workspace-preferences.js'
@@ -38,7 +39,7 @@ import { DocumentStatus, getDocumentTitle, PageHeading } from './editorial-compo
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
 import { TableSelectionCommandBar } from './selection-command-bar.js'
 import { ContextActions } from '../../components/context-actions.js'
-import { collectionOptions, collectionTranslation, refreshEditorialFeed, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
+import { collectionOptions, collectionFilterPerspective, collectionTranslation, perspectiveFilterExpression, refreshEditorialFeed, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
 import type { ComponentProps, ReactNode } from 'react'
 import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardFindResult, DashboardModel } from '@aonida/backend/dashboard-contract'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
@@ -58,34 +59,25 @@ import { asUsage } from '../media/media-preview.js'
 type UI = ReactNode
 const rowActionsColumnId = '$actions'
 
-function encodeCollectionFilter(value: unknown): string | undefined {
-  if (typeof value === 'string') return value
-  if (typeof value === 'number') return String(value)
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const entry = Object.entries(value)[0]
-    if (entry?.[0].startsWith('$') && typeof entry[1] === 'number') {
-      return entry[0] === '$eq' ? String(entry[1]) : `${entry[0].slice(1)}:${entry[1]}`
-    }
-  }
-}
-
-function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, label, value, onChange }: {
+function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, label, value, multiple, onChange }: {
   client: DashboardClient; model: string; stage: 'draft' | 'published'; locale: string | undefined
-  fieldLabel: string; label: string; value: string; onChange(value: string): void
+  fieldLabel: string; label: string; value: string | string[]; multiple: boolean; onChange(value: string | string[]): void
 }) {
   const [open, setOpen] = useState(false)
   const { t } = useTranslation('dashboard')
+  const selected = typeof value === 'string' ? value : value.length ? t('collections.filterBuilder.selectedDocuments', { count: value.length }) : ''
+  const placeholder = t(multiple ? 'collections.filterBuilder.chooseDocuments' : 'collections.filterBuilder.chooseDocument')
   return <Popover open={open} onOpenChange={setOpen}>
-    <Popover.Trigger asChild><Button type="button" variant="outline" aria-label={value ? `${label}: ${value}` : label}
+    <Popover.Trigger asChild><Button type="button" variant="outline" aria-label={selected ? `${label}: ${selected}` : label}
       className="w-full min-w-0 justify-between gap-1.5 px-2 text-[13px] leading-5 font-normal">
-      <span className={value ? 'truncate' : 'truncate text-field-placeholder'}>{value || t('collections.filterBuilder.chooseDocument')}</span>
+      <span className={selected ? 'truncate' : 'truncate text-field-placeholder'}>{selected || placeholder}</span>
       <icons.control.selector aria-hidden className="text-field-placeholder" />
     </Button></Popover.Trigger>
     <Popover.Content align="end" className="w-[min(22rem,var(--available-width))] max-h-(--available-height) overflow-y-auto">
-      <RelationshipPicker client={client} model={model} locale={locale} stage={stage} label={fieldLabel} value={value || null} linkOnly
+      <RelationshipPicker client={client} model={model} locale={locale} stage={stage} label={fieldLabel} value={value || null} multiple={multiple} linkOnly
         onChange={next => {
-          onChange(typeof next === 'string' ? next : '')
-          if (typeof next === 'string') setOpen(false)
+          onChange(next ?? (multiple ? [] : ''))
+          if (!multiple && typeof next === 'string') setOpen(false)
         }} />
     </Popover.Content>
   </Popover>
@@ -122,6 +114,8 @@ export function CollectionRoute(): UI {
   const renames = collectionFieldRenames(model?.fields ?? [])
   const listSearch = { ...search, sort: renameCollectionSort(search.sort, renames),
     filters: search.filters ? renameFieldKeys(search.filters, renames) : undefined,
+    filterExpression: perspectiveFilterExpression(search.filterExpression?.map((condition: FilterCondition) => ({ ...condition, field: renames.get(condition.field) ?? condition.field })),
+      collectionFilterPerspective(model, stage)),
     publication: model?.publishing && stage === 'draft' ? search.publication : undefined }
   const translation = collectionTranslation(model, search.translation)
   const collectionNavigation: CollectionNavigation = { model: id, search: { ...listSearch, locale: selection, stage, translation },
@@ -156,7 +150,7 @@ export function CollectionRoute(): UI {
   const setSearch = (patch: Partial<SearchState>) => void navigate({ search: (old: SearchState) => ({ ...old, ...patch, page: patch.page ?? 1 }) })
   const savedViewKey = actor ? legacySavedViewKey(dashboardClient.recoveryEndpoint, actor, model.id) : undefined
   const selectionKey = JSON.stringify([storageScope, id, selection, locale, stage, search.q ?? '', translation, listSearch.publication,
-    Object.entries(listSearch.filters ?? {}).sort(([a], [b]) => a.localeCompare(b))])
+    Object.entries(listSearch.filters ?? {}).sort(([a], [b]) => a.localeCompare(b)), listSearch.filterExpression])
   const refresh = (ids: readonly string[]) => {
     void refreshEditorialFeed(queryClient)
     const list = queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', id] })
@@ -171,7 +165,7 @@ export function CollectionRoute(): UI {
     search: { locale: selection, stage }, state: { collectionNavigation } })
   const resolveMatching = async (signal: AbortSignal) => {
     const page = await dashboardClient.listDocuments(id, { locale, stage, allLocales, limit: collectionBatchLimit, page: 1, view: 'selection',
-      search: listSearch.q, sort: listSearch.sort, filters: listSearch.filters, publication: stage === 'draft' ? listSearch.publication : undefined, ...(translation ? { translation } : {}) }, signal)
+      search: listSearch.q, sort: listSearch.sort, filters: listSearch.filters, filterExpression: listSearch.filterExpression, publication: stage === 'draft' ? listSearch.publication : undefined, ...(translation ? { translation } : {}) }, signal)
     if (page.totalDocs > collectionBatchLimit || page.docs.length !== page.totalDocs) throw new DashboardMessageError(message('collections.unavailable.retryQueryLimit', { limit: collectionBatchLimit }))
     return page.docs.map(item => item.id)
   }
@@ -198,8 +192,8 @@ export function CollectionRoute(): UI {
       ? <CollectionLayout heading={<PageHeading title={collectionLabel} subtitle={model.description} actions={createAction} />}>
         {query.isError ? <>
           {listError}
-          {(search.q || search.filters || search.publication || search.translation || search.sort) && <div className="px-6 py-3">
-            <Button size="sm" variant="secondary" onClick={() => setSearch({ q: undefined, filters: undefined, publication: undefined, translation: undefined, sort: undefined })}>
+          {(search.q || search.filters || search.filterExpression?.length || search.publication || search.translation || search.sort) && <div className="px-6 py-3">
+            <Button size="sm" variant="secondary" onClick={() => setSearch({ q: undefined, filters: undefined, filterExpression: undefined, publication: undefined, translation: undefined, sort: undefined })}>
               {t('collections.filters.reset')}
             </Button>
           </div>}
@@ -437,7 +431,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     }
   }
   const manual = Boolean(model.manualOrderField && sort === model.manualOrderField)
-  const orderScope = manual && writable && !staleRows && !listError && !query && !Object.keys(filters).length && !searchState.translation && !searchState.publication
+  const orderScope = manual && writable && !staleRows && !listError && !query && !Object.keys(filters).length && !searchState.filterExpression?.length && !searchState.translation && !searchState.publication
     && (model.localization === 'none' || allLocales) && result.page === 1 && result.totalDocs === result.docs.length && !refreshing
   const ranks = orderScope && model.manualOrderField ? result.docs.map(row => row[model.manualOrderField!]) : []
   const ranksReady = ranks.every(rank => typeof rank === 'number' && Number.isFinite(rank)) && new Set(ranks).size === ranks.length
@@ -573,7 +567,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const sorting = { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') }
   const publicationId = '$publication'
   const translationId = '$translation'
-  const radio = (id: string, label: string, options: { value: string; label: string }[]): DataTableFilter => ({ id, label, type: 'radio', options })
+  const radio = (id: string, label: string, options: { value: string; label: string }[]): DataTableFilter => ({ id, label, type: 'radio', operators: ['eq'], options,
+    validateCondition: condition => options.some(option => option.value === condition.value) })
   const filterable: DataTableFilter[] = []
   if (model.publishing && stage === 'draft') filterable.push(radio(publicationId, allLocales ? t('collections.filters.publicationForLocale', { locale: localeName(locale ?? '', localeMetadata) }) : t('collections.filters.publication'), [
     { value: 'draft', label: t('collections.filters.draftOnly') }, { value: 'published', label: t('collections.filters.publishedUnchanged') }, { value: 'modified', label: t('collections.filters.modifiedSincePublication') },
@@ -585,18 +580,13 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   for (const field of model.fields) {
     if (!canFilterCollectionField(field)) continue
     const label = field.label ?? humanize(field.name)
-    const validate = (value: unknown) => {
-      const encoded = encodeCollectionFilter(value)
-      return encoded !== undefined && isCollectionFilterValue(field, encoded)
-    }
-    const definition = { id: field.name, label, validate }
-    if (field.type === 'checkbox') filterable.push({ ...definition, type: 'radio', options: [
-      { value: 'true', label: t('collections.filters.yes') }, { value: 'false', label: t('collections.filters.no') },
-    ] })
+    const definition = { id: field.name, label, operators: filterOperators(field),
+      validateCondition: (condition: FilterCondition) => collectionFilterWhere(field, condition) !== undefined }
+    if (field.type === 'checkbox') filterable.push({ ...definition, type: 'radio', options: [] })
     else if (field.type === 'select' && field.options?.length) filterable.push({ ...definition, type: 'select', options: [...field.options] })
-    else if (field.type === 'number') filterable.push({ ...definition, type: 'number', includeOperators: true, placeholder: t('collections.filters.enterNumber') })
+    else if (field.type === 'number') filterable.push({ ...definition, type: 'number', placeholder: t('collections.filters.enterNumber') })
     else if (field.type === 'date') filterable.push({ ...definition, type: 'date' })
-    else if (field.type === 'datetime') filterable.push({ ...definition, type: 'string', operator: 'eq', placeholder: t('collections.filters.enterDateTime') })
+    else if (field.type === 'datetime') filterable.push({ ...definition, type: 'datetime', placeholder: t('collections.filters.enterDateTime') })
     else if (field.type === 'relationship' && field.relationTo) {
       const target = field.relationTo
       filterable.push({ ...definition, type: 'relationship', renderValue: props => <RelationshipFilterValue
@@ -611,14 +601,17 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         operator: field?.type === 'text' || field?.type === 'textarea' || field?.type === 'identifier' ? 'contains' : 'eq' })
     }
   }
-  const appliedFilters: Record<string, string> = { ...filters, ...(searchState.publication ? { [publicationId]: searchState.publication } : {}),
-    ...(searchState.translation ? { [translationId]: searchState.translation } : {}) }
-  const nativeFilters: DataTableFilteringState = { ...appliedFilters }
-  for (const field of model.fields) {
-    if (field.type !== 'number' || !canFilterCollectionField(field) || appliedFilters[field.name] === undefined) continue
-    const filter = readNumericCollectionFilter(appliedFilters[field.name]!, field)
-    if (filter) nativeFilters[field.name] = { [`$${filter.operator}`]: filter.value }
+  const legacy: FilterCondition[] = []
+  const nativeFilters: DataTableFilteringState = {}
+  if (searchState.publication) legacy.push({ field: publicationId, operator: 'eq', value: searchState.publication })
+  if (searchState.translation) legacy.push({ field: translationId, operator: 'eq', value: searchState.translation })
+  for (const [id, value] of Object.entries(filters)) {
+    const field = model.fields.find(item => item.name === id)
+    const condition = field && canFilterCollectionField(field) ? legacyFilterCondition(field, value) : undefined
+    if (condition) legacy.push(condition)
+    else nativeFilters[id] = value
   }
+  const expression = prependFilterConditions(legacy, searchState.filterExpression ?? [])
   const editableFields = useMemo(() => model.fields.filter(field => field.name !== model.manualOrderField && collectionEditable(field)), [model])
   const registry = useContext(WorkspaceMenuActions)
   const workspaceActions = registry?.actions ?? []
@@ -686,23 +679,11 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     ...(model.titleField ? { search: { state: query, onSearchChange: onSearch, debounce: 300 } } : {}),
     sorting: { state: sorting, onSortingChange: next => onSort(next ? next.desc ? `-${next.id}` : next.id : '-updatedAt') },
     pagination: { state: { pageIndex: page - 1, pageSize: result.limit }, onPaginationChange: next => onPage(next.pageIndex + 1) },
-    filtering: { state: nativeFilters, onFilteringChange: next => {
-      const applied: Record<string, string> = Object.create(null)
-      for (const [id, value] of Object.entries(next)) {
-        const encoded = encodeCollectionFilter(value)
-        const field = model.fields.find(item => item.name === id)
-        if (encoded === undefined || field && !isCollectionFilterValue(field, encoded)) {
-          setNotice(message('collections.filters.invalidValue', { field: field?.label ?? filterable.find(item => item.id === id)?.label ?? id }))
-          return
-        }
-        applied[id] = encoded
-      }
+    filtering: { state: nativeFilters, expression, onFilteringChange: (next, conditions) => {
+      const fields = Object.fromEntries(Object.entries(next).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
       setNotice(undefined)
-      if (Object.keys(applied).length === Object.keys(appliedFilters).length &&
-          Object.entries(applied).every(([id, value]) => appliedFilters[id] === value)) return
-      const { [publicationId]: publication, [translationId]: translation, ...fields } = applied
-      onQueryChange({ filters: Object.keys(fields).length ? fields : undefined, translation: translationFilter(translation),
-        publication: publication === 'draft' || publication === 'published' || publication === 'modified' ? publication : undefined })
+      onQueryChange({ filters: Object.keys(fields).length ? fields : undefined,
+        filterExpression: conditions.length ? conditions : undefined, translation: undefined, publication: undefined })
     } },
     filters: filterable,
   })
@@ -734,7 +715,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
         updateColumnPreference({ visibility: { ...defaultColumnVisibility, ...view.columnVisibility, [titleField]: true },
           order: [...(view.columnOrder ?? columnPreference.order)] })
       } else if (!savedView) updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })
-      onQueryChange({ q: view.q, filters: view.filters, sort: view.sort, translation: view.translation,
+      onQueryChange({ q: view.q, filters: view.filters, filterExpression: view.filterExpression, sort: view.sort, translation: view.translation,
         publication: model.publishing ? view.publication : undefined, savedView })
     }} /> : null
   const columnLabels = [

@@ -49,7 +49,7 @@ import { DashboardBrandingProvider, useDashboardBranding } from '../layouts/bran
 import type { DashboardBranding } from '../layouts/branding.js'
 import { getDocumentTitle } from '../modules/content/editorial-components.js'
 import { CollectionRoute, translationFilter } from '../modules/content/collection-route.js'
-import { supportsTrash } from '@aonida/backend/dashboard-contract'
+import { parseFilterExpression, supportsTrash } from '@aonida/backend/dashboard-contract'
 
 const unavailableBootstrap: DashboardBootstrap = {
   project: { initialized: false, locales: [], modelLocaleSelections: [] },
@@ -139,6 +139,7 @@ const collectionRoute = createRoute({
     q: typeof search.q === 'string' ? search.q : undefined,
     sort: typeof search.sort === 'string' ? search.sort : undefined,
     filters: isStringRecord(search.filters) ? search.filters : undefined,
+    filterExpression: parseFilterExpression(search.filterExpression),
   }),
   component: ModelRoute,
 })

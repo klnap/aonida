@@ -1,3 +1,4 @@
+import type { FilterCondition, FilterExpression } from '@aonida/backend/dashboard-contract'
 import { editorialMenuDensity } from '../content/editorial-components.js'
 import { MediaGalleryLayout } from './media-gallery-layout.js'
 import { formatFileSize } from '../../components/dashboard-format.js'
@@ -26,14 +27,14 @@ import { useDataTable } from '../../components/data-table.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import type { DataTableFilter } from '../../components/data-table.js'
 import { SelectionCommandBar } from '../content/selection-command-bar.js'
-import { mediaKinds } from '@aonida/backend/browser'
+import { mediaFilterComparison, mediaFilterOperators, mediaKinds } from '@aonida/backend/browser'
 import type { MediaCatalogEntry, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
 import { MediaUploadAction } from './media-upload-queue.js'
 import { MediaInspector } from './media-inspector.js'
 import { MediaThumbnail } from './media-preview.js'
-import { invalidMediaFilterRange, mediaCatalogOptions, mediaKey, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from '../../core/api/media-state.js'
+import { mediaCatalogOptions, mediaKey, mediaViewExpression, mediaPageSize as limit, mediaQueryKey, mediaUsageKey } from '../../core/api/media-state.js'
 import type { MediaViewState } from '../../core/api/media-state.js'
 import { dashboardErrorCode, dashboardErrorReason, isDashboardMessage, message, messageText, operationMessageText } from '../../i18n/errors.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
@@ -70,7 +71,9 @@ export function MediaWorkspace(props: Props) {
   const multiple = mode !== 'single'
   const maxSelection = props.maxSelection ?? Infinity
   const models = bootstrap.models.filter(model => model.upload && (!allowedModels || allowedModels.includes(model.id)))
-  const collection = models.find(model => model.id === state.collection)?.id
+  const expressionCollection = state.filterExpression?.every(condition => !condition.join)
+    ? state.filterExpression.find(condition => condition.field === 'collection' && condition.operator === 'eq')?.value : undefined
+  const collection = models.find(model => model.id === (state.collection ?? expressionCollection))?.id
   const uploadModels = models.filter(model => !allowedKinds || model.upload!.mimeTypes.some(mime => {
     if (mime === '*/*') return true
     const major = mime.split('/')[0]
@@ -191,39 +194,31 @@ export function MediaWorkspace(props: Props) {
   const eligible = docs.filter(selectable)
   const allSelected = eligible.length > 0 && eligible.every(asset => selection.has(mediaKey(asset)))
   const table = state.view === 'list'
-  const bytes = { min: 0, max: Number.MAX_SAFE_INTEGER, step: 1,
-    validate: (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 }
+  const expression = mediaViewExpression(state, models.find(model => model.id === state.collection)?.id, selectedKind)
+  const filter = (id: string, label: string) => ({
+    id, label, operators: mediaFilterOperators(id), validateCondition: (condition: FilterCondition) => mediaFilterComparison(condition) !== undefined,
+  })
   const definitions: DataTableFilter[] = [
-    ...(models.length > 1 || collection ? [{ id: 'collection', label: t('media.collection'), type: 'select',
-      options: models.map(model => ({ value: model.id, label: model.label })) } satisfies DataTableFilter] : []),
-    ...(kinds.length > 1 || selectedKind ? [{ id: 'kind', label: t('media.mediaType'), type: 'select',
-      options: kinds.map(kind => ({ value: kind, label: t(`media.kindNames.${kind}`) })) } satisfies DataTableFilter] : []),
-    { id: 'from', label: t('media.fromDate'), type: 'date', operator: 'onOrAfter' },
-    { id: 'to', label: t('media.toDate'), type: 'date', operator: 'onOrBefore' },
-    { id: 'minBytes', label: t('media.minBytes'), type: 'number', operator: 'gte', ...bytes },
-    { id: 'maxBytes', label: t('media.maxBytes'), type: 'number', operator: 'lte', ...bytes },
+    ...(models.length > 1 || expression.some(condition => condition.field === 'collection') ? [{
+      ...filter('collection', t('media.collection')), type: 'select',
+      options: models.map(model => ({ value: model.id, label: model.label })),
+    } satisfies DataTableFilter] : []),
+    ...(kinds.length > 1 || expression.some(condition => condition.field === 'kind') ? [{
+      ...filter('kind', t('media.mediaType')), type: 'select',
+      options: kinds.map(kind => ({ value: kind, label: t(`media.kindNames.${kind}`) })),
+    } satisfies DataTableFilter] : []),
+    { ...filter('createdAt', t('media.created')), type: 'date' },
+    { ...filter('size', t('media.sizeBytes')), type: 'number', min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 },
   ]
-  const { from, to, minBytes, maxBytes } = state
-  const filterValues = Object.fromEntries(Object.entries({ collection, kind: selectedKind, from, to, minBytes, maxBytes })
-    .filter(([, value]) => value !== undefined))
-  const hasFilters = Object.keys(filterValues).length > 0
+  const hasFilters = expression.length > 0
   const instance = useMediaTable({
-    docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, definitions, filterValues,
+    docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, definitions, expression,
     onDelete: writable ? asset => setPendingDeletion([asset]) : undefined,
     onSort: sort => update('sort', sort),
     onSearch: value => update('q', value.trim() || undefined),
-    onFilters: next => {
-      const { collection, kind, from, to, minBytes, maxBytes, page: _page, ...rest } = state
-      const model = models.find(candidate => candidate.id === next.collection)?.id
-      const mediaKind = kinds.find(candidate => candidate === next.kind)
-      const nextState: MediaViewState = {
-        ...rest, ...(model ? { collection: model } : {}), ...(mediaKind ? { kind: mediaKind } : {}),
-        ...(typeof next.from === 'string' ? { from: next.from } : {}), ...(typeof next.to === 'string' ? { to: next.to } : {}),
-        ...(typeof next.minBytes === 'number' ? { minBytes: next.minBytes } : {}), ...(typeof next.maxBytes === 'number' ? { maxBytes: next.maxBytes } : {}),
-      }
-      if (collection === nextState.collection && kind === nextState.kind && from === nextState.from && to === nextState.to &&
-          minBytes === nextState.minBytes && maxBytes === nextState.maxBytes) return
-      onStateChange(nextState)
+    onFilters: (_next, filterExpression) => {
+      const { collection, kind, from, to, minBytes, maxBytes, page, filterExpression: _old, ...rest } = state
+      onStateChange({ ...rest, ...(filterExpression.length ? { filterExpression } : {}) })
     },
   })
   const deleteResultMessages = {
@@ -382,7 +377,7 @@ function MediaRowActions({ asset, activate, onDelete }: { asset: MediaCatalogEnt
   </DropdownMenu>
 }
 
-function useMediaTable({ docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, onDelete, onSort, onSearch, definitions, filterValues, onFilters }: {
+function useMediaTable({ docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, onDelete, onSort, onSearch, definitions, expression, onFilters }: {
   docs: readonly MediaCatalogEntry[]
   client: DashboardClient
   models: DashboardBootstrap['models']
@@ -397,8 +392,8 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
   onSort(sort: MediaViewState['sort']): void
   onSearch(value: string): void
   definitions: DataTableFilter[]
-  filterValues: Record<string, unknown>
-  onFilters(value: Record<string, unknown>): void
+  expression: FilterExpression
+  onFilters(value: Record<string, unknown>, expression: FilterExpression): void
 }) {
   const { t, i18n } = useTranslation('dashboard')
   const helper = createDataTableColumnHelper<MediaCatalogEntry>()
@@ -421,7 +416,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     data: [...docs], columns, getRowId: mediaKey,
     isRowSelected: asset => selection.has(mediaKey(asset)),
     search: { state: state.q ?? '', onSearchChange: onSearch, debounce: 260 },
-    filtering: { state: filterValues, onFilteringChange: onFilters, validate: next => invalidMediaFilterRange(next) ? t('media.invalidRange') : undefined },
+    filtering: { state: {}, expression, onFilteringChange: onFilters },
     filters: definitions,
     sorting: { state: { id: sort.replace(/^-/, ''), desc: sort.startsWith('-') },
       onSortingChange: next => onSort(next ? `${next.desc ? '-' : ''}${next.id}` as MediaSort : undefined) },

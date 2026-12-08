@@ -1,3 +1,4 @@
+import { perspectiveFilterExpression } from '../../core/api/dashboard-queries.js'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -12,12 +13,12 @@ import { Popover } from "../../components/ui/popover.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Text } from '../../components/ui/typography.js'
 import { useTranslation } from 'react-i18next'
-import { canFilterCollectionField, collectionSortFields, isCollectionFilterValue } from '@aonida/backend/dashboard-contract'
+import { canFilterCollectionField, collectionFilterWhere, collectionSortFields, isCollectionFilterValue, parseFilterExpression, statusFilterWhere } from '@aonida/backend/dashboard-contract'
 import type { DashboardField } from '@aonida/backend/dashboard-contract'
 import { message, messageText } from '../../i18n/errors.js'
 import type { DashboardMessage } from '../../i18n/errors.js'
 
-type ViewState = Pick<import('../../core/api/dashboard-queries.js').SearchState, 'q' | 'filters' | 'sort' | 'translation' | 'publication'> & {
+type ViewState = Pick<import('../../core/api/dashboard-queries.js').SearchState, 'q' | 'filters' | 'filterExpression' | 'sort' | 'translation' | 'publication'> & {
   readonly columnVisibility?: Readonly<Record<string, boolean>>
   readonly columnOrder?: readonly string[]
 }
@@ -60,14 +61,18 @@ function renameViewState(state: ViewState, renames: ReadonlyMap<string, string>)
     ? renameFieldKeys(state.columnVisibility, renames) : state.columnVisibility
   const columnOrder = Array.isArray(state.columnOrder) && state.columnOrder.some(id => renames.has(id))
     ? [...new Set(state.columnOrder.map(id => renames.get(id) ?? id))] : state.columnOrder
+  const rawExpression = parseFilterExpression(state.filterExpression)
+  const filterExpression = rawExpression?.some(condition => renames.has(condition.field))
+    ? rawExpression.map(condition => ({ ...condition, field: renames.get(condition.field) ?? condition.field })) : state.filterExpression
   const sort = typeof state.sort === 'string' ? renameCollectionSort(state.sort, renames) : state.sort
-  if (filters === state.filters && columnVisibility === state.columnVisibility && columnOrder === state.columnOrder && sort === state.sort) return state
-  return { ...state, filters, sort, ...(columnVisibility === undefined ? {} : { columnVisibility }), ...(columnOrder === undefined ? {} : { columnOrder }) }
+  if (filters === state.filters && filterExpression === state.filterExpression && columnVisibility === state.columnVisibility && columnOrder === state.columnOrder && sort === state.sort) return state
+  return { ...state, filters, filterExpression, sort, ...(columnVisibility === undefined ? {} : { columnVisibility }), ...(columnOrder === undefined ? {} : { columnOrder }) }
 }
 
 function stateForPerspective(state: ViewState, availability: ViewAvailability): ViewState {
   return {
     ...state,
+    filterExpression: perspectiveFilterExpression(state.filterExpression, availability),
     publication: availability.publicationAvailable ? state.publication : undefined,
     translation: availability.translationAvailable && (availability.publicationTranslationAvailable ||
       state.translation === 'missing' || state.translation === 'exists') ? state.translation : undefined,
@@ -84,13 +89,14 @@ function viewSorts(fields: readonly DashboardField[]) {
 
 export function prepareSavedView(view: SavedView, fields: readonly DashboardField[], availability: ViewAvailability, columns: readonly string[]) {
   const previous = renameViewState(view.state, collectionFieldRenames(fields))
-  const state = sanitizeState(previous, viewFields(fields), viewSorts(fields), columns)
+  const state = stateForPerspective(sanitizeState(previous, viewFields(fields), viewSorts(fields), columns), availability)
   const criteriaUnavailable = Object.keys(state.filters ?? {}).length !== Object.keys(previous.filters ?? {}).length ||
+    (previous.filterExpression?.length ?? 0) !== (state.filterExpression?.length ?? 0) ||
     Boolean(previous.sort && previous.sort !== '-updatedAt' && previous.sort !== state.sort) ||
     Boolean(Array.isArray(previous.columnOrder) && previous.columnOrder.some(id => !columns.includes(id))) ||
     Boolean(previous.columnVisibility && typeof previous.columnVisibility === 'object' &&
       Object.keys(previous.columnVisibility).some(id => !columns.includes(id)))
-  return { state: stateForPerspective(state, availability), criteriaUnavailable }
+  return { state, criteriaUnavailable }
 }
 
 export function confirmSavedViewCriteria(prompt: ReturnType<typeof useDashboardPrompt>, view: SavedView) {
@@ -238,12 +244,18 @@ function sanitizeState(state: ViewState, allowed: ReadonlyMap<string, DashboardF
     const field = allowed.get(name)
     return field && typeof value === 'string' && isCollectionFilterValue(field, value)
   }).sort(([a], [b]) => a.localeCompare(b)).slice(0, 32))
+  const expression = parseFilterExpression(state.filterExpression)
+  // Dropping one OR operand can change a whole view. Only keep an expression when every condition is available.
+  const filterExpression = expression?.length && expression.every(condition => {
+    const field = allowed.get(condition.field)
+    return field ? collectionFilterWhere(field, condition) : statusFilterWhere(condition)
+  }) ? expression : undefined
   const sort = typeof state.sort === 'string' && sorts.has(state.sort.replace(/^-/, '')) ? state.sort : undefined
   const columnVisibility = state.columnVisibility && typeof state.columnVisibility === 'object'
     ? Object.fromEntries(Object.entries(state.columnVisibility).filter(([id, visible]) => columns.includes(id) && typeof visible === 'boolean')) : undefined
   const columnOrder = Array.isArray(state.columnOrder)
     ? [...new Set(state.columnOrder.filter((id): id is string => typeof id === 'string' && columns.includes(id)))] : undefined
-  return { ...(typeof state.q === 'string' && state.q ? { q: state.q.slice(0, 200) } : {}), ...(Object.keys(filters).length ? { filters } : {}), ...(sort && sort !== '-updatedAt' ? { sort } : {}), ...(validTranslation(state.translation) ? { translation: state.translation } : {}), ...(state.publication === 'draft' || state.publication === 'published' || state.publication === 'modified' ? { publication: state.publication } : {}),
+  return { ...(typeof state.q === 'string' && state.q ? { q: state.q.slice(0, 200) } : {}), ...(Object.keys(filters).length ? { filters } : {}), ...(filterExpression ? { filterExpression } : {}), ...(sort && sort !== '-updatedAt' ? { sort } : {}), ...(validTranslation(state.translation) ? { translation: state.translation } : {}), ...(state.publication === 'draft' || state.publication === 'published' || state.publication === 'modified' ? { publication: state.publication } : {}),
     ...(columnVisibility && Object.keys(columnVisibility).length ? { columnVisibility } : {}), ...(columnOrder?.length ? { columnOrder } : {}) }
 }
 

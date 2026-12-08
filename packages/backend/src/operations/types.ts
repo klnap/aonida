@@ -59,6 +59,9 @@ export interface FieldCondition {
   readonly in?: readonly JsonValue[]
   readonly notIn?: readonly JsonValue[]
   readonly contains?: string
+  readonly notContains?: string
+  readonly startsWith?: string
+  readonly endsWith?: string
   readonly containsInsensitive?: string
   readonly isNull?: boolean
 }

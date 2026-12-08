@@ -1,3 +1,4 @@
+import { filterGroups, parseFilterExpression } from '@aonida/backend/dashboard-contract'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../workspace/collection-field-renames.js'
 import { modelInPerspective } from '../workspace/workspace-access.js'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +10,7 @@ import { DashboardClient } from './client.js'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../workspace/locale-scope.js'
 import type { MediaViewState } from './media-state.js'
 import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
-import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel, FilterExpression } from '@aonida/backend/dashboard-contract'
 
 export type SearchState = {
   view?: 'tree' | undefined
@@ -23,6 +24,7 @@ export type SearchState = {
   q?: string | undefined
   sort?: string | undefined
   filters?: Readonly<Record<string, string>> | undefined
+  filterExpression?: FilterExpression | undefined
 }
 export type CollectionNavigation = { model: string; search: SearchState; originIndex?: number; originPage: number; anchor?: string | undefined }
 export type DashboardRouteContext = { client: DashboardClient; queryClient: QueryClient; consumeHistoryLocale(key: string | undefined): string | undefined }
@@ -63,12 +65,39 @@ export function useBootstrap(enabled = true) {
 export function collectionOptions(client: DashboardClient, id: string, search: SearchState, locale: string | undefined, allLocales: boolean, translation: TranslationFilter | undefined) {
   const stage = search.stage ?? 'draft'
   return queryOptions({
-    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search)] as const,
+    queryKey: ['dashboard', 'collection', id, locale, stage, search.page ?? 1, search.q ?? '', search.sort ?? '-updatedAt', search.filters ?? {}, allLocales, translation, modelPublication(search), search.filterExpression ?? []] as const,
     queryFn: ({ signal }) => client.listDocuments(id, { locale, stage, page: search.page ?? 1, limit: 20,
-      search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, allLocales,
+      search: search.q, publication: modelPublication(search), sort: search.sort ?? '-updatedAt', filters: search.filters, filterExpression: search.filterExpression, allLocales,
       ...(translation ? { translation } : {}) }, signal),
     staleTime: 20_000,
   })
+}
+
+export type FilterPerspective = {
+  publicationAvailable: boolean
+  translationAvailable: boolean
+  publicationTranslationAvailable: boolean
+}
+
+export function perspectiveFilterExpression(expression: FilterExpression | undefined, availability: FilterPerspective): FilterExpression | undefined {
+  const parsed = parseFilterExpression(expression)
+  if (!parsed) return
+  const groups = filterGroups(parsed).map(group => group.filter(condition => {
+    if (condition.field === '$publication') return availability.publicationAvailable
+    if (condition.field === '$translation') return availability.translationAvailable &&
+      (availability.publicationTranslationAvailable || condition.value === 'missing' || condition.value === 'exists')
+    return true
+  })).filter(group => group.length)
+  return groups.flatMap((group, index) => group.map(({ join, ...condition }, position) =>
+    index && position === 0 ? { ...condition, join: 'or' as const } : condition))
+}
+
+export function collectionFilterPerspective(model: DashboardModel | undefined, stage: SearchState['stage']): FilterPerspective {
+  return {
+    publicationAvailable: Boolean(model?.publishing && stage !== 'published'),
+    translationAvailable: Boolean(model && model.localization !== 'none'),
+    publicationTranslationAvailable: Boolean(model?.publishing),
+  }
 }
 
 function modelPublication(search: SearchState) { return search.stage === 'published' ? undefined : search.publication }
@@ -126,6 +155,8 @@ export function prefetchCollection(context: DashboardRouteContext, id: string, s
     const renames = collectionFieldRenames(model.fields)
     const options = collectionOptions(context.client, id, { ...search, sort: renameCollectionSort(search.sort, renames),
       filters: search.filters ? renameFieldKeys(search.filters, renames) : undefined,
+      filterExpression: perspectiveFilterExpression(search.filterExpression?.map(condition => ({ ...condition, field: renames.get(condition.field) ?? condition.field })),
+        collectionFilterPerspective(model, search.stage)),
       publication: model.publishing ? search.publication : undefined },
       allLocales ? defaultModelLocale(bootstrap, model) : locale, allLocales, collectionTranslation(model, search.translation))
     // Opening the child create route leaves the observed list in place.

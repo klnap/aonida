@@ -1,3 +1,6 @@
+import { parseMediaFilterExpression } from '@aonida/backend/browser'
+import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/backend/dashboard-contract'
+import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -1730,6 +1733,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           whereParts.push({ [fieldId]: field.type === 'text' || field.type === 'textarea' || field.type === 'identifier' ? { contains: String(filter) } : { eq: filter } })
         }
       }
+      if (query.filterExpression?.length) {
+        const groups = filterGroups(query.filterExpression).map(group => group.map(condition => {
+          const field = model.fields.find(item => item.name === condition.field)
+          const where = field ? collectionFilterWhere(field, condition) : statusFilterWhere(condition)
+          if (!where) throw new OperationError('QUERY_VALIDATION_ERROR', `Invalid filter condition for "${condition.field}".`)
+          return where
+        }))
+        whereParts.push({ or: groups.map(group => ({ and: group })) })
+      }
       const result = await runtime.api.find({
         model: model.id,
         ...(locale ? { locale } : {}),
@@ -2261,11 +2273,11 @@ function projectField(field: CompiledField): DashboardField {
   }
 }
 
-function getStrictQuery(url: string, model: DashboardModel): { page: number; limit: number; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean; relationship: boolean; selection: boolean; translation?: TranslationFilter; publication?: 'draft' | 'published' | 'modified'; q: string; sort?: string; filters: Record<string, string> } {
+function getStrictQuery(url: string, model: DashboardModel): { page: number; limit: number; locale?: string; stage?: 'draft' | 'published'; allLocales?: boolean; relationship: boolean; selection: boolean; translation?: TranslationFilter; publication?: 'draft' | 'published' | 'modified'; q: string; sort?: string; filters: Record<string, string>; filterExpression?: FilterExpression } {
   const params = new URL(url).searchParams
   for (const key of params.keys()) if (params.getAll(key).length > 1) throw new OperationError('QUERY_VALIDATION_ERROR', `Query parameter "${key}" must not be repeated.`)
   const filters: Record<string, string> = {}
-  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view'])
+  const allowed = new Set(['page', 'limit', 'locale', 'stage', 'q', 'sort', 'workspace', 'translation', 'publication', 'view', 'filterExpression'])
   for (const [key, value] of params) {
     if (key.startsWith('filter.')) {
       const name = key.slice('filter.'.length)
@@ -2293,9 +2305,10 @@ function getStrictQuery(url: string, model: DashboardModel): { page: number; lim
   if (publication !== null && (publication !== 'draft' && publication !== 'published' && publication !== 'modified' || stage === 'published' || !model.publishing)) {
     throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid working publication filter.')
   }
+  const filterExpression = readFilterExpression(params.get('filterExpression'), parseFilterExpression)
   const view = params.get('view')
   if (view !== null && view !== 'relationship' && view !== 'selection') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown document list view.')
-  return { page, limit, ...(publication ? { publication } : {}), relationship: view === 'relationship', selection: view === 'selection', ...(allLocales ? { allLocales } : {}), ...(translation ? { translation } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(stage ? { stage } : {}), q: search, ...(params.get('sort') ? { sort: params.get('sort')! } : {}), filters }
+  return { page, limit, ...(filterExpression ? { filterExpression } : {}), ...(publication ? { publication } : {}), relationship: view === 'relationship', selection: view === 'selection', ...(allLocales ? { allLocales } : {}), ...(translation ? { translation } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(stage ? { stage } : {}), q: search, ...(params.get('sort') ? { sort: params.get('sort')! } : {}), filters }
 }
 
 function workspaceRequested(value: string | undefined): boolean {
@@ -2697,8 +2710,17 @@ function mediaKindList(value: string | null): readonly MediaKind[] | undefined {
   }
   return kinds
 }
+function readFilterExpression(raw: string | null, validate: (input: unknown) => FilterExpression | undefined): FilterExpression | undefined {
+  if (raw === null) return
+  try {
+    const expression = raw.length <= filterExpressionLimit ? validate(JSON.parse(raw)) : undefined
+    if (expression) return expression
+  } catch { /* Invalid representations are rejected below. */ }
+  throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid filter expression.')
+}
+
 function mediaCatalogQuery(url: string): MediaCatalogQuery {
-  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes'])
+  const params = requireSearch(url, ['models', 'kinds', 'search', 'sort', 'page', 'limit', 'from', 'to', 'minBytes', 'maxBytes', 'filterExpression'])
   const models = params.get('models')?.split(',')
   if (models && (models.length > 100 || models.some(model => !model || model.length > 100))) {
     throw new OperationError('INVALID_OPERATION', 'Invalid media collections.', { errorReason: 'mediaCollectionUnavailable' })
@@ -2714,7 +2736,8 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
     const value = params.get(key)
     return value !== null ? [[key, value]] : []
   }))
-  return { ...numbers, ...strings, ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
+  const filterExpression = readFilterExpression(params.get('filterExpression'), parseMediaFilterExpression)
+  return { ...numbers, ...strings, ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
 function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@aonida/backend').MediaAPI['stat']>>>) {

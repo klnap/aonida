@@ -39,3 +39,5 @@ export { formatContentLink, isSafeRichTextUrl, parseContentLink } from './rich-t
 export type { CompiledField } from './schema.js'
 export type { TranslationSuggestion } from './translation.js'
 export type { BlockIcon, JsonValue, LogicalDataType, RichTextFeatureDefinition } from './types.js'
+
+export { mediaFilterComparison, mediaFilterOperators, parseMediaFilterExpression } from './media/catalog.js'

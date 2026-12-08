@@ -12,7 +12,7 @@ import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, Lifecycl
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
-import { compileSort, compileWhere, validateFindInput, validatePage } from './query.js'
+import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
 import { diffContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
@@ -794,12 +794,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     validateFindInput(model, input)
     const locale = await resolveLocale(model, input.locale, connection)
     const { page, limit, offset } = validatePage(input.page, input.limit)
-    const where = compileWhere(model, input.where)
+    const where = compileWhere(model, input.where, input.stage)
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
     const result = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
     let docs = await Promise.all(result.records.map(record => {
-      if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished') throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
+      if (model.localization !== 'none' && !record.localeDocument && !input.allLocales && input.translation !== 'missing' && input.translation !== 'unpublished' && !includesMissingLocale(where)) throw new OperationError('DATABASE_OPERATION_ERROR', `Adapter returned a document without locale "${locale}".`)
       const document = composeDocument(model, record)
       return stage === 'published' ? publicDocument(model, document) : document
     }))
@@ -833,7 +833,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     validateFindInput(model, input)
     const locale = await resolveLocale(model, input.locale, connection)
-    const where = compileWhere(model, input.where)
+    const where = compileWhere(model, input.where, input.stage)
     const stage = resolveStage(model, input.stage)
     return (await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })).totalDocs
   }

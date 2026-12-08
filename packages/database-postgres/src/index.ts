@@ -1,3 +1,5 @@
+import { includesMissingLocale } from '@aonida/backend/database'
+import { filterConditionSql } from './filter-condition.js'
 import { postgresOutbox } from './outbox.js'
 import type { PostgresOutboxOptions } from './outbox.js'
 export type { PostgresOutboxOptions } from './outbox.js'
@@ -1179,41 +1181,19 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
     if (!locales.includes(locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not selected for model "${input.model}".`, { errorReason: 'localeNotSupported' })
   } else if (locale !== undefined) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${input.model}" does not use localization.`)
 
-  const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished')
+  const includeMissing = localized && (input.allLocales || input.translation === 'missing' || input.translation === 'unpublished' || includesMissingLocale(input.where))
   const join = includeMissing ? sql`LEFT JOIN` : sql`INNER JOIN`
   const from = localized
     ? sql` FROM ${sql.identifier(model.document.name)} AS p ${join} ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale}`
     : sql` FROM ${sql.identifier(model.document.name)} AS p`
   const predicates: SQL[] = [activeContent(input.model, sql`p.id`)]
-  if (input.where) predicates.push(predicateSql(input.where, model))
-  if (input.translation === 'missing') predicates.push(sql`l.${sql.identifier('id')} IS NULL`)
-  if (input.translation === 'exists') predicates.push(sql`l.${sql.identifier('id')} IS NOT NULL`)
-  const publishedTable = source.publishedLocalized
-  if (input.stage === 'published' && includeMissing && publishedTable) {
-    predicates.push(sql`EXISTS (SELECT 1 FROM ${sql.identifier(publishedTable.name)} AS published WHERE published.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND published.${sql.identifier('locale')} IN (${sql.join(locales.map(code => sql`${code}`), sql`, `)}))`)
+  const statuses = (field: '$translation' | '$publication', value: unknown) => statusPredicate(source, input, field, value)
+  if (input.where) predicates.push(predicateSql(input.where, model, statuses))
+  if (input.translation) predicates.push(statuses('$translation', input.translation))
+  if (input.stage === 'published' && localized && includeMissing && source.publishedLocalized) {
+    predicates.push(sql`EXISTS (SELECT 1 FROM ${sql.identifier(source.publishedLocalized.name)} AS published WHERE published.parent_id = p.id AND published.locale IN (${sql.join(locales.map(code => sql`${code}`), sql`, `)}))`)
   }
-  if (input.translation === 'published' || input.translation === 'unpublished') {
-    if (!publishedTable) throw new OperationError('INVALID_LOCALIZATION', 'This model does not publish localized content.')
-    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(publishedTable.name)} AS published WHERE published.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND published.${sql.identifier('locale')} = ${locale})`
-    predicates.push(input.translation === 'published' ? exists : sql`NOT ${exists}`)
-  }
-  if (input.publication) {
-    const published = localized ? source.publishedLocalized : source.publishedDocument
-    if (!published || !source.publishedDocument || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
-    const match = localized ? sql`published.parent_id = p.id AND published.locale = ${locale}` : sql`published.id = p.id`
-    if (input.publication === 'draft') {
-      const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published WHERE ${match})`
-      predicates.push(localized ? sql`l.id IS NOT NULL AND NOT ${exists}` : sql`NOT ${exists}`)
-    } else {
-      const sharedChanged = differencesBetweenStages(source, source.document, 'p', localized ? 'published_parent' : 'published')
-      const localizedChanged = source.localized ? differencesBetweenStages(source, source.localized, 'l', 'published') : sql`FALSE`
-      const sharedJoin = localized
-        ? sql`JOIN ${sql.identifier(source.publishedDocument.name)} AS published_parent ON published_parent.id = p.id` : sql``
-      const changed = sql`(${sharedChanged} OR ${localizedChanged})`
-      predicates.push(sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published ${sharedJoin} WHERE ${match}
-        AND ${input.publication === 'modified' ? changed : sql`NOT ${changed}`})`)
-    }
-  }
+  if (input.publication) predicates.push(statuses('$publication', input.publication))
   const whereClause = predicates.length ? sql` WHERE ${sql.join(predicates, sql` AND `)}` : sql``
   const countQuery = sql`SELECT count(*)::int AS total_docs${from}${whereClause}`
   const countRow = firstRow(await executor.execute(countQuery))
@@ -1308,36 +1288,48 @@ function differencesBetweenStages(model: PostgresModelSchema, table: PhysicalTab
   return sql`(${sql.join([sql`FALSE`, ...columns, ...relations], sql` OR `)})`
 }
 
-function predicateSql(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+function statusPredicate(source: PostgresModelSchema, input: Parameters<DatabaseOperations['findDocuments']>[0],
+  field: '$publication' | '$translation', value: unknown): SQL {
+  const localized = source.localized !== undefined
+  const locale = input.locale
+  if (field === '$translation') {
+    if (value === 'missing') return sql`l.id IS NULL`
+    if (value === 'exists') return sql`l.id IS NOT NULL`
+    const table = source.publishedLocalized
+    if (!table || value !== 'published' && value !== 'unpublished') throw new OperationError('INVALID_LOCALIZATION', 'This model does not publish localized content.')
+    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(table.name)} AS published WHERE published.parent_id = p.id AND published.locale = ${locale})`
+    return value === 'published' ? exists : sql`NOT ${exists}`
+  }
+  const published = localized ? source.publishedLocalized : source.publishedDocument
+  if (!published || !source.publishedDocument || input.stage === 'published') throw new OperationError('INVALID_OPERATION', 'Publication filters require the working perspective.')
+  const match = localized ? sql`published.parent_id = p.id AND published.locale = ${locale}` : sql`published.id = p.id`
+  if (value === 'draft') {
+    const exists = sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published WHERE ${match})`
+    return localized ? sql`l.id IS NOT NULL AND NOT ${exists}` : sql`NOT ${exists}`
+  }
+  const sharedChanged = differencesBetweenStages(source, source.document, 'p', localized ? 'published_parent' : 'published')
+  const localizedChanged = source.localized ? differencesBetweenStages(source, source.localized, 'l', 'published') : sql`FALSE`
+  const sharedJoin = localized
+    ? sql`JOIN ${sql.identifier(source.publishedDocument.name)} AS published_parent ON published_parent.id = p.id` : sql``
+  const changed = sql`(${sharedChanged} OR ${localizedChanged})`
+  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(published.name)} AS published ${sharedJoin} WHERE ${match}
+    AND ${value === 'modified' ? changed : sql`NOT ${changed}`})`
+}
+
+function predicateSql(predicate: DatabasePredicate, model: PostgresModelSchema,
+  status: (field: '$publication' | '$translation', value: unknown) => SQL): SQL {
   if ('predicates' in predicate) {
-    const children = predicate.predicates.map(child => predicateSql(child, model))
+    const children = predicate.predicates.map(child => predicateSql(child, model, status))
     if (children.length === 0) throw new OperationError('DATABASE_OPERATION_ERROR', `Empty ${predicate.kind.toUpperCase()} query group.`)
     return sql`(${sql.join(children, sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
   }
+  const key = predicate.path[0]
+  if (key === '$publication' || key === '$translation') return sql`(${status(key, predicate.value)})`
   return conditionSql(predicate, model)
 }
 
 function conditionSql(condition: DatabasePredicateCondition, model: PostgresModelSchema): SQL {
-  const column = queryColumn(model, condition.path, condition.localized)
-  const value = condition.value
-  if (condition.operator === 'isNull') return value === true ? sql`${column} IS NULL` : sql`${column} IS NOT NULL`
-  if (condition.operator === 'contains') return sql`POSITION(${value as string} IN ${column}) > 0`
-  if (condition.operator === 'containsInsensitive') return sql`POSITION(LOWER(${value as string}) IN LOWER(${column})) > 0`
-  if (condition.operator === 'in' || condition.operator === 'notIn') {
-    if (!Array.isArray(value) || value.length === 0) throw new OperationError('DATABASE_OPERATION_ERROR', `${condition.operator} requires a non-empty list.`)
-    const values = sql.join(value.map(item => sql`${item}`), sql`, `)
-    return condition.operator === 'in' ? sql`${column} IN (${values})` : sql`${column} NOT IN (${values})`
-  }
-  if (value === null) return condition.operator === 'eq' ? sql`${column} IS NULL` : condition.operator === 'ne' ? sql`${column} IS NOT NULL` : invalidQueryValue(condition.operator)
-  switch (condition.operator) {
-    case 'eq': return sql`${column} = ${value}`
-    case 'ne': return sql`${column} <> ${value}`
-    case 'gt': return sql`${column} > ${value}`
-    case 'gte': return sql`${column} >= ${value}`
-    case 'lt': return sql`${column} < ${value}`
-    case 'lte': return sql`${column} <= ${value}`
-    default: return invalidQueryValue(condition.operator)
-  }
+  return filterConditionSql(queryColumn(model, condition.path, condition.localized), condition.operator, condition.value)
 }
 
 function queryColumn(model: PostgresModelSchema, path: readonly string[], localized: boolean): SQL {
@@ -1361,9 +1353,7 @@ function sortColumn(model: PostgresModelSchema, sort: DatabaseSort): SQL {
   return queryColumn(model, sort.path, sort.localized)
 }
 
-function invalidQueryValue(operator: string): never {
-  throw new OperationError('DATABASE_OPERATION_ERROR', `Operator "${operator}" cannot compare a null value.`)
-}
+
 
 async function storedDocument(executor: Executor, modelName: string, model: PostgresModelSchema, table: PhysicalTable, row: Record<string, unknown>, relationValues?: RelationValues): Promise<StoredDocument> {
   return { model: modelName, id: String(row.id), data: await extractData(executor, model, table, row, relationValues), createdAt: timestampValue(row.created_at), updatedAt: timestampValue(row.updated_at), ...(row.version !== undefined ? { version: Number(row.version) } : {}), ...(row.published_at != null ? { publishedAt: timestampValue(row.published_at) } : {}) }

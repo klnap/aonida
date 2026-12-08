@@ -1,6 +1,9 @@
+import { OperationError } from '@aonida/backend'
+import { filterConditionSql } from './filter-condition.js'
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import type { DatabaseMediaOperations, MediaCatalogEntry, MediaReferenceEntry } from '@aonida/backend/database'
+import { filterGroups, mediaFilterComparison } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DatabasePredicateCondition, MediaCatalogEntry, MediaReferenceEntry } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
@@ -41,6 +44,22 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       if (input.to) conditions.push(sql`created_at < ${input.to}::timestamptz`)
       if (input.minBytes !== undefined) conditions.push(sql`(file->>'size')::bigint >= ${input.minBytes}`)
       if (input.maxBytes !== undefined) conditions.push(sql`(file->>'size')::bigint <= ${input.maxBytes}`)
+      if (input.filterExpression?.length) {
+        const columns: Record<string, SQL> = {
+          collection: sql`model`, kind: sql`kind`,
+          createdAt: sql`(created_at AT TIME ZONE 'UTC')::date`, size: sql`(file->>'size')::bigint`,
+        }
+        const groups = filterGroups(input.filterExpression).map(group => {
+          const parts = group.flatMap(condition => {
+            const comparison = mediaFilterComparison(condition)
+            if (!comparison) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid media filter condition.')
+            const clauses = Object.entries(comparison) as [DatabasePredicateCondition['operator'], DatabasePredicateCondition['value']][]
+            return clauses.map(([operator, value]) => filterConditionSql(columns[condition.field]!, operator, value))
+          })
+          return sql`(${sql.join(parts, sql` AND `)})`
+        })
+        conditions.push(sql`(${sql.join(groups, sql` OR `)})`)
+      }
       const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``
       const sort = input.sort ?? '-createdAt'
       const direction = sort.startsWith('-') ? sql`DESC` : sql`ASC`
