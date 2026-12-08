@@ -167,7 +167,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
         </AriaButton>}
         {hasChildItems ? <AriaButton slot="chevron" aria-label={t(isExpanded ? 'hierarchy.collapse' : 'hierarchy.expand')}
           className={`${handleClass} rounded-md hover:bg-accent`}>
-          <icons.control.caretDown className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
+          <icons.control.down className={`size-4 text-muted-foreground motion-safe:transition-transform ${isExpanded ? '' : '-rotate-90 rtl:rotate-90'}`} aria-hidden="true" />
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
         <span className={`${handleClass} [&>[data-slot=hierarchy-folder]]:size-7 [&>[data-slot=hierarchy-folder]]:p-1.5`}><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
