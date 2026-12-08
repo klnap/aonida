@@ -75,6 +75,43 @@ export function workspacePreferenceScope(endpoint: string, identity: string | un
   return identity ? `dashboard:workspace:${JSON.stringify([endpoint, identity])}` : undefined
 }
 
+export interface TranslationGridPreference {
+  readonly order: readonly string[]
+  readonly widths: Readonly<Record<string, number>>
+}
+
+const emptyTranslationGrid: TranslationGridPreference = { order: [], widths: {} }
+const localeColumn = /^[A-Za-z0-9-]{1,128}$/
+
+function readTranslationGrid(key: string | undefined): TranslationGridPreference {
+  if (!key) return emptyTranslationGrid
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as { order?: unknown; widths?: unknown } | null
+    const order = Array.isArray(saved?.order)
+      ? [...new Set(saved.order.filter((id): id is string => typeof id === 'string' && localeColumn.test(id)))] : []
+    const widths = saved?.widths && typeof saved.widths === 'object' && !Array.isArray(saved.widths)
+      ? Object.fromEntries(Object.entries(saved.widths).filter(([id, width]) => localeColumn.test(id) && typeof width === 'number' && Number.isFinite(width) && width > 0))
+      : {}
+    return { order, widths }
+  } catch {
+    return emptyTranslationGrid
+  }
+}
+
+export function useTranslationGridPreference(scope: string | undefined, model: string) {
+  const key = scope ? `${scope}:translation-grid:${encodeURIComponent(model)}` : undefined
+  const [state, setState] = useState(() => ({ key, layout: readTranslationGrid(key) }))
+  const layout = state.key === key ? state.layout : readTranslationGrid(key)
+
+  const save = (next: TranslationGridPreference) => {
+    setState({ key, layout: next })
+    if (key) {
+      try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* The active grid keeps its layout. */ }
+    }
+  }
+  return [layout, save] as const
+}
+
 export function useWorkspacePreferences(scope: string | undefined) {
   const [state, setState] = useState(() => ({ scope, preferences: read(scope) }))
   const preferences = state.scope === scope ? state.preferences : read(scope)

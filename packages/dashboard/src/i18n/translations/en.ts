@@ -493,6 +493,8 @@ export const en = {
       title: 'Translations — {{model}}',
       copySource: 'Copy source value',
       fieldActions: 'Actions for {{field}}',
+      resizeColumn: 'Resize {{language}} column',
+      automaticWidth: 'Automatic width',
       clearValue: 'Clear value',
       arrowKeys: '← ↑ ↓ →',
       enterKey: 'Enter',

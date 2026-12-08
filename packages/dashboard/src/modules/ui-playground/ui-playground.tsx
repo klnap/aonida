@@ -75,7 +75,8 @@ function readPanel(key: string): Panel {
 
 export function UIPlayground({ client, headerPattern, workspaceIdentity }: { client: DashboardClient; headerPattern: ReactNode; workspaceIdentity: string }) {
   const { t } = useTranslation('dashboard')
-  const preference = `tbd-ui-playground:${workspacePreferenceScope(client.recoveryEndpoint, workspaceIdentity)}:panel:v1`
+  const preferenceScope = workspacePreferenceScope(client.recoveryEndpoint, workspaceIdentity)
+  const preference = `tbd-ui-playground:${preferenceScope}:panel:v1`
   const [panel, setPanel] = useState<Panel>(() => readPanel(preference))
   const triggers = useRef<Partial<Record<Panel, HTMLElement | null>>>({})
   function selectPanel(value: string) {
@@ -102,7 +103,7 @@ export function UIPlayground({ client, headerPattern, workspaceIdentity }: { cli
       <Tabs.Content value="patterns" className="grid min-w-0 gap-6 pt-6">
         {headerPattern}
         <DocumentPatterns />
-        <EditorialFixturePatterns>{fixture => <LocalizationPattern client={fixture} />}</EditorialFixturePatterns>
+        <EditorialFixturePatterns>{fixture => <LocalizationPattern client={fixture} preferenceScope={preferenceScope} />}</EditorialFixturePatterns>
         <ReorderPattern />
         <Page layout="two-column">
           <Page.Main><Container><Heading level="h2">{t('developer.uiPlayground.primaryPage')}</Heading><Text size="small">{t('developer.uiPlayground.primaryContent')}</Text></Container></Page.Main>
@@ -633,7 +634,7 @@ const localizationPatternModel: DashboardModel = {
   ],
 }
 
-function LocalizationPattern({ client }: { client: DashboardClient }) {
+function LocalizationPattern({ client, preferenceScope }: { client: DashboardClient; preferenceScope: string | undefined }) {
   const { t } = useTranslation('dashboard')
   const [all, setAll] = useState(true)
   const [published, setPublished] = useState(false)
@@ -653,12 +654,12 @@ function LocalizationPattern({ client }: { client: DashboardClient }) {
         <Button size="sm" variant="secondary" onClick={() => setPublished(value => !value)}>{published ? t('developer.uiPlayground.showAllContent') : t('developer.uiPlayground.showPublished')}</Button>
       </div>
     </div>
-    <LocalizationPatternForm key={String(published)} client={client} workspace={workspace} singleLocale={all ? undefined : 'pl'} readOnly={published} />
+    <LocalizationPatternForm key={String(published)} client={client} workspace={workspace} singleLocale={all ? undefined : 'pl'} readOnly={published} preferenceScope={preferenceScope} />
   </Container>
 }
 
-function LocalizationPatternForm({ client, workspace, singleLocale, readOnly }: {
-  client: DashboardClient; workspace: LocalizationWorkspace; singleLocale: string | undefined; readOnly: boolean
+function LocalizationPatternForm({ client, workspace, singleLocale, readOnly, preferenceScope }: {
+  client: DashboardClient; workspace: LocalizationWorkspace; singleLocale: string | undefined; readOnly: boolean; preferenceScope: string | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const model = useMemo(() => ({
@@ -676,7 +677,7 @@ function LocalizationPatternForm({ client, workspace, singleLocale, readOnly }: 
   } })
   const [activeTab, setActiveTab] = useState(model.admin?.tabs?.[0]?.id ?? '__general')
   return <FormProvider {...form}>
-    <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} />} />
+    <DocumentToolbar className="static" tools={<TranslationsModal model={model} client={client} readOnly={readOnly} workspace={workspace} preferenceScope={preferenceScope} />} />
     <LocalizationFields workspace={workspace} model={model} client={client} singleLocale={singleLocale} readOnly={readOnly}
       activeTab={activeTab} onTabChange={setActiveTab} />
   </FormProvider>

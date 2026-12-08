@@ -73,7 +73,7 @@ import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, d
 import { useRichTextFeatureLoader, useRichTextFeatures } from './rich-text-context.js'
 import { FieldOptionalText } from '../../components/ui/field.js'
 import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText, SharedFieldIndicator } from './editorial-components.js'
-import { useWorkspacePreferences, workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
+import { useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import type { LayoutDefinition, LayoutEntry } from '../../core/layout/types.js'
 
@@ -1134,7 +1134,7 @@ export function DocumentEditor(props: {
         {state === 'conflict' && <Button type="button" size="sm" variant="ghost" onClick={openConflict}>{t('editor.document.resolveConflict')}</Button>}
       </>}
       tools={<>
-        {props.workspace && <TranslationsModal workspace={props.workspace} metadata={props.localeMetadata}
+        {props.workspace && <TranslationsModal workspace={props.workspace} metadata={props.localeMetadata} preferenceScope={preferenceScope}
           model={props.model} client={props.client} readOnly={editingDisabled} preview={props.renderLocalizationValue}
           prepare={async () => {
             if (!editingDisabled) await flush()
@@ -1464,6 +1464,7 @@ type TranslationModalProps = {
   client: DashboardClient
   readOnly: boolean
   metadata?: DashboardBootstrap['localeMetadata']
+  preferenceScope?: string | undefined
   prepare?(): Promise<TranslationSnapshot>
   persist?(locale: string, values: EditorData, expected: number, order: string[]): Promise<TranslationSnapshot>
   preview?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined
@@ -1503,15 +1504,16 @@ export function TranslationsModal(props: TranslationModalProps) {
   </>
 }
 
-function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, persist, preview }: TranslationModalProps & {
+function TranslationSheet({ initial, dismiss, restore, workspace, model, client, readOnly, metadata, preferenceScope, persist, preview }: TranslationModalProps & {
   initial: TranslationSnapshot; dismiss(): void; restore(): void
 }) {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const prompt = useDashboardPrompt()
   const form = useForm<FieldValues>({ defaultValues: structuredClone(initial.values) })
   const values = useWatch({ control: form.control })
   const baseline = useRef(structuredClone(initial))
   const [order] = useState(() => workspace.locales.map(item => item.locale))
+  const [layout, saveLayout] = useTranslationGridPreference(preferenceScope, model.id)
   const source = workspace.sourceLocale && order.includes(workspace.sourceLocale)
     ? workspace.sourceLocale : workspace.locales.find(item => item.started)?.locale ?? order[0]
   const [detail, setDetail] = useState<{ row: string; code: string }>()
@@ -1564,7 +1566,10 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
       <FocusModal.Header><FocusModal.Title>{label}</FocusModal.Title></FocusModal.Header>
       <FocusModal.Description className="sr-only">{t('localization.grid.description')}</FocusModal.Description>
       {failure && <Text role="alert" size="small" className="shrink-0 border-b border-border bg-danger-surface px-4 py-2 text-danger">{failure}</Text>}
-      <EditorialGrid label={label} rows={rows} columns={order.map(code => ({ id: code, header: <LocaleLabel locale={code} metadata={metadata} size={20} /> }))}
+      <EditorialGrid label={label} rows={rows} layout={layout} onLayoutChange={saveLayout} columns={order.map(code => {
+        const language = localeName(code, metadata, i18n.language)
+        return { id: code, label: language, header: <LocaleLabel locale={code} metadata={metadata} label={language} size={20} /> }
+      })}
         renderCell={(id, code) => {
           const row = rows.find(item => item.id === id)!
           const name = pathFor(code) + '.' + id
@@ -1589,8 +1594,7 @@ function TranslationSheet({ initial, dismiss, restore, workspace, model, client,
     {detail && detailRow && variants.has(detail.code) && <FieldFocusModal label={detailRow.label + ' — ' + localeName(detail.code,metadata)} readOnly={readOnly || busy}
       canClose={() => !hasUnparsedField(form.formState.errors)} onClose={() => setDetail(undefined)} restoreFocus={() => {
         const row = rows.indexOf(detailRow)
-        const column = order.indexOf(detail.code)
-        document.querySelector<HTMLElement>(`[data-slot="editorial-grid"] [data-grid-row="${row}"][data-grid-column="${column}"]`)?.focus()
+        document.querySelector<HTMLElement>(`[data-slot="editorial-grid"] [data-grid-row="${row}"][data-grid-language="${CSS.escape(detail.code)}"]`)?.focus()
       }}>
       <LocalizedField field={detailRow.field} name={pathFor(detail.code) + '.' + detail.row} path={detail.row} conditions={detailRow.conditions}
         workspace={workspace} variant={variants.get(detail.code)!} hidden={false} filter="all" single model={model} client={client} metadata={metadata}
