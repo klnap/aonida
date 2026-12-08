@@ -437,7 +437,7 @@ const topics = [
     problemEn: 'page views alone do not show whether content solves a reader’s problem', practiceEn: 'the team combines search, support and task-completion data with editorial review', exampleEn: 'instructions for collecting a document', noteEn: 'Choose a measure tied to the page’s purpose, not unnecessary traffic.' },
 ] as const
 
-function getStory(index: number): Story {
+function getStory(index: number) {
   const topic = topics[Math.floor((index - 1) / 2)]!
   const caseStudy = index % 2 === 0
   return {
