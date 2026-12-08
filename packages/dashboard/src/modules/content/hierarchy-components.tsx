@@ -5,7 +5,7 @@ import { Tree, TreeItem, TreeItemContent } from 'react-aria-components/Tree'
 import { DropIndicator, useDragAndDrop } from 'react-aria-components/useDragAndDrop'
 import { Virtualizer, ListLayout } from 'react-aria-components/Virtualizer'
 import { Button as AriaButton } from 'react-aria-components/Button'
-import { IconFolderFilled, IconCategory, IconMapPin, IconShirt, IconDeviceLaptop, IconTag, IconBuildingStore, IconBox, IconRun, IconShoppingBag, IconLuggage } from '@tabler/icons-react'
+import { IconCategory, IconMapPin, IconShirt, IconDeviceLaptop, IconTag, IconBuildingStore, IconBox, IconRun, IconShoppingBag, IconLuggage } from '@tabler/icons-react'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover.js'
@@ -20,7 +20,7 @@ import { useHierarchyPointerDrag } from './hierarchy-pointer-drag.js'
 export type HierarchyItem = HierarchyNode & { children: HierarchyItem[] }
 export const defaultHierarchyIcon = 'IconFolderFilled'
 const iconOptions = [
-  { id: 'IconFolderFilled', key: 'folder', Icon: IconFolderFilled },
+  { id: defaultHierarchyIcon, key: 'folder', Icon: icons.content.folder },
   { id: 'IconCategory', key: 'category', Icon: IconCategory },
   { id: 'IconMapPin', key: 'location', Icon: IconMapPin },
   { id: 'IconShirt', key: 'clothing', Icon: IconShirt },
@@ -53,8 +53,13 @@ export function flattenHierarchy(items: readonly HierarchyItem[]): HierarchyNode
   return items.flatMap(({ children, ...node }) => [node, ...flattenHierarchy(children)])
 }
 
-export function HierarchyIcon({ name, className }: { name: string | null; className?: string }) {
-  const Icon = iconOptions.find(option => option.id === (name ?? defaultHierarchyIcon))?.Icon ?? IconFolderFilled
+export function HierarchyIcon({ name, expanded = false, className }: { name: string | null; expanded?: boolean; className?: string }) {
+  const option = iconOptions.find(option => option.id === name)
+  if (!option || option.id === defaultHierarchyIcon) {
+    const Icon = expanded ? icons.content.folderOpen : icons.content.folder
+    return <Icon className={className} aria-hidden="true" />
+  }
+  const { Icon } = option
   return <Icon className={className ?? 'size-4 shrink-0 text-interactive'} aria-hidden="true" />
 }
 
@@ -70,9 +75,9 @@ export function IconPicker({ value, onChange, label }: { value: string | null; o
       <div className="mt-2 grid max-h-52 grid-cols-4 gap-1 overflow-y-auto" role="group" aria-label={t('hierarchy.icons.title')}>
         {options.map(({ id, key, Icon }) => <button key={id} type="button" aria-label={t(`hierarchy.icons.names.${key}`)} aria-pressed={value === id}
           className="flex size-10 items-center justify-center rounded-md text-interactive hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-accent"
-          onClick={() => onChange(id)}><Icon className="size-5" aria-hidden="true" /></button>)}
+          onClick={() => onChange(id)}><Icon className={id === defaultHierarchyIcon ? 'size-7' : 'size-5'} aria-hidden="true" /></button>)}
       </div>
-      <Button type="button" variant="ghost" size="sm" className="mt-2 w-full" onClick={() => onChange(null)}><IconFolderFilled className="size-4 text-interactive" aria-hidden="true" />{t('hierarchy.icons.reset')}</Button>
+      <Button type="button" variant="ghost" size="sm" className="mt-2 w-full" onClick={() => onChange(null)}><HierarchyIcon name={null} />{t('hierarchy.icons.reset')}</Button>
     </PopoverContent>
   </Popover>
 }
@@ -209,7 +214,7 @@ export function HierarchyTree({ nodes, label, onOpen, onSelect, onCreateChild, o
             : <icons.control.right className={isExpanded ? 'rotate-90 transition-transform' : 'transition-transform'} aria-hidden="true" />}
         </AriaButton>
           : <span className={handleClass} aria-hidden="true" />}
-        <span className={handleClass}><HierarchyIcon name={item.icon} /></span>
+        <span className="flex size-7 shrink-0 items-center justify-center"><HierarchyIcon name={item.icon} expanded={hasChildItems && isExpanded} /></span>
         <span className="min-w-0 flex-1 truncate">{item.title}</span>
         {!organizer && item.path && <span className="hidden max-w-[40%] truncate text-xs text-muted-foreground md:block">{item.path}</span>}
         {onMoveTo && <AriaButton className="rounded p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/tree-row:opacity-100 group-focus-within/tree-row:opacity-100"

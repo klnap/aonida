@@ -79,7 +79,7 @@ export function resolveWorkspaceNavigation(
       const label = node.label ?? destination?.label ?? ''
       return [{
         id: node.id, label: node.labelKey ? t(node.labelKey, { defaultValue: label }) : label,
-        icon: node.icon ?? destination?.icon ?? dashboardIcons.content.folder, destination, collapsible: node.collapsible, children,
+        icon: node.icon ?? destination?.icon ?? dashboardIcons.content.folderOutline, destination, collapsible: node.collapsible, children,
       }]
     })
   }

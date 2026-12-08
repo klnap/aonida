@@ -65,6 +65,7 @@ import {
   IconWorld,
   IconX,
 } from '@tabler/icons-react'
+import { FolderIcon, FolderOpenIcon } from './folder-icons.js'
 
 export const icons = {
   action: {
@@ -141,7 +142,9 @@ export const icons = {
     video: IconPlayerPlay,
     image: IconPhoto,
     file: IconFile,
-    folder: IconFolder,
+    folder: FolderIcon,
+    folderOpen: FolderOpenIcon,
+    folderOutline: IconFolder,
     comments: IconMessageCircle,
     json: IconBrackets,
   },

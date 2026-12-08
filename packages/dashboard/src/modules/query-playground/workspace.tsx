@@ -642,7 +642,7 @@ function Workspace({ initial, recovered, session, holder, client, canWrite }: {
                             className={clx(libraryRow, 'flex-1')} onClick={() => {
                               if (filter) setCollapsedMatches(value => expanded ? [...value, group.id] : value.filter(id => id !== group.id))
                               else setLayout(value => ({ ...value, expandedGroups: expanded ? (value.expandedGroups ?? []).filter(id => id !== group.id) : [...(value.expandedGroups ?? []), group.id] }))
-                            }}><icons.control.right aria-hidden className={clx('shrink-0 text-muted-foreground', expanded && 'rotate-90')} /><icons.content.folder aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
+                            }}><icons.control.right aria-hidden className={clx('shrink-0 text-muted-foreground', expanded && 'rotate-90')} /><icons.content.folderOutline aria-hidden className="shrink-0 text-muted-foreground" /><span className="truncate">{group.name}</span></Button>
                         </ContextActions>
                         <DropdownMenu>
                           <Tooltip content={t('developer.queryPlayground.presets.groupActions')}><DropdownMenu.Trigger asChild><IconButton type="button" size="icon-sm" disabled={busy} variant="ghost"
