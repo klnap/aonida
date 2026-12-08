@@ -192,7 +192,7 @@ function Table({ emptyState }: { emptyState?: { empty: EmptyTable; filtered: Emp
       {options.isLoading ? <div className="px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
         <Empty className="min-h-32 gap-2 rounded-none border-0 p-6">
           <EmptyHeader>
-            <EmptyTitle className="text-sm font-medium tracking-normal">{empty?.heading ?? t('collections.table.noMatches')}</EmptyTitle>
+            <EmptyTitle className="text-sm font-normal tracking-normal">{empty?.heading ?? t('collections.table.noMatches')}</EmptyTitle>
             {empty?.description && <EmptyDescription>{empty.description}</EmptyDescription>}
           </EmptyHeader>
         </Empty>}

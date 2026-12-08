@@ -202,7 +202,7 @@ export function LocalesSettings() {
         header: t('settings.locales.language'),
         cell: ({ row: { original: locale } }) => <div className="flex items-center gap-2.5">
           <LocaleFlag flag={locale.flag} size={20} />
-          <bdi className="font-medium">{locale.label}</bdi>
+          <bdi>{locale.label}</bdi>
           {locale.code === defaultLocale && <Badge color="grey">{t('settings.locales.default')}</Badge>}
         </div>,
       }),
@@ -254,7 +254,7 @@ export function LocalesSettings() {
           const Icon = dashboardModelIcon(model, icons)
           return <div className="flex items-center gap-2.5">
             <Icon className="size-[18px] shrink-0 text-muted-foreground" aria-hidden={true} />
-            <bdi className="font-medium">{model.labels?.plural ?? model.label}</bdi>
+            <bdi>{model.labels?.plural ?? model.label}</bdi>
           </div>
         },
       }),
