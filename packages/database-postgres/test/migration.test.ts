@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { migrate, readMigrationStatus } from '../src/migrations.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
@@ -66,11 +66,12 @@ describe('migration adoption', () => {
     const frozen = await migrationFolder()
     const current = await migrationFolder(undefined, true)
     try {
+      const expectedOrmMigrations = (await readdir(join(current.folder, 'orm'))).filter(name => /^Migration.*\.ts$/.test(name)).map(name => name.slice(0, -3)).sort()
       await withDatabase(async (url, sql) => {
         await applyLegacy(sql, frozen.folder, frozen.entries)
         const result = await migrate({ url, folder: current.folder })
         expect(result.adopted).toHaveLength(frozen.entries.length)
-        expect(result.applied).toHaveLength(1)
+        expect(result.applied).toEqual(expectedOrmMigrations)
         expect(result.applied[0]).toMatch(/^Migration\d{14}_/)
         expect(await status(url, current.folder)).toMatchObject({ state: 'up-to-date', pending: 0 })
       })
