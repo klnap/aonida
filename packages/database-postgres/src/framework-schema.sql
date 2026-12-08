@@ -340,6 +340,19 @@ CREATE TABLE public.media_objects (
     file jsonb
 );
 
+CREATE TABLE public.media_renditions (
+    model text NOT NULL,
+    asset_id text NOT NULL,
+    rendition_id text NOT NULL,
+    storage text NOT NULL,
+    object_key text NOT NULL,
+    state text NOT NULL,
+    kind text NOT NULL,
+    recipe jsonb NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    file jsonb
+);
+
 CREATE TABLE public.media_references (
     asset_model text NOT NULL,
     asset_id text NOT NULL,
@@ -481,6 +494,9 @@ ALTER TABLE ONLY public.media_index_state
 ALTER TABLE ONLY public.media_objects
     ADD CONSTRAINT media_objects_model_id_pk PRIMARY KEY (model, id);
 
+ALTER TABLE ONLY public.media_renditions
+    ADD CONSTRAINT media_renditions_model_asset_rendition_pk PRIMARY KEY (model, asset_id, rendition_id);
+
 ALTER TABLE ONLY public.media_references
     ADD CONSTRAINT media_references_asset_model_asset_id_owner_model_owner_id_scop PRIMARY KEY (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path);
 
@@ -561,6 +577,10 @@ CREATE INDEX ix_comment_threads_model_locale ON public.editorial_comment_threads
 CREATE INDEX ix_media_references_locale_owner ON public.media_references USING btree (locale, owner_model);
 
 CREATE INDEX media_objects_storage_object_key ON public.media_objects USING btree (storage, object_key);
+
+CREATE INDEX media_renditions_storage_object_key ON public.media_renditions USING btree (storage, object_key);
+
+CREATE INDEX media_renditions_asset ON public.media_renditions USING btree (model, asset_id, created_at DESC, rendition_id);
 
 CREATE INDEX ix_media_references_owner ON public.media_references USING btree (owner_model, owner_id, scope);
 

@@ -211,6 +211,13 @@
       "when": 1796753370000,
       "tag": "0029_media_object_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796753371000,
+      "tag": "0030_media_renditions",
+      "breakpoints": true
     }
   ]
 }

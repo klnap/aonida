@@ -47,7 +47,7 @@ export interface PostgresSchema {
 export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes'])
   if (schema.models.some(model => model.upload)) {
-    for (const table of ['media_references', 'media_objects', 'media_index_state']) tableNames.add(table)
+    for (const table of ['media_references', 'media_objects', 'media_renditions', 'media_index_state']) tableNames.add(table)
   }
   const base = schema.models.map(model => {
     const tableName = physicalIdentifier(model.id)

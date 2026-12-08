@@ -436,7 +436,9 @@ export interface MediaAPI {
   }>
   delete(input: { readonly model: string; readonly id: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<boolean>
   reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
+  renditions(input: import('./media/catalog.js').MediaIdentity): Promise<readonly import('./media/rendition.js').MediaRendition[]>
+  createRendition(input: import('./media/rendition.js').MediaRenditionInput): Promise<import('./media/rendition.js').MediaRendition>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
-  get(input: { readonly model: string; readonly id: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
-  stat(input: { readonly model: string; readonly id: string }): Promise<import('./media/api.js').MediaMetadata | null>
+  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
+  stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string }): Promise<import('./media/api.js').MediaMetadata | null>
 }

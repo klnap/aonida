@@ -47,7 +47,7 @@ export type { CursorKey } from '../content/cursor.js'
 export type { JsonValue } from '../types.js'
 
 export { extractMediaReferences } from '../media/references.js'
-export type { DatabaseMediaOperations, MediaObjectRecord } from './types.js'
+export type { DatabaseMediaOperations, MediaObjectRecord, MediaRenditionRecord } from './types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './types.js'
 
 export type { MediaCatalogEntry, MediaReferenceEntry, MediaFileDetails } from '../media/catalog.js'

@@ -12,6 +12,7 @@ export type {
   MediaAudioRecipe, MediaImageRecipe, MediaOutputFormat, MediaRecipe, MediaRecipeCrop,
   MediaRecipeOutputMetadata, MediaVideoRecipe,
 } from './recipe.js'
+export type { MediaRendition, MediaRenditionInput } from './rendition.js'
 
 export { mediaKinds, mediaSorts } from './catalog.js'
 export type * from './catalog.js'

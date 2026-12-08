@@ -2,6 +2,9 @@ import { parseMediaFilterExpression } from './catalog.js'
 import { randomUUID } from 'node:crypto'
 import { mediaKinds, mediaSorts } from './catalog.js'
 import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
+import { validateMediaRecipe } from './recipe.js'
+import type { MediaRecipe } from './recipe.js'
+import type { MediaRendition, MediaRenditionInput } from './rendition.js'
 import { imageMeta } from 'image-meta'
 import { inspectStoredAudioVideo } from './inspect.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/media-delivery.js'
@@ -36,9 +39,16 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     const object = await database?.documents.media?.findObject({ model, id })
     return object ? (object.state === 'ready' ? adapters.get(object.storage) : undefined) : fallback
   }
-  const stat = async (modelId: string, id: string): Promise<MediaMetadata | null> => {
+  const stat = async (modelId: string, id: string, renditionId?: string): Promise<MediaMetadata | null> => {
     const { model, adapter } = modelFor(modelId)
     if (!await assertDocument(model.id, id)) return null
+    if (renditionId !== undefined) {
+      const rendition = await queryMedia().findRendition({ model: model.id, id, renditionId })
+      if (!rendition || rendition.state !== 'ready') return null
+      const renditionAdapter = adapters.get(rendition.storage)
+      const metadata = await renditionAdapter?.stat(rendition.objectKey)
+      return metadata ? { ...enrich(metadata), ...(rendition.file ?? {}) } : null
+    }
     const delivery = await deliveryAdapter(model.id, id, adapter)
     const stored = await database?.documents.media?.findObject({ model: model.id, id })
     const metadata = await delivery?.stat(stored?.objectKey ?? id)
@@ -61,6 +71,16 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     if (await tx.findById({ model, id })) return 'staged' as const
     const adapter = adapters.get(object.storage)
     if (!adapter || await adapter.delete(object.objectKey).then(() => false, () => true)) return 'cleanup-failed' as const
+    for (const entry of await media.listRenditions({ model, id })) {
+      const rendition = await media.lockRendition({ model, id, renditionId: entry.renditionId }, true)
+      if (!rendition) continue
+      const renditionAdapter = adapters.get(rendition.storage)
+      if (!renditionAdapter) return 'cleanup-failed' as const
+      try {
+        if (await renditionAdapter.stat(rendition.objectKey)) await renditionAdapter.delete(rendition.objectKey)
+        await media.removeRendition({ model, id, renditionId: rendition.renditionId })
+      } catch { return 'cleanup-failed' as const }
+    }
     await media.removeObject({ model, id })
     return 'cleaned' as const
   })
@@ -111,6 +131,70 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
         const fields = models.get(ref.model)?.fields
         return hiddenPath(fields, path.split('.')) ? { ...ref, path: 'Restricted field' } : ref
       }) }
+    },
+    async renditions(input): Promise<readonly MediaRendition[]> {
+      checkIdentity(input)
+      if (!await assertDocument(input.model, input.id)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+      return (await queryMedia().listRenditions(input)).filter((entry): entry is typeof entry & { file: MediaFileDetails } => entry.state === 'ready' && !!entry.file)
+        .map(entry => publicRendition(entry))
+    },
+    async createRendition(input: MediaRenditionInput): Promise<MediaRendition> {
+      checkIdentity(input)
+      const { model, adapter: fallback } = modelFor(input.model)
+      const recipe = validateMediaRecipe(input.recipe)
+      const originalDocument = await assertDocument(model.id, input.id)
+      if (!originalDocument) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+      const renditionId = createDocumentId()
+      const reservation: import('../database/types.js').MediaRenditionRecord = {
+        model: model.id, id: input.id, renditionId, recipe, kind: recipe.kind,
+        storage: '', objectKey: randomUUID(), state: 'staged', createdAt: new Date().toISOString(),
+      }
+      const object = await queryMedia().findObject({ model: model.id, id: input.id })
+      if (!object || object.state !== 'ready' || object.kind !== recipe.kind) {
+        throw new OperationError('INVALID_OPERATION', `A ready ${recipe.kind} original is required to create this rendition.`, { errorReason: 'mediaAssetUnavailable' })
+      }
+      const storage = adapters.get(object.storage) ?? fallback
+      const staged = { ...reservation, storage: storage.id }
+      await transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const locked = await journal.lockObject({ model: model.id, id: input.id })
+        if (!locked || locked.state !== 'ready' || locked.storage !== object.storage) throw new OperationError('CONCURRENCY_CONFLICT', 'The original asset changed during rendition creation.')
+        await journal.putRendition(staged)
+      })
+      return transaction(async (_tx, db) => {
+        const journal = dbMedia(db)
+        const original = await journal.lockObject({ model: model.id, id: input.id })
+        const current = await journal.lockRendition({ model: model.id, id: input.id, renditionId })
+        if (!original || original.state !== 'ready' || !current || current.state !== 'staged' || original.storage !== staged.storage) {
+          throw new OperationError('CONCURRENCY_CONFLICT', 'The asset or rendition reservation changed during processing.')
+        }
+        const filename = renditionFilename(input.filename ?? String(original.file?.filename ?? 'asset'), recipe)
+        const { stream, sample } = await prefix(input.body, 256 * 1024)
+        try {
+          if (!sample.byteLength) throw new OperationError('INVALID_OPERATION', 'The processed rendition is empty.', { errorReason: 'emptyUpload' })
+          const detected = sniff(sample)
+          const expected = recipe.output.format
+          if (!detected || !matchesRecipeFormat(detected.mime, expected)) {
+            throw new OperationError('INVALID_OPERATION', 'The processed rendition does not match the requested output format.', { errorReason: 'mediaFormatInvalid' })
+          }
+          const metadata = await storage.put({ key: staged.objectKey, body: stream, contentType: expected, filename,
+            maxBytes: model.upload!.maxSizeBytes })
+          const details: Pick<MediaFileDetails, 'width' | 'height' | 'orientation' | 'format'> = dimensions(sample, detected.mime)
+          const mediaDetails = recipe.kind === 'image' ? {} : await inspectStoredAudioVideo(storage, staged.objectKey, metadata.size)
+          if (recipe.kind === 'image' && (!details.width || !details.height) ||
+            recipe.kind === 'video' && (!mediaDetails.videoCodec || !mediaDetails.width || !mediaDetails.height || !mediaDetails.duration) ||
+            recipe.kind === 'audio' && (!mediaDetails.audioCodec || !mediaDetails.duration)) {
+            throw new OperationError('INVALID_OPERATION', 'The processed output metadata could not be verified.', { errorReason: 'mediaFormatInvalid' })
+          }
+          const file = { ...fileDetails(metadata), ...details, ...mediaDetails }
+          const ready: import('../database/types.js').MediaRenditionRecord = { ...staged, state: 'ready', file }
+          await journal.putRendition(ready)
+          return publicRendition(ready)
+        } catch (error) {
+          await stream.cancel(error).catch(() => undefined)
+          throw error
+        }
+      })
     },
     async deleteMany(input, context) {
       if (!input.length || input.length > 100) throw new OperationError('INVALID_OPERATION', 'Select between 1 and 100 assets.', { errorReason: 'mediaSelectionCountInvalid', params: { count: input.length, limit: 100 } })
@@ -244,9 +328,36 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           else if (status !== 'ready' && status !== 'absent') issues.push({ model: object.model, id: object.id, storage: object.storage, status })
         } catch { issues.push({ model: object.model, id: object.id, storage: object.storage, status: 'cleanup-failed' }) }
       }
+      for (const entry of await queryMedia().listAllRenditions()) {
+        try {
+          const status = await transaction(async (tx, db) => {
+            const media = dbMedia(db)
+            if (activeUploads.has(entry.id)) return 'active' as const
+            const current = await media.lockRendition({ model: entry.model, id: entry.id, renditionId: entry.renditionId }, true)
+            if (!current) return 'absent' as const
+            if (current.state === 'staged' && Date.parse(current.createdAt) > cutoff) return 'staged' as const
+            const document = await tx.findById({ model: entry.model, id: entry.id })
+            const adapter = adapters.get(current.storage)
+            if (!adapter) return 'storage-unavailable' as const
+            if (current.state === 'ready' && document) {
+              return await adapter.stat(current.objectKey) ? 'ready' as const : 'missing' as const
+            }
+            if (await adapter.stat(current.objectKey)) await adapter.delete(current.objectKey)
+            await media.removeRendition({ model: entry.model, id: entry.id, renditionId: entry.renditionId })
+            return 'cleaned' as const
+          })
+          if (status !== 'ready' && status !== 'cleaned' && status !== 'absent') {
+            issues.push({ model: entry.model, id: entry.renditionId, storage: entry.storage, status })
+          }
+        } catch { issues.push({ model: entry.model, id: entry.renditionId, storage: entry.storage, status: 'cleanup-failed' }) }
+      }
       // A new reservation may have committed while reconciliation was checking older objects.
       const current = await database?.documents.media?.listObjects() ?? []
-      const reported = new Set([...known.values(), ...current].map(object => `${object.storage}/${object.objectKey}`))
+      const renditionObjects = await database?.documents.media?.listAllRenditions() ?? []
+      const reported = new Set([
+        ...[...known.values(), ...current].map(object => `${object.storage}/${object.objectKey}`),
+        ...renditionObjects.map(object => `${object.storage}/${object.objectKey}`),
+      ])
       for (const adapter of adapters.values()) {
         try {
           for await (const id of adapter.listKeys?.() ?? []) {
@@ -307,6 +418,17 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     async get(input) {
       const { model, adapter: fallback } = modelFor(input.model)
       if (!await assertDocument(model.id, input.id)) return null
+      if (input.renditionId !== undefined) {
+        const rendition = await queryMedia().findRendition({ model: model.id, id: input.id, renditionId: input.renditionId })
+        if (!rendition || rendition.state !== 'ready') return null
+        const adapter = adapters.get(rendition.storage)
+        if (!adapter) return null
+        if ((input.start !== undefined || input.end !== undefined) && !adapter.capabilities.rangeReads) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support byte-range reads.`, { errorReason: 'mediaRangeReadUnavailable' })
+        const result = await adapter.get({ key: rendition.objectKey, ...(input.start !== undefined ? { start: input.start } : {}), ...(input.end !== undefined ? { end: input.end } : {}) })
+        if (!result) return null
+        const { key: _key, ...safeResult } = result
+        return safeResult
+      }
       const adapter = await deliveryAdapter(model.id, input.id, fallback)
       if (!adapter) return null
       if ((input.start !== undefined || input.end !== undefined) && !adapter.capabilities.rangeReads) throw new OperationError('INVALID_OPERATION', `Storage adapter "${adapter.id}" does not support byte-range reads.`, { errorReason: 'mediaRangeReadUnavailable' })
@@ -317,7 +439,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const { key: _key, ...safeObject } = stored
       return safeObject
     },
-    stat: ({ model, id }) => stat(model, id),
+    stat: ({ model, id, renditionId }) => stat(model, id, renditionId),
   }
   return { media, cleanup: async (model: string, id: string) => { await cleanup(model, id).catch(() => undefined) } }
 }
@@ -326,6 +448,26 @@ function enrich(value: StorageObjectMetadata & { width?: number; height?: number
   const kind = mimeKind(value.contentType)
   const { key: _key, ...safeValue } = value
   return { ...safeValue, kind, ...(value.width ? { width: value.width } : {}), ...(value.height ? { height: value.height } : {}) }
+}
+function publicRendition(record: import('../database/types.js').MediaRenditionRecord): MediaRendition {
+  if (!record.file) throw new OperationError('INVALID_OPERATION', 'Rendition metadata is unavailable.', { errorReason: 'mediaAssetUnavailable' })
+  return { model: record.model, id: record.id, renditionId: record.renditionId, kind: record.kind,
+    recipe: record.recipe, file: record.file, createdAt: record.createdAt }
+}
+function matchesRecipeFormat(detected: string, requested: MediaRecipe['output']['format']): boolean {
+  // ISO BMFF files use the same `ftyp` signature for audio-only and video containers;
+  // the retained track metadata below verifies which media type the file actually contains.
+  return detected === requested || requested === 'audio/mp4' && detected === 'video/mp4'
+}
+function renditionFilename(value: string, recipe: MediaRecipe): string {
+  const clean = sanitizeFilename(value)
+  const stem = clean.replace(/\.[^.]*$/, '') || 'asset'
+  const extension: Record<MediaRecipe['output']['format'], string> = {
+    'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+    'video/mp4': 'mp4', 'video/webm': 'webm',
+    'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/wav': 'wav',
+  }
+  return sanitizeFilename(`${stem}.${extension[recipe.output.format]}`)
 }
 function mimeKind(contentType: string) {
   if (contentType.startsWith('image/')) return 'image'

@@ -3,7 +3,7 @@ import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
 import { OperationError } from '@aonida/backend'
 import { extractMediaReferences } from '@aonida/backend/database'
-import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type Row = Record<string, unknown>
@@ -130,6 +130,44 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     async listObjects() {
       return rows(await db.execute(sql`SELECT * FROM media_objects ORDER BY model, id`)).map(objectRecord)
     },
+    async putRendition(input: MediaRenditionRecord) {
+      const conflict = input.state === 'staged' ? sql`ON CONFLICT DO NOTHING` : sql`
+        ON CONFLICT (model, asset_id, rendition_id) DO UPDATE SET
+          state = EXCLUDED.state, kind = EXCLUDED.kind, recipe = EXCLUDED.recipe,
+          file = EXCLUDED.file, created_at = EXCLUDED.created_at
+        WHERE media_renditions.state = 'staged'
+          AND media_renditions.storage = EXCLUDED.storage
+          AND media_renditions.object_key = EXCLUDED.object_key`
+      const written = rows(await db.execute(sql`INSERT INTO media_renditions
+        (model, asset_id, rendition_id, storage, object_key, state, kind, recipe, created_at, file)
+        VALUES (${input.model}, ${input.id}, ${input.renditionId}, ${input.storage}, ${input.objectKey}, ${input.state},
+          ${input.kind}, ${JSON.stringify(input.recipe)}::jsonb, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
+        ${conflict} RETURNING rendition_id`))
+      if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The rendition identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
+    },
+    async findRendition(input) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`))[0]
+      return row ? renditionRecord(row) : null
+    },
+    async lockRendition(input, skipLocked = false) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}
+        FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
+      return row ? renditionRecord(row) : null
+    },
+    async listRenditions(input) {
+      return rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id}
+        ORDER BY created_at DESC, rendition_id`)).map(renditionRecord)
+    },
+    async listAllRenditions() {
+      return rows(await db.execute(sql`SELECT * FROM media_renditions ORDER BY model, asset_id, created_at, rendition_id`)).map(renditionRecord)
+    },
+    async removeRendition(input) {
+      await db.execute(sql`DELETE FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`)
+    },
     async findVisualAssetIds(input) {
       const table = models.get(input.model)?.document
       if (!table || !uploads.has(input.model)) return []
@@ -170,6 +208,16 @@ function objectRecord(row: Row): MediaObjectRecord {
     model: String(row.model), id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key ?? row.id), state: row.state as MediaObjectRecord['state'],
     ...(row.kind ? { kind: row.kind as NonNullable<MediaObjectRecord['kind']> } : {}),
     ...(row.file ? { file: row.file as NonNullable<MediaObjectRecord['file']> } : {}),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+  }
+}
+
+function renditionRecord(row: Row): MediaRenditionRecord {
+  return {
+    model: String(row.model), id: String(row.asset_id), renditionId: String(row.rendition_id),
+    storage: String(row.storage), objectKey: String(row.object_key), state: row.state as MediaRenditionRecord['state'],
+    kind: row.kind as MediaRenditionRecord['kind'], recipe: row.recipe as MediaRenditionRecord['recipe'],
+    ...(row.file ? { file: row.file as NonNullable<MediaRenditionRecord['file']> } : {}),
     createdAt: new Date(String(row.created_at)).toISOString(),
   }
 }

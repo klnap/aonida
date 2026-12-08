@@ -385,6 +385,17 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly createdAt: string
 }
 
+export interface MediaRenditionRecord extends DocumentReference {
+  readonly renditionId: string
+  readonly storage: string
+  readonly objectKey: string
+  readonly state: 'staged' | 'ready' | 'pending'
+  readonly recipe: import('../media/recipe.js').MediaRecipe
+  readonly kind: 'image' | 'video' | 'audio'
+  readonly file?: import('../media/catalog.js').MediaFileDetails | null
+  readonly createdAt: string
+}
+
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
   listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number }): Promise<import('../media/catalog.js').MediaCatalogPage>
@@ -400,6 +411,12 @@ export interface DatabaseMediaOperations {
   lockObject(input: DocumentReference, skipLocked?: boolean): Promise<MediaObjectRecord | null>
   removeObject(input: DocumentReference): Promise<void>
   listObjects(): Promise<readonly MediaObjectRecord[]>
+  putRendition(input: MediaRenditionRecord): Promise<void>
+  findRendition(input: DocumentReference & { readonly renditionId: string }): Promise<MediaRenditionRecord | null>
+  lockRendition(input: DocumentReference & { readonly renditionId: string }, skipLocked?: boolean): Promise<MediaRenditionRecord | null>
+  listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
+  listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
+  removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
   findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; limit: number; offset: number }): Promise<readonly string[]>
   listAssets(): Promise<readonly DocumentReference[]>
 }

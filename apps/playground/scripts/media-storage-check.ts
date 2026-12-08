@@ -18,6 +18,8 @@ await withIsolatedFixture(async ({ url }) => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64')
   let identity: { model: string; id: string }
   let key: string
+  let renditionId: string
+  let renditionKey: string
   try {
     const uploaded = await cms.media.upload({ model: 'assets', filename: 'provider-contract.png', contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
     identity = { model: 'assets', id: uploaded.document.id }
@@ -27,6 +29,14 @@ await withIsolatedFixture(async ({ url }) => {
     assert(streamed)
     assert(!Object.hasOwn(streamed, 'key'), 'public media delivery does not expose provider object identities')
     assert.deepEqual([...new Uint8Array(await new Response(streamed.body).arrayBuffer())], [...png])
+    const rendition = await cms.media.createRendition({ ...identity, recipe: { kind: 'image', output: { format: 'image/png' } }, body: new Blob([png]).stream() })
+    renditionId = rendition.renditionId
+    renditionKey = first.keys().find(value => value !== key)!
+    assert.equal(rendition.file.width, 1)
+    assert.equal((await cms.media.renditions(identity)).length, 1)
+    const renditionStream = await cms.media.get({ ...identity, renditionId })
+    assert(renditionStream)
+    assert.deepEqual([...new Uint8Array(await new Response(renditionStream.body).arrayBuffer())], [...png])
   } finally { await cms.close() }
 
   // Change the configured default while keeping the original provider registered.
@@ -39,11 +49,16 @@ await withIsolatedFixture(async ({ url }) => {
     assert(response)
     assert(!Object.hasOwn(response, 'key'), 'public media delivery does not expose provider object identities')
     assert.deepEqual([...new Uint8Array(await new Response(response.body).arrayBuffer())], [...png])
+    const renditionResponse = await cms.media.get({ ...identity!, renditionId: renditionId! })
+    assert(renditionResponse)
+    assert.deepEqual([...new Uint8Array(await new Response(renditionResponse.body).arrayBuffer())], [...png])
     assert(first.has(key!), 'the original provider still owns the stored binary')
+    assert(first.has(renditionKey!), 'the original provider still owns the immutable rendition')
     assert(!second.has(key!), 'the new default provider did not reinterpret the existing object key')
     await cms.media.reconcile()
     assert.equal(await cms.media.delete(identity!), true)
     assert(!first.has(key!), 'guarded deletion removed the binary through its persisted provider')
+    assert(!first.has(renditionKey!), 'guarded deletion removed the rendition after the asset became unavailable')
   } finally { await cms.close() }
   console.log('Media storage contract passed: independent provider, opaque object identity, persisted provider selection and streaming delivery.')
 })
