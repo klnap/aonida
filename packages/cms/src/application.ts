@@ -34,16 +34,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
   const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
   const { url } = migrationOptions(config, options.root)
-  const authentication = createAuthentication({
-    ...authConfig,
-    databaseUrl: url,
-    baseURL: origin.origin,
-    trustedOrigins: authConfig?.trustedOrigins ?? [origin.origin],
-    secret: authConfig?.secret ?? process.env.BETTER_AUTH_SECRET,
-    production: options.production,
-    logger,
-    ...(remoteConfig ? { remote: remoteConfig } : {}),
-  })
+  let authentication: ReturnType<typeof createAuthentication> | undefined
   let runtime: Awaited<ReturnType<typeof createApplicationRuntime>> | undefined
   let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
   let server: ReturnType<typeof Bun.serve> | undefined
@@ -51,7 +42,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
 
   const close = () => closed ??= (async () => {
     await server?.stop(true)
-    const settled = await Promise.allSettled([endpoint?.close(), runtime?.close(), authentication.close()])
+    const settled = await Promise.allSettled([endpoint?.close(), runtime?.close(), authentication?.close()])
     for (const result of settled) if (result.status === 'rejected') throw result.reason
   })()
 
@@ -62,12 +53,26 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
     }, { root: options.root })
     runtime = cms
+    const auth = createAuthentication({
+      ...authConfig,
+      databaseUrl: url,
+      baseURL: origin.origin,
+      trustedOrigins: authConfig?.trustedOrigins ?? [origin.origin],
+      secret: authConfig?.secret ?? process.env.BETTER_AUTH_SECRET,
+      production: options.production,
+      logger,
+      email: cms.email,
+      ...(authConfig?.passwordRecovery === undefined ? {} : { passwordRecovery: authConfig.passwordRecovery }),
+      ...(authConfig?.emailOtp === undefined ? {} : { emailOtp: authConfig.emailOtp }),
+      ...(remoteConfig ? { remote: remoteConfig } : {}),
+    })
+    authentication = auth
     if (options.production && cms.schema.models.some(model => model.upload?.storage === 'local') &&
       !config.storage?.some(provider => provider.id === 'local' && provider.durable === true)) {
       throw new Error('Production LocalStorage requires an explicitly configured durable filesystem provider, for example localStorage({ directory, durable: true }).')
     }
     const usable = async () => {
-      const [databaseStatus, authStatus] = await Promise.all([cms.ready(), authentication.status()])
+      const [databaseStatus, authStatus] = await Promise.all([cms.ready(), auth.status()])
       return databaseStatus.ready && authStatus.schema === 'available'
     }
     const migration = await cms.database!.operations!.migrationStatus()
@@ -77,7 +82,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     if (!await usable()) throw new Error('The database or authentication schema is unavailable. Check the connection and apply the application migrations.')
 
     const app = createAdminAPI(cms, {
-      authentication,
+      authentication: auth,
       origin: origin.origin,
       production: options.production,
       allowLocalMutations: allowWrites,
@@ -85,7 +90,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       allowLocalSearch: dashboard?.developerTools?.search ?? false,
       allowQueryPlayground: dashboard?.developerTools?.queryPlayground ?? true,
       comments: async request => {
-        const resolved = await authentication.humanPrincipal(request)
+        const resolved = await auth.humanPrincipal(request)
         if (resolved.status !== 'ok') return undefined
         const actor = { id: resolved.principal.id, name: resolved.principal.name }
         return { actor, allows: (_subject, action) => action === 'read' || allowWrites, mentionable: async () => [actor] }
@@ -93,7 +98,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     })
     const health = createHealthHandler(async () => ({ ready: await usable() }))
     app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
-    if (authentication.remote) endpoint = mountRemoteMcp(app, authentication.remote, {
+    if (auth.remote) endpoint = mountRemoteMcp(app, auth.remote, {
       port: options.port, origin: origin.origin, allowLocalMutations: allowWrites, logger,
     })
     app.route('/', createContentHTTPAPI(cms))

@@ -356,8 +356,10 @@ export interface PublicContentChange {
   readonly sharedChanged: boolean
   readonly occurredAt: string
 }
-export type PublicContentChangeHook = (event: PublicContentChange) => void | Promise<void>
+export type PublicContentChangeHook = (event: PublicContentChange, services: { readonly email: import('./email.js').EmailService }) => void | Promise<void>
 export interface OperationHookContext {
+  /** Shared server-side Email Service, available to registered modules from trusted operation hooks. */
+  readonly email: import('./email.js').EmailService
   readonly operation: OperationName
   readonly model: string
   readonly id?: string
@@ -386,6 +388,8 @@ export interface LocaleMetadata {
 }
 
 export interface Config {
+  /** One provider-independent email adapter used by authentication, modules, and trusted application code. */
+  readonly email?: import('./email.js').EmailConfig | import('./email.js').EmailAdapter
   readonly dashboard?: { readonly i18n?: DashboardI18nConfig }
   readonly models: readonly Model[]
   readonly modules?: readonly Module[]

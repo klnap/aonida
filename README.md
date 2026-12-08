@@ -45,6 +45,38 @@ export default defineConfig({
 
 Model definitions use the exported native `Collection` / `Singleton` contracts. Modules are registered explicitly in `modules`; they can provide models, field types, model extensions and lifecycle hooks. See `starters/default/src/models/` for the starter examples. Application-owned migrations live in `migrations/orm/`. The framework records its initial schema in the same migration history.
 
+## Transactional email
+
+The runtime exposes one provider-independent Email Service. Without an adapter it uses a safe console sink that logs only recipient and subject and reports that it did not deliver the message. Password recovery and email OTP are enabled only when the configured adapter declares delivery capability.
+
+Install the optional SMTP adapter only when SMTP is needed:
+
+```sh
+bun add @aonida/email-smtp
+```
+
+```ts
+import { defineConfig } from '@aonida/cms'
+import { smtpAdapter } from '@aonida/email-smtp'
+
+export default defineConfig({
+  database: { url: process.env.DATABASE_URL! },
+  models: [],
+  email: smtpAdapter({
+    host: process.env.SMTP_HOST!,
+    port: Number(process.env.SMTP_PORT ?? 587),
+    secure: process.env.SMTP_SECURE === '1',
+    requireTLS: process.env.SMTP_REQUIRE_TLS !== '0',
+    auth: { user: process.env.SMTP_USER!, pass: process.env.SMTP_PASSWORD! },
+    from: { name: 'Example CMS', address: process.env.SMTP_FROM! },
+  }),
+})
+```
+
+SMTP credentials stay in server configuration. Port 465 uses implicit TLS by default; other ports require STARTTLS unless `requireTLS: false` is explicitly configured. For local delivery, point the adapter to Mailpit, for example `host: '127.0.0.1', port: 1025, requireTLS: false`, then inspect messages in its web UI. The adapter reports SMTP acceptance, not delivery to a recipient's inbox.
+
+Trusted runtime code and server modules can send a message directly with `await cms.email.send({ to, subject, html, text })`. Messages require a sender (per-message or `email.from`) and at least one body. The API also supports CC, BCC, reply-to, and bounded in-memory attachments. `cms.email.sendTemplate()` renders the built-in invitation, email OTP, recovery, and set-password messages; `email.brandName`, `logoUrl`, `defaultLocale`, `resolveLocale`, `translations`, and `templates` configure branding, localization, and overrides. Email delivery is direct and synchronous; it does not depend on the job system.
+
 Use `bun run aonida migration:create <name>` to generate a reviewed migration, `bun run aonida migrate` to apply it and `bun run aonida migration:status` to inspect migration state. `bun run aonida types:generate [output-file]` generates Content API types from the configured models.
 
 ## Dashboard and application extensions

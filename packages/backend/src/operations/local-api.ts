@@ -16,6 +16,7 @@ import { compileSort, compileWhere, includesMissingLocale, validateFindInput, va
 import { diffContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
+import type { EmailService } from '../email.js'
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
 import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, UpdateInput, Where } from './types.js'
 
@@ -26,7 +27,8 @@ type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedA
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
 
-export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import('../types.js').ContentAPIOptions): { api: LocalAPI; withTransaction: RunLocalTransaction } {
+export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import('../types.js').ContentAPIOptions, email?: EmailService): { api: LocalAPI; withTransaction: RunLocalTransaction } {
+  if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
   const publicSnapshot = (db: DatabaseTransaction, model: CompiledModel, id?: string) =>
     snapshotPublicContent(db, schema, model, id, contentOptions, richText?.definitions ?? [])
   const uploadModels = new Set(schema.models.filter(model => model.upload).map(model => model.id))
@@ -102,29 +104,29 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return resolved
   }
 
-  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: OperationHookContext, transaction: DatabaseTransaction): Promise<Record<string, import('../types.js').JsonValue>> => {
+  const runHooks = async (model: string, operation: OperationName, phase: 'before', context: Omit<OperationHookContext, 'email'>, transaction: DatabaseTransaction): Promise<Record<string, import('../types.js').JsonValue>> => {
     let data: Record<string, import('../types.js').JsonValue> = { ...context.data }
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
-      const replacement = await hook({ ...context, data, transaction })
+      const replacement = await hook({ ...context, data, transaction, email })
       if (phase === 'before' && replacement !== undefined) data = validateHookData(replacement, model, phase)
     }
     return data
   }
 
-  const queueAfter = (queue: AfterCommit[], model: string, operation: OperationName, context: OperationHookContext): void => {
+  const queueAfter = (queue: AfterCommit[], model: string, operation: OperationName, context: Omit<OperationHookContext, 'email'>): void => {
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
-      if (hook) queue.push(async () => { await hook(context) })
+      if (hook) queue.push(async () => { await hook({ ...context, email }) })
     }
   }
 
   const queuePublicChange = (queue: AfterCommit[], event: PublicContentChange): void => {
     for (const registration of hooks) if (registration.model === event.model && registration.onPublicContentChange) {
-      queue.push(async () => { await registration.onPublicContentChange!(event) })
+      queue.push(async () => { await registration.onPublicContentChange!(event, { email }) })
     }
   }
 

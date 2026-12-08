@@ -5,17 +5,18 @@ import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
+import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@aonida/backend'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@aonida/backend'
+import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@aonida/backend'
 
 /**
  * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,
  * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
  * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
- * host and an optional mail sender. Nothing here is imported by the Core, the public Content API or browser bundles.
+ * host and the shared native Email Service. Nothing here is imported by the Core, the public Content API or browser bundles.
  *
  * Persistence: Better Auth's `pg` pool is separate from the CMS adapter's postgres-js client, because Better
  * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
@@ -32,8 +33,12 @@ export interface AuthenticationOptions {
   /** Path where the Dashboard is served, used to build password-reset links. */
   readonly dashboardPath?: string
   readonly sessionDays?: number
-  /** Developer-supplied delivery. Without it password recovery is unavailable and its routes answer 404. */
-  readonly sendRecoveryEmail?: (message: { readonly to: string; readonly name: string; readonly resetUrl: string }) => Promise<void>
+  /** Shared native Email Service. Password recovery is disabled when the configured adapter does not deliver. */
+  readonly email?: EmailService
+  /** Defaults to enabled when email delivery is configured, matching the Access Suite recovery default. */
+  readonly passwordRecovery?: boolean
+  /** Optional email-code sign-in, disabled by default as in Access Suite. */
+  readonly emailOtp?: boolean
   /** Header that a trusted reverse proxy sets to the client address. Without it the socket address is used. */
   readonly trustedProxyHeader?: string
   readonly logger: Logger
@@ -114,6 +119,7 @@ const keyPattern = /^[\x21-\x7e]{16,256}$/
 const provisioningLock = 94071332
 /** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
+const otpRoutes = new Set(['POST /email-otp/send-verification-otp', 'POST /sign-in/email-otp'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
 const remoteRoutes = new Set(['GET /oauth2/authorize', 'POST /oauth2/token', 'POST /oauth2/revoke', 'GET /jwks'])
 const disabledPaths = ['/token', '/sign-jwt', '/verify-jwt', '/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
@@ -154,7 +160,8 @@ export function createAuthentication(options: AuthenticationOptions) {
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
   const pool = new Pool({ connectionString: options.databaseUrl, max: 3, options: '-c search_path=auth' })
   const dashboardPath = options.dashboardPath ?? '/dashboard'
-  const recoveryEnabled = options.sendRecoveryEmail !== undefined
+  const recoveryEnabled = options.email?.deliveryAvailable === true && options.passwordRecovery !== false
+  const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
   const shared = {
     appName: 'aonida.',
     baseURL: base.origin,
@@ -181,24 +188,51 @@ export function createAuthentication(options: AuthenticationOptions) {
       minPasswordLength,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 3600,
-      ...(options.sendRecoveryEmail ? {
-        // Not awaited, so response timing does not reveal whether the account exists. The link is built here from
-        // the token and the fixed base URL; the caller-supplied redirect is never used, and the token is never logged.
-        sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }) => {
+      ...(recoveryEnabled ? {
+        // Better Auth keeps the HTTP response generic for unknown accounts. Delivery is awaited by its background
+        // callback runner; failures are reported without logging the address, URL, or recovery token.
+        sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }, _request?: Request) => {
           const resetUrl = `${base.origin}${dashboardPath}/reset-password?token=${encodeURIComponent(token)}`
-          void options.sendRecoveryEmail!({ to: user.email, name: user.name, resetUrl }).catch(() => options.logger({ level: 'error', component: 'authentication', event: 'recovery-email.failed', code: 'RECOVERY_EMAIL_FAILED' }))
+          try {
+            const result = await options.email!.sendTemplate({ kind: 'password-recovery', to: user.email, data: { name: user.name, url: resetUrl } })
+            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
+          } catch {
+            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`reset-password:${token}`]) }
+            catch { options.logger({ level: 'error', component: 'authentication', event: 'recovery-token.invalidated.failed', code: 'RECOVERY_TOKEN_INVALIDATION_FAILED' }) }
+            options.logger({ level: 'error', component: 'authentication', event: 'recovery-email.failed', code: 'RECOVERY_EMAIL_FAILED' })
+            throw new Error('Password recovery email could not be sent.')
+          }
         },
       } : {}),
     },
     // API keys: hashed at rest, finite expiry, named, per-key rate limit, and never a session. The plugin's own HTTP
     // routes are disabled and not on the allow-list; keys are issued only by createCredential below.
-    plugins: [apiKey({
+    plugins: [
+      ...(otpEnabled ? [emailOTP({
+        disableSignUp: true,
+        expiresIn: 300,
+        allowedAttempts: 3,
+        storeOTP: 'hashed',
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type !== 'sign-in') throw new Error('This email OTP operation is not enabled.')
+          try {
+            const result = await options.email!.sendTemplate({ kind: 'email-otp', to: email, data: { otp, expiresInMinutes: 5 } })
+            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
+          } catch {
+            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`sign-in-otp-${email}`]) }
+            catch { options.logger({ level: 'error', component: 'authentication', event: 'otp.invalidated.failed', code: 'OTP_INVALIDATION_FAILED' }) }
+            options.logger({ level: 'error', component: 'authentication', event: 'otp-email.failed', code: 'OTP_EMAIL_FAILED' })
+            throw new Error('Sign-in code email could not be sent.')
+          }
+        },
+      })] : []),
+      apiKey({
       enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
       defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
       apiKeyHeaders: apiKeyHeader,
       keyExpiration: { defaultExpiresIn: 30 * 86_400, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
       rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
-    }), ...remotePlugins(remote, dashboardPath, pool)],
+      }), ...remotePlugins(remote, dashboardPath, pool)],
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
@@ -293,7 +327,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
-      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
+      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
         return Response.json({ error: { code: 'NOT_FOUND', message: 'This authentication route is not available.' } }, { status: 404 })
       }
       const headers = new Headers(request.headers)

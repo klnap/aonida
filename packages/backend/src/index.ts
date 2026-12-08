@@ -24,6 +24,8 @@ import { createTranslationAPI } from './translation.js'
 import { checkReadiness, collectDiagnostics } from './health.js'
 import type { Readiness, RuntimeDiagnostics } from './health.js'
 import type { Logger } from './logging.js'
+import { createEmailService } from './email.js'
+import type { EmailService } from './email.js'
 import type { TranslationAPI } from './translation.js'
 import type { ConfigurationAPI } from './configuration.js'
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
@@ -35,6 +37,8 @@ export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permissi
 export { PermissionRegistry, corePermissions } from './permissions.js'
 export { createAccessManagementAPI } from './access-management.js'
 export type { AccessManagementAPI, EffectiveUserAccess } from './access-management.js'
+export { consoleEmailAdapter, createEmailService } from './email.js'
+export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailMessage, EmailService, EmailTemplateContent, TransactionalEmailCopy, TransactionalEmailInput, TransactionalEmailKind, TransactionalEmailTemplateInput } from './email.js'
 export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessUserRolesResponse } from './management.js'
 export { managementOperations, matchManagementOperation } from './management-operations.js'
 export type { ManagementOperation } from './management-operations.js'
@@ -95,6 +99,8 @@ export interface Runtime {
   /** Canonical capability metadata contributed by Core and registered modules. */
   readonly permissions: PermissionRegistry
   readonly accessManagement: AccessManagementAPI
+  /** Provider-independent service for direct transactional messages. */
+  readonly email: EmailService
   readonly blocks: BlockRegistry
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
@@ -150,6 +156,7 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 
 export async function createRuntime(config: Config): Promise<Runtime> {
   const { orderedModules, permissions, fields, blocks, richText, models, schema } = compileRuntime(config)
+  const email = createEmailService(config.email, config.logger)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
   let withTransaction: RunLocalTransaction
@@ -183,7 +190,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       }
     }
     content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization)
-    ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI))
+    ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI, email))
   } catch (error) {
     await database?.close()
     throw error
@@ -196,6 +203,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     ...(config.database ? { database: config.database } : {}),
     ...(config.storage?.length ? { storage: [...config.storage] } : {}),
     ...(config.defaultStorage ? { defaultStorage: config.defaultStorage } : {}),
+    ...(config.email ? { email: config.email } : {}),
   }
   const uploadEnabled = schema.models.some(model => model.upload)
   const configured = normalized.storage ?? []
@@ -235,6 +243,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     modules: new ModuleRegistry(orderedModules),
     permissions,
     accessManagement: createAccessManagementAPI(database, permissions),
+    email,
     blocks,
     schema,
     richText,
