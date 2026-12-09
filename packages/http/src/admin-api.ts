@@ -3890,7 +3890,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.scope === 'shared' ? ' · Shared' : revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: revision.operation === 'unpublish' ? null : safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
         }
         const stage = point as 'draft' | 'published'
-        const document = await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage })
+        const document = await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
         return { label: stage === 'draft' ? 'Current draft' : 'Current published', snapshot: document ? safeHistorySnapshot(compiled.fields, document as Readonly<Record<string, JsonValue>>) : null, revision: undefined, stage }
       }
       const [leftSide, rightSide] = await Promise.all([resolvePoint(left), resolvePoint(right)])
