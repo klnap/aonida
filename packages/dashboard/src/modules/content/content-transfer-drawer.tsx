@@ -255,6 +255,6 @@ function saveTransferFile(file: { blob: Blob; filename: string }): void {
 function flattenFields(fields: readonly DashboardField[], prefix = ''): DashboardField[] {
   return fields.flatMap(field => {
     const path = prefix ? `${prefix}.${field.name}` : field.name
-    return [{ ...field, path }, ...(field.fields ? flattenFields(field.fields, path) : [])]
+    return [{ ...field, path }, ...(field.type === 'group' && field.fields ? flattenFields(field.fields, path) : [])]
   })
 }
