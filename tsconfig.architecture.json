@@ -102,6 +102,9 @@
       "@aonida/backend": [
         "./packages/backend/src/index.ts"
       ],
+      "@aonida/backend/notifications": [
+        "./packages/backend/src/notifications/index.ts"
+      ],
       "@aonida/backend/database": [
         "./packages/backend/src/database/index.ts"
       ],
@@ -123,6 +126,12 @@
       "@aonida/backend/media/react": [
         "./packages/backend/src/media/react.ts"
       ],
+      "@aonida/backend/media/upload-protocol": [
+        "./packages/backend/src/media/protocol/sanity-upload.ts"
+      ],
+      "@aonida/backend/media/server-processing": [
+        "./packages/backend/src/media/server-processing.ts"
+      ],
       "@aonida/backend/sdk": [
         "./packages/backend/src/sdk/index.ts"
       ],
@@ -135,8 +144,14 @@
       "@aonida/backend/storage/local": [
         "./packages/backend/src/storage/local.ts"
       ],
+      "@aonida/backend/storage/sanity": [
+        "./packages/backend/src/storage/sanity.ts"
+      ],
       "@aonida/backend/ui": [
         "./packages/backend/src/ui/index.ts"
+      ],
+      "@aonida/backend/ui/table": [
+        "./packages/backend/src/ui/table.ts"
       ],
       "@aonida/backend/ui/react": [
         "./packages/backend/src/ui/react.ts"

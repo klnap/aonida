@@ -1164,9 +1164,52 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     restoreRevision: input => runTrackedMutation('content.restoreRevision', input, (db, _queue, tracked) => restoreInternal(db, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
   })
 
-  const withTransaction: RunLocalTransaction = async callback => {
+  const withTransaction: RunLocalTransaction = async <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => {
     const after: AfterCommit[] = []
-    const result = await requireDatabase().transaction(connection => callback(makeTransactionAPI(connection, after), connection))
+    const result = await requireDatabase().transaction<T>(async connection => {
+      let state: 'active' | 'closing' | 'closed' = 'active'
+      const pending = new Set<Promise<unknown>>()
+      const failures: unknown[] = []
+      const transaction = makeTransactionAPI(connection, after)
+      const scoped = new Proxy(transaction, {
+        get(target, property, receiver) {
+          const value = Reflect.get(target, property, receiver) as unknown
+          if (!Object.hasOwn(target, property) || typeof value !== 'function') return value
+          return (...args: unknown[]) => {
+            if (state !== 'active') {
+              return Promise.reject(new OperationError('INVALID_OPERATION', 'This transaction execution is no longer accepting operations.'))
+            }
+            // Register synchronously before invoking the operation. This ensures commit cannot race
+            // with an operation admitted by the callback, including one the callback did not await.
+            const operation = Promise.resolve().then(() => Reflect.apply(value, target, args))
+            pending.add(operation)
+            void operation.then(
+              () => pending.delete(operation),
+              error => { failures.push(error); pending.delete(operation) },
+            )
+            return operation
+          }
+        },
+      }) as LocalTransactionAPI
+
+      let result!: T
+      let callbackFailure: unknown
+      let callbackFailed = false
+      try {
+        result = await callback(scoped, connection)
+      } catch (error) {
+        callbackFailed = true
+        callbackFailure = error
+      }
+      state = 'closing'
+      // Work admitted before closing is allowed to settle. Its failure makes the whole shared
+      // transaction rollback-only, even when the callback caught that operation's rejection.
+      while (pending.size) await Promise.allSettled([...pending])
+      state = 'closed'
+      if (callbackFailed) throw callbackFailure
+      if (failures.length) throw failures[0]
+      return result
+    })
     for (const hook of after) await hook()
     return result
   }
