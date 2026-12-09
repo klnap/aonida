@@ -9,6 +9,7 @@ import type { JsonValue } from '../types.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { isRichTextRequiredValue, validateAndNormalizeRichText } from '../rich-text/validation.js'
 import { normalizeMediaFraming } from '../media/framing.js'
+import { hasFlag } from 'country-flag-icons'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -152,6 +153,15 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         if (!pattern.test(value) || field.palette && !field.palette.some(color => color.toLowerCase() === value.toLowerCase())) throw invalid(path, 'color is not supported by this field', { reason: 'invalid' })
       }
       if (field.type === 'icon' && value !== '' && !/^Icon[A-Z][A-Za-z0-9]*$/.test(value)) throw invalid(path, 'expected a registered icon name', { reason: 'invalid' })
+      if (field.type === 'country' && (!/^[A-Z]{2}$/.test(value) || !hasFlag(value))) throw invalid(path, 'expected a supported uppercase ISO 3166-1 alpha-2 country code', { reason: 'invalid' })
+      if (field.type === 'currency' && (!/^[A-Z]{3}$/.test(value) || new Intl.DisplayNames(['en'], { type: 'currency' }).of(value) === value)) throw invalid(path, 'expected a supported uppercase ISO 4217 currency code', { reason: 'invalid' })
+      if (field.type === 'timezone') {
+        try { new Intl.DateTimeFormat('en', { timeZone: value }) } catch { throw invalid(path, 'expected a supported IANA time zone', { reason: 'invalid' }) }
+      }
+      if (field.type === 'language' || field.type === 'locale') {
+        try { if (Intl.getCanonicalLocales(value).length !== 1) throw new RangeError() }
+        catch { throw invalid(path, 'expected a valid BCP 47 language tag', { reason: 'invalid' }) }
+      }
       if (field.type === 'code' && field.language === 'json' && value !== '') {
         try { JSON.parse(value) } catch { throw invalid(path, 'expected valid JSON source', { reason: 'invalid' }) }
       }
@@ -195,6 +205,25 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && field.options?.some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
         if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
         if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
+        break
+      }
+      if (field.type === 'primitiveList') {
+        const validItem = (item: unknown) => field.itemType === 'string' ? typeof item === 'string' : field.itemType === 'number' ? typeof item === 'number' && Number.isFinite(item) : typeof item === 'boolean'
+        if (!Array.isArray(value) || !value.every(validItem)) throw invalid(path, `expected a list of ${field.itemType} values`, { reason: 'invalidList' })
+        if (value.length < (field.minItems ?? 0) || value.length > (field.maxItems ?? 1000)) throw invalid(path, 'list length is outside the configured bounds', { reason: 'invalidList' })
+        if (field.uniqueItems && new Set(value).size !== value.length) throw invalid(path, 'list values must be unique', { reason: 'duplicateItem' })
+        break
+      }
+      if (field.type === 'tags') {
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && item.trim() !== '')) throw invalid(path, 'expected a list of non-empty tags', { reason: 'invalidList' })
+        if (value.length < (field.minItems ?? 0) || value.length > (field.maxItems ?? 1000)) throw invalid(path, 'tag count is outside the configured bounds', { reason: 'invalidList' })
+        if (new Set(value.map(item => (item as string).trim().toLocaleLowerCase())).size !== value.length) throw invalid(path, 'tags must be unique ignoring case', { reason: 'duplicateItem' })
+        break
+      }
+      if (field.type === 'dictionary') {
+        if (!isRecord(value)) throw invalid(path, 'expected a key-value object', { reason: 'invalidObject' })
+        const entries = Object.entries(value)
+        if (entries.length > 1000 || entries.some(([key, item]) => !key.trim() || (field.valueType === 'string' ? typeof item !== 'string' : field.valueType === 'number' ? typeof item !== 'number' || !Number.isFinite(item) : typeof item !== 'boolean'))) throw invalid(path, `expected at most 1000 entries with ${field.valueType} values`, { reason: 'invalidObject' })
         break
       }
       if (!isJsonValue(value)) throw invalid(path, 'expected a JSON value', { reason: 'invalidJson' })

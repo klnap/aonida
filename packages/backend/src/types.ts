@@ -143,6 +143,20 @@ export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupF
 export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
 export interface AlignmentField extends FieldBase<'alignment'> {}
 
+export interface PrimitiveListField extends FieldBase<'primitiveList'> {
+  readonly itemType: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+}
+export interface TagsField extends FieldBase<'tags'> { readonly minItems?: number; readonly maxItems?: number }
+export interface DictionaryField extends FieldBase<'dictionary'> { readonly valueType: 'string' | 'number' | 'boolean' }
+export interface CountryField extends FieldBase<'country'> {}
+export interface LanguageField extends FieldBase<'language'> {}
+export interface LocaleField extends FieldBase<'locale'> {}
+export interface CurrencyField extends FieldBase<'currency'> {}
+export interface TimezoneField extends FieldBase<'timezone'> {}
+
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
 export interface LinkField extends FieldBase<'link'> {}
@@ -225,6 +239,14 @@ export type Field =
   | CardSelectField
   | MultiSelectField
   | AlignmentField
+  | PrimitiveListField
+  | TagsField
+  | DictionaryField
+  | CountryField
+  | LanguageField
+  | LocaleField
+  | CurrencyField
+  | TimezoneField
   | DateField
   | JSONField
   | LinkField

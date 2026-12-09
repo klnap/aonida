@@ -934,6 +934,7 @@ export const en = {
       generateSlug: 'Generate slug',
       regenerateSlug: 'Regenerate slug',
       markdownPreview: 'Preview',
+      invalidListValue: 'Enter one valid {{type}} value per line.',
       array: {
         actions: 'Actions',
         pasteNew: 'Paste as new items',

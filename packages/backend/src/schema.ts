@@ -44,6 +44,11 @@ export interface CompiledField {
   readonly language?: 'javascript' | 'json' | 'text'
   readonly minSelections?: number
   readonly maxSelections?: number
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
@@ -341,6 +346,11 @@ function compileField(
     ...('language' in field && field.language !== undefined ? { language: field.language } : {}),
     ...('minSelections' in field && field.minSelections !== undefined ? { minSelections: field.minSelections } : {}),
     ...('maxSelections' in field && field.maxSelections !== undefined ? { maxSelections: field.maxSelections } : {}),
+    ...('itemType' in field ? { itemType: field.itemType } : {}),
+    ...('valueType' in field ? { valueType: field.valueType } : {}),
+    ...('minItems' in field && field.minItems !== undefined ? { minItems: field.minItems } : {}),
+    ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
+    ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,

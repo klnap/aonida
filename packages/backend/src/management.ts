@@ -214,6 +214,11 @@ export interface ManagementFieldSchema {
   readonly language?: 'javascript' | 'json' | 'text'
   readonly minSelections?: number
   readonly maxSelections?: number
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly relationTo?: string
   readonly cardinality?: 'one' | 'many'
@@ -708,6 +713,11 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.language === undefined ? {} : { language: field.language }),
     ...(field.minSelections === undefined ? {} : { minSelections: field.minSelections }),
     ...(field.maxSelections === undefined ? {} : { maxSelections: field.maxSelections }),
+    ...('itemType' in field && field.itemType !== undefined ? { itemType: field.itemType } : {}),
+    ...('valueType' in field && field.valueType !== undefined ? { valueType: field.valueType } : {}),
+    ...(field.minItems === undefined ? {} : { minItems: field.minItems }),
+    ...(field.maxItems === undefined ? {} : { maxItems: field.maxItems }),
+    ...(field.uniqueItems === undefined ? {} : { uniqueItems: field.uniqueItems }),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),

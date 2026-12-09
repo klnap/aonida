@@ -208,7 +208,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
     ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['checkbox', 'boolean'],
-    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
+    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
@@ -347,6 +347,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
     select: ['options'], radioGroup: ['options'], segmentedControl: ['options'], buttonGroup: ['options'], cardSelect: ['options'],
     multiSelect: ['options', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'minSelections', 'maxSelections'],
+    primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
@@ -398,6 +399,14 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.type === 'rating' && ((field.max ?? 5) < 1 || (field.max ?? 5) > 10 || !Number.isInteger(field.max ?? 5))) fail('INVALID_FIELD', `rating max at "${path}.${field.name}" must be an integer from 1 to 10.`)
   if (field.type === 'slider' && (field.min === undefined || field.max === undefined)) fail('INVALID_FIELD', `slider at "${path}.${field.name}" must define min and max.`)
   if (field.type === 'alignment' && field.defaultValue !== undefined && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
+  if (field.type === 'primitiveList' && !['string', 'number', 'boolean'].includes(field.itemType)) fail('INVALID_FIELD', `itemType at "${path}.${field.name}" is unsupported.`)
+  if (field.type === 'dictionary' && !['string', 'number', 'boolean'].includes(field.valueType)) fail('INVALID_FIELD', `valueType at "${path}.${field.name}" is unsupported.`)
+  if (field.type === 'primitiveList' || field.type === 'tags') {
+    const minItems = field.minItems ?? 0
+    const maxItems = field.maxItems ?? 1000
+    if (!Number.isInteger(minItems) || minItems < 0 || !Number.isInteger(maxItems) || maxItems < 1 || minItems > maxItems || maxItems > 1000) fail('INVALID_FIELD', `List item bounds at "${path}.${field.name}" must be integers with 0 <= minItems <= maxItems <= 1000.`)
+    if (field.type === 'primitiveList' && field.uniqueItems !== undefined && typeof field.uniqueItems !== 'boolean') fail('INVALID_FIELD', `uniqueItems at "${path}.${field.name}" must be a boolean.`)
+  }
   const minimum = 'min' in field ? field.min : 'minLength' in field ? field.minLength : 'minRows' in field ? field.minRows : undefined
   const maximum = 'max' in field ? field.max : 'maxLength' in field ? field.maxLength : 'maxRows' in field ? field.maxRows : undefined
   const numericLimit = ['number', 'integer', 'percentage', 'slider', 'rating'].includes(field.type)

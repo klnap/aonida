@@ -2407,6 +2407,49 @@ function useCommentAnchor(field: DashboardField, locale: string | undefined, com
   return field.localized && locale ? { scope: 'localized', path, locale } : { scope: 'shared', path }
 }
 
+function PrimitiveListInput({ value, itemType, disabled, inputProps, onChange, onBlur }: {
+  value: unknown
+  itemType: 'string' | 'number' | 'boolean'
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  onChange(value: string[] | number[] | boolean[]): void
+  onBlur(): void
+}) {
+  const { t } = useTranslation('dashboard')
+  const current = Array.isArray(value) ? value.map(item => String(item)).join('\n') : ''
+  const [draft, setDraft] = useState(current)
+  const [invalid, setInvalid] = useState(false)
+  useEffect(() => { setDraft(current); setInvalid(false) }, [current])
+  const commit = () => {
+    const lines = draft.split(/\r?\n/).filter((line, index, list) => line !== '' || index < list.length - 1)
+    const parsed: string[] | number[] | boolean[] | undefined = itemType === 'string' ? lines
+      : itemType === 'number' && lines.every(line => line.trim() !== '' && Number.isFinite(Number(line))) ? lines.map(Number)
+        : itemType === 'boolean' && lines.every(line => line === 'true' || line === 'false') ? lines.map(line => line === 'true')
+          : undefined
+    setInvalid(parsed === undefined)
+    if (parsed !== undefined) onChange(parsed)
+    onBlur()
+  }
+  return <div className="grid gap-1"><Textarea {...inputProps} rows={Math.min(8, Math.max(3, draft.split('\n').length + 1))} disabled={disabled} value={draft}
+    onChange={event => { setDraft(event.target.value); setInvalid(false) }} onBlur={commit} />
+    {invalid && <Text size="xsmall" role="alert" className="text-destructive">{t('editor.fields.invalidListValue', { type: itemType })}</Text>}
+  </div>
+}
+
+function TagListInput({ value, disabled, inputProps, onChange, onBlur }: {
+  value: unknown
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  onChange(value: string[]): void
+  onBlur(): void
+}) {
+  const current = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').join('\n') : ''
+  const [draft, setDraft] = useState(current)
+  useEffect(() => setDraft(current), [current])
+  return <Textarea {...inputProps} rows={Math.min(8, Math.max(3, draft.split('\n').length + 1))} disabled={disabled} value={draft}
+    onChange={event => setDraft(event.target.value)} onBlur={() => { onChange(draft.split(/\r?\n/).map(tag => tag.trim()).filter(Boolean)); onBlur() }} />
+}
+
 function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
@@ -2661,7 +2704,9 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
           {!field.required && <Button type="button" variant="ghost" size="sm" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
         </div>
       </div>
-    }} /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
+    }} /> : field.type === 'primitiveList' ? <Controller control={control} name={name} render={({ field: input }) => <PrimitiveListInput value={input.value} itemType={field.itemType!} disabled={disabled}
+      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'tags' ? <Controller control={control} name={name} render={({ field: input }) => <TagListInput value={input.value} disabled={disabled}
+      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' || field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
       placeholder={field.placeholder} type={['number', 'integer', 'percentage'].includes(field.type) ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
       step={['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined} inputMode={['number', 'integer', 'percentage'].includes(field.type) ? 'decimal' : undefined}
