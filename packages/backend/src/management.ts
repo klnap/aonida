@@ -220,6 +220,11 @@ export interface ManagementFieldSchema {
   readonly maxItems?: number
   readonly uniqueItems?: boolean
   readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly relationTo?: string
   readonly cardinality?: 'one' | 'many'
@@ -720,6 +725,11 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.maxItems === undefined ? {} : { maxItems: field.maxItems }),
     ...(field.uniqueItems === undefined ? {} : { uniqueItems: field.uniqueItems }),
     ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : {}),
+    ...('roundingMode' in field && field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}),
+    ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
+    ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
+    ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),

@@ -3,10 +3,11 @@ import type { CompiledField, CompiledModel } from '../schema.js'
 import type { JsonValue } from '../types.js'
 import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from '../database/types.js'
 import type { FindInput, Where } from './types.js'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../exact-number.js'
 
 const operators = new Set<QueryOperator>(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'notIn', 'contains', 'containsInsensitive', 'isNull'])
 const ordered = new Set<QueryOperator>(['gt', 'gte', 'lt', 'lte'])
-type QueryableField = Pick<CompiledField, 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
+type QueryableField = Pick<CompiledField, 'path' | 'type' | 'dataType' | 'localized' | 'options' | 'min' | 'max' | 'precision' | 'scale' | 'roundingMode' | 'minValue' | 'maxValue'> | { path: undefined; type: 'system'; dataType: 'string' | 'datetime'; localized: false }
 
 export function compileWhere(model: CompiledModel, where?: Where): DatabasePredicate | undefined {
   if (where === undefined) return undefined
@@ -111,7 +112,7 @@ function validateOperator(field: QueryableField, operator: QueryOperator, value:
     if (field.dataType !== 'string' || typeof value !== 'string') throw queryError(`${path} is only supported for string fields`)
     return
   }
-  if (ordered.has(operator) && !['string', 'number', 'date', 'datetime'].includes(field.dataType)) throw queryError(`${operator} is not supported for ${field.dataType} fields`)
+  if (ordered.has(operator) && !['string', 'number', 'bigInteger', 'decimal', 'date', 'datetime'].includes(field.dataType)) throw queryError(`${operator} is not supported for ${field.dataType} fields`)
   if (operator === 'in' || operator === 'notIn') {
     if (!Array.isArray(value) || value.length === 0) throw queryError(`${path} expects a non-empty array`)
     for (const item of value) {
@@ -128,7 +129,7 @@ function validateValue(field: QueryableField, value: unknown, path: string): voi
     if (field.type !== 'system' && field.dataType === 'relationship') return
     throw queryError(`${path} cannot compare null; use isNull`)
   }
-  const matches = field.dataType === 'string' ? typeof value === 'string'
+  const matches = field.dataType === 'string' || field.dataType === 'bigInteger' || field.dataType === 'decimal' ? typeof value === 'string'
     : field.dataType === 'number' ? typeof value === 'number' && Number.isFinite(value)
       : field.dataType === 'boolean' ? typeof value === 'boolean'
         : field.dataType === 'date' ? typeof value === 'string' && isDate(value)
@@ -140,6 +141,14 @@ function validateValue(field: QueryableField, value: unknown, path: string): voi
   if (field.dataType === 'number' && typeof value === 'number') {
     if (field.min !== undefined && value < field.min) throw queryError(`${path} value is below the configured minimum`)
     if (field.max !== undefined && value > field.max) throw queryError(`${path} value exceeds the configured maximum`)
+  }
+  if (field.dataType === 'bigInteger' && typeof value === 'string') {
+    const exact = normalizeBigInteger(value, field.precision ?? 1000)
+    if (exact === undefined || field.minValue !== undefined && BigInt(exact) < BigInt(field.minValue) || field.maxValue !== undefined && BigInt(exact) > BigInt(field.maxValue)) throw queryError(`${path} is outside the configured integer range`)
+  }
+  if (field.dataType === 'decimal' && typeof value === 'string') {
+    const exact = normalizeDecimal(value, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+    if (exact === undefined || field.minValue !== undefined && compareDecimals(exact, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(exact, field.maxValue) === 1) throw queryError(`${path} is outside the configured decimal range`)
   }
 }
 

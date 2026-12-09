@@ -53,6 +53,11 @@ export interface DashboardField {
   readonly maxItems?: number
   readonly uniqueItems?: boolean
   readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('../exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly DashboardField[]

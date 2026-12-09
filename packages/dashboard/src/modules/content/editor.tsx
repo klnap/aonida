@@ -2674,6 +2674,28 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
           {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
       </div>
+    }} /> : field.type === 'bigInteger' || field.type === 'decimal' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} type="text" inputMode="decimal" disabled={disabled} ref={input.ref} onBlur={input.onBlur}
+      value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} placeholder={field.placeholder} /> } /> : field.type === 'money' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const currencies = field.currencies ?? []
+      return <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
+        <Input {...a11y} type="text" inputMode="decimal" disabled={disabled} ref={input.ref} onBlur={input.onBlur} value={typeof current.amount === 'string' ? current.amount : ''}
+          placeholder={field.placeholder ?? '0.00'} onChange={event => input.onChange({ amount: event.target.value, currency: current.currency ?? currencies[0] ?? '' })} />
+        {currencies.length ? <Select value={typeof current.currency === 'string' ? current.currency : currencies[0]} onValueChange={currency => input.onChange({ amount: current.amount ?? '', currency })} disabled={disabled}>
+          <Select.Trigger aria-label={`${label} currency`}><Select.Value /></Select.Trigger><Select.Content>{currencies.map(currency => <Select.Item key={currency} value={currency}>{currency}</Select.Item>)}</Select.Content>
+        </Select> : <Input aria-label={`${label} currency`} disabled={disabled} value={typeof current.currency === 'string' ? current.currency : ''} maxLength={3}
+          onChange={event => input.onChange({ amount: current.amount ?? '', currency: event.target.value.toUpperCase() })} />}
+      </div>
+    }} /> : field.type === 'numberRange' || field.type === 'decimalRange' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const exact = field.type === 'decimalRange'
+      const change = (key: 'start' | 'end', value: string) => input.onChange({ start: current.start ?? '', end: current.end ?? '', [key]: exact ? value : value === '' ? '' : Number(value) })
+      return <div className="grid grid-cols-2 gap-2">
+        <Input {...a11y} type={exact ? 'text' : 'number'} inputMode={exact ? 'decimal' : undefined} disabled={disabled} ref={input.ref} onBlur={input.onBlur}
+          value={current.start == null ? '' : String(current.start)} onChange={event => change('start', event.target.value)} placeholder={t('editor.fields.rangeStart')} />
+        <Input aria-label={`${label} ${t('editor.fields.rangeEnd')}`} type={exact ? 'text' : 'number'} inputMode={exact ? 'decimal' : undefined} disabled={disabled}
+          value={current.end == null ? '' : String(current.end)} onBlur={input.onBlur} onChange={event => change('end', event.target.value)} placeholder={t('editor.fields.rangeEnd')} />
+      </div>
     }} /> : field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange' ? <Controller control={control} name={name} render={({ field: input }) => <TemporalRangeInput value={input.value} type={field.type} disabled={disabled}
       inputProps={a11y} inputRef={input.ref} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'time' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} ref={input.ref} type="time" step="1" disabled={disabled}
       value={typeof input.value === 'string' ? input.value : ''} onChange={event => input.onChange(event.target.value || null)} onBlur={input.onBlur} />} /> : field.type === 'duration' ? <Controller control={control} name={name} render={({ field: input }) => {

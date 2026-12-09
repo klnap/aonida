@@ -8,11 +8,12 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue } from '../types.js'
 import { isDocumentId } from '../identity.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../exact-number.js'
 import type { ProjectLocalizationState } from '../database/types.js'
 
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
 const filterOperators = new Set<ContentFilterOperator>(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
-const scalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])
+const scalarTypes = new Set(['text', 'textarea', 'number', 'bigInteger', 'decimal', 'checkbox', 'select', 'date', 'datetime'])
 
 export function createContentQueryPlan(
   schema: CompiledSchema,
@@ -597,17 +598,20 @@ function validateOperator(field: CompiledField, operator: ContentFilterOperator,
     const matchesType = (item: unknown) => item === null ||
       (['string', 'date', 'datetime'].includes(field.dataType) && typeof item === 'string') ||
       (field.dataType === 'number' && typeof item === 'number') ||
+      (['bigInteger', 'decimal'].includes(field.dataType) && typeof item === 'string') ||
       (field.dataType === 'boolean' && typeof item === 'boolean')
     if (!values.every(matchesType)) invalid('Filter value does not match the field type.', key, `${path}.${operator}`)
   }
   if (['startsWith', 'endsWith', 'contains'].includes(operator) && field.dataType !== 'string') invalid('Text operators require a string field.', key, `${path}.${operator}`)
-  if (['gt', 'gte', 'lt', 'lte'].includes(operator) && !['number', 'date', 'datetime'].includes(field.dataType)) invalid('Range operators require a number or date field.', key, `${path}.${operator}`)
+  if (['gt', 'gte', 'lt', 'lte'].includes(operator) && !['number', 'bigInteger', 'decimal', 'date', 'datetime'].includes(field.dataType)) invalid('Range operators require a number or date field.', key, `${path}.${operator}`)
   if (operator !== 'exists') {
     const values = operator === 'in' && Array.isArray(value) ? value : [value]
     for (const item of values) {
       if (item === null) continue
       if (field.type === 'date' && (typeof item !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item) || !validCalendarDate(item))) invalid('Date filters require a valid YYYY-MM-DD value.', key, `${path}.${operator}`)
       if (field.type === 'datetime' && !validDateTime(item)) invalid('Date-time filters require a valid ISO timestamp with an explicit timezone.', key, `${path}.${operator}`)
+      if (field.dataType === 'bigInteger' && (typeof item !== 'string' || normalizeBigInteger(item, field.precision ?? 1000) === undefined || field.minValue !== undefined && BigInt(item) < BigInt(field.minValue) || field.maxValue !== undefined && BigInt(item) > BigInt(field.maxValue))) invalid('Integer filter value is invalid or outside configured bounds.', key, `${path}.${operator}`)
+      if (field.dataType === 'decimal' && (typeof item !== 'string' || normalizeDecimal(item, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject') === undefined || field.minValue !== undefined && compareDecimals(item, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(item, field.maxValue) === 1)) invalid('Decimal filter value is invalid or outside configured bounds.', key, `${path}.${operator}`)
     }
   }
 }

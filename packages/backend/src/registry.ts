@@ -1,4 +1,5 @@
 import { normalizeDashboardText } from './i18n.js'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from './exact-number.js'
 import type { LocalizedDashboardText } from './i18n.js'
 import { isSafeRichTextUrl } from './rich-text/url.js'
 import { fail, isValidOperationMessage } from './errors.js'
@@ -28,7 +29,7 @@ export class FieldRegistry {
     const definition = this.#types.get(type)
     const owner = this.#owners.get(type)
     if (!definition || !owner || owner === 'core' || definition.referenceFree !== true ||
-      !['string', 'number', 'boolean', 'date', 'datetime', 'json'].includes(definition.dataType)) return undefined
+      !['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime', 'json'].includes(definition.dataType)) return undefined
     return owner
   }
   get(type: string): FieldTypeDefinition | undefined {
@@ -207,8 +208,8 @@ export function validateModuleContributions(modules: readonly Module[], models: 
 export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
-    ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['checkbox', 'boolean'],
-    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
+    ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['checkbox', 'boolean'],
+    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
@@ -349,6 +350,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     multiSelect: ['options', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
     duration: ['min', 'max', 'unit'],
+    bigInteger: ['precision', 'minValue', 'maxValue'], decimal: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'], money: ['precision', 'scale', 'roundingMode', 'currencies'],
+    numberRange: ['min', 'max'], decimalRange: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'],
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
@@ -395,7 +398,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   }
   if (field.type === 'code' && field.language !== undefined && !['javascript', 'json', 'text'].includes(field.language)) fail('INVALID_FIELD', `Code language at "${path}.${field.name}" is unsupported.`)
   if ('step' in field && field.step !== undefined && (!Number.isFinite(field.step) || field.step <= 0)) fail('INVALID_FIELD', `step at "${path}.${field.name}" must be a positive finite number.`)
-  if ('precision' in field && field.precision !== undefined && (!Number.isInteger(field.precision) || field.precision < 0 || field.precision > 12)) fail('INVALID_FIELD', `precision at "${path}.${field.name}" must be an integer from 0 to 12.`)
+  if ('precision' in field && field.precision !== undefined && (field.type === 'number' || field.type === 'percentage') && (!Number.isInteger(field.precision) || field.precision < 0 || field.precision > 12)) fail('INVALID_FIELD', `precision at "${path}.${field.name}" must be an integer from 0 to 12.`)
   if (field.type === 'percentage' && ((field.min ?? 0) < 0 || (field.max ?? 100) > 100)) fail('INVALID_FIELD', `percentage at "${path}.${field.name}" must stay within 0 and 100.`)
   if (field.type === 'rating' && ((field.max ?? 5) < 1 || (field.max ?? 5) > 10 || !Number.isInteger(field.max ?? 5))) fail('INVALID_FIELD', `rating max at "${path}.${field.name}" must be an integer from 1 to 10.`)
   if (field.type === 'slider' && (field.min === undefined || field.max === undefined)) fail('INVALID_FIELD', `slider at "${path}.${field.name}" must define min and max.`)
@@ -406,6 +409,22 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (field.unit !== undefined && !['seconds', 'minutes', 'hours'].includes(field.unit)) fail('INVALID_FIELD', `duration unit at "${path}.${field.name}" is unsupported.`)
     if (field.min !== undefined && (!Number.isSafeInteger(field.min) || field.min < 0) || field.max !== undefined && (!Number.isSafeInteger(field.max) || field.max < 0)) fail('INVALID_FIELD', `duration bounds at "${path}.${field.name}" must be non-negative integer seconds.`)
   }
+  if (field.type === 'bigInteger' || field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange') {
+    const precision = field.precision ?? (field.type === 'bigInteger' ? 1000 : 38)
+    const scale = field.type === 'bigInteger' ? 0 : field.scale ?? (field.type === 'money' ? 2 : 18)
+    if (!Number.isInteger(precision) || precision < 1 || precision > 1000 || !Number.isInteger(scale) || scale < 0 || scale > precision) fail('INVALID_FIELD', `Precision and scale at "${path}.${field.name}" must satisfy 1 <= precision <= 1000 and 0 <= scale <= precision.`)
+    if ('roundingMode' in field && field.roundingMode !== undefined && !['reject', 'half-up', 'half-even', 'toward-zero'].includes(field.roundingMode)) fail('INVALID_FIELD', `roundingMode at "${path}.${field.name}" is unsupported.`)
+  }
+  if (field.type === 'bigInteger') {
+    const precision = field.precision ?? 1000
+    for (const bound of [field.minValue, field.maxValue]) if (bound !== undefined && (typeof bound !== 'string' || !/^-?\d+$/.test(bound) || bound.replace(/^-/, '').length > precision)) fail('INVALID_FIELD', `BigInteger bounds at "${path}.${field.name}" must be strings within precision.`)
+  }
+  if (field.type === 'decimal' || field.type === 'decimalRange') {
+    const precision = field.precision ?? 38, scale = field.scale ?? 18
+    for (const bound of [field.minValue, field.maxValue]) if (bound !== undefined && (typeof bound !== 'string' || normalizeDecimal(bound, precision, scale, 'reject') === undefined)) fail('INVALID_FIELD', `Decimal bounds at "${path}.${field.name}" exceed configured precision or scale.`)
+    if (field.minValue !== undefined && field.maxValue !== undefined && compareDecimals(field.minValue, field.maxValue) === 1) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
+  }
+  if (field.type === 'money' && field.currencies !== undefined && (!Array.isArray(field.currencies) || field.currencies.length === 0 || field.currencies.some(code => typeof code !== 'string' || !/^[A-Z]{3}$/.test(code)) || new Set(field.currencies).size !== field.currencies.length)) fail('INVALID_FIELD', `currencies at "${path}.${field.name}" must contain unique uppercase currency codes.`)
   if (field.type === 'primitiveList' || field.type === 'tags') {
     const minItems = field.minItems ?? 0
     const maxItems = field.maxItems ?? 1000
@@ -414,7 +433,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   }
   const minimum = 'min' in field ? field.min : 'minLength' in field ? field.minLength : 'minRows' in field ? field.minRows : undefined
   const maximum = 'max' in field ? field.max : 'maxLength' in field ? field.maxLength : 'maxRows' in field ? field.maxRows : undefined
-  const numericLimit = ['number', 'integer', 'percentage', 'slider', 'rating'].includes(field.type)
+  const numericLimit = ['number', 'integer', 'percentage', 'slider', 'rating', 'numberRange'].includes(field.type)
   for (const [key, value] of [['minimum', minimum], ['maximum', maximum]] as const) if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || (!numericLimit && (!Number.isInteger(value) || value < 0)))) fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be ${numericLimit ? 'a finite number' : 'a non-negative integer'}.`)
   if (minimum !== undefined && maximum !== undefined && minimum > maximum) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
   if (typeof field.defaultValue === 'number' && (minimum !== undefined && field.defaultValue < minimum || maximum !== undefined && field.defaultValue > maximum || field.type === 'integer' && !Number.isSafeInteger(field.defaultValue) || field.type === 'percentage' && (field.defaultValue < 0 || field.defaultValue > 100) || field.type === 'rating' && (!Number.isInteger(field.defaultValue) || field.defaultValue < 0 || field.defaultValue > (field.max ?? 5)))) fail('INVALID_FIELD', `Numeric defaultValue is outside the configured range at "${path}.${field.name}".`)
@@ -440,6 +459,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (field.assignment !== undefined && (field.assignment !== 'non-overlapping' || field.hasMany !== true)) fail('INVALID_FIELD', `assignment at "${path}.${field.name}" only supports "non-overlapping" on hasMany relationships.`)
   }
   if (field.defaultValue !== undefined) validateDefault(field.defaultValue, definition.dataType, field, path)
+  if (field.type === 'bigInteger' && typeof field.defaultValue === 'string' && !normalizeBigInteger(field.defaultValue, field.precision ?? 1000)) fail('INVALID_FIELD', `BigInteger default at "${path}.${field.name}" exceeds its precision.`)
+  if ((field.type === 'decimal' || field.type === 'decimalRange') && typeof field.defaultValue === 'string' && !normalizeDecimal(field.defaultValue, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')) fail('INVALID_FIELD', `Decimal default at "${path}.${field.name}" is invalid for its precision, scale, or rounding mode.`)
   if (field.type === 'richText' && 'editor' in field && field.editor !== undefined) {
     if (!isObject(field.editor)) fail('INVALID_FIELD', `editor at "${path}.${field.name}" must be an object.`)
     const editor = field.editor as { features?: unknown; exclude?: unknown }
@@ -509,7 +530,7 @@ function isJsonValue(value: unknown, active = new Set<object>()): value is impor
 }
 
 function validateDefault(value: import('./types.js').JsonValue, dataType: FieldTypeDefinition['dataType'], field: Field, path: string): void {
-  const matches = dataType === 'string' || dataType === 'date' || dataType === 'datetime' ? typeof value === 'string'
+  const matches = dataType === 'string' || dataType === 'bigInteger' || dataType === 'decimal' || dataType === 'date' || dataType === 'datetime' ? typeof value === 'string'
     : dataType === 'number' ? typeof value === 'number' && Number.isFinite(value)
       : dataType === 'boolean' ? typeof value === 'boolean'
       : dataType === 'json' ? true

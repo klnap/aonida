@@ -10,6 +10,7 @@ import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { isRichTextRequiredValue, validateAndNormalizeRichText } from '../rich-text/validation.js'
 import { normalizeMediaFraming } from '../media/framing.js'
 import { hasFlag } from 'country-flag-icons'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../exact-number.js'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -167,6 +168,18 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         try { JSON.parse(value) } catch { throw invalid(path, 'expected valid JSON source', { reason: 'invalid' }) }
       }
       break
+    case 'bigInteger': {
+      if (typeof value !== 'string') throw invalid(path, 'expected an exact integer string', { reason: 'expectedText' })
+      const normalized = normalizeBigInteger(value, field.precision ?? 1000)
+      if (normalized === undefined || field.minValue !== undefined && BigInt(normalized) < BigInt(field.minValue) || field.maxValue !== undefined && BigInt(normalized) > BigInt(field.maxValue)) throw invalid(path, 'integer is outside the configured precision or bounds', { reason: 'invalid' })
+      return validateCustomValue(field, normalized, path, options)
+    }
+    case 'decimal': {
+      if (typeof value !== 'string') throw invalid(path, 'expected an exact decimal string', { reason: 'expectedText' })
+      const normalized = normalizeDecimal(value, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+      if (normalized === undefined || field.minValue !== undefined && compareDecimals(normalized, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(normalized, field.maxValue) === 1) throw invalid(path, 'decimal is outside the configured precision, scale, rounding, or bounds', { reason: 'invalid' })
+      return validateCustomValue(field, normalized, path, options)
+    }
     case 'number':
       if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(path, 'expected a finite number', { reason: 'expectedNumber' })
       if (field.min !== undefined && value < field.min) throw invalid(path, `must be at least ${field.min}`, { reason: 'minValue', limit: field.min })
@@ -247,6 +260,24 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         const allowed = new Set(['line1', 'line2', 'locality', 'region', 'postalCode', 'country'])
         if (!isRecord(value) || Object.keys(value).length > allowed.size || Object.entries(value).some(([key, item]) => !allowed.has(key) || typeof item !== 'string' || item.length > 256)) throw invalid(path, 'expected an address containing supported string properties', { reason: 'invalidObject' })
         break
+      }
+      if (field.type === 'money') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'amount' && key !== 'currency') || typeof value.amount !== 'string' || typeof value.currency !== 'string') throw invalid(path, 'expected an amount string and currency code', { reason: 'invalidObject' })
+        const amount = normalizeDecimal(value.amount, field.precision ?? 38, field.scale ?? 2, field.roundingMode ?? 'reject')
+        const currency = value.currency
+        if (amount === undefined || !/^[A-Z]{3}$/.test(currency) || new Intl.DisplayNames(['en'], { type: 'currency' }).of(currency) === currency || field.currencies && !field.currencies.includes(currency)) throw invalid(path, 'money amount or currency is not supported', { reason: 'invalid' })
+        return validateCustomValue(field, { amount, currency }, path, options)
+      }
+      if (field.type === 'numberRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'number' || typeof value.end !== 'number' || !Number.isFinite(value.start) || !Number.isFinite(value.end) || value.start > value.end || field.min !== undefined && value.start < field.min || field.max !== undefined && value.end > field.max) throw invalid(path, 'expected an ordered finite numeric range inside configured bounds', { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'decimalRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'string' || typeof value.end !== 'string') throw invalid(path, 'expected an exact decimal range', { reason: 'invalidObject' })
+        const start = normalizeDecimal(value.start, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+        const end = normalizeDecimal(value.end, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+        if (start === undefined || end === undefined || compareDecimals(start, end) === 1 || field.minValue !== undefined && compareDecimals(start, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(end, field.maxValue) === 1) throw invalid(path, 'decimal range is outside configured precision, scale, or bounds', { reason: 'invalidObject' })
+        return validateCustomValue(field, { start, end }, path, options)
       }
       if (!isJsonValue(value)) throw invalid(path, 'expected a JSON value', { reason: 'invalidJson' })
       break

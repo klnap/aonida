@@ -163,6 +163,29 @@ export interface DateTimeRangeField extends FieldBase<'dateTimeRange'> {}
 export interface TimeRangeField extends FieldBase<'timeRange'> {}
 export interface GeolocationField extends FieldBase<'geolocation'> {}
 export interface AddressField extends FieldBase<'address'> {}
+export type ExactRoundingMode = import('./exact-number.js').DecimalRoundingMode
+export interface BigIntegerField extends FieldBase<'bigInteger'> { readonly precision?: number; readonly minValue?: string; readonly maxValue?: string }
+export interface DecimalField extends FieldBase<'decimal'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+}
+export interface MoneyField extends FieldBase<'money'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly currencies?: readonly string[]
+}
+export interface NumberRangeField extends FieldBase<'numberRange'> { readonly min?: number; readonly max?: number }
+export interface DecimalRangeField extends FieldBase<'decimalRange'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+}
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
@@ -261,6 +284,11 @@ export type Field =
   | TimeRangeField
   | GeolocationField
   | AddressField
+  | BigIntegerField
+  | DecimalField
+  | MoneyField
+  | NumberRangeField
+  | DecimalRangeField
   | DateField
   | JSONField
   | LinkField
@@ -318,7 +346,7 @@ export interface ModelExtension {
   readonly fields: readonly Field[]
 }
 
-export type LogicalDataType = 'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'json' | 'richText' | 'group' | 'array' | 'blocks' | 'relationship'
+export type LogicalDataType = 'string' | 'number' | 'bigInteger' | 'decimal' | 'boolean' | 'date' | 'datetime' | 'json' | 'richText' | 'group' | 'array' | 'blocks' | 'relationship'
 
 export interface RichTextFeatureDefinition {
   /** The feature adds no references beyond standard child nodes and marks. */

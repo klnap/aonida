@@ -58,7 +58,7 @@ type SortPaths<F extends Fields, D extends readonly unknown[] = []> = D['length'
 type SortKey<F extends Fields> = SortPaths<F> | `-${SortPaths<F>}`
 type Sort<F extends Fields> = SortKey<F> | readonly [SortKey<F>, ...SortKey<F>[]]
 
-type Scalar<F> = F extends { dataType: 'number' } ? number : F extends { dataType: 'boolean' } ? boolean : string
+type Scalar<F> = F extends { dataType: 'number' } ? number : F extends { dataType: 'bigInteger' | 'decimal' } ? string : F extends { dataType: 'boolean' } ? boolean : string
 type Value<F> = F extends { options: readonly (infer Option extends string)[] } ? Option : Scalar<F>
 type Operators<F> = F extends { filter: readonly (infer Op extends string)[] } ? Op : never
 type Predicate<Op extends string, V> = NonEmpty<{

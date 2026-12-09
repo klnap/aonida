@@ -23,7 +23,7 @@ export interface PresetStore {
 export type { PublicQueryField, PublicQuerySchema } from '@aonida/sdk/contracts'
 export interface QueryPlaygroundData extends PresetLibrary { schema: PublicQuerySchema }
 
-const filterableScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime'])
+const filterableScalarTypes = new Set(['text', 'textarea', 'number', 'bigInteger', 'decimal', 'checkbox', 'select', 'date', 'datetime'])
 
 export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, localization: { readonly locales: readonly string[]; readonly defaultLocale?: string } = { locales: [] }): PublicQuerySchema {
   const exposed = new Set(schema.models.filter(model => model.contentPublic).map(model => model.id))

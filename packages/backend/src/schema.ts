@@ -50,6 +50,11 @@ export interface CompiledField {
   readonly maxItems?: number
   readonly uniqueItems?: boolean
   readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
@@ -336,7 +341,7 @@ function compileField(
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
     ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
-    ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : {}),
+    ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : field.type === 'bigInteger' ? { precision: 1000 } : field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange' ? { precision: 38 } : {}),
     ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
@@ -353,6 +358,11 @@ function compileField(
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
     ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),
+    ...('roundingMode' in field ? { roundingMode: field.roundingMode ?? 'reject' } : {}),
+    ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
+    ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
+    ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
@@ -414,7 +424,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {
@@ -455,7 +465,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
     if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
     if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
     names.add(name)
-    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
+    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
       fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
     }
   }
