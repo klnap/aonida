@@ -202,6 +202,8 @@ export interface ManagementFieldSchema {
   readonly unique: boolean
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -210,6 +212,8 @@ export interface ManagementFieldSchema {
   readonly alpha?: boolean
   readonly palette?: readonly string[]
   readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly relationTo?: string
   readonly cardinality?: 'one' | 'many'
@@ -692,6 +696,8 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     unique: field.unique,
     ...(field.min === undefined ? {} : { min: field.min }),
     ...(field.max === undefined ? {} : { max: field.max }),
+    ...(field.step === undefined ? {} : { step: field.step }),
+    ...(field.precision === undefined ? {} : { precision: field.precision }),
     ...(field.minLength === undefined ? {} : { minLength: field.minLength }),
     ...(field.maxLength === undefined ? {} : { maxLength: field.maxLength }),
     ...(field.minRows === undefined ? {} : { minRows: field.minRows }),
@@ -700,6 +706,8 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.alpha === undefined ? {} : { alpha: field.alpha }),
     ...(field.palette === undefined ? {} : { palette: [...field.palette] }),
     ...(field.language === undefined ? {} : { language: field.language }),
+    ...(field.minSelections === undefined ? {} : { minSelections: field.minSelections }),
+    ...(field.maxSelections === undefined ? {} : { maxSelections: field.maxSelections }),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),

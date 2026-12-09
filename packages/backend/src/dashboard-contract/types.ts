@@ -35,6 +35,8 @@ export interface DashboardField {
   readonly assignment?: 'non-overlapping'
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -43,6 +45,8 @@ export interface DashboardField {
   readonly alpha?: boolean
   readonly palette?: readonly string[]
   readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly DashboardField[]

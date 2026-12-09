@@ -138,7 +138,8 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
       if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
       if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
-      if (field.type === 'select' && !field.options?.some(option => option.value === value)) throw invalid(path, 'value is not a configured select option', { reason: 'invalidOption' })
+      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !field.options?.some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
+      if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
       if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
       if (field.type === 'url' && value !== '') {
@@ -159,6 +160,13 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(path, 'expected a finite number', { reason: 'expectedNumber' })
       if (field.min !== undefined && value < field.min) throw invalid(path, `must be at least ${field.min}`, { reason: 'minValue', limit: field.min })
       if (field.max !== undefined && value > field.max) throw invalid(path, `must be at most ${field.max}`, { reason: 'maxValue', limit: field.max })
+      if (field.type === 'integer' && !Number.isSafeInteger(value)) throw invalid(path, 'expected a safe integer', { reason: 'invalid' })
+      if (field.type === 'percentage' && (value < 0 || value > 100)) throw invalid(path, 'percentage must be between 0 and 100', { reason: 'invalid' })
+      if (field.type === 'slider' && field.step !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
+      if (field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) throw invalid(path, `rating must be a whole number from 0 to ${field.max ?? 5}`, { reason: 'invalid' })
+      if ((field.type === 'number' || field.type === 'percentage') && field.precision !== undefined && Math.abs(value - Number(value.toFixed(field.precision))) > Number.EPSILON * Math.max(1, Math.abs(value)) * 4) throw invalid(path, `value must have at most ${field.precision} decimal places`, { reason: 'invalid' })
+      if ((field.type === 'number' || field.type === 'percentage') && field.step !== undefined && field.min !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
+      if (field.type === 'integer' && field.step !== undefined && field.min !== undefined && (value - field.min) % field.step !== 0) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
       break
     case 'boolean':
       if (typeof value !== 'boolean') throw invalid(path, 'expected a boolean', { reason: 'expectedBoolean' })
@@ -182,6 +190,12 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'mediaFraming') {
         try { return normalizeMediaFraming(value) as JsonValue }
         catch (error) { throw invalid(path, error instanceof Error ? error.message : 'invalid media framing', { reason: 'invalidMediaFraming' }) }
+      }
+      if (field.type === 'multiSelect' || field.type === 'checkboxGroup') {
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && field.options?.some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
+        if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
+        if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
+        break
       }
       if (!isJsonValue(value)) throw invalid(path, 'expected a JSON value', { reason: 'invalidJson' })
       break
@@ -277,6 +291,7 @@ function isDate(value: string): boolean {
 function isDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
 }
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

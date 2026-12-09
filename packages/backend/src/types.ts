@@ -114,7 +114,14 @@ export interface MarkdownField extends FieldBase<'markdown'> {}
 export interface NumberField extends FieldBase<'number'> {
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
 }
+
+export interface IntegerField extends FieldBase<'integer'> { readonly min?: number; readonly max?: number; readonly step?: number }
+export interface PercentageField extends FieldBase<'percentage'> { readonly min?: number; readonly max?: number; readonly step?: number; readonly precision?: number }
+export interface SliderField extends FieldBase<'slider'> { readonly min: number; readonly max: number; readonly step?: number }
+export interface RatingField extends FieldBase<'rating'> { readonly max?: number }
 
 export interface CheckboxField extends FieldBase<'checkbox'> {}
 
@@ -126,6 +133,15 @@ export interface SelectOption {
 export interface SelectField extends FieldBase<'select'> {
   readonly options: readonly SelectOption[]
 }
+
+export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options: readonly SelectOption[] }
+export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options: readonly SelectOption[] }
+export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options: readonly SelectOption[] }
+export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options: readonly SelectOption[] }
+export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options: readonly SelectOption[]; readonly minSelections?: number; readonly maxSelections?: number }
+export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupField | CardSelectField
+export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
+export interface AlignmentField extends FieldBase<'alignment'> {}
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
@@ -197,8 +213,18 @@ export type Field =
   | CodeField
   | MarkdownField
   | NumberField
+  | IntegerField
+  | PercentageField
+  | SliderField
+  | RatingField
   | CheckboxField
   | SelectField
+  | RadioGroupField
+  | SegmentedControlField
+  | ButtonGroupField
+  | CardSelectField
+  | MultiSelectField
+  | AlignmentField
   | DateField
   | JSONField
   | LinkField

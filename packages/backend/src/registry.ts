@@ -207,8 +207,8 @@ export function validateModuleContributions(modules: readonly Module[], models: 
 export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
-    ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
-    ['select', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
+    ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['checkbox', 'boolean'],
+    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
@@ -344,8 +344,9 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],
     email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength'], url: ['minLength', 'maxLength'],
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
-    number: ['min', 'max'],
-    select: ['options'],
+    number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
+    select: ['options'], radioGroup: ['options'], segmentedControl: ['options'], buttonGroup: ['options'], cardSelect: ['options'],
+    multiSelect: ['options', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'minSelections', 'maxSelections'],
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
@@ -391,20 +392,31 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (field.palette !== undefined && (!Array.isArray(field.palette) || field.palette.length === 0 || field.palette.some(value => typeof value !== 'string' || !colorPattern.test(value)) || new Set(field.palette).size !== field.palette.length)) fail('INVALID_FIELD', `Color palette at "${path}.${field.name}" must contain unique supported hex colors.`)
   }
   if (field.type === 'code' && field.language !== undefined && !['javascript', 'json', 'text'].includes(field.language)) fail('INVALID_FIELD', `Code language at "${path}.${field.name}" is unsupported.`)
+  if ('step' in field && field.step !== undefined && (!Number.isFinite(field.step) || field.step <= 0)) fail('INVALID_FIELD', `step at "${path}.${field.name}" must be a positive finite number.`)
+  if ('precision' in field && field.precision !== undefined && (!Number.isInteger(field.precision) || field.precision < 0 || field.precision > 12)) fail('INVALID_FIELD', `precision at "${path}.${field.name}" must be an integer from 0 to 12.`)
+  if (field.type === 'percentage' && ((field.min ?? 0) < 0 || (field.max ?? 100) > 100)) fail('INVALID_FIELD', `percentage at "${path}.${field.name}" must stay within 0 and 100.`)
+  if (field.type === 'rating' && ((field.max ?? 5) < 1 || (field.max ?? 5) > 10 || !Number.isInteger(field.max ?? 5))) fail('INVALID_FIELD', `rating max at "${path}.${field.name}" must be an integer from 1 to 10.`)
+  if (field.type === 'slider' && (field.min === undefined || field.max === undefined)) fail('INVALID_FIELD', `slider at "${path}.${field.name}" must define min and max.`)
+  if (field.type === 'alignment' && field.defaultValue !== undefined && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
   const minimum = 'min' in field ? field.min : 'minLength' in field ? field.minLength : 'minRows' in field ? field.minRows : undefined
   const maximum = 'max' in field ? field.max : 'maxLength' in field ? field.maxLength : 'maxRows' in field ? field.maxRows : undefined
-  const numericLimit = field.type === 'number'
+  const numericLimit = ['number', 'integer', 'percentage', 'slider', 'rating'].includes(field.type)
   for (const [key, value] of [['minimum', minimum], ['maximum', maximum]] as const) if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || (!numericLimit && (!Number.isInteger(value) || value < 0)))) fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be ${numericLimit ? 'a finite number' : 'a non-negative integer'}.`)
   if (minimum !== undefined && maximum !== undefined && minimum > maximum) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
+  if (typeof field.defaultValue === 'number' && (minimum !== undefined && field.defaultValue < minimum || maximum !== undefined && field.defaultValue > maximum || field.type === 'integer' && !Number.isSafeInteger(field.defaultValue) || field.type === 'percentage' && (field.defaultValue < 0 || field.defaultValue > 100) || field.type === 'rating' && (!Number.isInteger(field.defaultValue) || field.defaultValue < 0 || field.defaultValue > (field.max ?? 5)))) fail('INVALID_FIELD', `Numeric defaultValue is outside the configured range at "${path}.${field.name}".`)
   if (isSelectField(field)) {
-    if (!Array.isArray(field.options) || field.options.length === 0) fail('INVALID_FIELD', `Select field "${path}.${field.name}" needs at least one option.`)
+    if (!Array.isArray(field.options) || field.options.length === 0) fail('INVALID_FIELD', `Choice field "${path}.${field.name}" needs at least one option.`)
     const optionValues = new Set<string>()
     for (const option of field.options) {
       if (typeof option !== 'object' || option === null || typeof option.value !== 'string' || typeof option.label === 'string' && !option.label.trim() || !option.value.trim() || optionValues.has(option.value)) fail('INVALID_FIELD', `Select options at "${path}.${field.name}" need non-empty labels and unique non-empty values.`)
       validateDashboardText(option.label, `${path}.${field.name}.options.${option.value}`)
       optionValues.add(option.value)
     }
-    if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a select option at "${path}.${field.name}".`)
+    if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a choice option at "${path}.${field.name}".`)
+    if (Array.isArray(field.defaultValue) && field.defaultValue.some(value => typeof value !== 'string' || !optionValues.has(value))) fail('INVALID_FIELD', `Default value contains an unavailable choice at "${path}.${field.name}".`)
+    if (Array.isArray(field.defaultValue) && ('minSelections' in field && field.minSelections !== undefined && field.defaultValue.length < field.minSelections || 'maxSelections' in field && field.maxSelections !== undefined && field.defaultValue.length > field.maxSelections)) fail('INVALID_FIELD', `Default selection count is outside the configured limits at "${path}.${field.name}".`)
+    if ('minSelections' in field && field.minSelections !== undefined && (!Number.isInteger(field.minSelections) || field.minSelections < 0) || 'maxSelections' in field && field.maxSelections !== undefined && (!Number.isInteger(field.maxSelections) || field.maxSelections < 1)) fail('INVALID_FIELD', `Selection limits at "${path}.${field.name}" must be non-negative integers.`)
+    if ('minSelections' in field && 'maxSelections' in field && field.minSelections !== undefined && field.maxSelections !== undefined && field.minSelections > field.maxSelections) fail('INVALID_FIELD', `minSelections exceeds maxSelections at "${path}.${field.name}".`)
   }
   if (isRelationshipField(field)) {
     if (!field.relationTo.trim()) fail('INVALID_FIELD', `relationTo at "${path}.${field.name}" cannot be empty.`)
@@ -530,7 +542,7 @@ function cloneField(field: Field): Field {
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field && field.type !== 'alignment' }
 function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
 
 

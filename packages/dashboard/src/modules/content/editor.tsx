@@ -34,6 +34,7 @@ import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
+import { RadioGroup } from '../../components/ui/radio-group.js'
 import { Combobox } from '../../components/ui/combobox.js'
 import { Switch } from "../../components/ui/switch.js"
 import { Tabs } from "../../components/ui/tabs.js"
@@ -2097,7 +2098,7 @@ function cloneFieldDefault(field: DashboardField, input: unknown): unknown {
 }
 
 function supportsDefaultReset(type: DashboardField['type']): boolean {
-  return ['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'code', 'markdown', 'number', 'date', 'datetime', 'checkbox', 'select'].includes(type)
+  return ['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'code', 'markdown', 'number', 'integer', 'percentage', 'slider', 'rating', 'date', 'datetime', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'multiSelect', 'checkboxGroup'].includes(type)
 }
 
 export function CreateDocumentForm(props: {
@@ -2602,7 +2603,27 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
           {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
       </div>
-    }} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
+    }} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
+      <Input {...a11y} type="range" ref={input.ref} onBlur={input.onBlur} disabled={disabled} min={field.min} max={field.max} step={field.step ?? 1}
+        value={typeof input.value === 'number' ? input.value : field.min} onChange={event => input.onChange(Number(event.target.value))} />
+      <span className="min-w-12 text-end text-sm tabular-nums">{String(input.value ?? field.min)}</span>
+    </div>} /> : field.type === 'rating' ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+      {Array.from({ length: field.max ?? 5 }, (_, index) => index + 1).map(value => <Button key={value} type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${value}`} aria-pressed={typeof input.value === 'number' && input.value >= value}
+        onClick={() => input.onChange(value)} className={typeof input.value === 'number' && input.value >= value ? 'text-amber-500' : 'text-muted-foreground'}>★</Button>)}
+      {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !input.value} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+    </div>} /> : field.type === 'alignment' ? <Controller control={control} name={name} render={({ field: input }) => <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {(['left', 'center', 'right', 'justify'] as const).map(value => <Button key={value} type="button" size="sm" variant={input.value === value ? 'secondary' : 'outline'} aria-pressed={input.value === value} disabled={disabled} onClick={() => input.onChange(value)}>{humanize(value)}</Button>)}
+    </div>} /> : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const selected = Array.isArray(input.value) ? input.value.filter((value): value is string => typeof value === 'string') : []
+      return <div role="group" aria-label={label} className="grid gap-2">{(field.options ?? []).map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
+        <Checkbox checked={selected.includes(option.value)} disabled={disabled} onCheckedChange={checked => input.onChange(checked ? [...selected, option.value] : selected.filter(value => value !== option.value))} />{option.label}
+      </label>)}</div>
+    }} /> : field.type === 'radioGroup' ? <Controller control={control} name={name} render={({ field: input }) => <RadioGroup className="flex flex-wrap gap-3" aria-label={label} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onValueChange={input.onChange}>
+      {(field.options ?? []).map((option, index) => { const id = `${controlId}-radio-${index}`; return <div key={option.value} className="flex items-center gap-2"><RadioGroup.Item id={id} value={option.value} /><Label htmlFor={id}>{option.label}</Label></div> })}
+    </RadioGroup>} /> : ['segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {(field.options ?? []).map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? 'default' : 'sm'} variant={input.value === option.value ? 'secondary' : 'outline'} aria-pressed={input.value === option.value}
+        disabled={disabled} onClick={() => input.onChange(option.value)}>{option.label}</Button>)}
+    </div>} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
       const options = field.options ?? []
       const current = options.find(option => option.value === input.value) ?? null
       return <div className="flex min-w-0 items-center gap-2">
@@ -2642,10 +2663,10 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       </div>
     }} /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
-      placeholder={field.placeholder} type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
-      step={field.type === 'number' ? 'any' : undefined} inputMode={field.type === 'number' ? 'decimal' : undefined}
-      disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}
-      {...register(name, field.type === 'number' ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
+      placeholder={field.placeholder} type={['number', 'integer', 'percentage'].includes(field.type) ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
+      step={['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined} inputMode={['number', 'integer', 'percentage'].includes(field.type) ? 'decimal' : undefined}
+      disabled={disabled} min={field.type === 'percentage' ? field.min ?? 0 : field.min} max={field.type === 'percentage' ? field.max ?? 100 : field.max} maxLength={field.maxLength}
+      {...register(name, ['number', 'integer', 'percentage'].includes(field.type) ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
 }
 

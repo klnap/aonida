@@ -32,6 +32,8 @@ export interface CompiledField {
   readonly defaultValue?: import('./types.js').JsonValue
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
@@ -40,6 +42,8 @@ export interface CompiledField {
   readonly alpha?: boolean
   readonly palette?: readonly string[]
   readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
@@ -325,6 +329,8 @@ function compileField(
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
+    ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
+    ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : {}),
     ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
@@ -333,6 +339,8 @@ function compileField(
     ...('alpha' in field && field.alpha !== undefined ? { alpha: field.alpha } : {}),
     ...('palette' in field && field.palette !== undefined ? { palette: [...field.palette] } : {}),
     ...('language' in field && field.language !== undefined ? { language: field.language } : {}),
+    ...('minSelections' in field && field.minSelections !== undefined ? { minSelections: field.minSelections } : {}),
+    ...('maxSelections' in field && field.maxSelections !== undefined ? { maxSelections: field.maxSelections } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
@@ -394,7 +402,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {
@@ -435,7 +443,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
     if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
     if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
     names.add(name)
-    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'checkbox', 'select'].includes(field.type)) {
+    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
       fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
     }
   }
@@ -445,7 +453,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field && field.type !== 'alignment' }
 function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
