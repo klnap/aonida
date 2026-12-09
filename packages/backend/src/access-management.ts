@@ -6,6 +6,7 @@ import { splitAndValidateDocument } from './operations/validation.js'
 import type { CompiledField } from './schema.js'
 import type { FieldRegistry } from './registry.js'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
+import type { OperationContext } from './operations/types.js'
 
 export interface AccessManagementOptions {
   readonly userFields?: readonly CompiledField[]
@@ -22,6 +23,16 @@ export interface EffectiveUserAccess extends Omit<AccessUserState, 'roles'> {
 }
 
 export type EffectiveAccessUserRecord = AccessUserRecord & { readonly permissions: readonly string[] }
+
+/** Rebuild a trusted operation context from the current native identity, including inherited team grants. */
+export async function activeUserOperationContext(access: AccessManagementAPI, userId: string, correlationId: string): Promise<OperationContext> {
+  const user = await access.resolveUser(userId)
+  if (user?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
+  return {
+    source: 'system', actor: { type: 'user', id: `user:${user.userId}` }, correlationId,
+    authorization: { owner: user.owner, permissions: user.permissions, roles: user.roles.map(role => role.id) },
+  }
+}
 
 export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { defineJob, JobError } from './jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
 import type { AccessManagementAPI } from './access-management.js'
+import { activeUserOperationContext } from './access-management.js'
 import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
 import type { CompiledModel } from './schema.js'
 import type { LocalAPI } from './operations/types.js'
@@ -90,6 +91,7 @@ export function createContentReleases(options: {
   }
   const review = async (record: StoredContentRelease, actor: string) => {
     validateEntries(record.entries)
+    const context = await activeUserOperationContext(options.accessManagement, actor, `content-release:${record.id}`)
     const issues: string[] = []
     for (const entry of record.entries) {
       await authorize(actor, entry)
@@ -100,18 +102,18 @@ export function createContentReleases(options: {
         if (entry.locales.length) for (const locale of entry.locales) {
           if (!state.locales.some(item => item.locale === locale && item.working)) issues.push(`${entry.model}/${entry.documentId} has no working content for ${locale}.`)
           else {
-            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared: entry.includeShared })
+            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared: entry.includeShared, context })
             if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId} (${locale}): ${issue.message}`))
           }
         }
         else {
-          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true })
+          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true, context })
           if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
         }
       } else {
         const locales = entry.locales.length ? entry.locales : [undefined]
         for (const locale of locales) {
-          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish' })
+          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish', context })
           if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
         }
       }
@@ -150,6 +152,7 @@ export function createContentReleases(options: {
     const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
     if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
     try {
+      const context = await activeUserOperationContext(options.accessManagement, actorId, `content-release:${id}`)
       const completed = await options.api.transaction(async (tx, database) => {
         const versions = new Map<string, number>()
         // Each lifecycle operation uses the authoritative publisher inside this one transaction.
@@ -164,7 +167,8 @@ export function createContentReleases(options: {
           for (let index = 0; index < locales.length; index++) {
             const locale = locales[index]
             const version = versions.get(`${entry.model}\0${entry.documentId}`)!
-            const context = { source: 'system' as const, actor: { type: 'system' as const, id: 'aonida.content-release' }, correlationId: `content-release:${id}` }
+            await tx.assertRecordAccess({ operation: 'read', model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}),
+              stage: entry.operation === 'publish' ? 'draft' : 'published', context })
             if (entry.operation === 'publish') {
               const published = await tx.publish({ model: entry.model, id: entry.documentId, expectedVersion: version, ...(locale ? { locale } : {}), includeShared: index === 0 && entry.includeShared, context })
               if (published.version !== undefined) versions.set(`${entry.model}\0${entry.documentId}`, published.version)

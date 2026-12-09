@@ -12,7 +12,7 @@ Scheduled publication or unpublication of several locales for one document runs 
 
 Schedule state and job invocation state are separate durable records. PostgreSQL Jobs is the authoritative executor. Duplicate delivery is safe through job claims, schedule state/version checks, idempotency keys, and checks for already completed publication effects. A publication window captures a separate unpublish impact token after its own start phase commits; the end phase compares that frozen impact before removing availability. The runner does not promise execution at an exact second. Due work runs when a worker next processes a batch; application downtime can delay it. If the entire publication window has elapsed before its start is processed, the schedule expires without briefly publishing the content. If an end is delayed, content may remain public until the unpublication job runs. A newer manual publication is left untouched.
 
-The recorded schedule owner must retain the applicable publication permissions at execution time. Schedule management is limited to the owner or a user with the explicit manage-any permission. The system execution principal is used only for the trusted internal job; it does not impersonate the editorial owner.
+The recorded schedule owner must retain the applicable publication permissions and record and locale access at execution time. The worker resolves the owner's current native roles and runs the Local API operations with that trusted user context. Schedule management is limited to the owner or a user with the explicit manage-any permission.
 
 ## Current limits
 

@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { defineJob, JobError } from './jobs.js'
 import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
 import type { AccessManagementAPI } from './access-management.js'
+import { activeUserOperationContext } from './access-management.js'
 import type { DatabaseAdapter, PublicationScheduleStatus, StoredPublicationSchedule } from './database/types.js'
 import type { CompiledModel } from './schema.js'
-import type { LocalAPI } from './operations/types.js'
+import type { LocalAPI, OperationContext } from './operations/types.js'
 import { OperationError } from './errors.js'
 import type { JsonValue } from './types.js'
 
@@ -74,8 +75,7 @@ export function createPublicationScheduling(options: {
   }
   const getJobs = options.getJobs
   const queue = async (scheduleId: string, phase: JobInput['phase'], generation: number, runAt: string, key: string): Promise<JobExecution> =>
-    // This trusted internal handler revalidates the recorded schedule owner's permissions at execution.
-    // The CMS system runner is its execution principal; it must not impersonate the editorial user.
+    // The system runner resolves the recorded editor's current authority inside the dedicated handler.
     getJobs().schedule(jobName, { scheduleId, phase, generation }, new Date(runAt), { idempotencyKey: key, actor: { type: 'system' } })
   const withExecutions = async (record: StoredPublicationSchedule): Promise<PublicationSchedule> => {
     const [startExecution, endExecution] = await Promise.all([
@@ -98,16 +98,22 @@ export function createPublicationScheduling(options: {
     try { new Intl.DateTimeFormat('en', { timeZone }) } catch { throw new OperationError('INVALID_OPERATION', `Unknown time zone "${timeZone}".`) }
     return new Date(time).toISOString()
   }
-  const hashDocument = async (model: CompiledModel, documentId: string, locale: string | undefined, stage: 'draft' | 'published'): Promise<string> => {
-    const document = await options.api.findById({ model: model.id, id: documentId, ...(locale ? { locale } : {}), stage })
+  const hashDocument = async (model: CompiledModel, documentId: string, locale: string | undefined, stage: 'draft' | 'published',
+    context: OperationContext, reader: Pick<LocalAPI, 'findById'>): Promise<string> => {
+    const document = await reader.findById({ model: model.id, id: documentId, ...(locale ? { locale } : {}), stage, context })
     if (!document) throw new OperationError('OPERATION_NOT_FOUND', `Document "${documentId}" is unavailable in the ${stage} perspective.`)
     const data: Record<string, unknown> = {}
     for (const field of model.fields) if (Object.hasOwn(document, field.name)) data[field.name] = document[field.name]
     return createHash('sha256').update(stableJson({ ...(locale ? { locale } : {}), data })).digest('hex')
   }
-  const contentHash = async (model: CompiledModel, id: string, locales: readonly string[], stage: 'draft' | 'published') =>
-    createHash('sha256').update(stableJson(await Promise.all((locales.length ? locales : [undefined]).map(locale => hashDocument(model, id, locale, stage))))).digest('hex')
+  const contentHash = async (model: CompiledModel, id: string, locales: readonly string[], stage: 'draft' | 'published',
+    context: OperationContext, reader: Pick<LocalAPI, 'findById'> = options.api) =>
+    createHash('sha256').update(stableJson(await Promise.all((locales.length ? locales : [undefined]).map(locale => hashDocument(model, id, locale, stage, context, reader))))).digest('hex')
   const lifecycle = async (model: string, documentId: string) => (await options.api.getLifecycleMetadata({ model, ids: [documentId] }))[0]
+  const hasPublished = async (record: StoredPublicationSchedule) => {
+    const published = await options.database!.documents.listPublishedLocales({ model: record.model, id: record.documentId })
+    return (record.locales.length ? record.locales : ['']).some(locale => published.includes(locale))
+  }
   const activityConflict = async (record: StoredPublicationSchedule, from: string): Promise<boolean> => {
     const actions = ['content.publish', 'content.unpublish', 'content.trash', 'content.restoreTrash']
     const scopes = record.locales.length ? record.locales : [undefined]
@@ -118,8 +124,6 @@ export function createPublicationScheduling(options: {
     }
     return false
   }
-  const actorContext = (record: StoredPublicationSchedule) => ({ source: 'system' as const,
-    actor: { type: 'system' as const, id: 'aonida.publication-scheduler' }, correlationId: `publication-schedule:${record.id}` })
   const captureEndImpact = async (record: StoredPublicationSchedule) => options.api.transaction(async transaction => {
     const tokens: { locale?: string; token: string }[] = []
     for (const locale of (record.locales.length ? record.locales : [undefined])) {
@@ -166,9 +170,10 @@ export function createPublicationScheduling(options: {
     try {
       await requirePermission(record.createdBy, record.action, model.id)
       if (record.endsAt) await requirePermission(record.createdBy, 'unpublish', model.id)
+      const actorContext = await activeUserOperationContext(options.accessManagement, record.createdBy, `publication-schedule:${record.id}`)
       if (await activityConflict(record, record.createdAt)) throw new JobError('A newer manual or scheduled publication operation changed this document after the schedule was reviewed.', { code: 'PUBLICATION_INTENT_CHANGED', retryable: false })
       if (input.phase === 'publish' && record.status === 'publishing') {
-        const alreadyPublished = await contentHash(model, record.documentId, record.locales, 'published').catch(() => '')
+        const alreadyPublished = await contentHash(model, record.documentId, record.locales, 'published', actorContext).catch(() => '')
         if (alreadyPublished && alreadyPublished === record.contentHash) {
           const nextState = record.endsAt ? 'active' : 'completed'
           const endImpactTokens = record.endsAt ? await captureEndImpact(record) : undefined
@@ -178,12 +183,9 @@ export function createPublicationScheduling(options: {
           return { outcome: result?.status ?? 'changed', publishedHash: alreadyPublished }
         }
       }
-      if (input.phase === 'unpublish' && record.status === 'unpublishing') {
-        const published = await Promise.all((record.locales.length ? record.locales : [undefined]).map(locale => options.api.findById({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}), stage: 'published' })))
-        if (published.every(item => !item)) {
-          const result = await database.update({ id: record.id, expectedVersion: record.version, status: 'completed', result: { outcome: 'already-unpublished', locales: record.locales } })
-          return { outcome: result?.status ?? 'changed' }
-        }
+      if (input.phase === 'unpublish' && record.status === 'unpublishing' && !await hasPublished(record)) {
+        const result = await database.update({ id: record.id, expectedVersion: record.version, status: 'completed', result: { outcome: 'already-unpublished', locales: record.locales } })
+        return { outcome: result?.status ?? 'changed' }
       }
       const currentLifecycle = await lifecycle(model.id, record.documentId)
       if (!currentLifecycle || input.phase === 'publish' && currentLifecycle.version !== record.expectedVersion) {
@@ -191,14 +193,7 @@ export function createPublicationScheduling(options: {
       }
       const stage = input.phase === 'publish' ? 'draft' : 'published'
       const expectedHash = input.phase === 'publish' ? record.contentHash : record.publishedHash ?? record.contentHash
-      if (input.phase === 'unpublish' && record.endsAt && record.publishedHash) {
-        const publishedLocales = await Promise.all((record.locales.length ? record.locales : [undefined]).map(async locale => ({ locale, value: await options.api.findById({ model: model.id, id: record!.documentId, ...(locale ? { locale } : {}), stage: 'published' }) })))
-        if (publishedLocales.every(item => !item.value)) {
-          const done = await database.update({ id: record.id, expectedVersion: record.version, status: 'completed', result: { outcome: 'already-unpublished' } })
-          return { outcome: done?.status ?? 'changed' }
-        }
-      }
-      const actualHash = await contentHash(model, record.documentId, record.locales, stage)
+      const actualHash = await contentHash(model, record.documentId, record.locales, stage, actorContext)
       if (actualHash !== expectedHash) throw new JobError('The reviewed content changed after scheduling. Review the current draft and create a new schedule.', { code: 'PUBLICATION_CONTENT_CHANGED', retryable: false })
       if (input.phase === 'unpublish' && record.endsAt) {
         // A later editorial publication must remain live; only remove the version this window published.
@@ -206,13 +201,13 @@ export function createPublicationScheduling(options: {
       }
       if (input.phase === 'publish') {
         let endImpactTokens: { locale?: string; token: string }[] | undefined
-        await options.api.transaction(async transaction => {
+        const publishedHash = await options.api.transaction(async transaction => {
           const states = await transaction.getLifecycleMetadata({ model: model.id, ids: [record.documentId] })
           if (states[0]?.version !== record.expectedVersion) throw new JobError('The document version changed after this publication was reviewed. Review the current content and reschedule.', { code: 'PUBLICATION_CONTENT_CHANGED', retryable: false })
           for (let index = 0; index < (record.locales.length || 1); index++) {
             const locale = record.locales[index]
             if (record.locales.length && !states[0]?.locales.some(item => item.locale === locale && item.working)) throw new OperationError('INVALID_LOCALIZATION', `The scheduled locale "${locale}" is no longer available.`)
-            const latest = await transaction.findById({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}) })
+            const latest = await transaction.findById({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}), context: actorContext })
             if (!latest?.version) throw new OperationError('OPERATION_NOT_FOUND', 'The scheduled document draft is unavailable.')
             const includeShared = index === 0 && record.includeShared
             const impact = await transaction.previewImpact({ model: model.id, id: record.documentId, operation: 'publish', ...(locale ? { locale } : {}), includeShared })
@@ -220,7 +215,7 @@ export function createPublicationScheduling(options: {
               throw new JobError('Publication impact changed after scheduling. Review the current impact and create a new schedule.', { code: 'PUBLICATION_IMPACT_CHANGED', retryable: false })
             }
             await transaction.publish({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}), expectedVersion: latest.version, includeShared,
-              impactToken: impact.token, context: actorContext(record) })
+              impactToken: impact.token, context: actorContext })
           }
           if (record.endsAt) {
             endImpactTokens = []
@@ -229,8 +224,8 @@ export function createPublicationScheduling(options: {
               endImpactTokens.push({ ...(locale ? { locale } : {}), token: impact.token })
             }
           }
+          return contentHash(model, record.documentId, record.locales, 'published', actorContext, transaction)
         })
-        const publishedHash = await contentHash(model, record.documentId, record.locales, 'published')
         const nextState = record.endsAt ? 'active' : 'completed'
         const result = await database.update({ id: record.id, expectedVersion: record.version, status: nextState, publishedHash,
           ...(endImpactTokens ? { endImpactTokens } : {}),
@@ -239,12 +234,13 @@ export function createPublicationScheduling(options: {
         return { outcome: result.status, publishedHash }
       }
       if (record.endsAt && record.publishedHash) {
-        const currentPublishedHash = await contentHash(model, record.documentId, record.locales, 'published')
+        const currentPublishedHash = await contentHash(model, record.documentId, record.locales, 'published', actorContext)
         if (currentPublishedHash !== record.publishedHash) throw new JobError('The published content changed after this window began. The newer publication was left untouched.', { code: 'PUBLICATION_SUPERSEDED', retryable: false })
       }
       await options.api.transaction(async transaction => {
         for (const [index, locale] of (record.locales.length ? record.locales : [undefined]).entries()) {
-          const latest = await transaction.findById({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}) })
+          await transaction.assertRecordAccess({ operation: 'read', model: model.id, id: record.documentId, ...(locale ? { locale } : {}), stage: 'published', context: actorContext })
+          const latest = await transaction.findById({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}), context: actorContext })
           if (!latest?.version) throw new OperationError('OPERATION_NOT_FOUND', `The document is unavailable in locale "${locale ?? '(unlocalized)'}".`)
           const impact = await transaction.previewImpact({ model: model.id, id: record.documentId, operation: 'unpublish', ...(locale ? { locale } : {}) })
           const reviewedImpact = record.endsAt ? record.endImpactTokens?.[index] : record.impactTokens[index]
@@ -252,14 +248,14 @@ export function createPublicationScheduling(options: {
             throw new JobError('Unpublication impact changed after scheduling. Review the current impact and create a new schedule.', { code: 'PUBLICATION_IMPACT_CHANGED', retryable: false })
           }
           await transaction.unpublish({ model: model.id, id: record.documentId, ...(locale ? { locale } : {}), expectedVersion: latest.version,
-            impactToken: impact.token, context: actorContext(record) })
+            impactToken: impact.token, context: actorContext })
         }
       })
       const result = await database.update({ id: record.id, expectedVersion: record.version, status: 'completed', result: { outcome: 'unpublished', locales: record.locales } })
       if (!result) throw new JobError('Unpublication succeeded but schedule state changed while recording the result.', { code: 'PUBLICATION_STATE_RACE', retryable: true })
       return { outcome: result.status }
     } catch (error) {
-      const terminal = error instanceof JobError ? !error.options.retryable : error instanceof OperationError && ['CONCURRENCY_CONFLICT', 'INVALID_OPERATION', 'INVALID_LOCALIZATION', 'OPERATION_NOT_FOUND', 'RELATIONSHIP_CONFLICT', 'PUBLICATION_VALIDATION_ERROR'].includes(error.code)
+      const terminal = error instanceof JobError ? !error.options.retryable : error instanceof OperationError && ['CONCURRENCY_CONFLICT', 'INVALID_OPERATION', 'INVALID_LOCALIZATION', 'OPERATION_NOT_FOUND', 'RECORD_ACCESS_DENIED', 'RELATIONSHIP_CONFLICT', 'PUBLICATION_VALIDATION_ERROR'].includes(error.code)
       const exhausted = context.attempt >= 10
       if (terminal || exhausted) {
         const conflict = error instanceof JobError && ['PUBLICATION_CONTENT_CHANGED', 'PUBLICATION_INTENT_CHANGED', 'PUBLICATION_SUPERSEDED', 'PUBLICATION_IMPACT_CHANGED'].includes(error.options.code ?? '')
@@ -300,17 +296,18 @@ export function createPublicationScheduling(options: {
       if (endsAt && input.action !== 'publish') throw new OperationError('INVALID_OPERATION', 'Only a publication can start a publication window.')
       if (input.impactTokens.length !== (locales.length || 1)) throw new OperationError('INVALID_OPERATION', 'Review the publication impact for every selected locale before scheduling.')
       const tokens = input.impactTokens
+      const id = randomUUID()
+      const actorContext = await activeUserOperationContext(options.accessManagement, actorId, `publication-schedule:${id}`)
       for (let index = 0; index < (locales.length || 1); index++) {
         const locale = locales[index]
         const includeShared = input.action === 'publish' && index === 0 && input.includeShared
-        const impact = await options.api.previewImpact({ model: model.id, id: input.documentId, operation: input.action, ...(locale ? { locale } : {}), ...(input.action === 'publish' ? { includeShared } : {}) })
+        const impact = await options.api.previewImpact({ model: model.id, id: input.documentId, operation: input.action, ...(locale ? { locale } : {}), ...(input.action === 'publish' ? { includeShared } : {}), context: actorContext })
         if (impact.status === 'blocked' || impact.status === 'unavailable' || !tokens[index] || tokens[index]!.locale !== locale || tokens[index]!.token !== impact.token) throw new OperationError('IMPACT_CHANGED', 'Review the current publication impact before scheduling.')
       }
-      const id = randomUUID()
       const record = await store().create({ id, model: model.id, documentId: input.documentId, locales, action: input.action, startsAt,
         ...(endsAt ? { endsAt } : {}), timeZone: input.timeZone, expectedVersion: input.expectedVersion,
         includeShared: input.includeShared,
-        contentHash: await contentHash(model, input.documentId, locales, input.action === 'publish' ? 'draft' : 'published'),
+        contentHash: await contentHash(model, input.documentId, locales, input.action === 'publish' ? 'draft' : 'published', actorContext),
         impactTokens: tokens, status: 'modifying', createdBy: actorId, generation: 1 })
       try {
         const generation = record.generation

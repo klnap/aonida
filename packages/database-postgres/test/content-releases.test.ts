@@ -17,13 +17,16 @@ describe('PostgreSQL content releases', () => {
       await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Owner', 'active')`
       await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
 
-      const runtime = await createRuntime({ models: [{ id: 'categories', publishing: true, fields: [
+      let editorCanPublishEnglish = true
+      const runtime = await createRuntime({ models: [{ id: 'categories', publishing: true,
+        access: { publish: ({ user, locale }) => user?.id === editorId && locale === 'en' && editorCanPublishEnglish },
+        fields: [
         { name: 'name', type: 'text', required: true },
         { name: 'identifier', type: 'text', localized: false },
       ] }], database: postgres({ url, maxConnections: 4 }) })
       try {
         expect((await runtime.project.get()).locales.map(locale => locale.code)).toContain('pl')
-        const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'model.categories:publish'], actorId: ownerId })
+        const editorRole = await runtime.accessManagement.createRole({ name: 'Release publisher', permissions: ['publication:publish', 'publication:schedule', 'model.categories:publish'], actorId: ownerId })
         await runtime.accessManagement.assignRoles({ userId: editorId, roleIds: [editorRole.id], actorId: ownerId })
         const first = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'First', identifier: 'one' } })
         await runtime.api.createLocale({ model: 'categories', id: first.id, locale: 'pl', expectedVersion: first.version, data: { name: 'Pierwszy' } })
@@ -96,6 +99,31 @@ describe('PostgreSQL content releases', () => {
         expect(rescheduled.executionId).not.toBe(firstSchedule.executionId)
         const cancelled = await runtime.contentReleases.cancel(rescheduled.id, rescheduled.version, ownerId)
         expect(cancelled.status).toBe('cancelled')
+
+        const scopedDocument = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Scoped', identifier: 'scoped' } })
+        const scopedRelease = await runtime.contentReleases.create({ name: 'Scoped publisher', entries: [{
+          model: 'categories', documentId: scopedDocument.id, operation: 'publish', locales: ['en'], expectedVersion: scopedDocument.version!, includeShared: true,
+        }] }, editorId)
+        const scopedReleaseJob = await runtime.contentReleases.schedule(scopedRelease.id, scopedRelease.version, new Date(Date.now() + 500), 'Europe/Warsaw', editorId)
+        const schedule = async (label: string) => {
+          const draft = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: label, identifier: label } })
+          const impact = await runtime.api.previewImpact({ model: 'categories', id: draft.id, locale: 'en', operation: 'publish', includeShared: true })
+          return runtime.publicationSchedules.create({ model: 'categories', documentId: draft.id, locales: ['en'], action: 'publish',
+            startsAt: new Date(Date.now() + 500).toISOString(), timeZone: 'Europe/Warsaw', includeShared: true,
+            expectedVersion: draft.version!, impactTokens: [{ locale: 'en', token: impact.token }] }, editorId)
+        }
+        const permitted = await schedule('scoped-schedule')
+        await new Promise(resolve => setTimeout(resolve, 650))
+        await runtime.jobs.processBatch({ limit: 10 })
+        expect(await runtime.contentReleases.get(scopedReleaseJob.id)).toMatchObject({ status: 'completed' })
+        expect(await runtime.publicationSchedules.get(permitted.id)).toMatchObject({ status: 'completed' })
+
+        const denied = await schedule('revoked-record-schedule')
+        editorCanPublishEnglish = false
+        await new Promise(resolve => setTimeout(resolve, 650))
+        await runtime.jobs.processBatch({ limit: 10 })
+        expect(await runtime.publicationSchedules.get(denied.id)).toMatchObject({ status: 'failed', failure: { code: 'RECORD_ACCESS_DENIED' } })
+        expect(await runtime.api.findById({ model: 'categories', id: denied.documentId, locale: 'en', stage: 'published' })).toBeNull()
 
         const permissionDocument = await runtime.api.create({ model: 'categories', id: createDocumentId(), locale: 'en', data: { name: 'Permission check', identifier: 'permission-check' } })
         const permissionRelease = await runtime.contentReleases.create({ name: 'Revoked publisher', entries: [{
