@@ -329,7 +329,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       if (operationId === 'publishAllDocumentLocales' || operationId === 'getDocumentLocalization') {
         const stage = url.searchParams.get('stage')
-        if (stage === 'published' && !principal.permissions.includes('publication:publish')) return { allowed: false, reason: 'Reading every locale at the published stage requires publication access.' }
+        if (stage === 'published' && !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed) {
+          return { allowed: false, reason: 'Reading every locale at the published stage requires publication access for this model.' }
+        }
       }
       if ((operationId === 'createDocumentLocale' || operationId === 'deleteDocumentLocale') && model.localization === 'none') {
         return { allowed: false, reason: 'Locale variants require a localized model.' }
@@ -352,14 +354,22 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if ((operationId === 'listDocuments' || operationId === 'createDocument') && model.singleton) {
       return { allowed: false, reason: 'This operation requires a collection model.' }
     }
-    if (model.localization === 'none' && url.searchParams.has('locale') || url.searchParams.get('stage') === 'published') {
-      return { allowed: false, reason: 'This user cannot request a locale or published perspective for this model.' }
+    if (model.localization === 'none' && url.searchParams.has('locale')) {
+      return { allowed: false, reason: 'This model does not accept a locale override.' }
+    }
+    if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
+      !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
+      return { allowed: false, reason: 'Published content requires publication access for this model.' }
     }
     if (model.localization !== 'none') {
+      const allLocales = url.searchParams.get('workspace') === 'all' || url.searchParams.get('allLocales') === 'true'
       const locale = canonicalLocale(url.searchParams.get('locale'))
-      if (!locale) return { allowed: false, reason: 'Role-authorized reads of localized content require one explicit locale.' }
+      if (!locale && !allLocales) return { allowed: false, reason: 'Role-authorized reads of localized content require one explicit locale or the all-locales workspace.' }
       const project = await runtime.project.get()
-      if (!project.locales.some(entry => entry.code === locale)) return { allowed: false, reason: 'The requested locale is not registered.' }
+      if (locale && !project.locales.some(entry => entry.code === locale)) return { allowed: false, reason: 'The requested locale is not registered.' }
+      if (allLocales && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'The all-locales workspace requires read grants for every model field.' }
+      }
     }
     if (operationId === 'createDocument' || operationId === 'updateDocument') {
       const body = await readBoundedJson(context.req.raw, 1_048_576)
@@ -420,8 +430,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
             administrator: false, permissions: effective.permissions,
           }
+          const rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
+            .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
+            .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/')
-            ? { req: { raw: new Request(context.req.raw.url.replace('/api/admin/models/', '/api/admin/management/v1/models/'), context.req.raw.clone()), method: context.req.method } }
+            ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: context.req.method } }
             : context
           const decision = await authorizeRoleManagement(roleContext, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
@@ -2717,13 +2730,14 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
 function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSchema, grants: readonly string[]): readonly DashboardModel[] {
   const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
   return schema.models.flatMap(model => {
-    if (model.singleton || model.localization !== 'none' || model.publishing || model.upload || model.hierarchy ||
+    if (model.singleton || model.upload || model.hierarchy ||
       model.fields.some(field => !isRoleSupportedField(field))) return []
     const modelSegment = permissionSegment(model.id)
     const canRead = (grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
       roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
     const canUpdate = (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:update`)) &&
       roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+    const canPublish = Boolean(model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
     if (!canRead) return []
     const current = summaries.get(model.id)
     if (!current) return []
@@ -2734,8 +2748,9 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
       // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
       // Keep Trash actions out of this Dashboard projection until that endpoint can scope the complete response.
       trash: false,
-      publication: false,
-      revisions: false,
+      publication: canPublish,
+      published: canPublish,
+      revisions: Boolean(model.publishing && grants.includes('revisions:read')),
     } }]
   })
 }

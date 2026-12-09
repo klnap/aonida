@@ -71,7 +71,7 @@ export interface DashboardModel {
   readonly path?: { readonly mode: 'slug' | 'path' }
   readonly inverseRelations?: readonly { readonly name: string; readonly model: string; readonly field: string }[]
   /** Server-derived human capabilities. Omitted for the protected Owner and legacy browser fixtures. */
-  readonly access?: { readonly read: boolean; readonly create: boolean; readonly update: boolean; readonly trash: boolean; readonly publication: boolean; readonly revisions: boolean }
+  readonly access?: { readonly read: boolean; readonly create: boolean; readonly update: boolean; readonly trash: boolean; readonly publication: boolean; readonly published: boolean; readonly revisions: boolean }
 }
 
 export interface HierarchyPlacement {

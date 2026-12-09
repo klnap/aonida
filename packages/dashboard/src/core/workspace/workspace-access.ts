@@ -3,7 +3,7 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 
 export function modelInPerspective(model: DashboardModel, stage: 'draft' | 'published'): boolean {
-  return model.access?.read !== false && (stage === 'draft' || model.publishing)
+  return model.access?.read !== false && (stage === 'draft' || model.publishing && model.access?.published !== false)
 }
 
 export function workspaceAccess(models: readonly DashboardModel[], stage: 'draft' | 'published') {

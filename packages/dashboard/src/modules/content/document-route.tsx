@@ -364,7 +364,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
           workspace={workspace} localeMetadata={localeMetadata} onRelated={onCloseGuard ? undefined : request => {
             if (request.kind === 'edit' && (stage !== 'draft' || bootstrap?.mutationsAllowed !== true)) return
             setRelated(request)
-          }} onReview={review} reviewOnly={!allLocales && !document} onUnpublish={unpublish}
+          }} onReview={bootstrap?.administrator === false && model.access?.revisions !== true ? undefined : review} reviewOnly={!allLocales && !document} onUnpublish={unpublish}
           onCopyMissing={copyMissing} duplicateDraft={duplicateDraft}
           revealField={issue => {
             const key = integrityFieldKey(issue)
