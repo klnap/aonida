@@ -9,84 +9,17 @@ import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
-import { diffContent, equalContent } from '@aonida/backend/browser'
-import type { ContentChange, DiffPathSegment } from '@aonida/backend/browser'
-import type { LocalizationWorkspace } from '@aonida/backend/browser'
-import type { JsonValue } from '@aonida/backend/browser'
+import { equalContent } from '@aonida/backend/browser'
+import type { DiffPathSegment } from '@aonida/backend/browser'
+import { changedWords, revisionValue } from './revision-comparison.js'
+import type { RevisionChange } from './revision-comparison.js'
+export { revisionChanges, revisionScopes, revisionValue, workspaceValues } from './revision-comparison.js'
+export type { RevisionScope, RevisionChange } from './revision-comparison.js'
 import { messageText } from '../../i18n/errors.js'
 import { LocaleLabel } from '../../components/locale-label.js'
 import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
 
 type Data = Readonly<Record<string, unknown>>
-export interface RevisionScope {
-  readonly key: string
-  readonly locale?: string
-  readonly shared?: boolean
-}
-
-export function revisionScopes(workspace?: LocalizationWorkspace, locale?: string, all = true): RevisionScope[] {
-  return workspace ? [
-    { key: 'shared', shared: true },
-    ...workspace.locales.flatMap((item, index) => all || item.locale === locale ? [{ key: `translations.l${index}`, locale: item.locale }] : []),
-  ] : [{ key: '' }]
-}
-
-export function workspaceValues(layout: LocalizationWorkspace, source?: LocalizationWorkspace): Data {
-  return {
-    shared: source?.shared ?? {},
-    translations: Object.fromEntries(layout.locales.map((item, index) =>
-      [`l${index}`, source?.locales.find(variant => variant.locale === item.locale)?.values ?? {}])),
-  }
-}
-
-export function revisionValue(value: unknown, path: readonly string[]): unknown {
-  return path.reduce<unknown>((current, segment) => {
-    if (Array.isArray(current)) {
-      if (!segment.startsWith('@')) return undefined
-      return current.find(item => item && typeof item === 'object' && item.id === segment.slice(1))
-    }
-    return current && typeof current === 'object' && Object.hasOwn(current, segment) ? (current as Data)[segment] : undefined
-  }, value)
-}
-
-export interface RevisionChange {
-  readonly field: DashboardField
-  readonly path: readonly string[]
-  readonly scope: RevisionScope
-  readonly name: string
-  readonly key: string
-  readonly before: unknown
-  readonly after: unknown
-  readonly details: readonly ContentChange[]
-  readonly redacted?: boolean
-}
-
-export function revisionChanges(model: DashboardModel, before: Data, after: Data, scopes: readonly RevisionScope[], includeUntracked = false): RevisionChange[] {
-  return scopes.flatMap(scope => {
-    const prefix = scope.key ? scope.key.split('.') : []
-    const left = (revisionValue(before, prefix) ?? {}) as Record<string, JsonValue>
-    const right = (revisionValue(after, prefix) ?? {}) as Record<string, JsonValue>
-    const details = diffContent(model, left, right, { stage: 'draft', ...(scope.shared ? { shared: true } : {}), ...(scope.locale ? { locale: scope.locale } : {}) }).changes
-    const visit = (fields: readonly DashboardField[], parent: readonly string[], tracked = true): RevisionChange[] => fields.flatMap(field => {
-      const path = [...parent, field.name]
-      const visible = tracked && field.trackChanges !== false
-      if (field.type === 'group') return visit(field.fields ?? [], path, visible)
-      if (!visible && !includeUntracked || scope.shared && field.localized || scope.locale && !field.localized) return []
-      const old = revisionValue(left, path)
-      const next = revisionValue(right, path)
-      const matches = details.filter(change => path.every((name, i) => {
-        const segment = change.path[i]
-        return segment?.type === 'field' && segment.name === name
-      }))
-      if (!matches.length && (!includeUntracked || equalContent(old, next))) return []
-      return [{
-        field, path, scope, name: [...prefix, ...path].join('.'),
-        key: JSON.stringify([scope.locale ?? null, ...path]), before: old, after: next, details: matches, ...(!visible ? { redacted: true } : {}),
-      }]
-    })
-    return visit(model.fields, [])
-  })
-}
 
 function describePath(path: readonly DiffPathSegment[], t: TFunction<'dashboard'>): string {
   return path.map(segment => {
@@ -109,6 +42,15 @@ function richTextSummary(value: unknown, t: TFunction<'dashboard'>): string {
   if (node.type === 'paragraph') return children.join('')
   if (node.type === 'heading') return `[${t('history.values.heading', { level: typeof node.attrs?.level === 'number' ? node.attrs.level : '' })}] ${children.join('')}`
   return [node.type ? `[${node.type}]` : '', ...children].filter(Boolean).join(' ')
+}
+
+function richTextInlineText(value: unknown): string {
+  if (!value || typeof value !== 'object') return ''
+  const node = value as { type?: string; text?: string; content?: unknown[] }
+  if (typeof node.text === 'string') return node.text
+  const children = Array.isArray(node.content) ? node.content.map(richTextInlineText).join('') : ''
+  if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'blockquote' || node.type === 'listItem') return `${children}\n`
+  return children
 }
 
 export function RevisionValue({ value, field }: { value: unknown; field?: DashboardField }) {
@@ -158,28 +100,6 @@ function historicalPresentation(field: DashboardField, value: unknown): unknown 
   return value
 }
 
-function changedWords(before: string, after: string) {
-  const tokenize = (value: string) => value.match(/\s+|[^\s]+/g) ?? []
-  const left = tokenize(before), right = tokenize(after)
-  const width = right.length + 1
-  if ((left.length + 1) * width > 250_000) return undefined
-  const suffix = new Uint32Array((left.length + 1) * width)
-  for (let i = left.length - 1; i >= 0; i--) {
-    for (let j = right.length - 1; j >= 0; j--) {
-      suffix[i * width + j] = left[i] === right[j] ? 1 + suffix[(i + 1) * width + j + 1]!
-        : Math.max(suffix[(i + 1) * width + j]!, suffix[i * width + j + 1]!)
-    }
-  }
-  const tokens: { value: string; kind: 'same' | 'added' | 'removed' }[] = []
-  let i = 0, j = 0
-  while (i < left.length || j < right.length) {
-    if (i < left.length && j < right.length && left[i] === right[j]) { tokens.push({ value: left[i++]!, kind: 'same' }); j++ }
-    else if (i < left.length && (j >= right.length || suffix[(i + 1) * width + j]! >= suffix[i * width + j + 1]!)) tokens.push({ value: left[i++]!, kind: 'removed' })
-    else tokens.push({ value: right[j++]!, kind: 'added' })
-  }
-  return tokens
-}
-
 export function RevisionChangeList({ changes, metadata, actions, before, after, renderValue }: {
   changes: readonly RevisionChange[]
   metadata?: DashboardBootstrap['localeMetadata']
@@ -192,9 +112,12 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
   return <div className="divide-y divide-border">{changes.map(change => {
     const kind = equalContent(change.before, change.after) ? 'unchanged' : change.before === undefined ? 'added' : change.after === undefined ? 'removed'
       : change.details.length && change.details.every(item => item.kind === 'moved') ? 'reordered' : 'modified'
-    const words = !change.redacted && kind === 'modified' && (change.field.type === 'text' || change.field.type === 'textarea')
-      && typeof change.before === 'string' && typeof change.after === 'string' && change.before && change.after
-      ? changedWords(change.before, change.after) : undefined
+    const textPair = change.field.type === 'richText'
+      ? [richTextInlineText(change.before), richTextInlineText(change.after)]
+      : [change.before, change.after]
+    const words = !change.redacted && kind === 'modified' && ['text', 'textarea', 'richText'].includes(change.field.type)
+      && typeof textPair[0] === 'string' && typeof textPair[1] === 'string' && textPair[0] && textPair[1] && textPair[0] !== textPair[1]
+      ? changedWords(textPair[0], textPair[1]) : undefined
     return <article key={change.key} className="grid gap-3 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Text size="small" weight="plus">{change.field.label ?? change.path.join(' / ')}</Text>
@@ -204,11 +127,17 @@ export function RevisionChangeList({ changes, metadata, actions, before, after, 
           <Text size="xsmall" className={kind === 'added' ? 'text-success' : kind === 'removed' ? 'text-destructive' : 'text-muted-foreground'}>{t(`history.values.${kind}`)}</Text></div>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">{[[before, change.before], [after, change.after]].map(([label, value], index) =>
-        <div key={index} className="grid min-w-0 content-start gap-1 rounded-md bg-muted p-3">
+        <div key={index} className={`grid min-w-0 content-start gap-1 rounded-md border p-3 ${
+          kind === 'unchanged' || kind === 'reordered' || kind === 'added' && index === 0 || kind === 'removed' && index === 1
+            ? 'border-border bg-muted' : index === 0 ? 'border-destructive/20 bg-destructive/5' : 'border-success/20 bg-success/5'}`}>
           <Text size="xsmall" className="text-muted-foreground">{String(label ?? (index === 0 ? t('history.values.before') : t('history.values.after')))}</Text>
           {change.redacted ? <Text size="small" className="text-muted-foreground">{t('history.values.hiddenByPolicy')}</Text>
-            : words ? <Text size="small" className="whitespace-pre-wrap wrap-anywhere">{words.filter(word => word.kind === 'same' || word.kind === (index === 0 ? 'removed' : 'added')).map((word, i) =>
+            : words ? <div className="grid gap-2"><Text size="small" className="whitespace-pre-wrap wrap-anywhere">{words.filter(word => word.kind === 'same' || word.kind === (index === 0 ? 'removed' : 'added')).map((word, i) =>
             <span key={i} data-kind={word.kind} className="data-[kind=added]:bg-success/10 data-[kind=added]:text-success data-[kind=removed]:bg-destructive/10 data-[kind=removed]:text-destructive data-[kind=removed]:line-through">{word.value}</span>)}</Text>
+            {change.field.type === 'richText' && <Collapsible><CollapsibleTrigger render={<Button type="button" size="xs" variant="ghost" />}
+              className="group w-fit justify-start gap-1 px-1 text-xs text-muted-foreground"><icons.control.right aria-hidden="true" className="size-3.5 transition-transform group-data-panel-open:rotate-90" />{t('history.values.richTextStructure')}</CollapsibleTrigger>
+              <CollapsibleContent keepMounted><pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere text-xs">{JSON.stringify(value, null, 2)}</pre></CollapsibleContent>
+            </Collapsible>}</div>
             : value !== undefined && value !== null && value !== '' && ['relationship', 'media', 'upload'].includes(change.field.type) && renderValue
             ? renderValue(change.field, value, change.scope.locale) : <RevisionValue value={historicalPresentation(change.field, value)} field={change.field} />}
         </div>)}</div>

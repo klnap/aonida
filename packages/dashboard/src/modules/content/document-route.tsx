@@ -20,6 +20,7 @@ import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Select } from "../../components/ui/select.js"
+import { Switch } from '../../components/ui/switch.js'
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Container } from '../../components/ui/surface.js'
 import { Heading } from '../../components/ui/typography.js'
@@ -738,6 +739,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
   const [known, setKnown] = useState<readonly DashboardRevision[]>([])
   const [left, setLeft] = useState('published')
   const [right, setRight] = useState('draft')
+  const [onlyChanges, setOnlyChanges] = useState(true)
   const [page, setPage] = useState(1)
   const [historyLocale, setHistoryLocale] = useState(locale)
   const [activityFilter, setActivityFilter] = useState({ field: '', action: '', scope: 'all', from: '', to: '' })
@@ -812,6 +814,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
     if (revision) setKnown(previous => previous.some(item => item.id === revision.id) ? previous : [...previous, revision])
     setLeft(revision ? `revision:${revision.id}` : 'published')
     setRight('draft')
+    setOnlyChanges(true)
     transitioning.current = true
     setView('comparison')
   }
@@ -855,11 +858,24 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
     const revision = availableRevisions.find(item => `revision:${item.id}` === point)
     return revision ? revisionLabel(revision) : t('editor.document.historicalRevision')
   }
+  const revisionOptions = (other: string) => {
+    const selectedRevision = availableRevisions.find(item => `revision:${item.id}` === other)
+    return selectedRevision ? availableRevisions.filter(item => item.scope === selectedRevision.scope && item.locale === selectedRevision.locale) : availableRevisions
+  }
   const comparisonScope = comparisonResult?.scope === 'shared' ? { key: '', shared: true }
     : comparisonResult?.scope === 'localized' && scopedLocale ? { key: '', locale: scopedLocale } : { key: '' }
   const compared = comparisonResult?.left.snapshot && comparisonResult.right.snapshot
     ? revisionChanges(model, comparisonResult.left.snapshot, comparisonResult.right.snapshot,
-      comparisonResult.scope === 'all' && scopedLocale ? [{ key: '', shared: true }, { key: '', locale: scopedLocale }] : [comparisonScope]) : []
+      comparisonResult.scope === 'all' && scopedLocale ? [{ key: '', shared: true }, { key: '', locale: scopedLocale }] : [comparisonScope], false, !onlyChanges) : []
+  const comparisonSource = (point: string, side: 'left' | 'right') => {
+    const revision = availableRevisions.find(item => `revision:${item.id}` === point)
+    if (revision) {
+      const scope = revision.scope === 'shared' ? t('history.values.shared') : revision.locale ? localeName(revision.locale, metadata) : revision.scope
+      return <span>{revision.actorId ?? t('editor.document.unknownAuthor')} · {formatDate(revision.createdAt, i18n.language)} · {t(`editor.document.revisionOperations.${revision.operation}`, { defaultValue: humanize(revision.operation) })} · {scope}</span>
+    }
+    const stage = point === 'draft' ? 'draft' : 'published'
+    return <span>{t(stage === 'draft' ? 'editor.document.draftContentState' : 'editor.document.publishedContentState')}{comparisonResult?.[side]?.stage ? ` · ${t(`common.status.${comparisonResult[side]!.stage}`)}` : ''}</span>
+  }
   return <>
     <Tooltip content={t('editor.document.historyTitle')}><IconButton ref={trigger} type="button" size="icon-sm" variant="ghost" aria-label={t('editor.document.historyTitle')} disabled={disabled}
       onClick={openHistory}><icons.action.history aria-hidden="true" /></IconButton></Tooltip>
@@ -966,27 +982,39 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
       </Drawer.Content>
     </Drawer>}
     {view === 'comparison' && <FocusModal open onOpenChange={open => { if (!open) setView('history') }}>
-      <FocusModal.Content>
+      <FocusModal.Content className="mx-auto h-full w-full max-w-6xl sm:my-auto sm:h-[min(900px,calc(100dvh-1rem))]">
         <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{t('editor.document.compareTitle')}</Heading></FocusModal.Title></FocusModal.Header>
         <FocusModal.Body className="min-h-0"><div className="mx-auto grid max-w-[920px] gap-3 px-6 py-5">
-          <FocusModal.Description className="text-muted-foreground">{getDocumentTitle(model, document) ?? model.label}{scopedLocale ? ` · ${localeName(scopedLocale, metadata)}` : ''}</FocusModal.Description>
-          <div className="grid gap-2 sm:grid-cols-2">{([
+          <div className="grid gap-1"><FocusModal.Description className="font-medium text-foreground">{getDocumentTitle(model, document) ?? model.label}</FocusModal.Description>
+            <Text size="xsmall" className="text-muted-foreground">{model.label}{scopedLocale ? ` · ${localeName(scopedLocale, metadata)}` : ''}</Text></div>
+          <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">{([
             { value: left, onChange: setLeft, key: 'compareBefore' },
             { value: right, onChange: setRight, key: 'compareAfter' },
-          ] as const).map(({ value, onChange, key }) => <Select key={key} value={value} onValueChange={onChange}>
-            <Select.Trigger aria-label={t(`editor.document.${key}`)}><Select.Value /></Select.Trigger><Select.Content>
-              <Select.Item value="draft">{t('editor.document.currentDraft')}</Select.Item><Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>
-              {availableRevisions.map(revision => <Select.Item key={revision.id} value={`revision:${revision.id}`}>{revisionLabel(revision)}</Select.Item>)}
-            </Select.Content></Select>)}</div>
+          ] as const).map(({ value, onChange, key }, index) => <div key={key} className="grid min-w-0 gap-1.5">
+            <Text size="xsmall" weight="plus">{t(`editor.document.${key}`)}</Text><Select value={value} onValueChange={onChange}>
+              <Select.Trigger aria-label={t(`editor.document.${key}`)}><Select.Value /></Select.Trigger><Select.Content>
+                <Select.Item value="draft">{t('editor.document.currentDraft')}</Select.Item><Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>
+                {revisionOptions(index === 0 ? right : left).map(revision => <Select.Item key={revision.id} value={`revision:${revision.id}`}>{revisionLabel(revision)}</Select.Item>)}
+              </Select.Content></Select><Text size="xsmall" className="min-h-4 text-muted-foreground">{comparisonSource(value, index === 0 ? 'left' : 'right')}</Text></div>)}
+            <Button type="button" size="icon-sm" variant="ghost" aria-label={t('editor.document.swapVersions')} title={t('editor.document.swapVersions')}
+              disabled={left === right} onClick={() => { setLeft(right); setRight(left) }}><icons.control.sort aria-hidden="true" /></Button>
+          </div>
           {left === right ? <Text size="small">{t('editor.document.selectVersion')}</Text> : comparison.isError ? <InlineError error={comparison.error} retrying={comparison.isFetching} retry={() => void comparison.refetch()} />
             : comparison.isPending ? <Text size="small" role="status">{t('editor.document.loadingComparison')}</Text>
             : comparisonResult && (!comparisonResult.left.snapshot || !comparisonResult.right.snapshot) ? <Text size="small">{t('editor.document.noSavedComparison', { version: comparisonLabel(!comparisonResult.left.snapshot ? left : right) })}</Text>
-            : <><Text size="small">{t('editor.document.comparisonChanges', { count: compared.length })}</Text>
+            : <><div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
+              <Text size="small" weight="plus">{t('editor.document.comparisonChanges', { count: comparisonResult?.diff.changedFields.length ?? 0 })}</Text>
+              <label className="flex items-center gap-2 text-sm"><span>{t('editor.document.onlyChanges')}</span><Switch checked={onlyChanges} onCheckedChange={setOnlyChanges} aria-label={t('editor.document.onlyChanges')} /></label>
+            </div>
               {[comparisonResult?.left, comparisonResult?.right].map((source, index) => source?.unavailablePaths?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground" key={index}>
                 {t('editor.document.comparisonUnknownFields', { version: comparisonLabel(index === 0 ? left : right) })} {source.unavailablePaths.join(', ')}
-              </Text> : null)}<RevisionChangeList changes={compared} metadata={metadata}
-              before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} /></>}
+              </Text> : null)}{compared.length ? <RevisionChangeList changes={compared} metadata={metadata}
+                before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} />
+                : <div className="grid justify-items-center gap-2 rounded-lg border border-dashed border-border px-6 py-12 text-center"><icons.status.success className="size-6 text-success" aria-hidden="true" />
+                  <Text size="small" weight="plus">{t(onlyChanges ? 'editor.document.noComparisonChanges' : 'editor.document.noComparableFields')}</Text>
+                  <Text size="xsmall" className="max-w-md text-muted-foreground">{t('editor.document.comparisonReadOnly')}</Text></div>}</>}
         </div></FocusModal.Body>
+        <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.close')}</Button></FocusModal.Close></FocusModal.Footer>
       </FocusModal.Content>
     </FocusModal>}
   </>
