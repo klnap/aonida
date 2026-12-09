@@ -2450,6 +2450,34 @@ function TagListInput({ value, disabled, inputProps, onChange, onBlur }: {
     onChange={event => setDraft(event.target.value)} onBlur={() => { onChange(draft.split(/\r?\n/).map(tag => tag.trim()).filter(Boolean)); onBlur() }} />
 }
 
+function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onChange, onBlur }: {
+  value: unknown
+  type: 'dateRange' | 'dateTimeRange' | 'timeRange'
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  inputRef(element: HTMLElement | null): void
+  onChange(value: { start: string; end: string }): void
+  onBlur(): void
+}) {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  const serialize = (item: unknown) => typeof item === 'string' ? type === 'dateTimeRange' ? toLocalDateTime(item) : item : ''
+  const stored = `${String(record.start ?? '')}\n${String(record.end ?? '')}`
+  const [start, setStart] = useState(serialize(record.start))
+  const [end, setEnd] = useState(serialize(record.end))
+  useEffect(() => { setStart(serialize(record.start)); setEnd(serialize(record.end)) }, [stored, type])
+  const commit = () => {
+    onBlur()
+    if (!start || !end) return
+    const normalize = (item: string) => type === 'dateTimeRange' ? new Date(item).toISOString() : item
+    if (type !== 'dateTimeRange' || Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end))) onChange({ start: normalize(start), end: normalize(end) })
+  }
+  const inputType = type === 'dateRange' ? 'date' : type === 'timeRange' ? 'time' : 'datetime-local'
+  return <div className="grid grid-cols-2 gap-2">
+    <Input {...inputProps} ref={inputRef} type={inputType} disabled={disabled} value={start} onChange={event => setStart(event.target.value)} onBlur={commit} />
+    <Input aria-label={`${inputProps.id} end`} type={inputType} disabled={disabled} value={end} onChange={event => setEnd(event.target.value)} onBlur={commit} />
+  </div>
+}
+
 function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
   const { t } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
@@ -2646,7 +2674,14 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
           {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
       </div>
-    }} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
+    }} /> : field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange' ? <Controller control={control} name={name} render={({ field: input }) => <TemporalRangeInput value={input.value} type={field.type} disabled={disabled}
+      inputProps={a11y} inputRef={input.ref} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'time' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} ref={input.ref} type="time" step="1" disabled={disabled}
+      value={typeof input.value === 'string' ? input.value : ''} onChange={event => input.onChange(event.target.value || null)} onBlur={input.onBlur} />} /> : field.type === 'duration' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const factor = field.unit === 'hours' ? 3600 : field.unit === 'minutes' ? 60 : 1
+      return <div className="flex items-center gap-2"><Input {...a11y} ref={input.ref} type="number" min={field.min === undefined ? 0 : field.min / factor} max={field.max === undefined ? undefined : field.max / factor} step="1"
+        value={typeof input.value === 'number' ? input.value / factor : ''} disabled={disabled} onBlur={input.onBlur} onChange={event => input.onChange(event.target.value === '' ? null : Number(event.target.value) * factor)} />
+        <Text size="small" className="text-muted-foreground">{field.unit ?? 'seconds'}</Text></div>
+    }} /> : field.type === 'geolocation' || field.type === 'address' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
       <Input {...a11y} type="range" ref={input.ref} onBlur={input.onBlur} disabled={disabled} min={field.min} max={field.max} step={field.step ?? 1}
         value={typeof input.value === 'number' ? input.value : field.min} onChange={event => input.onChange(Number(event.target.value))} />
       <span className="min-w-12 text-end text-sm tabular-nums">{String(input.value ?? field.min)}</span>

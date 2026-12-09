@@ -52,6 +52,7 @@ export interface DashboardField {
   readonly minItems?: number
   readonly maxItems?: number
   readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly DashboardField[]

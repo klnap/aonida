@@ -49,6 +49,7 @@ export interface CompiledField {
   readonly minItems?: number
   readonly maxItems?: number
   readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
@@ -351,6 +352,7 @@ function compileField(
     ...('minItems' in field && field.minItems !== undefined ? { minItems: field.minItems } : {}),
     ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
     ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
+    ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
@@ -412,7 +414,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {
@@ -453,7 +455,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
     if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
     if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
     names.add(name)
-    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
+    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
       fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
     }
   }

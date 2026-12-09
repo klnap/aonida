@@ -208,7 +208,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
     ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['checkbox', 'boolean'],
-    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
+    ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
@@ -348,6 +348,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     select: ['options'], radioGroup: ['options'], segmentedControl: ['options'], buttonGroup: ['options'], cardSelect: ['options'],
     multiSelect: ['options', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
+    duration: ['min', 'max', 'unit'],
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
@@ -401,6 +402,10 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.type === 'alignment' && field.defaultValue !== undefined && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
   if (field.type === 'primitiveList' && !['string', 'number', 'boolean'].includes(field.itemType)) fail('INVALID_FIELD', `itemType at "${path}.${field.name}" is unsupported.`)
   if (field.type === 'dictionary' && !['string', 'number', 'boolean'].includes(field.valueType)) fail('INVALID_FIELD', `valueType at "${path}.${field.name}" is unsupported.`)
+  if (field.type === 'duration') {
+    if (field.unit !== undefined && !['seconds', 'minutes', 'hours'].includes(field.unit)) fail('INVALID_FIELD', `duration unit at "${path}.${field.name}" is unsupported.`)
+    if (field.min !== undefined && (!Number.isSafeInteger(field.min) || field.min < 0) || field.max !== undefined && (!Number.isSafeInteger(field.max) || field.max < 0)) fail('INVALID_FIELD', `duration bounds at "${path}.${field.name}" must be non-negative integer seconds.`)
+  }
   if (field.type === 'primitiveList' || field.type === 'tags') {
     const minItems = field.minItems ?? 0
     const maxItems = field.maxItems ?? 1000

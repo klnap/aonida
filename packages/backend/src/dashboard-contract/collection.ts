@@ -5,7 +5,7 @@ import type { DashboardField, DashboardModel } from './types.js'
 export function humanize(value: string): string { return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase()) }
 
 export const collectionBatchLimit = 50
-const numericFieldTypes = ['number', 'integer', 'percentage', 'slider', 'rating']
+const numericFieldTypes = ['number', 'integer', 'percentage', 'slider', 'rating', 'duration']
 
 const numericFilterOperators = ['eq', 'gt', 'gte', 'lt', 'lte'] as const
 export type NumericFilterOperator = typeof numericFilterOperators[number]
@@ -13,7 +13,8 @@ export type NumericFilterOperator = typeof numericFilterOperators[number]
 export function readNumericCollectionFilter(raw: string, field: DashboardField) {
   const [operator, operand, extra] = raw.includes(':') ? raw.split(':') : ['eq', raw]
   if (!numericFilterOperators.some(item => item === operator) || !operand?.trim() || extra !== undefined) return
-  const value = Number(operand)
+  const scale = field.type === 'duration' ? field.unit === 'hours' ? 3600 : field.unit === 'minutes' ? 60 : 1 : 1
+  const value = Number(operand) * scale
   if (!Number.isFinite(value) || field.min !== undefined && value < field.min || field.max !== undefined && value > field.max) return
   if (field.type === 'integer' && !Number.isSafeInteger(value) || field.type === 'percentage' && (value < 0 || value > 100) || field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) return
   return { operator: operator as NumericFilterOperator, value }

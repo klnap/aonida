@@ -156,6 +156,13 @@ export interface LanguageField extends FieldBase<'language'> {}
 export interface LocaleField extends FieldBase<'locale'> {}
 export interface CurrencyField extends FieldBase<'currency'> {}
 export interface TimezoneField extends FieldBase<'timezone'> {}
+export interface TimeField extends FieldBase<'time'> {}
+export interface DurationField extends FieldBase<'duration'> { readonly min?: number; readonly max?: number; readonly unit?: 'seconds' | 'minutes' | 'hours' }
+export interface DateRangeField extends FieldBase<'dateRange'> {}
+export interface DateTimeRangeField extends FieldBase<'dateTimeRange'> {}
+export interface TimeRangeField extends FieldBase<'timeRange'> {}
+export interface GeolocationField extends FieldBase<'geolocation'> {}
+export interface AddressField extends FieldBase<'address'> {}
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
 
@@ -247,6 +254,13 @@ export type Field =
   | LocaleField
   | CurrencyField
   | TimezoneField
+  | TimeField
+  | DurationField
+  | DateRangeField
+  | DateTimeRangeField
+  | TimeRangeField
+  | GeolocationField
+  | AddressField
   | DateField
   | JSONField
   | LinkField

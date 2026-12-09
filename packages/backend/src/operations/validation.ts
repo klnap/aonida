@@ -158,6 +158,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'timezone') {
         try { new Intl.DateTimeFormat('en', { timeZone: value }) } catch { throw invalid(path, 'expected a supported IANA time zone', { reason: 'invalid' }) }
       }
+      if (field.type === 'time' && !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) throw invalid(path, 'expected a 24-hour time such as HH:mm or HH:mm:ss', { reason: 'invalid' })
       if (field.type === 'language' || field.type === 'locale') {
         try { if (Intl.getCanonicalLocales(value).length !== 1) throw new RangeError() }
         catch { throw invalid(path, 'expected a valid BCP 47 language tag', { reason: 'invalid' }) }
@@ -174,6 +175,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'percentage' && (value < 0 || value > 100)) throw invalid(path, 'percentage must be between 0 and 100', { reason: 'invalid' })
       if (field.type === 'slider' && field.step !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
       if (field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) throw invalid(path, `rating must be a whole number from 0 to ${field.max ?? 5}`, { reason: 'invalid' })
+      if (field.type === 'duration' && (!Number.isSafeInteger(value) || value < (field.min ?? 0) || field.max !== undefined && value > field.max)) throw invalid(path, 'duration must be a whole number of seconds inside its configured bounds', { reason: 'invalid' })
       if ((field.type === 'number' || field.type === 'percentage') && field.precision !== undefined && Math.abs(value - Number(value.toFixed(field.precision))) > Number.EPSILON * Math.max(1, Math.abs(value)) * 4) throw invalid(path, `value must have at most ${field.precision} decimal places`, { reason: 'invalid' })
       if ((field.type === 'number' || field.type === 'percentage') && field.step !== undefined && field.min !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
       if (field.type === 'integer' && field.step !== undefined && field.min !== undefined && (value - field.min) % field.step !== 0) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
@@ -224,6 +226,26 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         if (!isRecord(value)) throw invalid(path, 'expected a key-value object', { reason: 'invalidObject' })
         const entries = Object.entries(value)
         if (entries.length > 1000 || entries.some(([key, item]) => !key.trim() || (field.valueType === 'string' ? typeof item !== 'string' : field.valueType === 'number' ? typeof item !== 'number' || !Number.isFinite(item) : typeof item !== 'boolean'))) throw invalid(path, `expected at most 1000 entries with ${field.valueType} values`, { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'string' || typeof value.end !== 'string') throw invalid(path, 'expected a range with start and end values', { reason: 'invalidObject' })
+        const valid = field.type === 'dateRange' ? isDate(value.start) && isDate(value.end)
+          : field.type === 'dateTimeRange' ? isDateTime(value.start) && isDateTime(value.end)
+            : isTime(value.start) && isTime(value.end)
+        if (!valid) throw invalid(path, 'range values do not match the configured temporal type', { reason: 'invalid' })
+        const start = field.type === 'dateTimeRange' ? Date.parse(value.start) : value.start
+        const end = field.type === 'dateTimeRange' ? Date.parse(value.end) : value.end
+        if (start > end) throw invalid(path, 'range start must not be after range end', { reason: 'invalid' })
+        break
+      }
+      if (field.type === 'geolocation') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'latitude' && key !== 'longitude') || typeof value.latitude !== 'number' || typeof value.longitude !== 'number' || !Number.isFinite(value.latitude) || !Number.isFinite(value.longitude) || value.latitude < -90 || value.latitude > 90 || value.longitude < -180 || value.longitude > 180) throw invalid(path, 'expected latitude and longitude within geographic bounds', { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'address') {
+        const allowed = new Set(['line1', 'line2', 'locality', 'region', 'postalCode', 'country'])
+        if (!isRecord(value) || Object.keys(value).length > allowed.size || Object.entries(value).some(([key, item]) => !allowed.has(key) || typeof item !== 'string' || item.length > 256)) throw invalid(path, 'expected an address containing supported string properties', { reason: 'invalidObject' })
         break
       }
       if (!isJsonValue(value)) throw invalid(path, 'expected a JSON value', { reason: 'invalidJson' })
@@ -320,6 +342,7 @@ function isDate(value: string): boolean {
 function isDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
 }
+function isTime(value: string): boolean { return /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value) }
 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
