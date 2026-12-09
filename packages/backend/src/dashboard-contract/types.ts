@@ -37,6 +37,7 @@ export interface DashboardField {
   readonly relationTo?: string
   readonly targets?: readonly string[]
   readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+  readonly allowedHosts?: readonly string[]
   readonly hasMany?: boolean
   readonly assignment?: 'non-overlapping'
   readonly min?: number

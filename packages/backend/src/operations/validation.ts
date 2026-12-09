@@ -152,6 +152,12 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() }
         catch { throw invalid(path, 'expected an absolute HTTP or HTTPS URL', { reason: 'invalid' }) }
       }
+      if (field.type === 'externalReference' && value !== '') {
+        try {
+          const url = new URL(value)
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || field.allowedHosts?.length && !field.allowedHosts.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) throw new Error()
+        } catch { throw invalid(path, 'external reference must be an HTTP(S) URL on an allowed host', { reason: 'invalid' }) }
+      }
       if (field.type === 'slug' && value !== '' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw invalid(path, 'expected a lowercase slug using letters, numbers, and hyphens', { reason: 'invalid' })
       if (field.type === 'color') {
         const pattern = field.alpha ? /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i : /^#(?:[\da-f]{3}|[\da-f]{6})$/i

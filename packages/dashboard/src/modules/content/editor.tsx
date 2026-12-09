@@ -2698,7 +2698,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     lang: field.type === 'text' && textDirection ? locale : undefined,
     dir: field.type === 'text' ? textDirection : undefined,
     placeholder,
-    type: numeric ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text',
+    type: numeric ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' || field.type === 'externalReference' ? 'url' : 'text',
     step: ['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined,
     inputMode: numeric ? 'decimal' as const : undefined,
     disabled,
