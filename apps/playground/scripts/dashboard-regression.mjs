@@ -36,8 +36,14 @@ const screenshot = async name => {
   if (screenshots) await page.screenshot({ path: join(screenshots, name + '.png'), animations: 'disabled' })
 }
 const errors = []
+const consoleErrors = []
+const failedResponses = []
 page.on('pageerror', error => errors.push(error.message))
-page.on('console', message => { if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text()) })
+page.on('console', message => {
+  if (message.type() === 'error') consoleErrors.push(message.text())
+  if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
+})
+page.on('response', response => { if (response.status() >= 500) failedResponses.push(`${response.status()} ${new URL(response.url()).pathname}`) })
 const match = url => url.pathname === endpoint
 function latch() {
   let resolve
@@ -93,6 +99,22 @@ async function contrast(locator) {
 }
 
 try {
+  await page.goto(`${origin}/dashboard/media?collection=assets`)
+  await button('Upload files').click()
+  const queueFile = await page.evaluate(async id => {
+    const response = await fetch(`/api/admin/models/assets/assets/${id}`)
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    return btoa(String.fromCharCode(...bytes))
+  }, ids.media)
+  const queueUpload = page.waitForResponse(response => response.url().includes('/api/admin/models/assets/assets?') && response.request().method() === 'POST')
+  await page.getByLabel('Choose files to upload').setInputFiles({ name: 'queue-upload.png', mimeType: 'image/png', buffer: Buffer.from(queueFile, 'base64') })
+  const queueResponse = await queueUpload
+  assert.equal(queueResponse.status(), 201, 'The native upload queue should register the uploaded asset.')
+  await page.getByRole('status').filter({ hasText: '1 of 1 uploaded' }).waitFor()
+  await page.getByText('Complete', { exact: true }).waitFor()
+  await button('Done').click()
+  console.log('Passed native upload queue transfer and completion state')
+
   await page.goto(`${origin}${mediaRoute}`)
   await button('Edit image').click()
   const savedRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${ids.media}/renditions`) && response.request().method() === 'POST')
@@ -256,6 +278,8 @@ try {
   console.log('Passed browser audio trim, WebCodecs export, rendition persistence and verification')
   page.setDefaultTimeout(7500)
   if (process.env.AONIDA_DASHBOARD_MEDIA_ONLY === '1') {
+    assert.deepEqual(errors, [], 'The browser media scenarios should not produce uncaught application errors.')
+    console.log('Dashboard media browser acceptance passed: image, video, audio, Ambient Mode, rendition persistence, delivery, and cleanup.')
     await browser.close()
     process.exit(0)
   }
@@ -509,6 +533,9 @@ try {
   console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs and revision restore.')
 } catch (error) {
   console.error(page.url())
+  console.error('Page errors:', errors)
+  console.error('Console errors:', consoleErrors)
+  console.error('Server failures:', failedResponses)
   try {
     console.error('Alerts:', await page.getByRole('alert').allTextContents())
   } catch (diagnosticError) { console.error('Could not collect page diagnostics:', diagnosticError.message) }

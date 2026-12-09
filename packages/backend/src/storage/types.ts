@@ -1,6 +1,8 @@
 export interface StorageCapabilities {
   readonly rangeReads: boolean
   readonly directUpload: boolean
+  /** Named protocols that can place bytes into this provider without routing the body through the CMS. */
+  readonly directUploadProtocols?: readonly string[]
   readonly imageTransformations: boolean
   readonly videoTransformations: boolean
   readonly signedDelivery: boolean

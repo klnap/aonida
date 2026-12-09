@@ -24,7 +24,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const imagePath = join(fixtureDirectory, 'source.png')
   const audioPath = join(fixtureDirectory, 'source.wav')
   const videoPath = join(fixtureDirectory, 'source.webm')
-  run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:size=8x8', '-frames:v', '1', '-y', imagePath])
+  run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=16x8:rate=1', '-frames:v', '1', '-y', imagePath])
   run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2', '-c:a', 'pcm_s16le', '-y', audioPath])
   run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '2', '-threads', '1', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', '-y', videoPath])
   const imageBytes = await readFile(imagePath)
@@ -40,11 +40,16 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const results: { model: string; id: string; renditionId: string; original: Uint8Array; kind: 'image' | 'audio' | 'video' }[] = []
   try {
     const image = await cms.media.upload({ model: 'assets', filename: 'source.png', contentType: 'image/png', data: {}, body: new Blob([new Uint8Array(imageBytes)]).stream() })
-    const imageRendition = await cms.media.createServerRendition({ model: 'assets', id: image.document.id,
-      recipe: { kind: 'image', resize: { width: 32, height: 32, fit: 'contain' }, output: { format: 'image/png' } } })
-    assert.equal(imageRendition.file.width, 32)
-    assert.equal(imageRendition.file.height, 32)
-    results.push({ model: 'assets', id: image.document.id, renditionId: imageRendition.renditionId, original: imageBytes, kind: 'image' })
+    const imageGeometry = { kind: 'image' as const, crop: { x: .25, y: 0, width: .5, height: 1 }, rotation: 1 as const,
+      flipHorizontal: true, flipVertical: true, resize: { width: 32, height: 32, fit: 'contain' as const }, output: { format: 'image/png' as const } }
+    const imagePlain = await cms.media.createServerRendition({ model: 'assets', id: image.document.id, recipe: imageGeometry })
+    const imageAdjusted = await cms.media.createServerRendition({ model: 'assets', id: image.document.id,
+      recipe: { ...imageGeometry, brightness: 1.2, contrast: 1.15, saturation: .7, exposure: .25 } })
+    for (const rendition of [imagePlain, imageAdjusted]) {
+      assert.equal(rendition.file.width, 32)
+      assert.equal(rendition.file.height, 32)
+      results.push({ model: 'assets', id: image.document.id, renditionId: rendition.renditionId, original: imageBytes, kind: 'image' })
+    }
 
     const audio = await cms.media.upload({ model: 'assets', filename: 'source.wav', contentType: 'audio/wav', data: {}, body: new Blob([new Uint8Array(audioBytes)]).stream() })
     const audioRendition = await cms.media.createServerRendition({ model: 'assets', id: audio.document.id,
@@ -94,6 +99,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     await assert.rejects(processor.process(new Blob([Buffer.from('invalid media')]), { kind: 'video', output: { format: 'video/webm' } }))
     assert.deepEqual(await readdir(processorTemp), beforeCancellation, 'failed probing removed its private temporary files')
 
+    const decodedImages: Buffer[] = []
     for (const result of results) {
       const original = await cms.media.get({ model: result.model, id: result.id })
       assert(original)
@@ -111,6 +117,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         assert.equal(probe.streams[0]?.codec_name, 'png')
         assert.equal(probe.streams[0]?.width, 32)
         assert.equal(probe.streams[0]?.height, 32)
+        decodedImages.push(decodeImage(outputPath))
       } else if (result.kind === 'audio') {
         assert.equal(probe.streams[0]?.codec_type, 'audio')
         assert.equal(probe.streams[0]?.codec_name, 'pcm_s16le')
@@ -137,6 +144,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
         assert(Math.abs(Number(probe.format.duration) - 1) < .12)
       }
     }
+    assert.equal(decodedImages.length, 2)
+    assert(decodedImages[0]!.some((value, index) => value !== decodedImages[1]![index]), 'image color recipe operations change the decoded pixels')
   } finally { await cms.close() }
 
   // Reopen against the same disposable database and durable fixture storage.
@@ -169,6 +178,12 @@ function probeFile(path: string) {
 }
 
 function decodeFile(path: string) { run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-i', path, '-f', 'null', '-']) }
+
+function decodeImage(path: string): Buffer {
+  const result = spawnSync(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-i', path, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, timeout: 30_000 })
+  if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr.toString() || 'FFmpeg could not decode the generated image pixels.')
+  return result.stdout
+}
 
 function decodeAudio(path: string): Int16Array {
   const result = spawnSync(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-i', path, '-vn', '-f', 's16le', '-acodec', 'pcm_s16le', 'pipe:1'], { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, timeout: 30_000 })

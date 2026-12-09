@@ -231,7 +231,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
     return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
-      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
+      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor), ...(runtime.config.uploadTransport ? { uploadTransport: { id: runtime.config.uploadTransport.id } } : {}), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
       workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
     } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
@@ -1504,6 +1504,51 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
+  app.post('/api/admin/media/upload-intents', async context => {
+    try {
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['model', 'filename', 'contentType', 'size'])
+      if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size)) throw new OperationError('INVALID_OPERATION', 'The upload size is invalid.', { errorReason: 'uploadTooLarge' })
+      context.header('Cache-Control', 'private, no-store')
+      return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
+        contentType: requiredString(body.contentType, 'contentType'), size: body.size }), 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/media/upload-intents/:model/:id/cancel', async context => {
+    try {
+      const ticket = uploadTicket(context.req.header('authorization'))
+      await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
+      context.header('Cache-Control', 'private, no-store')
+      return context.json({ ok: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  // These two narrow routes accept only a short-lived, single-intent upload capability.
+  // They do not authenticate a CMS principal or grant access to any other API.
+  app.post('/api/media/upload-intents/:model/:id/authorize', async context => {
+    try {
+      const ticket = uploadTicket(context.req.header('authorization'))
+      context.header('Cache-Control', 'no-store')
+      return context.json(await runtime.media.authorizeUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/media/upload-intents/:model/:id/complete', async context => {
+    try {
+      const ticket = uploadTicket(context.req.header('authorization'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['objectKey'])
+      if (body.objectKey !== undefined && typeof body.objectKey !== 'string') throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+      const modelId = context.req.param('model'), id = context.req.param('id')
+      await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, ...(body.objectKey === undefined ? {} : { objectKey: body.objectKey as string }) })
+      const model = models.get(modelId)
+      if (!model) return errorResponse(context, 404, 'MODEL_NOT_FOUND', 'Upload collection does not exist.')
+      context.header('Cache-Control', 'no-store')
+      return context.json(await readDocumentResult(runtime, model, id, undefined, 'draft'))
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/media/:model/:id/usage', async context => {
     try {
       const query = requireSearch(context.req.url, ['page', 'limit'])
@@ -2474,6 +2519,12 @@ function hasSetupCredential(request: Request, expected: string): boolean {
   const expectedDigest = createHash('sha256').update(expected, 'utf8').digest()
   const suppliedDigest = createHash('sha256').update(match[1]!, 'utf8').digest()
   return timingSafeEqual(expectedDigest, suppliedDigest)
+}
+
+function uploadTicket(authorization: string | undefined): string {
+  const match = authorization && /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)
+  if (!match) throw new OperationError('INVALID_OPERATION', 'A valid upload ticket is required.', { errorReason: 'mediaUploadIntentUnavailable' })
+  return match[1]!
 }
 
 function requireData(value: unknown): Record<string, unknown> {

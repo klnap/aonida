@@ -46,6 +46,8 @@ export const operationErrorReasons = [
   'mediaCollectionUnavailable', 'mediaSearchInvalid', 'mediaRangeReadUnavailable',
   'mediaTypeNotAllowed', 'mediaFormatInvalid', 'mediaActiveContentBlocked', 'mediaTypeUnsupported',
   'mediaImageDimensionsInvalid', 'mediaPreviewDimensionsExceeded', 'mediaUploadReservationUnavailable',
+  'mediaUploadTransportUnavailable', 'mediaUploadIntentUnavailable', 'mediaUploadIntentExpired',
+  'mediaUploadCompletionInvalid', 'mediaUploadOutcomeUnknown',
   'mediaFileNameInvalid', 'mediaDateRangeInvalid', 'mediaSizeRangeInvalid', 'mediaSelectionCountInvalid', 'mediaServerProcessingUnavailable',
   'mediaDuplicateSelection', 'mediaAssetUnavailable', 'mediaPosterRequiresVideo',
   'mediaDeleteReferences', 'mediaDeleteOutcomeUnknown', 'mediaDeleteFailed',

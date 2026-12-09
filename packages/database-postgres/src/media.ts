@@ -3,7 +3,7 @@ import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
 import { OperationError } from '@aonida/backend'
 import { extractMediaReferences } from '@aonida/backend/database'
-import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord, MediaUploadIntentRecord } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type Row = Record<string, unknown>
@@ -104,11 +104,20 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     async putObject(input) {
       const conflict = input.state === 'staged'
         ? sql`ON CONFLICT DO NOTHING`
-        : sql`ON CONFLICT (model, id) DO UPDATE SET state = EXCLUDED.state, kind = COALESCE(EXCLUDED.kind, media_objects.kind), file = CASE WHEN ${input.file !== undefined} THEN EXCLUDED.file ELSE media_objects.file END`
-      const written = rows(await db.execute(sql`INSERT INTO media_objects (model, id, storage, object_key, state, kind, created_at, file)
-        VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.objectKey}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
+        : sql`ON CONFLICT (model, id) DO UPDATE SET storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,
+          state = EXCLUDED.state, kind = COALESCE(EXCLUDED.kind, media_objects.kind),
+          file = CASE WHEN ${input.file !== undefined} THEN EXCLUDED.file ELSE media_objects.file END,
+          upload_intent = CASE WHEN ${input.uploadIntent !== undefined} THEN EXCLUDED.upload_intent ELSE media_objects.upload_intent END`
+      const written = rows(await db.execute(sql`INSERT INTO media_objects (model, id, storage, object_key, state, kind, created_at, file, upload_intent)
+        VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.objectKey}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb,
+          ${input.uploadIntent ? JSON.stringify(input.uploadIntent) : null}::jsonb)
         ${conflict} RETURNING id`))
       if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The media asset identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
+    },
+    async updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }) {
+      const updated = rows(await db.execute(sql`UPDATE media_objects SET upload_intent = ${JSON.stringify(input.intent)}::jsonb
+        WHERE model = ${input.model} AND id = ${input.id} AND state = 'staged' RETURNING id`))
+      if (!updated.length) throw new OperationError('UPLOAD_FAILED', 'The upload intent is no longer active.', { errorReason: 'mediaUploadReservationUnavailable' })
     },
     async findObject(input) {
       const row = rows(await db.execute(sql`SELECT * FROM media_objects WHERE model = ${input.model} AND id = ${input.id}`))[0]
@@ -133,11 +142,11 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
     async putRendition(input: MediaRenditionRecord) {
       const conflict = input.state === 'staged' ? sql`ON CONFLICT DO NOTHING` : sql`
         ON CONFLICT (model, asset_id, rendition_id) DO UPDATE SET
+          storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,
           state = EXCLUDED.state, kind = EXCLUDED.kind, recipe = EXCLUDED.recipe,
           file = EXCLUDED.file, created_at = EXCLUDED.created_at
         WHERE media_renditions.state = 'staged'
-          AND media_renditions.storage = EXCLUDED.storage
-          AND media_renditions.object_key = EXCLUDED.object_key`
+          AND media_renditions.storage = EXCLUDED.storage`
       const written = rows(await db.execute(sql`INSERT INTO media_renditions
         (model, asset_id, rendition_id, storage, object_key, state, kind, recipe, created_at, file)
         VALUES (${input.model}, ${input.id}, ${input.renditionId}, ${input.storage}, ${input.objectKey}, ${input.state},
@@ -208,6 +217,7 @@ function objectRecord(row: Row): MediaObjectRecord {
     model: String(row.model), id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key ?? row.id), state: row.state as MediaObjectRecord['state'],
     ...(row.kind ? { kind: row.kind as NonNullable<MediaObjectRecord['kind']> } : {}),
     ...(row.file ? { file: row.file as NonNullable<MediaObjectRecord['file']> } : {}),
+    ...(row.upload_intent ? { uploadIntent: row.upload_intent as MediaUploadIntentRecord } : {}),
     createdAt: new Date(String(row.created_at)).toISOString(),
   }
 }

@@ -391,6 +391,8 @@ export interface Config {
   readonly defaultStorage?: string
   /** Explicit optional server-side rendition processor; browser processing remains the default. */
   readonly serverMediaProcessor?: import('./media/server-processing.js').ServerMediaProcessor
+  /** Optional external transfer transport. Native Upload remains active when omitted. */
+  readonly uploadTransport?: import('./media/upload-transport.js').UploadTransport
   readonly contentAPI?: ContentAPIOptions
   /** Optional provider-neutral translation. Credentials belong to the adapter and never leave server code. */
   readonly translation?: import('./translation.js').TranslationConfig
@@ -442,6 +444,10 @@ export interface MediaAPI {
   renditions(input: import('./media/catalog.js').MediaIdentity): Promise<readonly import('./media/rendition.js').MediaRendition[]>
   createRendition(input: import('./media/rendition.js').MediaRenditionInput): Promise<import('./media/rendition.js').MediaRendition>
   createServerRendition(input: import('./media/catalog.js').MediaIdentity & { readonly recipe: import('./media/recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./media/rendition.js').MediaRendition>
+  createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number }): Promise<import('./media/upload-transport.js').UploadTransfer>
+  authorizeUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<import('./media/upload-transport.js').UploadIntentAuthorization>
+  completeUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string; readonly objectKey?: string }): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  cancelUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
   get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string }): Promise<import('./media/api.js').MediaMetadata | null>

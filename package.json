@@ -6,7 +6,8 @@
     "packages/*",
     "apps/playground",
     "apps/web",
-    "modules/*"
+    "modules/*",
+    "workers/cloudflare-upload"
   ],
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
@@ -21,6 +22,7 @@
     "db:migrate": "bun run --filter @aonida/playground db:migrate",
     "db:seed": "bun run --filter @aonida/playground db:seed",
     "media:reconcile": "bun run --filter @aonida/playground media:reconcile",
+    "media:cloudflare:check": "bun run --filter @aonida/cloudflare-upload test",
     "search:index": "bun run --filter @aonida/playground search:index",
     "playground:db": "bun run --filter @aonida/playground database",
     "playground:lifecycle": "bun run --filter @aonida/playground playground:lifecycle",

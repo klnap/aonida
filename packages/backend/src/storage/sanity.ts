@@ -62,7 +62,7 @@ export function sanityStorage(options: SanityStorageOptions): StorageAdapter {
   return {
     id,
     durable: true,
-    capabilities: { rangeReads: true, directUpload: false, imageTransformations: true, videoTransformations: false, signedDelivery: false, publiclyReadable: true },
+    capabilities: { rangeReads: true, directUpload: true, directUploadProtocols: ['sanity-assets-v1'], imageTransformations: true, videoTransformations: false, signedDelivery: false, publiclyReadable: true },
     async put(input) {
       if (!Number.isSafeInteger(input.maxBytes) || input.maxBytes < 1) throw new RangeError('maxBytes must be a positive safe integer.')
       let total = 0

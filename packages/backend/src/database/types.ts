@@ -382,7 +382,21 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly state: 'staged' | 'ready' | 'pending'
   readonly kind?: 'image' | 'video' | 'audio' | 'file'
   readonly file?: import('../media/catalog.js').MediaFileDetails | null
+  readonly uploadIntent?: MediaUploadIntentRecord | null
   readonly createdAt: string
+}
+
+export interface MediaUploadIntentRecord {
+  readonly ticketHash: string
+  readonly filename: string
+  readonly contentType: string
+  readonly size: number
+  readonly expiresAt: string
+  readonly transport: string
+  readonly protocol: string
+  readonly status: 'pending' | 'cancelled' | 'completed' | 'expired'
+  /** Provider identity persisted only after CMS verification, for idempotent finalization recovery. */
+  readonly providerObjectKey?: string
 }
 
 export interface MediaRenditionRecord extends DocumentReference {
@@ -406,6 +420,7 @@ export interface DatabaseMediaOperations {
   rebuildIndex(): Promise<number>
   checkDeletion(input: DocumentReference): Promise<void>
   putObject(input: MediaObjectRecord): Promise<void>
+  updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }): Promise<void>
   findObject(input: DocumentReference): Promise<MediaObjectRecord | null>
   findObjects?(model: string, ids: readonly string[]): Promise<readonly MediaObjectRecord[]>
   lockObject(input: DocumentReference, skipLocked?: boolean): Promise<MediaObjectRecord | null>

@@ -337,7 +337,8 @@ CREATE TABLE public.media_objects (
     state text NOT NULL,
     kind text,
     created_at timestamp with time zone NOT NULL,
-    file jsonb
+    file jsonb,
+    upload_intent jsonb
 );
 
 CREATE TABLE public.media_renditions (

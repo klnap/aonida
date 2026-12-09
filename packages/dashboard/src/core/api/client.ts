@@ -13,6 +13,7 @@ import type { CollectionChange, CollectionChangePreview } from '@aonida/backend/
 import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/backend/browser'
 import type { MediaRendition } from '@aonida/backend/media'
 import type { MediaRecipe } from '@aonida/backend/media'
+import type { UploadTransfer } from '@aonida/backend/browser'
 import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
 import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/browser'
 import type { ModelLocalePolicy } from '@aonida/backend/browser'
@@ -61,6 +62,7 @@ export interface AccountSession { readonly token: string; readonly current: bool
 
 export class DashboardClient {
   readonly #baseUrl: string
+  #uploadTransportConfigured = false
 
   constructor(baseUrl = '/api/admin', private readonly fetcher: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init)) {
     this.#baseUrl = baseUrl.replace(/\/$/, '')
@@ -171,7 +173,7 @@ export class DashboardClient {
   async getBootstrap(signal?: AbortSignal): Promise<DashboardBootstrap> {
     const result = await this.#request('/bootstrap', signal, (value): value is DashboardBootstrap | { authentication: AuthenticationState; projectInitialized: boolean; setupAvailable: boolean } =>
       isAuthenticationEnvelope(value) || isBootstrap(value))
-    if ('models' in result) return result
+    if ('models' in result) { this.#uploadTransportConfigured = result.uploadTransport !== undefined; return result }
     throw new DashboardAuthRequiredError(result.authentication, result.projectInitialized, result.setupAvailable)
   }
 
@@ -396,12 +398,104 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, isDocumentResult)
   }
 
-  uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[]): Promise<DashboardDocumentResult> {
+  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void } = {}): Promise<DashboardDocumentResult> {
     const params = new URLSearchParams({ filename: file.name })
     if (kind) params.set('kind', kind)
     if (kinds?.length) params.set('kinds', kinds.join(','))
     const path = `/models/${encodeURIComponent(model)}/assets?${params}`
-    return this.#request(path, undefined, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
+    if (typeof XMLHttpRequest === 'undefined' && !this.#uploadTransportConfigured) {
+      return this.#request(path, options.signal, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
+    }
+    if (this.#uploadTransportConfigured) {
+      const transfer = await this.#request('/media/upload-intents', options.signal, isUploadTransfer, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model, filename: file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
+      })
+      return this.#sendUpload(transfer.endpoint, file, options.signal, options.onProgress, transfer)
+    }
+    return this.#sendUpload(`${this.#baseUrl}${path}`, file, options.signal, options.onProgress)
+  }
+
+  #sendUpload(url: string, file: File, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, transfer?: UploadTransfer): Promise<DashboardDocumentResult> {
+    if (typeof XMLHttpRequest === 'undefined') return this.#sendUploadWithFetch(url, file, signal, onProgress, transfer)
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      const finish = () => signal?.removeEventListener('abort', abort)
+      const abort = () => request.abort()
+      request.open('POST', url)
+      request.withCredentials = transfer === undefined
+      request.setRequestHeader('accept', 'application/json')
+      request.setRequestHeader('content-type', file.type || 'application/octet-stream')
+      if (transfer) request.setRequestHeader('authorization', `Bearer ${transfer.ticket}`)
+      request.upload.onprogress = event => {
+        if (event.lengthComputable) onProgress?.(event.loaded, event.total)
+      }
+      request.onerror = () => { finish(); reject(new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')) }
+      request.onabort = () => {
+        finish()
+        if (transfer) void this.#cancelUploadTransfer(transfer).catch(() => undefined)
+        reject(new DOMException('The upload was cancelled.', 'AbortError'))
+      }
+      request.onload = () => {
+        finish()
+        let body: unknown
+        try { body = JSON.parse(request.responseText) } catch { body = undefined }
+        if (request.status === 401 && isErrorBody(body) && body.error.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('aonida-auth-required'))
+        if (request.status < 200 || request.status >= 300) {
+          const error = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${request.status}.` }
+          if (transfer && error.code === 'UPLOAD_FINALIZATION_PENDING') {
+            void this.#recoverUploadFinalization(transfer).then(resolve, reject)
+            return
+          }
+          reject(new DashboardRequestError(request.status, error.code, error.message,
+            'issues' in error && Array.isArray(error.issues) ? error.issues.filter(isFieldIssue) : [],
+            'validation' in error && isFieldValidation(error.validation) ? error.validation : undefined,
+            'params' in error && isOperationParameters(error.params) ? error.params : undefined,
+            'presentation' in error && isOperationMessage(error.presentation) ? error.presentation : undefined,
+            'errorReason' in error && isOperationErrorReason(error.errorReason) ? error.errorReason : undefined))
+          return
+        }
+        if (!isDocumentResult(body)) { reject(new DashboardRequestError(request.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')); return }
+        onProgress?.(file.size, file.size)
+        resolve(body)
+      }
+      if (signal?.aborted) { finish(); reject(new DOMException('The upload was cancelled.', 'AbortError')); return }
+      signal?.addEventListener('abort', abort, { once: true })
+      request.send(file)
+    })
+  }
+
+  async #sendUploadWithFetch(url: string, file: File, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, transfer?: UploadTransfer): Promise<DashboardDocumentResult> {
+    let response: Response
+    try {
+      response = await this.fetcher(url, { method: 'POST', credentials: transfer ? 'omit' : 'same-origin', headers: {
+        accept: 'application/json', 'content-type': file.type || 'application/octet-stream', ...(transfer ? { authorization: `Bearer ${transfer.ticket}` } : {}),
+      }, body: file, ...(signal ? { signal } : {}) })
+    } catch (error) {
+      if (transfer && signal?.aborted) void this.#cancelUploadTransfer(transfer)
+      if (signal?.aborted) throw error
+      throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
+    }
+    const body: unknown = await response.json().catch(() => undefined)
+    if (!response.ok) {
+      const error = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
+      if (transfer && error.code === 'UPLOAD_FINALIZATION_PENDING') return this.#recoverUploadFinalization(transfer)
+      throw new DashboardRequestError(response.status, error.code, error.message)
+    }
+    if (!isDocumentResult(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')
+    onProgress?.(file.size, file.size)
+    return body
+  }
+
+  #cancelUploadTransfer(transfer: UploadTransfer): Promise<unknown> {
+    return this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/cancel`, undefined,
+      (value): value is { ok: true } => isRecord(value) && value.ok === true,
+      { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${transfer.ticket}` }, body: '{}' })
+  }
+
+  #recoverUploadFinalization(transfer: UploadTransfer): Promise<DashboardDocumentResult> {
+    return this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/complete`, undefined, isDocumentResult,
+      { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${transfer.ticket}` }, body: '{}' })
   }
 
   listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@aonida/backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
@@ -756,6 +850,7 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     (value.dashboardSearch === undefined || typeof value.dashboardSearch === 'boolean') &&
     (value.dashboardEditorialFeed === undefined || typeof value.dashboardEditorialFeed === 'boolean') &&
     (value.serverMediaProcessing === undefined || typeof value.serverMediaProcessing === 'boolean') &&
+    (value.uploadTransport === undefined || isRecord(value.uploadTransport) && isString(value.uploadTransport.id)) &&
     (value.recoveryIdentity === undefined || isString(value.recoveryIdentity)) &&
     (value.mutationsAllowed === undefined || typeof value.mutationsAllowed === 'boolean') &&
     (value.permanentDeletionAllowed === undefined || typeof value.permanentDeletionAllowed === 'boolean') &&
@@ -765,6 +860,15 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     Array.isArray(value.locales) && value.locales.every(isString) && value.locales.length === project.locales.length &&
     value.locales.every((code, index) => code === project.locales[index]?.code) &&
     value.defaultLocale === project.defaultLocale && Array.isArray(value.models) && value.models.every(isDashboardModel)
+}
+
+function isUploadTransfer(value: unknown): value is UploadTransfer {
+  if (!isRecord(value) || !isString(value.model) || !isDocumentId(value.id) || !isString(value.ticket) || !/^[A-Za-z0-9_-]{43}$/.test(value.ticket) ||
+    !isString(value.filename) || !isString(value.contentType) || !isNumber(value.size) || !isString(value.expiresAt) || !Number.isFinite(Date.parse(value.expiresAt)) || !isString(value.endpoint)) return false
+  try {
+    const url = new URL(value.endpoint)
+    return (url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) && !url.username && !url.password && !url.search && !url.hash
+  } catch { return false }
 }
 
 function isContentLocale(value: unknown): value is ContentLocale {

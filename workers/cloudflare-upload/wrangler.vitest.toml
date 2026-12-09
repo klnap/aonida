@@ -1,0 +1,13 @@
+name = "aonida-cloudflare-upload-test"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+CMS_BASE_URL = "https://cms.test"
+SANITY_PROJECT_ID = "testproject"
+SANITY_DATASET = "test"
+SANITY_STORAGE_ID = "sanity"
+SANITY_API_TOKEN = "test-only-token-not-a-credential"
+ALLOWED_ORIGINS = "https://dashboard.test"

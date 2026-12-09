@@ -78,7 +78,7 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
 
 const uploadColors = { waiting: 'grey', uploading: 'blue', complete: 'green', failed: 'red', stopped: 'grey', unknown: 'orange' } as const
 type Status = keyof typeof uploadColors
-interface Upload { id: string; file: File; model: string; status: Status; error?: unknown }
+interface Upload { id: string; file: File; model: string; status: Status; progress?: number; error?: unknown }
 
 export function MediaUploadQueue({ client, models, collection, kinds, droppedFiles, onUploaded, onAssetUploaded, onBusyChange }: {
   client: DashboardClient
@@ -101,6 +101,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
   const [stopping, setStopping] = useState(false)
   const [statusMessage, setStatusMessage] = useState<unknown>()
   const running = useRef(false)
+  const activeUploads = useRef(new Map<string, AbortController>())
   const consumed = useRef<readonly File[] | undefined>(undefined)
   const stop = useRef(false)
   const model = models.find(item => item.id === (collection ?? target)) ?? (models.length === 1 ? models[0] : undefined)
@@ -112,8 +113,8 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     stop.current = false
     setBusy(true)
     onBusyChange?.(true)
-    const update = (id: string, status: Status, error?: unknown) =>
-      setUploads(current => current.map(item => item.id === id ? { id, file: item.file, model: item.model, status, ...(error ? { error } : {}) } : item))
+    const update = (id: string, status: Status, error?: unknown, progress?: number) =>
+      setUploads(current => current.map(item => item.id === id ? { ...item, status, ...(progress === undefined ? {} : { progress }), ...(error ? { error } : {}) } : item))
     let next = 0
     const accepted = new Set<string>()
     const assets: MediaIdentity[] = []
@@ -122,8 +123,13 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
         const position = next++
         const job = items[position]!
         update(job.id, 'uploading')
+        const controller = new AbortController()
+        activeUploads.current.set(job.id, controller)
         try {
-          const result = await client.uploadAsset(job.model, job.file, undefined, kinds)
+          const result = await client.uploadAsset(job.model, job.file, undefined, kinds, {
+            signal: controller.signal,
+            onProgress: (loaded, total) => update(job.id, 'uploading', undefined, total > 0 ? Math.min(100, loaded / total * 100) : undefined),
+          })
           if (!result.document) {
             update(job.id, 'unknown', message('media.uploadNotConfirmed'))
             continue
@@ -132,13 +138,17 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
           assets[position] = { model: job.model, id: result.document.id }
           update(job.id, 'complete')
         } catch (error) {
+          if (controller.signal.aborted) {
+            update(job.id, 'unknown', message('media.uploadUnknown'))
+            continue
+          }
           const status = typeof error === 'object' && error && 'status' in error ? Number(error.status) : 0
           // A timeout can be reported after the file was accepted.
           const rejected = status >= 400 && status < 500 && status !== 408
           update(job.id, rejected ? 'failed' : 'unknown', rejected
             ? error instanceof DashboardRequestError || isDashboardMessage(error) ? error : message('errors.unexpected')
             : message('media.uploadUnknown'))
-        }
+        } finally { activeUploads.current.delete(job.id) }
       }
     }
     try {
@@ -208,7 +218,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
         <Text size="small" role="status">{t('media.uploadedCount', { count: complete, total: uploads.length })}</Text>
         <div className="ms-auto flex flex-wrap items-center gap-2">
           {busy ? <Button type="button" variant="secondary" size="sm" loading={stopping}
-            onClick={() => { stop.current = true; setStopping(true) }}>
+          onClick={() => { stop.current = true; setStopping(true); for (const controller of activeUploads.current.values()) controller.abort() }}>
             <Icon icon={icons.control.close} />{t('media.stopUploads')}
           </Button> :
             <>
@@ -223,6 +233,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
       </div>
       <ul>{uploads.map(item => <li key={item.id}>
         <span>{item.file.name}</span><StatusBadge color={uploadColors[item.status]}>{t(`media.uploadStatus.${item.status}`)}</StatusBadge>
+        {item.status === 'uploading' && item.progress !== undefined && <progress className="col-span-full h-1.5 w-full accent-primary" aria-label={t('media.uploadProgress', { percent: Math.floor(item.progress) })} value={item.progress} max={100} />}
         {item.error !== undefined && <small>{messageText(t, item.error)}</small>}
       </li>)}</ul>
     </div>}

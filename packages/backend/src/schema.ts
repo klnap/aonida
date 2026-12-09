@@ -135,11 +135,21 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
   const configuredStorageIds = new Set((config.storage ?? []).map(adapter => adapter.id))
   for (const adapter of config.storage ?? []) {
     if (!/^[a-z][a-z0-9_-]{0,62}$/.test(adapter.id)) fail('INVALID_CONFIG', `Storage adapter ID "${adapter.id}" is invalid.`)
-    if (typeof adapter.capabilities?.rangeReads !== 'boolean' || typeof adapter.capabilities?.directUpload !== 'boolean' || typeof adapter.capabilities?.imageTransformations !== 'boolean' || typeof adapter.capabilities?.videoTransformations !== 'boolean' || typeof adapter.capabilities?.signedDelivery !== 'boolean' || adapter.capabilities.publiclyReadable !== undefined && typeof adapter.capabilities.publiclyReadable !== 'boolean') fail('INVALID_CONFIG', `Storage adapter "${adapter.id}" must declare valid storage capabilities explicitly.`)
+    if (typeof adapter.capabilities?.rangeReads !== 'boolean' || typeof adapter.capabilities?.directUpload !== 'boolean' || adapter.capabilities.directUploadProtocols !== undefined && (!Array.isArray(adapter.capabilities.directUploadProtocols) || adapter.capabilities.directUploadProtocols.some(protocol => typeof protocol !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(protocol)) || new Set(adapter.capabilities.directUploadProtocols).size !== adapter.capabilities.directUploadProtocols.length) || typeof adapter.capabilities?.imageTransformations !== 'boolean' || typeof adapter.capabilities?.videoTransformations !== 'boolean' || typeof adapter.capabilities?.signedDelivery !== 'boolean' || adapter.capabilities.publiclyReadable !== undefined && typeof adapter.capabilities.publiclyReadable !== 'boolean') fail('INVALID_CONFIG', `Storage adapter "${adapter.id}" must declare valid storage capabilities explicitly.`)
   }
   const defaultStorage = config.defaultStorage ?? config.storage?.[0]?.id ?? 'local'
   if (defaultStorage !== 'local' && !configuredStorageIds.has(defaultStorage)) fail('INVALID_CONFIG', `Default storage adapter "${defaultStorage}" is not registered.`)
   if (configuredStorageIds.size !== (config.storage ?? []).length) fail('INVALID_CONFIG', 'Storage adapter IDs must be unique.')
+  if (config.uploadTransport) {
+    const transport = config.uploadTransport
+    const endpoint = (() => { try { return new URL(transport.endpoint) } catch { return undefined } })()
+    const target = (config.storage ?? []).find(adapter => adapter.id === transport.storage)
+    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(transport.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(transport.protocol) || !endpoint || endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
+      endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(endpoint.hostname)) ||
+      !target?.capabilities.directUpload || !target.capabilities.directUploadProtocols?.includes(transport.protocol) || transport.maxSizeBytes !== undefined && (!Number.isSafeInteger(transport.maxSizeBytes) || transport.maxSizeBytes < 1 || transport.maxSizeBytes > 90_000_000)) {
+      fail('INVALID_CONFIG', 'Config.uploadTransport must use a safe HTTPS endpoint, a provider-supported upload protocol, and a transfer cap no greater than 90,000,000 bytes.')
+    }
+  }
   for (const model of compiledModels) {
     const definition = models.get(model.id)
     if (definition?.labels && (typeof definition.labels.singular === 'string' && !definition.labels.singular.trim() || typeof definition.labels.plural === 'string' && !definition.labels.plural.trim())) {
