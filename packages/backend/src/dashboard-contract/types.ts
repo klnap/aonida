@@ -169,6 +169,7 @@ export interface DashboardField {
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
   readonly optionsFrom?: import('../types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly nativeUserDirectory?: true
   readonly targets?: readonly string[]
   readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
   readonly allowedHosts?: readonly string[]

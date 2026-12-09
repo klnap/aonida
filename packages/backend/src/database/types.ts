@@ -343,6 +343,8 @@ export interface OperationRecordQuery {
 }
 
 export interface DatabaseConnectionContext extends DatabaseOperations {
+  /** Transaction-scoped native identity directory access for validating stable user references. */
+  readonly accessControl?: Pick<AccessControlDatabaseOperations, 'isActiveUser' | 'listEligibleUsers' | 'getUserAuthorization'>
   readonly notifications?: NotificationStorage
 }
 
@@ -743,6 +745,8 @@ export interface AccessControlDatabaseOperations {
   deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
   getUserAuthorization(userId: string): Promise<AccessUserState | null>
+  /** Checks an active directory identity while holding a row lock until the enclosing transaction ends. */
+  isActiveUser(userId: string): Promise<boolean>
   getUserProfile(userId: string): Promise<AccessUserRecord | null>
   listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
   listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>

@@ -117,6 +117,10 @@ export interface ManagementAccessUserRoleAssignment {
   readonly teams: readonly ManagementAccessTeamReference[]
 }
 export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementIdentityDirectoryResponse {
+  readonly contractVersion: 1
+  readonly users: readonly { readonly id: string; readonly name: string }[]
+}
 export interface ManagementAccessTeam {
   readonly id: string
   readonly name: string
@@ -343,6 +347,7 @@ export interface ManagementFieldSchema {
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly nativeUserDirectory?: true
   readonly filter?: import('./types.js').RelationshipFilter
   readonly targets?: readonly string[]
   readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
@@ -908,6 +913,7 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
+    ...(field.nativeUserDirectory ? { nativeUserDirectory: true as const } : {}),
     ...(field.filter ? { filter: { ...field.filter } } : {}),
     ...(field.targets ? { targets: [...field.targets], cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.variants ? { variants: field.variants.map(variant => ({ ...variant })) } : {}),

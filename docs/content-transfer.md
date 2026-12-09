@@ -28,7 +28,8 @@ The matrix is derived from this branch's built-in field registry and Operations 
 | `array` | array of `{ id, ...fields }` | Canonical JSON preserves stable item IDs. Tabular fields use a JSON-encoded cell when selected as a whole. |
 | `blocks` | array of `{ id, type, ...fields }` | Canonical JSON preserves block type and instance IDs. Tabular representation is JSON-encoded. |
 | `union` | tagged `{ type, value }` object | Canonical JSON preserves tag and primitive value; tabular representation is JSON-encoded. |
-| `relationship`, `userReference` | document ID or list of document IDs | Canonical JSON uses native IDs; target access and integrity are rechecked by native operations. Tabular representation is a JSON cell for lists. |
+| `relationship`, `userReference` with `relationTo` | document ID or list of document IDs | Canonical JSON uses native IDs; target access and integrity are rechecked by native operations. Tabular representation is a JSON cell for lists. |
+| `userReference` without `relationTo` | stable native user ID | The Management identity directory lists active users for selection. New imports require an active native identity, while saved references remain readable after later deactivation. |
 | `polymorphicRelationship` | `{ model, id }` or list of those objects | Canonical JSON preserves explicit model and document identity; target type is validated natively. Tabular representation is JSON-encoded. |
 | `assetUsage` | explicit upload model, asset ID and presentation values | Canonical JSON preserves the reference and framing/alt/caption, never binary data. Tabular representation is JSON-encoded. |
 | `richText` | canonical ProseMirror JSON | Canonical JSON preserves nodes, marks and stable node IDs. Native validation applies enabled features and normalization; files without stable IDs may receive IDs on native create. Tabular representation is JSON-encoded. |

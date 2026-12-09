@@ -65,6 +65,7 @@ export interface CompiledField {
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly nativeUserDirectory?: true
   readonly targets?: readonly string[]
   readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
   readonly allowedHosts?: readonly string[]
@@ -406,8 +407,8 @@ function compileField(
   return {
     name: field.name,
     path,
-    type: field.type === 'userReference' ? 'relationship' : field.type,
-    dataType,
+    type: field.type === 'userReference' && field.relationTo ? 'relationship' : field.type,
+    dataType: field.type === 'userReference' ? (field.relationTo ? 'relationship' : 'string') : dataType,
     ...(definition.searchText ? { searchText: true } : {}),
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
@@ -466,13 +467,14 @@ function compileField(
     ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
     ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
     ...(isSelectField(field) ? compileOptions(field, modelId, path) : {}),
-    ...(isRelationshipField(field) ? {
+    ...(isRelationshipField(field) && field.relationTo ? {
       relationTo: field.relationTo,
       hasMany: field.hasMany === true,
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
       ...(field.filter ? { filter: { ...field.filter } } : {}),
     } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    ...(field.type === 'userReference' && !field.relationTo ? { nativeUserDirectory: true as const } : {}),
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
     ...(field.type === 'externalReference' && 'allowedHosts' in field && field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),

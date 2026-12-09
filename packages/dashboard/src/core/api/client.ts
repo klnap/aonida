@@ -50,6 +50,7 @@ export interface OAuthConsentDecision {
 }
 
 export interface CommentCounts { total: number; fields: Record<string, number>; writable: boolean; actorId: string }
+export interface DashboardIdentityOption { id: string; name: string }
 export interface CommentThreadResult {
   thread: CommentThreadView
   access: { actorId: string; writable: boolean }
@@ -302,6 +303,12 @@ export class DashboardClient {
     if (input.teamId) params.set('teamId', input.teamId)
     if (input.withoutTeams) params.set('withoutTeams', 'true')
     return this.#request(`/management/v1/access/users?${params}`, signal, isAccessUserList)
+  }
+  lookupActiveIdentities(model: string, field: string, query: string, signal?: AbortSignal): Promise<readonly DashboardIdentityOption[]> {
+    const params = new URLSearchParams({ model, field, limit: '30' })
+    if (query.trim()) params.set('q', query.trim())
+    return this.#request(`/management/v1/identity-directory/users?${params}`, signal, isIdentityDirectory)
+      .then(result => result.users)
   }
   listAccessRoles(signal?: AbortSignal): Promise<readonly AccessRole[]> {
     return this.#request('/management/v1/access/roles', signal, (value): value is { contractVersion: 1; roles: readonly AccessRole[] } =>
@@ -1267,6 +1274,10 @@ function isOperationMessage(value: unknown): value is import('@aonida/backend/br
 
 function isOperationErrorReason(value: unknown): value is import('@aonida/backend/browser').OperationErrorReason {
   return typeof value === 'string' && (operationErrorReasons as readonly string[]).includes(value)
+}
+function isIdentityDirectory(value: unknown): value is { contractVersion: 1; users: readonly DashboardIdentityOption[] } {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) &&
+    value.users.every(user => isRecord(user) && isString(user.id) && isString(user.name))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }

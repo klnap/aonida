@@ -502,6 +502,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!resourceId) return result
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
+    if (afterDocument && ['content.create', 'content.createLocale', 'content.update', 'content.autosave'].includes(action)) {
+      await validateNativeUserReferences(model.fields,
+      before ? contentData(model, before) : {}, contentData(model, afterDocument), db)
+    }
     const afterPublished = action === 'content.publish' || action === 'content.unpublish' ? await read(resourceId, 'published') : null
     if (afterDocument && !['content.publish', 'content.unpublish'].includes(action)) {
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
@@ -2302,6 +2306,52 @@ function contentData(model: CompiledModel, document: LocalDocument): Record<stri
   const output: Record<string, import('../types.js').JsonValue> = {}
   for (const field of model.fields) if (Object.hasOwn(document, field.name)) output[field.name] = document[field.name] as import('../types.js').JsonValue
   return output
+}
+
+async function validateNativeUserReferences(
+  fields: readonly CompiledField[],
+  previous: Readonly<Record<string, import('../types.js').JsonValue>>,
+  next: Readonly<Record<string, import('../types.js').JsonValue>>,
+  transaction: DatabaseTransaction,
+): Promise<void> {
+  const collect = (source: Readonly<Record<string, import('../types.js').JsonValue>>) => {
+    const references = new Map<string, string>()
+    const visit = (field: CompiledField, value: import('../types.js').JsonValue | undefined, path: string): void => {
+      if (value === undefined || value === null) return
+      if (field.type === 'userReference' && field.nativeUserDirectory) {
+        if (typeof value === 'string' && value.length > 0 && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value)) references.set(path, value)
+        else if (typeof value === 'string') throw new OperationError('INVALID_OPERATION', 'Choose an active user from the native identity directory.')
+        return
+      }
+      if (field.type === 'group' && isRecord(value)) {
+        for (const child of field.fields ?? []) visit(child, value[child.name], `${path}.${child.name}`)
+      } else if (field.type === 'array' && Array.isArray(value)) {
+        value.forEach((row, index) => {
+          if (!isRecord(row)) return
+          const identity = typeof row.id === 'string' ? `@${row.id}` : String(index)
+          for (const child of field.fields ?? []) visit(child, row[child.name], `${path}.${identity}.${child.name}`)
+        })
+      } else if (field.type === 'blocks' && Array.isArray(value)) {
+        value.forEach((row, index) => {
+          if (!isRecord(row) || typeof row.type !== 'string') return
+          const block = field.blocks?.find(candidate => candidate.id === row.type)
+          if (!block) return
+          const identity = typeof row.id === 'string' ? `@${row.id}` : String(index)
+          for (const child of block.fields) visit(child, row[child.name], `${path}.${identity}.${child.name}`)
+        })
+      }
+    }
+    for (const field of fields) visit(field, source[field.name], field.name)
+    return references
+  }
+  const oldReferences = collect(previous)
+  const newReferences = collect(next)
+  const additions = [...new Set([...newReferences].filter(([path, id]) => oldReferences.get(path) !== id).map(([, id]) => id))]
+  if (!additions.length) return
+  if (!transaction.accessControl) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Native user references require the native identity directory.')
+  for (const id of additions) if (!await transaction.accessControl.isActiveUser(id)) {
+    throw new OperationError('INVALID_OPERATION', 'Choose an active user from the native identity directory.')
+  }
 }
 
 function assertExistingStructureIds(fields: readonly CompiledField[], input: Readonly<Record<string, import('../types.js').JsonValue>>, current: StoredDocumentResult, model: CompiledModel): void {

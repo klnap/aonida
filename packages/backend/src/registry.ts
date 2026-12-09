@@ -215,7 +215,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
     ['identifier', 'string'], ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
     ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['externalReference', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['checkbox', 'boolean'],
     ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
-    ['table', 'json'], ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['userReference', 'relationship'], ['polymorphicRelationship', 'json'], ['union', 'json'], ['computed', 'json'], ['generated', 'json'],
+    ['table', 'json'], ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['userReference', 'string'], ['polymorphicRelationship', 'json'], ['union', 'json'], ['computed', 'json'], ['generated', 'json'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
 
@@ -491,6 +491,9 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (Array.isArray(field.defaultValue) && ('minSelections' in field && field.minSelections !== undefined && field.defaultValue.length < field.minSelections || 'maxSelections' in field && field.maxSelections !== undefined && field.defaultValue.length > field.maxSelections)) fail('INVALID_FIELD', `Default selection count is outside the configured limits at "${path}.${field.name}".`)
     if ('minSelections' in field && field.minSelections !== undefined && (!Number.isInteger(field.minSelections) || field.minSelections < 0) || 'maxSelections' in field && field.maxSelections !== undefined && (!Number.isInteger(field.maxSelections) || field.maxSelections < 1)) fail('INVALID_FIELD', `Selection limits at "${path}.${field.name}" must be non-negative integers.`)
     if ('minSelections' in field && 'maxSelections' in field && field.minSelections !== undefined && field.maxSelections !== undefined && field.minSelections > field.maxSelections) fail('INVALID_FIELD', `minSelections exceeds maxSelections at "${path}.${field.name}".`)
+  }
+  if (field.type === 'userReference' && !('relationTo' in field) && (field.hasMany || field.inverse || field.assignment || field.filter)) {
+    fail('INVALID_FIELD', `Native user references at "${path}.${field.name}" are single identity references.`)
   }
   if (isRelationshipField(field) || field.type === 'userReference' && 'relationTo' in field) {
     if (typeof field.relationTo !== 'string' || !field.relationTo.trim()) fail('INVALID_FIELD', `relationTo at "${path}.${field.name}" cannot be empty.`)

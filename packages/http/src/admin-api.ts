@@ -461,6 +461,18 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (modelId) required.push(`model.${permissionSegment(modelId)}:read`)
       return authorizeHumanPermissions(principal, required)
     }
+    if (matched.operation.id === 'lookupActiveIdentities') {
+      if (principal.type !== 'user') return { allowed: false, reason: 'Identity directory lookup requires a signed-in human user.' }
+      const modelId = url.searchParams.get('model')
+      const path = url.searchParams.get('field')
+      const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+      const field = model && path ? nativeUserReferencePermission(model.fields, path) : undefined
+      if (!model || !field) return { allowed: false, reason: 'Identity lookup requires a registered native user-reference field.' }
+      const modelWrite = authorizeHumanPermissions(principal,
+        [`model.${permissionSegment(model.id)}:create`, `model.${permissionSegment(model.id)}:update`], true)
+      if (!modelWrite.allowed) return modelWrite
+      return authorizeHumanPermissions(principal, [fieldPermissionId(model.id, field.path, 'write', field.block)])
+    }
     if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
     if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
@@ -1045,6 +1057,19 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         ...(roleAssignment ? { roleAssignment } : {}), ...(teamId ? { teamId } : {}), ...(withoutTeams === 'true' ? { withoutTeams: true } : {}),
       })
       return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/identity-directory/users', async context => {
+    try {
+      const model = context.req.query('model')
+      const field = context.req.query('field')
+      if (!model || !field) throw new OperationError('INVALID_OPERATION', 'Identity lookup requires a model and native user-reference field.')
+      const query = context.req.query('q')
+      if (query !== undefined && query.length > 120) throw new OperationError('INVALID_OPERATION', 'Identity search accepts at most 120 characters.')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      if (limit > 50) throw new OperationError('INVALID_OPERATION', 'Identity search returns at most 50 users.')
+      const users = await runtime.accessManagement.lookupActiveUsers({ ...(query === undefined ? {} : { query }), limit })
+      return context.json({ contractVersion: 1, users: users.map(({ id, name }) => ({ id, name })) })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/teams', async context => {
@@ -4237,6 +4262,7 @@ function projectField(field: CompiledField): DashboardField {
       label: resolveDashboardText(option.label, 'en') ?? option.value, ...projectDisplayText({ label: option.label }) })) } : {}),
     ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo } : {}),
+    ...(field.nativeUserDirectory ? { nativeUserDirectory: true as const } : {}),
     ...(field.targets ? { targets: [...field.targets] } : {}),
     ...(field.variants ? { variants: field.variants.map(variant => ({ ...variant })) } : {}),
     ...(field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
@@ -5030,10 +5056,30 @@ const roleScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'sele
 
 function isRoleSupportedField(field: CompiledField): boolean {
   if (roleScalarTypes.has(field.type)) return true
+  if (field.type === 'userReference' && field.nativeUserDirectory) return true
   if (field.type === 'relationship') return Boolean(field.relationTo && field.path === field.name)
   if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
   if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
   return false
+}
+
+function nativeUserReferencePermission(fields: readonly CompiledField[], requestedPath: string,
+  permissionPath = '', block?: string): { path: string; block?: string } | undefined {
+  for (const field of fields) {
+    const path = permissionPath ? `${permissionPath}.${field.name}` : field.name
+    if (field.type === 'userReference' && field.nativeUserDirectory && field.path === requestedPath) {
+      return { path, ...(block ? { block } : {}) }
+    }
+    if (field.type === 'group' || field.type === 'array') {
+      const nested = nativeUserReferencePermission(field.fields ?? [], requestedPath, path, block)
+      if (nested) return nested
+    }
+    if (field.type === 'blocks') for (const definition of field.blocks ?? []) {
+      const nested = nativeUserReferencePermission(definition.fields, requestedPath, path, definition.id)
+      if (nested) return nested
+    }
+  }
+  return undefined
 }
 
 function roleCanReadRelationshipTargets(fields: readonly CompiledField[], models: readonly CompiledModel[], grants: readonly string[]): boolean {

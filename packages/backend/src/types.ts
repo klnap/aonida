@@ -286,9 +286,9 @@ export interface RelationshipFilter {
   readonly sourceField: string
 }
 
-/** A CMS-managed user/profile reference stored and authorized as a normal relationship. */
+/** A native identity reference when relationTo is omitted, or a legacy content relationship when supplied. */
 export interface UserReferenceField extends FieldBase<'userReference'> {
-  readonly relationTo: string
+  readonly relationTo?: string
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'

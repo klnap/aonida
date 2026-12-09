@@ -2670,6 +2670,8 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
         onCheckedChange={input.onChange} onBlur={input.onBlur} aria-labelledby={`${controlId}-label`} />} />,
     true,
   ))
+  if (field.type === 'userReference' && field.nativeUserDirectory && !CustomEditor) return <NativeUserReferenceEditor field={field}
+    client={client} modelId={modelId} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
   if (field.type === 'relationship' && !CustomEditor) return <RelationshipEditor field={field}
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
   if (field.type === 'polymorphicRelationship' && !CustomEditor) return <PolymorphicRelationshipEditor field={field}
@@ -3410,6 +3412,45 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
 }
 
 function registerPath(name: string) { return { name: name as Path<FieldValues> } }
+
+function NativeUserReferenceEditor({ field, client, modelId, disabled, describedBy, invalid, renderSurface }: {
+  field: DashboardField; client: DashboardClient; modelId: string; disabled: boolean
+  describedBy?: string | undefined; invalid?: boolean | undefined
+  renderSurface(content: ReactNode, wide: boolean): ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const { control } = useFormContext<FieldValues>()
+  const { field: input } = useController({ control, name: field.name })
+  const [query, setQuery] = useState('')
+  const options = useQuery({
+    queryKey: ['dashboard', 'identity-directory', query],
+    queryFn: ({ signal }) => client.lookupActiveIdentities(modelId, field.path, query, signal),
+    staleTime: 30_000,
+  })
+  const selected = options.data?.find(option => option.id === input.value)
+  return renderSurface(<div className="flex min-w-0 items-center gap-2">
+    <Combobox.Root items={options.data ?? []} value={selected ?? null} disabled={disabled}
+      itemToStringLabel={option => option.name} itemToStringValue={option => option.id}
+      isItemEqualToValue={(option, value) => option.id === value.id}
+      onInputValueChange={setQuery} onValueChange={option => input.onChange(option?.id ?? null)}>
+      <Combobox.Trigger aria-describedby={describedBy} aria-invalid={invalid} ref={input.ref} onBlur={input.onBlur}
+        className="min-w-0" aria-label={field.label ?? field.name}>
+        <span className={selected ? 'truncate' : 'truncate text-muted-foreground'}>
+          {selected?.name ?? (typeof input.value === 'string' ? input.value : t('editor.fields.selectPlaceholder'))}
+        </span>
+      </Combobox.Trigger>
+      <Combobox.Content>
+        <Combobox.Input aria-label={t('editor.fields.searchOptions')} />
+        <Combobox.Empty>{options.isPending ? t('common.status.loading') : t('editor.fields.noMatchingOptions')}</Combobox.Empty>
+        <Combobox.List><Combobox.Collection>{option =>
+          <Combobox.Item key={option.id} value={option}>{option.name}</Combobox.Item>
+        }</Combobox.Collection></Combobox.List>
+      </Combobox.Content>
+    </Combobox.Root>
+    {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || input.value == null}
+      onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+  </div>, false)
+}
 
 function RelationshipEditor({ field, client, locale, disabled, describedBy, invalid, renderSurface }: {
   field: DashboardField; client: DashboardClient; locale?: string | undefined; disabled: boolean

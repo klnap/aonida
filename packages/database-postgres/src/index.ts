@@ -186,6 +186,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              accessControl: postgresAccessControl(tx),
               redirects: postgresRedirects(executor),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
               contentReleases: postgresContentReleases(query => executor.execute(query)),

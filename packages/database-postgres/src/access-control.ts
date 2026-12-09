@@ -113,6 +113,10 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
   }
 
   return {
+    async isActiveUser(userId) {
+      const rows = await db.execute(sql`SELECT 1 FROM public.cms_users WHERE user_id = ${userId} AND status = 'active' FOR SHARE`)
+      return rows.length > 0
+    },
     async listRoles() {
       const rows = await db.execute(sql`SELECT id, name, description, permissions, version, created_at, updated_at
         FROM public.cms_roles ORDER BY lower(name), id`)
