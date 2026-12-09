@@ -47,6 +47,13 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'translation:generate': return t('account.tokens.permission.translate')
     case 'configuration:read': return t('account.tokens.permission.configurationRead')
     case 'configuration:write': return t('account.tokens.permission.configurationWrite')
+    case 'scheduling-settings:read': return t('account.tokens.permission.schedulingSettingsRead')
+    case 'scheduling-settings:write': return t('account.tokens.permission.schedulingSettingsWrite')
+    case 'redirects:read': return t('modules.redirects.readPermission')
+    case 'redirects:create': return t('modules.redirects.createPermission')
+    case 'redirects:update': return t('modules.redirects.updatePermission')
+    case 'redirects:delete': return t('modules.redirects.deletePermission')
+    case 'redirects:resolve': return t('modules.redirects.resolvePermission')
   }
 }
 

@@ -16,6 +16,7 @@ export interface ManagementOperation {
   /** Request body schema name from `managementInputSchemas`. */
   readonly input?: ManagementInputName
   readonly query?: readonly Param[]
+  readonly pathParameterDescriptions?: Readonly<Record<string, string>>
   /** Success response: component schema name. */
   readonly response: string
   readonly status?: 200 | 201
@@ -37,6 +38,10 @@ export const idParam = { name: 'id', description: 'Logical document ID (singleto
 
 
 export const managementOperations: readonly ManagementOperation[] = [
+  { id: 'listRedirects', access: { permission: 'redirects:read' }, method: 'get', path: '/redirects', summary: 'Search and filter native redirect rules.', query: [q('query', { type: 'string', maxLength: 120 }), q('statusCode', { enum: ['301', '302'] }), q('origin', { enum: ['manual', 'automatic'] }), q('enabled', { enum: ['true', 'false'] }), q('sort', { enum: ['source-asc', 'source-desc', 'updated-asc', 'updated-desc'] }), pageParam, q('limit', { type: 'integer', minimum: 1, maximum: 100 })], response: 'RedirectListResponse' },
+  { id: 'createRedirect', access: { permission: 'redirects:create' }, method: 'post', path: '/redirects', summary: 'Create a manual redirect rule.', input: 'redirectCreate', response: 'RedirectResponse', status: 201 },
+  { id: 'updateRedirect', access: { permission: 'redirects:update' }, method: 'put', path: '/redirects/{id}', summary: 'Update a redirect rule with optimistic concurrency.', input: 'redirectUpdate', response: 'RedirectResponse', pathParameterDescriptions: { id: 'Redirect rule identifier.' } },
+  { id: 'deleteRedirect', access: { permission: 'redirects:delete' }, method: 'delete', path: '/redirects/{id}', summary: 'Delete a redirect rule. Historical sources are not reclaimed automatically.', response: 'RedirectDeleteResponse', pathParameterDescriptions: { id: 'Redirect rule identifier.' } },
   { id: 'getSchedulingSettings', access: { permission: 'scheduling-settings:read' }, method: 'get', path: '/scheduling-settings', summary: 'Read project scheduling defaults.', response: 'SchedulingSettingsResponse' },
   { id: 'updateSchedulingSettings', access: { permission: 'scheduling-settings:write' }, method: 'put', path: '/scheduling-settings', summary: 'Update the project default scheduling time zone for new schedules.', input: 'schedulingSettingsUpdate', response: 'SchedulingSettingsResponse' },
   { id: 'getProject', access: { permission: 'schema:read' }, method: 'get', path: '/project', summary: 'Project state, locale registry and supported operation names.', response: 'ProjectResponse' },

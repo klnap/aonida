@@ -37,7 +37,8 @@ function literalCatalog(node: ts.Expression): unknown {
 }
 
 const modules: { id: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
-for await (const file of new Bun.Glob('{modules,apps}/**/*.{ts,tsx}').scan()) {
+for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/backend/src/**/*.{ts,tsx}']) {
+for await (const file of new Bun.Glob(pattern).scan()) {
   const contents = await readFile(file, 'utf8')
   if (!contents.includes('dashboardTranslations')) continue
   const source = ts.createSourceFile(file, contents, ts.ScriptTarget.Latest, true)
@@ -55,6 +56,7 @@ for await (const file of new Bun.Glob('{modules,apps}/**/*.{ts,tsx}').scan()) {
     ts.forEachChild(node, visitModule)
   }
   visitModule(source)
+}
 }
 const moduleResources = resolveDashboardI18n(undefined, modules).moduleTranslations
 const english = { ...builtInDashboardTranslations.en, ...moduleResources.en }

@@ -11,6 +11,7 @@ export const permissions = [
   'publication:schedule-manage', 'publication:schedule-manage-any', 'publication:schedule-retry', 'revisions:read', 'revisions:restore',
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
   'translation:generate', 'configuration:read', 'configuration:write', 'scheduling-settings:read', 'scheduling-settings:write',
+  'redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve',
 ] as const
 export type Permission = typeof permissions[number]
 

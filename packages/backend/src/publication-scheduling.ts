@@ -33,7 +33,7 @@ export interface PublicationScheduleAPI {
   create(input: PublicationScheduleInput, actorId: string): Promise<PublicationSchedule>
   get(id: string): Promise<PublicationSchedule | null>
   list(input?: { readonly limit?: number; readonly before?: string; readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }): Promise<readonly PublicationSchedule[]>
-  update(id: string, input: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string }, actorId: string): Promise<PublicationSchedule>
+  update(id: string, input: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string | null }, actorId: string): Promise<PublicationSchedule>
   cancel(id: string, expectedVersion: number, actorId: string): Promise<PublicationSchedule>
   retry(id: string, expectedVersion: number, actorId: string): Promise<PublicationSchedule>
 }

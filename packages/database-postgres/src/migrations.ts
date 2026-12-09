@@ -13,6 +13,7 @@ import { databaseOf } from './orm/index.js'
 import { jobsSchemaStatements } from './jobs-schema.js'
 import { publicationSchedulesSchemaStatements } from './publication-schedules-schema.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
+import { redirectsSchemaStatements } from './redirects-schema.js'
 
 /**
  * Migration history. Every application owns a folder of immutable history:
@@ -261,7 +262,11 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     }
     const [publicationTables] = await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_publication_schedule') IS NOT NULL AS schedules`)
     const publicationStatements = publicationTables?.schedules ? [] : publicationSchedulesSchemaStatements
-    if (!hierarchical.length) return [...split(diff.up), ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
+    const [redirectTables] = options.schema.redirects
+      ? await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_redirect_rule') IS NOT NULL AS rules`)
+      : [undefined]
+    const redirectStatements = options.schema.redirects && !redirectTables?.rules ? redirectsSchemaStatements : []
+    if (!hierarchical.length) return [...split(diff.up), ...jobStatements, ...jobUpgradeStatements, ...publicationStatements, ...redirectStatements]
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT
       to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS settings,
@@ -273,7 +278,7 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
       ? new Set((await db.execute(sql`SELECT model FROM cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
     const roots = hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements)
-    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots, ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
+    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots, ...jobStatements, ...jobUpgradeStatements, ...publicationStatements, ...redirectStatements]
   } finally { await orm.close() }
 }
 

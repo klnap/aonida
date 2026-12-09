@@ -1,11 +1,11 @@
 import type { ContentAPI } from './index.js'
-import { ContentError, CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_LIMITS } from './types.js'
+import { ContentError, CONTENT_LOCALIZATION_PATH, CONTENT_REDIRECT_PATH, CONTENT_QUERY_LIMITS } from './types.js'
 import type { ContentQueryRequest } from './types.js'
 
-export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH } from './types.js'
+export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH } from './types.js'
 
 /** Mount at CONTENT_QUERY_PATH in any server that supports standard Request and Response objects. */
-export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> & Partial<Pick<ContentAPI, 'getLocalizationConfig'>>): (request: Request) => Promise<Response> {
+export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> & Partial<Pick<ContentAPI, 'getLocalizationConfig' | 'resolveRedirect'>>): (request: Request) => Promise<Response> {
   return async request => {
     const requestId = crypto.randomUUID()
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(CONTENT_QUERY_LIMITS.requestMs)])
@@ -26,6 +26,17 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
         const localization = await content.getLocalizationConfig()
         signal.throwIfAborted()
         return Response.json(localization, { headers: { ...headers, 'Cache-Control': 'no-store' } })
+      }
+      if (url.pathname === CONTENT_REDIRECT_PATH) {
+        if (request.method !== 'GET') return problem(405, 'METHOD_NOT_ALLOWED', 'This endpoint accepts GET requests.', undefined, 'GET')
+        if (!content.resolveRedirect) return problem(404, 'NOT_PUBLIC', 'Redirect lookup is not enabled.')
+        if ([...url.searchParams.keys()].some(key => key !== 'path') || url.searchParams.getAll('path').length !== 1) {
+          return problem(400, 'INVALID_REQUEST', 'Redirect lookup requires exactly one path parameter.')
+        }
+        signal.throwIfAborted()
+        const result = await untilAbort(content.resolveRedirect(url.searchParams.get('path')!, signal), signal)
+        signal.throwIfAborted()
+        return Response.json(result, { headers })
       }
       let serialized: string
       if (request.method === 'GET') {

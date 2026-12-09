@@ -234,6 +234,8 @@ export const en = {
         translate: 'Generate translations',
         configurationRead: 'Read configuration',
         configurationWrite: 'Apply configuration',
+        schedulingSettingsRead: 'Read scheduling settings',
+        schedulingSettingsWrite: 'Manage scheduling settings',
       },
     },
     apps: {

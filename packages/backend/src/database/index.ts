@@ -11,6 +11,10 @@ export type {
   OutboxFailurePage,
   OutboxRetryResult,
   OutboxStatus,
+  RedirectDatabaseOperations,
+  RedirectListQuery,
+  RedirectRecord,
+  RedirectRecordInput,
   JobsDatabaseOperations,
   StoredJobExecution,
   StoredJobAttempt,
@@ -70,7 +74,7 @@ export type { CommentStorage } from '../comments/storage.js'
 
 export { contentFieldUsage } from '../content/database.js'
 
-export type { ContentChangedEvent, LocalizationChangedEvent, OutboxEvent, PublicContentEvent } from '../content/outbox.js'
+export type { ContentChangedEvent, LocalizationChangedEvent, RedirectChangedEvent, OutboxEvent, PublicContentEvent } from '../content/outbox.js'
 
 export { filterGroups } from '../filter-expression.js'
 export { mediaFilterComparison } from '../media/catalog.js'

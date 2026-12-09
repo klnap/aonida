@@ -41,9 +41,23 @@ export interface LocalizationChangedEvent {
   }
 }
 
+export interface RedirectChangedEvent {
+  readonly specversion: '1.0'
+  readonly id: string
+  readonly source: string
+  readonly type: 'tbd.cms.redirect.changed.v1'
+  readonly time: string
+  readonly subject: `redirect/${string}`
+  readonly data: {
+    readonly change: 'created' | 'updated' | 'removed'
+    readonly before: { readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
+    readonly after: { readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
+  }
+}
+
 /** @deprecated Use ContentChangedEvent when consuming document-only effects. */
 export type PublicContentEvent = ContentChangedEvent
-export type OutboxEvent = ContentChangedEvent | LocalizationChangedEvent
+export type OutboxEvent = ContentChangedEvent | LocalizationChangedEvent | RedirectChangedEvent
 
 export interface TransactionalOutbox {
   readonly source: string

@@ -77,6 +77,8 @@ export interface CompiledModel {
 
 export interface CompiledSchema {
   readonly version: 1
+  /** Optional package-owned persistence capabilities requested by registered native modules. */
+  readonly redirects?: true
   readonly translationDrift?: { readonly sourceLocale: string }
   readonly models: readonly CompiledModel[]
 }
@@ -187,6 +189,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
   }
   return {
     version: 1,
+    ...(config.modules?.some(module => module.id === 'redirects' && module.redirects !== undefined) ? { redirects: true as const } : {}),
     ...(translationDrift ? { translationDrift: { sourceLocale: canonicalLocaleCode(translationDrift.sourceLocale) } } : {}),
     models: compiledModels,
   }

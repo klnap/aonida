@@ -172,6 +172,7 @@ export interface DatabaseContentIntegrity {
 }
 
 export interface DatabaseOperations {
+  readonly redirects?: RedirectDatabaseOperations
   readonly hierarchy?: HierarchyDatabaseOperations
   readonly localization?: LocalizationDatabaseOperations
   readonly comments?: import('../comments/storage.js').CommentStorage
@@ -301,7 +302,49 @@ export interface DatabaseTransaction extends DatabaseConnectionContext {
   savepoint?<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
 }
 
+/** Module-owned redirect persistence. Every graph mutation must hold the transaction-scoped graph lock. */
+export interface RedirectDatabaseOperations {
+  lockGraph(): Promise<void>
+  findBySource(sourcePath: string): Promise<RedirectRecord | null>
+  findById(id: string): Promise<RedirectRecord | null>
+  resolve(sourcePath: string): Promise<Pick<RedirectRecord, 'destinationPath' | 'statusCode'> | null>
+  list(input: RedirectListQuery): Promise<{ readonly items: readonly RedirectRecord[]; readonly total: number }>
+  create(input: RedirectRecordInput): Promise<RedirectRecord>
+  update(id: string, input: RedirectRecordInput, expectedUpdatedAt?: string): Promise<RedirectRecord | null>
+  delete(id: string): Promise<boolean>
+  isReadCommitted(): Promise<boolean>
+}
+export interface RedirectRecord {
+  readonly id: string
+  readonly sourcePath: string
+  readonly destinationPath: string
+  readonly statusCode: 301 | 302
+  readonly enabled: boolean
+  readonly origin: 'manual' | 'automatic'
+  readonly notes?: string
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface RedirectRecordInput {
+  readonly sourcePath: string
+  readonly destinationPath: string
+  readonly statusCode: 301 | 302
+  readonly enabled: boolean
+  readonly origin: 'manual' | 'automatic'
+  readonly notes?: string
+}
+export interface RedirectListQuery {
+  readonly query?: string
+  readonly statusCode?: 301 | 302
+  readonly origin?: 'manual' | 'automatic'
+  readonly enabled?: boolean
+  readonly sort?: 'source-asc' | 'source-desc' | 'updated-asc' | 'updated-desc'
+  readonly page: number
+  readonly limit: number
+}
+
 export interface DatabaseAdapter {
+  readonly redirects?: RedirectDatabaseOperations
   /** Native role and user-role persistence. Better Auth continues to own credentials and sessions. */
   readonly accessControl?: AccessControlDatabaseOperations
   readonly editorialFeed?: (query: import('../editorial-feed.js').EditorialFeedQuery) => Promise<readonly import('../editorial-feed.js').EditorialFeedEntry[]>

@@ -330,6 +330,20 @@ export interface Module {
   readonly hooks?: readonly OperationHookRegistration[]
   /** Trusted server-side background handlers contributed by this module. */
   readonly jobs?: readonly JobDefinition[]
+  /** Configuration for the optional native Redirects module (module id must be `redirects`). */
+  readonly redirects?: RedirectsConfiguration
+}
+
+export type RedirectPathOptions<TDocument extends Record<string, unknown> = Record<string, unknown>> =
+  | { readonly path: string; readonly paths?: never; readonly getPath?: never }
+  | { readonly path?: never; readonly paths: Readonly<Record<string, string>>; readonly getPath?: never }
+  | { readonly path?: never; readonly paths?: never; readonly getPath: (context: { readonly document: TDocument; readonly locale?: string }) => string | null }
+
+export interface RedirectsConfiguration {
+  /** Model and singleton IDs explicitly mapped to their complete public URL path. */
+  readonly paths?: Readonly<Record<string, RedirectPathOptions>>
+  /** Explicit prefixes per locale; omitted locales do not receive a generated redirect. */
+  readonly localePrefixes?: Readonly<Record<string, string>>
 }
 
 /** A minimal runtime parser keeps job payload validation independent of a schema library. */
@@ -468,6 +482,8 @@ export interface ContentAPIOptions {
    * for assets the deployment has made anonymously deliverable.
    */
   readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }) => string | undefined
+  /** Exposes enabled redirect resolution to the explicitly public Content API when the Redirects module is registered. */
+  readonly redirectsPublic?: boolean
 }
 
 export interface MediaUploadInput {

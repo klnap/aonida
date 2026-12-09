@@ -41,6 +41,7 @@ export const managementCapabilities = [
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
+  'redirects.list', 'redirects.create', 'redirects.update', 'redirects.delete',
 ] as const
 export type ManagementCapability = typeof managementCapabilities[number]
 
@@ -446,6 +447,8 @@ type ManagementInputMap = {
   mediaUpdate: ManagementMediaUpdateInput
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
+  redirectCreate: Omit<import('./database/types.js').RedirectRecordInput, 'origin'>
+  redirectUpdate: Omit<import('./database/types.js').RedirectRecordInput, 'origin'> & { readonly expectedUpdatedAt: string }
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
   jobAction: Record<string, never>

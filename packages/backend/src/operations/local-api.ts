@@ -11,6 +11,7 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import { createJobTransactionAPI } from '../jobs-runtime.js'
+import { persistAutomaticRedirect, resolveConfiguredPath, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey } from '../redirects.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
@@ -37,6 +38,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const modelMap = new Map(schema.models.map(model => [model.id, model]))
   const hooks = modules.flatMap(module => module.hooks ?? [])
   const jobDefinitions = modules.flatMap(module => module.jobs ?? [])
+  const redirectsConfiguration = modules.find(module => module.id === 'redirects')?.redirects
   const validateCustomField = (field: import('../schema.js').CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })
   for (const registration of hooks) if (!modelMap.has(registration.model)) {
@@ -210,6 +212,21 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
     const afterPublished = action === 'content.publish' || action === 'content.unpublish' ? await read(resourceId, 'published') : null
+    if (action === 'content.publish' && redirectsConfiguration?.paths?.[model.id] && beforePublished && afterPublished) {
+      const store = db.redirects
+      if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
+      if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
+      const pathOptions = redirectsConfiguration.paths[model.id]!
+      const previousPath = resolveConfiguredPath(pathOptions, contentData(model, beforePublished) as Record<string, unknown>, locale, redirectsConfiguration.localePrefixes)
+      const publishedPath = resolveConfiguredPath(pathOptions, contentData(model, afterPublished) as Record<string, unknown>, locale, redirectsConfiguration.localePrefixes)
+      if (previousPath && publishedPath) {
+        const from = normalizeRedirectSourcePath(previousPath)
+        const to = normalizeRelativeRedirectPath(publishedPath)
+        if (redirectRequestKey(from) !== redirectRequestKey(to)) {
+          await persistAutomaticRedirect(store, from, to, db.outbox)
+        }
+      }
+    }
     if (afterDocument && !['content.publish', 'content.unpublish'].includes(action)) {
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))

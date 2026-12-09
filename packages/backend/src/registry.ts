@@ -549,10 +549,11 @@ export function validateConfig(config: Config): void {
   if (!config || !Array.isArray(config.models)) fail('INVALID_CONFIG', 'Config must include a models array.')
   if (config.contentAPI !== undefined) {
     const options = config.contentAPI
-    if (!isObject(options) || Object.keys(options).some(key => !['cursorSecret', 'publicMediaUrl', 'publicMediaCollections'].includes(key)) ||
+    if (!isObject(options) || Object.keys(options).some(key => !['cursorSecret', 'publicMediaUrl', 'publicMediaCollections', 'redirectsPublic'].includes(key)) ||
         options.cursorSecret !== undefined && (typeof options.cursorSecret !== 'string' || new TextEncoder().encode(options.cursorSecret).byteLength < 32) ||
-        options.publicMediaUrl !== undefined && typeof options.publicMediaUrl !== 'function') {
-      fail('INVALID_CONFIG', 'Content API cursorSecret must contain at least 32 bytes and publicMediaUrl must be a function.')
+        options.publicMediaUrl !== undefined && typeof options.publicMediaUrl !== 'function' ||
+        options.redirectsPublic !== undefined && typeof options.redirectsPublic !== 'boolean') {
+      fail('INVALID_CONFIG', 'Content API configuration contains an invalid cursorSecret, publicMediaUrl, or redirectsPublic value.')
     }
     const collections = options.publicMediaCollections
     if (collections !== undefined && (!Array.isArray(collections) || new Set(collections).size !== collections.length ||

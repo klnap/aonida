@@ -11,6 +11,7 @@ import { postgresSearch } from './search.js'
 import { postgresJobs } from './jobs.js'
 import { postgresPublicationSchedules } from './publication-schedules.js'
 import { postgresContentReleases } from './content-releases.js'
+import { postgresRedirects } from './redirects.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
@@ -101,12 +102,14 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
   const localization = makeLocalization(observeQueries(db, options.onQuery), models)
   const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
   const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const redirects = postgresRedirects(observeQueries(db, options.onQuery))
   return {
     id: 'postgres',
     capabilities,
     accessControl: postgresAccessControl(db),
     documents,
     hierarchy,
+    redirects,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     jobs,
@@ -173,6 +176,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
             const executor = observeQueries(tx, options.onQuery)
             return {
               ...makeOperations(executor, models, operation => operation(executor)),
+              redirects: postgresRedirects(executor),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
               contentReleases: postgresContentReleases(query => executor.execute(query)),
               ...(outbox ? { outbox: {

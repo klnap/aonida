@@ -41,11 +41,13 @@ export interface PostgresModelSchema {
 }
 
 export interface PostgresSchema {
+  readonly redirects?: true
   readonly models: readonly PostgresModelSchema[]
 }
 
 export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes'])
+  if (schema.redirects) tableNames.add('cms_redirect_rule')
   if (schema.models.some(model => model.upload)) {
     for (const table of ['media_references', 'media_objects', 'media_renditions', 'media_index_state']) tableNames.add(table)
   }
@@ -90,7 +92,7 @@ export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
       throw new OperationError('INVALID_FIELD', `Relationship "${entry.model.id}.${column.fieldPath?.join('.')}" targets missing model "${column.relationTo}".`)
     }
   }
-  return { models }
+  return { models, ...(schema.redirects ? { redirects: true as const } : {}) }
 }
 
 function makeTable(model: CompiledModel, name: string, kind: 'document' | 'localized'): PhysicalTable {

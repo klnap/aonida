@@ -4,6 +4,13 @@ export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'NOT_PUBLIC
   'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
 
 export const CONTENT_QUERY_PATH = '/api/content/v1/query'
+export const CONTENT_REDIRECT_PATH = '/api/content/v1/redirects'
+export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
+
+export interface ContentRedirectResult {
+  readonly destinationPath: string
+  readonly statusCode: 301 | 302
+}
 
 export interface PublicQueryField {
   name: string
