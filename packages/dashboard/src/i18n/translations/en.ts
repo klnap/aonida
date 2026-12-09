@@ -929,6 +929,8 @@ export const en = {
       today: 'Today',
       now: 'Now',
       clearDate: 'Clear',
+      searchOptions: 'Search options',
+      noMatchingOptions: 'No matching options.',
       array: {
         actions: 'Actions',
         pasteNew: 'Paste as new items',

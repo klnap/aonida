@@ -33,6 +33,7 @@ import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
+import { Combobox } from '../../components/ui/combobox.js'
 import { Switch } from "../../components/ui/switch.js"
 import { Tabs } from "../../components/ui/tabs.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
@@ -2563,15 +2564,26 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
       rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
     : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const current = field.options?.find(option => option.value === input.value)
-      return <Select disabled={disabled} value={current ? `option:${current.value}` : 'empty'}
-        onValueChange={value => input.onChange(value === 'empty' ? '' : value.slice('option:'.length))}>
-        <Select.Trigger {...a11y} data-editorial-control ref={input.ref} onBlur={input.onBlur}><Select.Value /></Select.Trigger>
-        <Select.Content>
-          <Select.Item value="empty">{t('editor.fields.selectPlaceholder')}</Select.Item>
-          {field.options?.map(option => <Select.Item key={option.value} value={`option:${option.value}`}>{option.label}</Select.Item>)}
-        </Select.Content>
-      </Select>
+      const options = field.options ?? []
+      const current = options.find(option => option.value === input.value) ?? null
+      return <div className="flex min-w-0 items-center gap-2">
+        <Combobox.Root items={options} value={current} disabled={disabled}
+          itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
+          isItemEqualToValue={(option, value) => option.value === value.value}
+          filter={(option, query) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
+          onValueChange={option => input.onChange(option?.value ?? null)}>
+          <Combobox.Trigger {...a11y} data-editorial-control ref={input.ref} onBlur={input.onBlur}
+            aria-labelledby={`${controlId}-label ${controlId}-selected`} className="min-w-0">
+            <span id={`${controlId}-selected`} className={current ? 'truncate' : 'truncate text-muted-foreground'}>{current?.label ?? t('editor.fields.selectPlaceholder')}</span>
+          </Combobox.Trigger>
+          <Combobox.Content>
+            <Combobox.Input aria-label={t('editor.fields.searchOptions')} placeholder={t('editor.fields.searchOptions')} />
+            <Combobox.Empty>{t('editor.fields.noMatchingOptions')}</Combobox.Empty>
+            <Combobox.List><Combobox.Collection>{option => <Combobox.Item key={option.value} value={option}>{option.label}</Combobox.Item>}</Combobox.Collection></Combobox.List>
+          </Combobox.Content>
+        </Combobox.Root>
+        {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+      </div>
     }} /> : field.type === 'datetime' || field.type === 'date' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = typeof input.value === 'string' ? input.value : ''
       const localValue = field.type === 'datetime' ? toLocalDateTime(current) : current
