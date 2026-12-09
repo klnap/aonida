@@ -3,6 +3,7 @@ import { icons } from '../../components/icons.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
+import { focusAdjacentGridElement, gridCellSurfaceClassName } from '../../components/data-grid-primitives.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { CurrencyInput } from '../../components/ui/currency-input.js'
@@ -300,16 +301,16 @@ export function SpreadsheetCell({ model, document, field, locale, referenceLocal
   }, [active])
   const focusTrigger = () => requestAnimationFrame(() => element.current?.querySelector<HTMLElement>('[data-cell-trigger]')?.focus())
   const moveFocus = (direction: 1 | -1) => {
-    const cells = [...(element.current?.closest('table')?.querySelectorAll<HTMLElement>('[data-spreadsheet-cell]') ?? [])]
-    const index = cells.indexOf(element.current!)
-    const next = index === -1 ? undefined : cells[index + direction]?.querySelector<HTMLButtonElement>('[data-cell-trigger]:not(:disabled)')
-    if (next) next.click()
-    else focusTrigger()
+    const root = element.current?.closest('table')
+    const current = element.current
+    const moved = root && current && focusAdjacentGridElement(root, current, '[data-spreadsheet-cell]', direction,
+      cell => cell.querySelector<HTMLButtonElement>('[data-cell-trigger]:not(:disabled)')?.click())
+    if (!moved) focusTrigger()
   }
   return <div ref={element} tabIndex={active && !active.base ? -1 : undefined}
     data-active-spreadsheet-cell={active ? '' : undefined}
     data-spreadsheet-cell={editable && !change?.pending ? '' : undefined}
-    className="flex h-8 w-40 items-center gap-1 sm:w-48">
+    className={`${gridCellSurfaceClassName} flex h-8 w-40 items-center gap-1 sm:w-48`}>
     {active?.base ? <CellInput key={active.base.version} draft={active} describedBy={change?.error ? issueId : undefined} sheet={sheet}
       onCommit={direction => { if (sheet.commit()) { if (direction) moveFocus(direction); else focusTrigger() } }}
       onCancel={() => { sheet.cancel(); focusTrigger() }} />

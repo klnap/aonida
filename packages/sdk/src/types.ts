@@ -1,4 +1,4 @@
-import type { PublicQueryField, PublicQuerySchema } from './contracts.js'
+import type { DynamicTableValue, PublicQueryField, PublicQuerySchema, PublicTableColumn } from './contracts.js'
 import type { ContentMediaField, JsonValue } from './contracts.js'
 import type { MediaCrop, MediaFocalPoint, MediaFraming } from './contracts.js'
 import type { TableOfContentsItem } from './contracts.js'
@@ -60,6 +60,12 @@ type Sort<F extends Fields> = SortKey<F> | readonly [SortKey<F>, ...SortKey<F>[]
 
 type Scalar<F> = F extends { dataType: 'number' } ? number : F extends { dataType: 'boolean' } ? boolean : string
 type Value<F> = F extends { options: readonly (infer Option extends string)[] } ? Option : Scalar<F>
+type TableColumnValue<C> = C extends { dataType: 'number' } ? number : C extends { dataType: 'boolean' } ? boolean
+  : C extends { options: readonly (infer Option extends string)[] } ? Option : string
+type FixedTableCells<C extends readonly PublicTableColumn[]> = { [K in C[number] as K['name']]?: TableColumnValue<K> | null }
+type TableValue<F> = F extends { columns: infer C extends readonly PublicTableColumn[] }
+  ? { readonly columns: C; readonly rows: readonly { readonly id: `row_${string}`; readonly cells: FixedTableCells<C> }[] }
+  : DynamicTableValue
 type Operators<F> = F extends { filter: readonly (infer Op extends string)[] } ? Op : never
 type Predicate<Op extends string, V> = NonEmpty<{
   readonly [K in Op]?: K extends 'in' ? readonly [V | null, ...(V | null)[]]
@@ -125,6 +131,7 @@ type FieldResult<S extends ContentSchemaDefinition, F, P> = (
   : F extends { type: 'array' } ? RecordResult<S, Children<F>, P>[]
   : F extends { type: 'group' } ? RecordResult<S, Children<F>, P>
   : F extends { type: 'blocks' } ? BlockResult<S, Blocks<F>, P>[]
+  : F extends { type: 'table' } ? TableValue<F>
   : Value<F>
 ) | (F extends { nullable: false } ? never : null)
 type RelationResult<S extends ContentSchemaDefinition, F, P> = P extends true | undefined

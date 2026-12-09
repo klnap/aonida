@@ -94,6 +94,8 @@ function describePath(path: readonly DiffPathSegment[], t: TFunction<'dashboard'
     if (segment.type === 'field') return segment.name
     if (segment.type === 'richTextNode') return segment.nodeType
     if (segment.type === 'richTextText') return t('history.values.textRun', { count: segment.index + 1 })
+    if (segment.type === 'tableColumn') return t('history.values.tableColumn', { id: segment.id })
+    if (segment.type === 'tableCell') return t('history.values.tableCell', { row: segment.rowId, column: segment.columnId })
     return t('history.values.item', { id: segment.id })
   }).join(' / ')
 }

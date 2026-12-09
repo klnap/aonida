@@ -52,15 +52,16 @@ export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSe
 export { searchFilename } from './search.js'
 
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
-export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, UploadOptions } from './types.js'
+export { table } from './types.js'
+export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, TableColumnField, TableColumnType, TableField, UploadOptions } from './types.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
 export { OperationError as CMSError } from './errors.js'
-export { createArrayItemId, createBlockInstanceId, createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from './identity.js'
+export { createArrayItemId, createBlockInstanceId, createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, createTableColumnId, createTableRowId, isDocumentId } from './identity.js'
 export { hierarchySegment } from './hierarchy.js'
 export { compareRanks, rankBetween, rebalanceRanks, ORDERABLE_RANK_GAP, ORDERABLE_RANK_MIN, ORDERABLE_RANK_MAX, ORDERABLE_RANK_MAX_DIGITS } from './orderable.js'
-export type { ArrayItemId, BlockInstanceId, DocumentId, LocalizedDocumentId, OperationId, OperationRecordId, RevisionId } from './identity.js'
+export type { ArrayItemId, BlockInstanceId, DocumentId, LocalizedDocumentId, OperationId, OperationRecordId, RevisionId, TableColumnId, TableRowId } from './identity.js'
 export { FieldRegistry, ModelRegistry, ModuleRegistry }
 export { BlockRegistry }
 export { compileLogicalSchema }

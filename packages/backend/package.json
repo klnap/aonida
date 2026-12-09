@@ -74,6 +74,10 @@
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"
     },
+    "./ui/table": {
+      "types": "./dist/ui/table.d.ts",
+      "import": "./dist/ui/table.js"
+    },
     "./ui/react": {
       "types": "./dist/ui/react.d.ts",
       "import": "./dist/ui/react.js"

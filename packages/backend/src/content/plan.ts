@@ -366,6 +366,10 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
     }
     return { name: field.name, field, mode: 'value', ...(selection?.toc === true ? { toc: true } : {}) }
   }
+  if (field.type === 'table') {
+    if (selection) invalid('Structured tables must be selected as a complete field.', key, path)
+    return { name: field.name, field, mode: 'value' }
+  }
   if (field.type === 'group' || field.type === 'array') {
     const publicChildren = (field.fields ?? []).filter(child => isPublicContentProjectionField(schema, child))
     let childSelection: ContentSelect | undefined
@@ -655,6 +659,7 @@ export function isPublicContentField(field: CompiledField, capability?: 'filter'
   const access = field.content as ContentFieldAccess | undefined
   if (!access?.public) return false
   if (capability === undefined) return true
+  if (field.type === 'table') return false
   if (capability === 'filter') return (access.filter?.length ?? 0) > 0
   if (capability === 'sort') return access.sort === true
   return access.search === true
@@ -665,7 +670,7 @@ export function isPublicContentSortField(field: CompiledField): boolean {
 }
 
 export function isPublicContentProjectionField(schema: CompiledSchema, field: CompiledField): boolean {
-  if (!isPublicContentField(field) || field.type === 'mediaFraming' || field.dataType === 'json' && field.type !== 'assetUsage') return false
+  if (!isPublicContentField(field) || field.type === 'mediaFraming' || field.dataType === 'json' && field.type !== 'assetUsage' && field.type !== 'table') return false
   if (field.type === 'assetUsage' && !(field.content?.media?.length)) return false
   if (field.type === 'relationship') return schema.models.some(model => model.id === field.relationTo && model.contentPublic)
   return true

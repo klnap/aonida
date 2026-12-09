@@ -224,6 +224,9 @@ export interface ManagementFieldSchema {
     readonly description?: ManagementText
     readonly fields: readonly ManagementFieldSchema[]
   }[]
+  readonly columns?: readonly ManagementFieldSchema[]
+  readonly allowedColumnTypes?: readonly import('./types.js').TableColumnType[]
+  readonly maxColumns?: number
 }
 
 /** Compiled schema description. Runtime validators remain authoritative for writes. */
@@ -706,6 +709,9 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.content ? { content: managementContentAccess(field.content) } : {}),
     ...(field.fields ? { fields: field.fields.map(managementField) } : {}),
     ...(field.blocks ? { blocks: field.blocks.map(managementBlock) } : {}),
+    ...(field.columns ? { columns: field.columns.map(managementField) } : {}),
+    ...(field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
+    ...(field.type === 'table' ? { maxColumns: field.maxColumns ?? 100, maxRows: field.maxRows ?? 1000 } : {}),
   }
 }
 

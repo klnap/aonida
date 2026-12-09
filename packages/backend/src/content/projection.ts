@@ -49,6 +49,32 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
     return null
   }
 
+  function projectTable(value: JsonValue, field: NonNullable<ContentProjection['fields'][number]['field']>, view: View, collecting: boolean): JsonValue {
+    if (!record(value) || !Array.isArray(value.rows)) return value
+    const dynamicColumns = Array.isArray(value.columns) ? value.columns : []
+    const linkColumns = new Set<string>()
+    for (const column of field.columns ?? []) if (column.type === 'link') linkColumns.add(column.name)
+    for (const column of dynamicColumns) if (record(column) && column.type === 'link' && typeof column.id === 'string') linkColumns.add(column.id)
+    const fixedColumns = field.columns?.map(column => ({
+      name: column.name,
+      label: typeof column.label === 'string' ? column.label : column.name,
+      type: column.type,
+      dataType: column.dataType,
+      required: column.required,
+      ...(column.min !== undefined ? { min: column.min } : {}), ...(column.max !== undefined ? { max: column.max } : {}),
+      ...(column.minLength !== undefined ? { minLength: column.minLength } : {}), ...(column.maxLength !== undefined ? { maxLength: column.maxLength } : {}),
+      ...(column.options ? { options: column.options.map(option => option.value) } : {}),
+    }))
+    if (!linkColumns.size) return fixedColumns ? { ...value, columns: fixedColumns } : value
+    const rows = value.rows.map(row => {
+      if (!record(row) || !record(row.cells)) return row
+      const cells = { ...row.cells }
+      for (const id of linkColumns) if (typeof cells[id] === 'string') cells[id] = link(cells[id] as string, view, collecting)
+      return { ...row, cells }
+    })
+    return { ...value, ...(fixedColumns ? { columns: fixedColumns } : {}), rows }
+  }
+
   function requestMedia(ref: Reference): void {
     const model = mediaModels.get(ref.model)
     if (!publicUrl || !model?.upload) return
@@ -178,6 +204,7 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
         }
         output[item.name] = Array.isArray(entry) ? entry.map(nestedRecord) : nestedRecord(entry)
       } else if (field?.type === 'assetUsage') output[item.name] = publicUsage(entry, field.relationTo, item.media ?? mediaFields, collecting)
+      else if (field?.type === 'table') output[item.name] = projectTable(entry, field, view, collecting)
       else if (field?.type === 'richText') {
         if (record(entry) && entry.$contentLimit === true) throw new ContentError(422, 'QUERY_LIMIT', 'Rich text exceeds the field size limit.', { limit: CONTENT_QUERY_LIMITS.richTextBytes })
         const extensions = (field.richTextFeatures ?? []).flatMap(feature => richTextFeatures.get(feature) ?? [])

@@ -176,6 +176,17 @@ export interface RelationshipField extends FieldBase<'relationship'> {
   readonly assignment?: 'non-overlapping'
 }
 
+export type TableColumnField = TextField | NumberField | CheckboxField | SelectField | DateField | LinkField
+export type TableColumnType = 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'date' | 'datetime' | 'link'
+
+export interface TableField extends FieldBase<'table'> {
+  /** Omit columns to let editors manage a safe, serializable scalar schema. */
+  readonly columns?: readonly TableColumnField[]
+  readonly maxColumns?: number
+  readonly maxRows?: number
+  readonly allowedColumnTypes?: readonly TableColumnType[]
+}
+
 export interface CustomField extends FieldBase {
   readonly type: string
 }
@@ -196,7 +207,13 @@ export type Field =
   | ArrayField
   | BlocksField
   | RelationshipField
+  | TableField
   | CustomField
+
+/** Define a native structured table field. Omit columns for an editor-managed schema. */
+export function table<T extends Omit<TableField, 'type'>>(options: T): T & { readonly type: 'table' } {
+  return { ...options, type: 'table' }
+}
 
 export interface BaseModel {
   readonly id: string

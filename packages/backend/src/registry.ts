@@ -58,6 +58,11 @@ export class FieldRegistry {
     validateFieldConfiguration(field, definition, path)
     definition.validate?.(field)
     if (isGroupField(field) || isArrayField(field)) validateNestedFields(field.fields, modelId, `${path}.${field.name}`, active, this)
+    if (field.type === 'table' && 'columns' in field && field.columns) for (const column of field.columns) {
+      const columnPath = `${path}.${field.name}.columns`
+      this.validate(column, modelId, columnPath, active)
+      validateTableColumnDefault(column, columnPath)
+    }
     if (isBlocksField(field)) {
       const blockIds = new Set<string>()
       for (const block of field.blocks) {
@@ -208,7 +213,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
     ['text', 'string'], ['textarea', 'string'], ['identifier', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
     ['select', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
-    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
+    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['table', 'json'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
 
@@ -339,6 +344,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
+    table: ['columns', 'maxColumns', 'maxRows', 'allowedColumnTypes'],
     relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
@@ -379,6 +385,10 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     }
   }
   if (field.defaultValue !== undefined && ['array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `defaultValue is not supported for ${field.type} field "${path}.${field.name}" until the Operations Engine can assign stable item identities.`)
+  if (field.type === 'table') validateTableField(field as import('./types.js').TableField, path, definition, (column, columnPath) => {
+    const tableColumnTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'])
+    if (!tableColumnTypes.has(column.type)) fail('INVALID_FIELD', `Unsupported table column type "${column.type}" at "${columnPath}".`)
+  })
   const minimum = 'min' in field ? field.min : 'minLength' in field ? field.minLength : 'minRows' in field ? field.minRows : undefined
   const maximum = 'max' in field ? field.max : 'maxLength' in field ? field.maxLength : 'maxRows' in field ? field.maxRows : undefined
   const numericLimit = field.type === 'number'
@@ -408,6 +418,55 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (editor.features !== undefined && (!Array.isArray(editor.features) || !editor.features.every(value => typeof value === 'string' && value.trim()) || new Set(editor.features).size !== editor.features.length)) fail('INVALID_FIELD', `editor.features at "${path}.${field.name}" must contain unique feature names.`)
     if (editor.exclude !== undefined && (!Array.isArray(editor.exclude) || !editor.exclude.every(value => value === 'table' || value === 'taskList') || new Set(editor.exclude).size !== editor.exclude.length)) fail('INVALID_FIELD', `editor.exclude at "${path}.${field.name}" contains an unsupported or duplicate built-in feature.`)
     for (const key of Object.keys(editor)) if (key !== 'features' && key !== 'exclude') fail('INVALID_FIELD', `Editor option "${key}" is not supported at "${path}.${field.name}".`)
+  }
+}
+
+function validateTableField(field: import('./types.js').TableField, path: string, _definition: FieldTypeDefinition,
+  validateType: (column: Field, path: string) => void): void {
+  const maxColumns = field.maxColumns ?? 100
+  const maxRows = field.maxRows ?? 1000
+  if (!Number.isInteger(maxColumns) || maxColumns < 1 || maxColumns > 100) fail('INVALID_FIELD', `table maxColumns at "${path}.${field.name}" must be an integer from 1 to 100.`)
+  if (!Number.isInteger(maxRows) || maxRows < 1 || maxRows > 2000) fail('INVALID_FIELD', `table maxRows at "${path}.${field.name}" must be an integer from 1 to 2000.`)
+  const supported = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'link'])
+  if (field.allowedColumnTypes !== undefined && (!Array.isArray(field.allowedColumnTypes) || field.allowedColumnTypes.length === 0 ||
+    field.allowedColumnTypes.some(type => !supported.has(type)) || new Set(field.allowedColumnTypes).size !== field.allowedColumnTypes.length)) {
+    fail('INVALID_FIELD', `table allowedColumnTypes at "${path}.${field.name}" must contain unique supported scalar types.`)
+  }
+  if (field.columns === undefined) return
+  if (!Array.isArray(field.columns) || field.columns.length === 0 || field.columns.length > maxColumns) {
+    fail('INVALID_FIELD', `fixed table "${path}.${field.name}" must define between 1 and ${maxColumns} columns.`)
+  }
+  const names = new Set<string>()
+  for (const column of field.columns) {
+    const columnPath = `${path}.${field.name}.columns`
+    validateType(column, columnPath)
+    if (field.allowedColumnTypes && !field.allowedColumnTypes.includes(column.type as import('./types.js').TableColumnType)) {
+      fail('INVALID_FIELD', `Table column type "${column.type}" is excluded by allowedColumnTypes at "${columnPath}.${column.name}".`)
+    }
+    if (names.has(column.name)) fail('INVALID_FIELD', `Duplicate table column identity "${column.name}" at "${columnPath}".`)
+    names.add(column.name)
+    if (!column.label || typeof column.label !== 'string' && !Object.values(column.label).some(value => typeof value === 'string' && value.trim())) {
+      fail('INVALID_FIELD', `Table column "${column.name}" at "${columnPath}" requires a non-empty label.`)
+    }
+    for (const key of Object.keys(column)) if (!['name', 'type', 'label', 'description', 'required', 'defaultValue', 'min', 'max', 'minLength', 'maxLength', 'options'].includes(key)) {
+      fail('INVALID_FIELD', `Table column option "${key}" is not supported at "${columnPath}.${column.name}".`)
+    }
+  }
+}
+
+function validateTableColumnDefault(column: Field, path: string): void {
+  if (column.defaultValue === undefined) return
+  const minimum = 'min' in column ? column.min : undefined
+  const maximum = 'max' in column ? column.max : undefined
+  const minimumLength = 'minLength' in column ? column.minLength : undefined
+  const maximumLength = 'maxLength' in column ? column.maxLength : undefined
+  if (column.type === 'number' && typeof column.defaultValue === 'number' &&
+      (minimum !== undefined && column.defaultValue < minimum || maximum !== undefined && column.defaultValue > maximum)) {
+    fail('INVALID_FIELD', `Table column defaultValue is outside its numeric constraints at "${path}.${column.name}".`)
+  }
+  if ((column.type === 'text' || column.type === 'textarea') && typeof column.defaultValue === 'string' &&
+      (minimumLength !== undefined && column.defaultValue.length < minimumLength || maximumLength !== undefined && column.defaultValue.length > maximumLength)) {
+    fail('INVALID_FIELD', `Table column defaultValue is outside its text constraints at "${path}.${column.name}".`)
   }
 }
 

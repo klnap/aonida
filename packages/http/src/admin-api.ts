@@ -2441,6 +2441,9 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.excludedRichTextFeatures ? { excludedRichTextFeatures: field.excludedRichTextFeatures } : {}),
     ...(field.fields ? { fields: field.fields.map(projectField) } : {}),
     ...(field.blocks ? { blocks: field.blocks.map(block => ({ id: block.id, ...projectDisplayText({ label: block.label, description: block.description }), ...(resolveDashboardText(block.label, 'en') ? { label: resolveDashboardText(block.label, 'en')! } : {}), ...(block.icon ? { icon: block.icon } : {}), ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(projectField) })) } : {}),
+    ...(field.columns ? { columns: field.columns.map(column => ({ ...projectField(column), localized: field.localized })) } : {}),
+    ...(field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
+    ...(field.type === 'table' ? { maxColumns: field.maxColumns ?? 100, maxRows: field.maxRows ?? 1000 } : {}),
   }
 }
 

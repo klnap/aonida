@@ -116,11 +116,16 @@ export const fieldValidationReasons = [
   'identifierSourceMissing',
   'duplicateIdentifier',
   'unsupportedValue',
+  'maxColumns',
+  'payloadTooLarge',
+  'invalidColumnType',
+  'invalidColumnLabel',
+  'invalidColumnConfig',
 ] as const
 
 export type FieldValidation = (
   | { readonly path: string; readonly reason: typeof fieldValidationReasons[number] }
-  | { readonly path: string; readonly reason: 'minLength' | 'maxLength' | 'minValue' | 'maxValue' | 'minRows' | 'maxRows'; readonly limit: number }
+  | { readonly path: string; readonly reason: 'minLength' | 'maxLength' | 'minValue' | 'maxValue' | 'minRows' | 'maxRows' | 'maxColumns'; readonly limit: number }
   ) & {
   readonly presentation?: OperationMessage
   /** Explicit consumer-authored text used when a translated presentation is unavailable. */

@@ -77,6 +77,7 @@ import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, Field
 import { useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import type { LayoutDefinition, LayoutEntry } from '../../core/layout/types.js'
+import { TableEditor, validateTableInput } from './table-editor.js'
 
 import { RelationshipPicker } from './relationship-picker.js'
 import { ReorderableList } from '../../components/reorderable.js'
@@ -2406,7 +2407,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
   const focusOpener = useRef<HTMLButtonElement>(null)
   actionEnabled.current = !disabled
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const repeatable = field.type === 'array' || field.type === 'blocks'
+  const repeatable = field.type === 'array' || field.type === 'blocks' || field.type === 'table'
   const sameScope = (fields: readonly DashboardField[]): boolean => fields.every(child =>
     child.localized === field.localized && sameScope(child.fields ?? []))
   const mixedGroup = field.type === 'group' && !sameScope(field.fields ?? [])
@@ -2512,6 +2513,10 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     {content}
     {!inlineControl && <FieldMetadata field={field} />}
   </FieldLayout>
+  if (field.type === 'table') return renderInFocus(layout(<Controller control={control} name={name} rules={{ validate: value => validateTableInput(field, value,
+    (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required')) }} render={({ field: input }) =>
+      <TableEditor field={field} value={input.value} disabled={disabled} onChange={input.onChange} error={error} />
+    } />), true)
   if (field.type === 'checkbox' && !CustomEditor) return renderInFocus(layout(
     <Controller control={control} name={name} render={({ field: input }) =>
       <Switch {...a11y} data-editorial-control ref={input.ref} disabled={disabled} checked={input.value === true}

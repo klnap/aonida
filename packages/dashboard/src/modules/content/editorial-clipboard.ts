@@ -45,11 +45,12 @@ function parseClipboardJson(text: string): unknown {
 }
 
 function compile(field: DashboardField): CompiledField {
-  const { fields, blocks, ...base } = field
+  const { fields, blocks, columns, ...base } = field
   return { ...base, dataType: field.dataType as LogicalDataType, trackChanges: field.trackChanges !== false,
     unique: field.unique === true,
     ...(fields ? { fields: fields.map(compile) } : {}),
-    ...(blocks ? { blocks: blocks.map(block => ({ ...block, fields: block.fields.map(compile) })) } : {}) }
+    ...(blocks ? { blocks: blocks.map(block => ({ ...block, fields: block.fields.map(compile) })) } : {}),
+    ...(columns ? { columns: columns.map(compile) } : {}) }
 }
 
 function withoutIdentities(field: DashboardField, value: unknown, duplicate: boolean): unknown {

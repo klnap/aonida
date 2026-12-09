@@ -42,6 +42,9 @@ export interface DashboardField {
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly DashboardField[]
   readonly blocks?: readonly { readonly id: string; readonly label?: string; readonly description?: string; readonly icon?: import('../types.js').BlockIcon; readonly dashboardText?: DashboardDisplayText; readonly summary?: readonly string[]; readonly fields: readonly DashboardField[] }[]
+  readonly columns?: readonly DashboardField[]
+  readonly allowedColumnTypes?: readonly import('../types.js').TableColumnType[]
+  readonly maxColumns?: number
 }
 
 export interface DashboardModelAdmin {

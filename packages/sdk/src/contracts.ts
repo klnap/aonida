@@ -32,6 +32,39 @@ export interface PublicQueryField {
   fields?: readonly PublicQueryField[]
   blocks?: readonly { id: string; fields: readonly PublicQueryField[] }[]
   media?: readonly string[]
+  /** Fixed table column contracts; dynamic schemas travel with the table value. */
+  columns?: readonly PublicTableColumn[]
+  allowedColumnTypes?: readonly PublicTableColumnType[]
+  maxColumns?: number
+  maxRows?: number
+}
+export type PublicTableColumnType = 'text' | 'textarea' | 'number' | 'checkbox' | 'select' | 'date' | 'datetime' | 'link'
+export interface PublicTableColumn {
+  readonly name: string
+  readonly label: string
+  readonly type: PublicTableColumnType
+  readonly dataType: string
+  readonly required: boolean
+  readonly min?: number
+  readonly max?: number
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly options?: readonly string[]
+}
+export interface DynamicTableColumn {
+  readonly id: `col_${string}`
+  readonly label: string
+  readonly type: PublicTableColumnType
+  readonly required?: boolean
+  readonly min?: number
+  readonly max?: number
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly options?: readonly { readonly value: string; readonly label: string }[]
+}
+export interface DynamicTableValue {
+  readonly columns: readonly DynamicTableColumn[]
+  readonly rows: readonly { readonly id: `row_${string}`; readonly cells: Readonly<Record<string, JsonValue>> }[]
 }
 export interface PublicQuerySchema {
   locales: readonly string[]

@@ -45,6 +45,9 @@ export interface CompiledField {
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
   readonly blocks?: readonly CompiledBlock[]
+  readonly columns?: readonly CompiledField[]
+  readonly maxColumns?: number
+  readonly allowedColumnTypes?: readonly import('./types.js').TableColumnType[]
 }
 
 export interface CompiledBlock {
@@ -289,6 +292,7 @@ function compileField(
   if (!definition) fail('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at "${modelId}.${path}".`)
   let children: CompiledField[] | undefined
   let compiledBlocks: CompiledBlock[] | undefined
+  let compiledColumns: CompiledField[] | undefined
   if (isGroupField(field) || isArrayField(field)) {
     children = field.fields.map(child => compileField(child, modelId, field.type === 'array' ? `${path}[]` : path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks))
   }
@@ -309,6 +313,9 @@ function compileField(
         fields: blockFields,
       }
     })
+  }
+  if (field.type === 'table' && 'columns' in field && field.columns) {
+    compiledColumns = field.columns.map(column => ({ ...compileField(column, modelId, path, localized, mode, fieldTypes, blockTypes, activeFields, activeBlocks), localized }))
   }
   activeFields.delete(field)
   const rendererModule = fieldTypes.dashboardRendererOwner(field.type)
@@ -360,6 +367,10 @@ function compileField(
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),
     ...(compiledBlocks ? { blocks: compiledBlocks } : {}),
+    ...(compiledColumns ? { columns: compiledColumns } : {}),
+    ...('maxColumns' in field && field.maxColumns !== undefined ? { maxColumns: field.maxColumns } : {}),
+    ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
+    ...('allowedColumnTypes' in field && field.allowedColumnTypes ? { allowedColumnTypes: [...field.allowedColumnTypes] } : {}),
   }
 }
 
