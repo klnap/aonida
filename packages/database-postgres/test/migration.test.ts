@@ -65,14 +65,13 @@ describe('migration adoption', () => {
   test('an existing database adopts the legacy history and then receives migrations created since', async () => {
     const frozen = await migrationFolder()
     const current = await migrationFolder(undefined, true)
+    const newMigrations = (await readdir(join(current.folder, 'orm'))).filter(name => /^Migration\d{14}_.+\.ts$/.test(name)).map(name => name.slice(0, -3)).sort()
     try {
-      const expectedOrmMigrations = (await readdir(join(current.folder, 'orm'))).filter(name => /^Migration.*\.ts$/.test(name)).map(name => name.slice(0, -3)).sort()
       await withDatabase(async (url, sql) => {
         await applyLegacy(sql, frozen.folder, frozen.entries)
         const result = await migrate({ url, folder: current.folder })
         expect(result.adopted).toHaveLength(frozen.entries.length)
-        expect(result.applied).toEqual(expectedOrmMigrations)
-        expect(result.applied[0]).toMatch(/^Migration\d{14}_/)
+        expect(result.applied).toEqual(newMigrations)
         expect(await status(url, current.folder)).toMatchObject({ state: 'up-to-date', pending: 0 })
       })
     } finally { await frozen.dispose(); await current.dispose() }

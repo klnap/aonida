@@ -29,11 +29,13 @@
     "@aonida/backend": "workspace:*"
   },
   "devDependencies": {
+    "@aonida/jobs-bullmq": "workspace:*",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
     "@types/pg": "8.23.1",
-    "better-auth": "1.7.29"
+    "better-auth": "1.7.29",
+    "cron-parser": "5.10.7"
   },
   "peerDependencies": {
     "better-auth": "1.7.29",

@@ -1,0 +1,22 @@
+{
+  "name": "@aonida/jobs-bullmq",
+  "version": "0.1.0",
+  "type": "module",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "bullmq": "5.81.6"
+  },
+  "peerDependencies": {
+    "@aonida/cms": "workspace:*"
+  }
+}

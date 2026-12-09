@@ -8,6 +8,13 @@ import type { RunLocalTransaction } from './operations/local-api.js'
 import { createLocalAPI } from './operations/local-api.js'
 import type { LocalAPI, LocalDocument } from './operations/types.js'
 import { RichTextFeatureRegistry } from './rich-text/features.js'
+import { PermissionRegistry } from './permissions.js'
+import { createAccessManagementAPI } from './access-management.js'
+import { createPublicationScheduling } from './publication-scheduling.js'
+import type { PublicationScheduleAPI } from './publication-scheduling.js'
+import { createContentReleases } from './content-releases.js'
+import type { ContentReleaseAPI } from './content-releases.js'
+import type { AccessManagementAPI } from './access-management.js'
 import { createMediaAPI } from './media/api.js'
 import { localStorage } from './storage/local.js'
 import type { StorageAdapter } from './storage/types.js'
@@ -23,12 +30,17 @@ import type { Readiness, RuntimeDiagnostics } from './health.js'
 import type { Logger } from './logging.js'
 import type { TranslationAPI } from './translation.js'
 import type { ConfigurationAPI } from './configuration.js'
+import { createJobsAPI } from './jobs-runtime.js'
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
 export { principalActor } from './principal.js'
 export type { DelegatedPrincipal, HumanPrincipal, MachinePrincipal, RestrictedPrincipal, TrustedPrincipal } from './principal.js'
 export { authorizeAccess, isPermission, permissions } from './authorization.js'
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission } from './authorization.js'
+export { PermissionRegistry, corePermissions } from './permissions.js'
+export { createAccessManagementAPI } from './access-management.js'
+export type { AccessManagementAPI, EffectiveUserAccess } from './access-management.js'
+export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessUserRolesResponse } from './management.js'
 export { managementOperations, matchManagementOperation } from './management-operations.js'
 export type { ManagementOperation } from './management-operations.js'
 export { createHealthHandler } from './health.js'
@@ -37,7 +49,7 @@ export { jsonLogger } from './logging.js'
 export type { LogEntry, Logger } from './logging.js'
 export { managementOpenApi } from './management-openapi.js'
 export { managementCapabilities, managementInputSchemas, managementLocalesResponse, managementModelSchema, managementModelSummaries, managementProjectResponse, managementProjectSummary, validateManagementInput } from './management.js'
-export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCapability, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
+export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCapability, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementJobsResponse, ManagementJobResponse, ManagementSchedulesResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, ManagementTranslationInput, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyInput, ManagementConfigurationApplyResponse, ManagementConfigurationPlanInput, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementCollectionChangeInput, ManagementCollectionChangeResponse, ManagementDefaultLocaleInput, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaRenditionResponse, ManagementMediaRenditionsResponse, ManagementPublishAllResponse, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentCreateLocaleInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListQuery, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentMutationResult, ManagementDocumentResponse, ManagementDocumentRevisionResponse, ManagementDocumentRevisionsResponse, ManagementDocumentUpdateInput, ManagementFieldSchema, ManagementInputName, ManagementLocaleCreateInput, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocaleUpdateInput, ManagementLocalesResponse, ManagementMediaListQuery, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUpdateInput, ManagementMediaUpdateResponse, ManagementMediaUploadResponse, ManagementMediaUsageResponse, ManagementModelCapabilities, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementModelSchema, ManagementModelSummary, ManagementProjectResponse, ManagementProjectSummary, ManagementText, ManagementTrashResponse, ManagementTrashRestoreResponse } from './management.js'
 import { OperationError } from './errors.js'
 import type { ProjectAPI } from './localization.js'
 
@@ -54,6 +66,12 @@ export { searchFilename } from './search.js'
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
 export { table } from './types.js'
 export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, TableColumnField, TableColumnType, TableField, UploadOptions } from './types.js'
+export { defineJob, JobError } from './jobs.js'
+export type { JobAttempt, JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from './jobs.js'
+export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleInput } from './publication-scheduling.js'
+export type { PublicationScheduleStatus } from './database/types.js'
+export type { ContentRelease, ContentReleaseAPI, ContentReleaseInput } from './content-releases.js'
+export type { ContentReleaseExecutionRecord, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
@@ -66,7 +84,7 @@ export { FieldRegistry, ModelRegistry, ModuleRegistry }
 export { BlockRegistry }
 export { compileLogicalSchema }
 export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
-export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails } from './database/types.js'
+export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails, PublicationScheduleDatabaseOperations, StoredPublicationSchedule } from './database/types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
@@ -89,6 +107,9 @@ export interface Runtime {
   readonly fields: FieldRegistry
   readonly models: ModelRegistry
   readonly modules: ModuleRegistry
+  /** Canonical capability metadata contributed by Core and registered modules. */
+  readonly permissions: PermissionRegistry
+  readonly accessManagement: AccessManagementAPI
   readonly blocks: BlockRegistry
   readonly schema: CompiledSchema
   readonly richText: RichTextFeatureRegistry
@@ -110,6 +131,9 @@ export interface Runtime {
   }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
+  readonly jobs: import('./jobs.js').JobsAPI
+  readonly publicationSchedules: PublicationScheduleAPI
+  readonly contentReleases: ContentReleaseAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
   /** Application-supplied structured logger; silent when none was configured. */
@@ -131,6 +155,11 @@ export interface Runtime {
 function compileRuntime(config: Omit<Config, 'database'>) {
   validateConfig(config)
   const orderedModules = resolveModules(config.modules)
+  const jobNames = new Set<string>()
+  for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
+    if (jobNames.has(job.name)) throw new OperationError('INVALID_CONFIG', `Duplicate job definition "${job.name}".`)
+    jobNames.add(job.name)
+  }
   // Validate serializable Dashboard resources before opening the database.
   resolveDashboardI18n(config.dashboard?.i18n, orderedModules)
   const fields = new FieldRegistry()
@@ -140,9 +169,10 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.id, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
   const models = new ModelRegistry(config.models, orderedModules, fields)
+  const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
-  return { orderedModules, fields, blocks, richText, models, schema }
+  return { orderedModules, permissions, fields, blocks, richText, models, schema }
 }
 
 export function compileApplicationSchema(config: Omit<Config, 'database'>): CompiledSchema {
@@ -150,7 +180,7 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 }
 
 export async function createRuntime(config: Config): Promise<Runtime> {
-  const { orderedModules, fields, blocks, richText, models, schema } = compileRuntime(config)
+  const { orderedModules, permissions, fields, blocks, richText, models, schema } = compileRuntime(config)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
   let withTransaction: RunLocalTransaction
@@ -208,6 +238,14 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     : configured.length ? configured : uploadEnabled ? [localStorage()] : []
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
+  const accessManagement = createAccessManagementAPI(database, permissions)
+  let jobs!: import('./jobs.js').JobsAPI
+  const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
+  const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
+  const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
+  const reservedJobs = [publicationScheduling.job, contentReleases.job]
+  for (const reserved of reservedJobs) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native CMS feature.`)
+  jobs = createJobsAPI([...registeredJobs, ...reservedJobs] as import('./jobs.js').JobDefinition[], database, lifecycle.signal, logger)
   let closing: Promise<void> | undefined
   const health = { database, storageConfigured: storage.length > 0, translationConfigured: config.translation !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
@@ -284,12 +322,17 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     fields,
     models,
     modules: new ModuleRegistry(orderedModules),
+    permissions,
+    accessManagement,
     blocks,
     schema,
     richText,
     api,
     project,
     translation: createTranslationAPI({ config: config.translation, schema, project, api }),
+    jobs,
+    publicationSchedules: publicationScheduling.api,
+    contentReleases: contentReleases.api,
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
@@ -304,7 +347,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       closing ??= (async () => {
         const started = Date.now()
         lifecycle.abort()
-        try { await database?.close() }
+        try { await jobs.drain(5000); await database?.close() }
         finally { logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started }) }
       })()
       return closing
@@ -346,7 +389,9 @@ function copyModule(module: Module): Module {
     ...(module.richTextFeatures ? { richTextFeatures: [...module.richTextFeatures] } : {}),
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
+    ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+    ...(module.jobs ? { jobs: [...module.jobs] } : {}),
   }
 }
 
@@ -370,6 +415,7 @@ export type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityOperation, Int
 export type { Dependency } from './operations/integrity.js'
 
 export type { LinkField } from './types.js'
+export type { PermissionDefinition } from './types.js'
 
 export { resolveDashboardI18n, resolveDashboardText } from './i18n.js'
 export type { LocalizedDashboardText, TranslationMessages, DashboardI18nConfig, DashboardI18nResources } from './i18n.js'

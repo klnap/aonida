@@ -78,6 +78,10 @@ import { AccountSettings } from '../modules/account/account-settings.js'
 import { AuthenticationFlow } from '../modules/authentication/authentication-screens.js'
 import { OAuthConsent } from '../modules/authentication/oauth-consent.js'
 import { LocalesSettings } from '../modules/localization/locales-settings.js'
+import { JobsSettings, SchedulesSettings } from '../modules/settings/jobs-settings.js'
+import { PublicationSchedulesSettings } from '../modules/settings/publication-schedules-settings.js'
+import { ContentReleasesSettings } from '../modules/settings/content-releases-settings.js'
+import { SchedulingSettings } from '../modules/settings/scheduling-settings.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../core/navigation/dashboard-routes.js'
 import { compileDashboardNavigation, dashboardDestinationKey } from '../core/navigation/dashboard-navigation.js'
@@ -261,6 +265,11 @@ const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
   icon: dashboardIcons.localization.language, component: LocalesSettings, settings: { group: 'general' },
 }
+const jobsPage: DashboardPage = { id: 'settings-jobs', path: '/settings/jobs', label: 'Jobs', labelKey: 'settings.jobs.title', icon: dashboardIcons.navigation.system, component: JobsSettings, settings: { group: 'system' } }
+const schedulesPage: DashboardPage = { id: 'settings-schedules', path: '/settings/schedules', label: 'Schedules', labelKey: 'settings.schedules.title', icon: dashboardIcons.navigation.recent, component: SchedulesSettings, settings: { group: 'system' } }
+const schedulingSettingsPage: DashboardPage = { id: 'settings-scheduling', path: '/settings/scheduling', label: 'Scheduling', labelKey: 'settings.scheduling.title', icon: dashboardIcons.navigation.recent, component: SchedulingSettings, settings: { group: 'system' } }
+const publicationSchedulesPage: DashboardPage = { id: 'settings-publication-schedules', path: '/settings/publication-schedules', label: 'Publication schedules', labelKey: 'publishing.scheduleOverview', icon: dashboardIcons.navigation.recent, component: PublicationSchedulesSettings, settings: { group: 'system' } }
+const contentReleasesPage: DashboardPage = { id: 'content-releases', path: '/releases', label: 'Content Releases', labelKey: 'settings.contentReleases.title', icon: dashboardIcons.navigation.recent, component: ContentReleasesSettings }
 const DashboardConfigurationContext = createContext<{
   home?: ComponentType | undefined
   navigation?: DashboardNavigation | undefined
@@ -320,7 +329,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, settingsPage, accountPage], [configuration.pages])
+  const pages = useMemo(() => [...configuration.pages, settingsPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage], [configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])

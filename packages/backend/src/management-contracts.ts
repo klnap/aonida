@@ -12,6 +12,12 @@ const policySchema = {
 const expectedVersionSchema = { type: 'integer', minimum: 1 } as const
 const impactTokenSchema = { type: 'string', pattern: '^[a-f0-9]{64}$' } as const
 const localizedDataSchema = { type: 'object', additionalProperties: true } as const
+const jobScheduleName = { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,119}$' } as const
+const contentReleaseEntriesSchema = { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: {
+  model: { type: 'string', minLength: 1, maxLength: 100 }, documentId: { type: 'string', minLength: 1, maxLength: 100 }, operation: { enum: ['publish', 'unpublish'] },
+  locales: { type: 'array', maxItems: 100, uniqueItems: true, items: localeCodeSchema }, expectedVersion: expectedVersionSchema, includeShared: { type: 'boolean' },
+}, required: ['model', 'documentId', 'operation', 'locales', 'expectedVersion', 'includeShared'], additionalProperties: false } } as const
+const jobScheduleCommon = { name: jobScheduleName, input: {}, timeZone: { type: 'string', minLength: 1, maxLength: 100 }, overlap: { enum: ['allow', 'skip'] } } as const
 
 /** Shared transport request schemas. The HTTP adapter validates against these same definitions. */
 export const managementInputSchemas = {
@@ -40,11 +46,51 @@ export const managementInputSchemas = {
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
   }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
+  roleCreate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 120 },
+    description: { type: 'string', maxLength: 1000 },
+    permissions: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } },
+  }, required: ['name', 'permissions'], additionalProperties: false },
+  roleUpdate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 120 },
+    description: { type: 'string', maxLength: 1000 },
+    permissions: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } },
+    expectedVersion: expectedVersionSchema,
+  }, required: ['name', 'permissions', 'expectedVersion'], additionalProperties: false },
+  roleAssignments: { type: 'object', properties: {
+    roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['roleIds'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 64 },
     redirectUris: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 2048 } },
   }, required: ['name', 'redirectUris'], additionalProperties: false },
   outboxRetry: { type: 'object', properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, target: { type: 'string', pattern: '^[\\w.-]{1,80}$' } }, required: ['eventId', 'target'], additionalProperties: false },
+  jobAction: { type: 'object', properties: {}, additionalProperties: false },
+  schedulingSettingsUpdate: { type: 'object', properties: { defaultTimeZone: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['defaultTimeZone'], additionalProperties: false },
+  jobScheduleCreate: { oneOf: [
+    { type: 'object', properties: { ...jobScheduleCommon, everyMs: { type: 'integer', minimum: 1000, maximum: 31536000000 } }, required: ['name', 'input', 'everyMs'], additionalProperties: false },
+    { type: 'object', properties: { ...jobScheduleCommon, cron: { type: 'string', minLength: 1, maxLength: 120 } }, required: ['name', 'input', 'cron'], additionalProperties: false },
+  ] },
+  jobScheduleUpdate: { type: 'object', properties: { input: {}, everyMs: { type: 'integer', minimum: 1000, maximum: 31536000000 }, cron: { type: 'string', minLength: 1, maxLength: 120 }, timeZone: { type: 'string', minLength: 1, maxLength: 100 }, overlap: { enum: ['allow', 'skip'] } }, minProperties: 1, additionalProperties: false },
+  jobScheduleActive: { type: 'object', properties: { active: { type: 'boolean' } }, required: ['active'], additionalProperties: false },
+  publicationScheduleCreate: { type: 'object', properties: {
+    action: { enum: ['publish', 'unpublish'] }, locales: { type: 'array', maxItems: 100, uniqueItems: true, items: localeCodeSchema },
+    startsAt: { type: 'string', format: 'date-time' }, endsAt: { type: 'string', format: 'date-time' },
+    timeZone: { type: 'string', minLength: 1, maxLength: 100 }, expectedVersion: expectedVersionSchema, includeShared: { type: 'boolean' },
+    impactTokens: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', properties: { locale: localeCodeSchema, token: impactTokenSchema }, required: ['token'], additionalProperties: false } },
+  }, required: ['action', 'locales', 'startsAt', 'timeZone', 'expectedVersion', 'includeShared', 'impactTokens'], additionalProperties: false },
+  publicationScheduleUpdate: { type: 'object', properties: { expectedVersion: expectedVersionSchema, startsAt: { type: 'string', format: 'date-time' }, endsAt: { anyOf: [{ type: 'string', format: 'date-time' }, { type: 'null' }] } }, required: ['expectedVersion'], minProperties: 2, additionalProperties: false },
+  publicationScheduleAction: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, required: ['expectedVersion'], additionalProperties: false },
+  contentReleaseCreate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 160 }, description: { type: 'string', maxLength: 2000 },
+    entries: contentReleaseEntriesSchema,
+  }, required: ['name', 'entries'], additionalProperties: false },
+  contentReleaseUpdate: { type: 'object', properties: {
+    expectedVersion: expectedVersionSchema, name: { type: 'string', minLength: 1, maxLength: 160 }, description: { type: 'string', maxLength: 2000 },
+    entries: contentReleaseEntriesSchema,
+  }, required: ['expectedVersion', 'name', 'entries'], additionalProperties: false },
+  contentReleaseAction: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, required: ['expectedVersion'], additionalProperties: false },
+  contentReleaseSchedule: { type: 'object', properties: { expectedVersion: expectedVersionSchema, at: { type: 'string', format: 'date-time' }, timeZone: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['expectedVersion', 'at', 'timeZone'], additionalProperties: false },
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },
   collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },

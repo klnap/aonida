@@ -375,5 +375,5 @@ export interface LocalTransactionAPI {
 }
 
 export interface LocalAPI extends LocalTransactionAPI {
-  transaction<T>(callback: (transaction: LocalTransactionAPI) => Promise<T>): Promise<T>
+  transaction<T>(callback: (transaction: LocalTransactionAPI, database: import('../database/types.js').DatabaseTransaction) => Promise<T>): Promise<T>
 }

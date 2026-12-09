@@ -7,9 +7,10 @@ import type { TrustedPrincipal } from './principal.js'
  */
 export const permissions = [
   'schema:read', 'documents:read', 'documents:write', 'documents:delete',
-  'publication:publish', 'publication:unpublish', 'revisions:read', 'revisions:restore',
+  'publication:publish', 'publication:unpublish', 'publication:schedule', 'publication:schedule-unpublish',
+  'publication:schedule-manage', 'publication:schedule-manage-any', 'publication:schedule-retry', 'revisions:read', 'revisions:restore',
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
-  'translation:generate', 'configuration:read', 'configuration:write',
+  'translation:generate', 'configuration:read', 'configuration:write', 'scheduling-settings:read', 'scheduling-settings:write',
 ] as const
 export type Permission = typeof permissions[number]
 

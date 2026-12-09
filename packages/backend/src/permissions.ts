@@ -1,0 +1,116 @@
+import { fail } from './errors.js'
+import { permissions } from './authorization.js'
+import type { Field, Module, Model, PermissionDefinition } from './types.js'
+
+const labels: Readonly<Record<string, string>> = {
+  'schema:read': 'Read schema', 'documents:read': 'Read content', 'documents:write': 'Edit content',
+  'documents:delete': 'Delete content', 'publication:publish': 'Publish content', 'publication:unpublish': 'Unpublish content',
+  'publication:schedule': 'Schedule publication', 'publication:schedule-unpublish': 'Schedule unpublication',
+  'publication:schedule-manage': 'Manage publication schedules', 'publication:schedule-manage-any': 'Manage all publication schedules',
+  'publication:schedule-retry': 'Retry failed publication schedules',
+  'revisions:read': 'Read revision history', 'revisions:restore': 'Restore revisions', 'references:read': 'Read references',
+  'trash:read': 'Read trash', 'trash:write': 'Manage trash', 'media:read': 'Read media', 'media:write': 'Manage media',
+  'media:delete': 'Delete media', 'translation:generate': 'Generate translations',
+  'configuration:read': 'Read configuration', 'configuration:write': 'Manage configuration',
+}
+const groups: Readonly<Record<string, string>> = {
+  schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
+  trash: 'content', media: 'media', translation: 'content', configuration: 'system',
+}
+
+/** Metadata for the existing stable Core permission identities. */
+export const corePermissions: readonly PermissionDefinition[] = permissions.map(id => {
+  const [resource, action] = id.split(':') as [string, string]
+  return { id, resource, action, label: labels[id]!, group: groups[resource]!, ...(id === 'configuration:write' ? { protected: true } : {}) }
+})
+
+/**
+ * One immutable, runtime-local registry used by authorization integrations and capability projections.
+ * The registry describes possible capabilities; persistence and role assignment decide who has them.
+ */
+export class PermissionRegistry {
+  readonly #byId: ReadonlyMap<string, PermissionDefinition>
+
+  constructor(modules: readonly Module[] = [], models: readonly Model[] = []) {
+    const entries = new Map<string, PermissionDefinition>()
+    for (const definition of corePermissions) entries.set(definition.id, definition)
+    for (const model of models) {
+      addGenerated(entries, modelPermission(model.id, 'read', 'Read'), 'core')
+      addGenerated(entries, modelPermission(model.id, 'create', 'Create'), 'core')
+      addGenerated(entries, modelPermission(model.id, 'update', 'Update'), 'core')
+      addGenerated(entries, modelPermission(model.id, 'delete', 'Delete'), 'core')
+      if (model.publishing) {
+        addGenerated(entries, modelPermission(model.id, 'publish', 'Publish'), 'core')
+        addGenerated(entries, modelPermission(model.id, 'unpublish', 'Unpublish'), 'core')
+      }
+      for (const field of model.fields) addFieldPermissions(entries, model.id, field, field.name)
+    }
+    for (const module of modules) for (const definition of module.permissions ?? []) {
+      validatePermission(definition, module.id)
+      if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" from module "${module.id}" is already registered.`)
+      entries.set(definition.id, { ...definition })
+    }
+    this.#byId = entries
+  }
+
+  has(id: string): boolean { return this.#byId.has(id) }
+  get(id: string): PermissionDefinition | undefined {
+    const definition = this.#byId.get(id)
+    return definition ? { ...definition } : undefined
+  }
+  all(): readonly PermissionDefinition[] { return [...this.#byId.values()].map(definition => ({ ...definition })) }
+  forResource(resource: string): readonly PermissionDefinition[] {
+    return this.all().filter(definition => definition.resource === resource)
+  }
+}
+
+function validatePermission(definition: PermissionDefinition, moduleId: string): void {
+  if (!definition || typeof definition !== 'object' ||
+    !/^[a-z][a-z0-9._-]*$/.test(definition.resource) ||
+    !/^[a-z][a-z0-9-]*$/.test(definition.action) ||
+    definition.id !== `${definition.resource}:${definition.action}` ||
+    !/^[a-z][a-z0-9._-]*$/.test(definition.group) ||
+    !validLabel(definition.label) ||
+    definition.protected !== undefined && typeof definition.protected !== 'boolean') {
+    fail('INVALID_CONFIG', `Module "${moduleId}" contributed an invalid permission. Use a stable resource:action id, a group and a human-readable label.`)
+  }
+}
+
+function modelPermission(model: string, action: string, verb: string): PermissionDefinition {
+  const resource = `model.${resourceSegment(model)}`
+  return { id: `${resource}:${action}`, resource, action, label: `${verb} ${model}`, group: 'content' }
+}
+
+function addFieldPermissions(entries: Map<string, PermissionDefinition>, model: string, field: Field, path: string, block?: string): void {
+  const resource = `field.${resourceSegment(model)}.${resourceSegment(block ? `${block}.${path}` : path)}`
+  addGenerated(entries, { id: `${resource}:read`, resource, action: 'read', label: `Read ${path}`, group: `model.${resourceSegment(model)}` }, 'core')
+  addGenerated(entries, { id: `${resource}:write`, resource, action: 'write', label: `Edit ${path}`, group: `model.${resourceSegment(model)}` }, 'core')
+  if ((field.type === 'group' || field.type === 'array') && 'fields' in field) {
+    for (const child of field.fields) addFieldPermissions(entries, model, child, `${path}.${child.name}`, block)
+  }
+  if (field.type === 'blocks' && 'blocks' in field) {
+    for (const definition of field.blocks) if (typeof definition !== 'string') {
+      for (const child of definition.fields) addFieldPermissions(entries, model, child, `${path}.${child.name}`, definition.id)
+    }
+  }
+}
+
+function addGenerated(entries: Map<string, PermissionDefinition>, definition: PermissionDefinition, owner: string): void {
+  validatePermission(definition, owner)
+  if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" is already registered.`)
+  entries.set(definition.id, definition)
+}
+
+function resourceSegment(value: string): string {
+  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+  if (!/^[a-z][a-z0-9._-]*$/.test(segment)) fail('INVALID_CONFIG', `Identity "${value}" cannot be represented as a stable permission resource.`)
+  return segment
+}
+
+function validLabel(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim().length > 0
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length > 0 && Object.entries(value).every(([locale, label]) =>
+      /^[A-Za-z0-9-]{2,35}$/.test(locale) && typeof label === 'string' && label.trim().length > 0)
+}

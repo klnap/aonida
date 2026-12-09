@@ -262,6 +262,7 @@ CREATE TABLE public.cms_project_settings (
     id smallint NOT NULL,
     project_name text NOT NULL,
     default_locale text NOT NULL,
+    default_scheduling_time_zone text,
     initialized_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT ck_cms_project_name CHECK ((((length(btrim(project_name)) >= 1) AND (length(btrim(project_name)) <= 120)) AND (project_name = btrim(project_name)))),
     CONSTRAINT ck_cms_project_settings_singleton CHECK ((id = 1))

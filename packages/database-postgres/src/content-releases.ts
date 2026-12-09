@@ -1,0 +1,73 @@
+import type { ContentReleaseDatabaseOperations, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry, JsonValue } from '@aonida/backend/database'
+import { sql } from './orm/index.js'
+import type { SQL } from './orm/index.js'
+
+type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
+
+export function postgresContentReleases(execute: Execute): ContentReleaseDatabaseOperations {
+  return {
+    async create(input) {
+      const rows = await execute(sql`INSERT INTO cms_content_release
+        (id, name, description, status, entries, scheduled_at, time_zone, execution_id, history, created_by, failure_code, failure_message, result)
+        VALUES (${input.id}::uuid, ${input.name}, ${input.description ?? null}, ${input.status}, ${JSON.stringify(input.entries)}::jsonb,
+          ${input.scheduledAt ?? null}::timestamptz, ${input.timeZone ?? null}, ${input.executionId ?? null}::uuid,
+          ${JSON.stringify(input.history ?? [])}::jsonb, ${input.createdBy}, ${input.failure?.code ?? null}, ${input.failure?.message ?? null}, ${input.result === undefined ? null : JSON.stringify(input.result)}::jsonb)
+        RETURNING *`)
+      return map(rows[0]!)
+    },
+    async get(id) {
+      const rows = await execute(sql`SELECT * FROM cms_content_release WHERE id = ${id}::uuid`)
+      return rows[0] ? map(rows[0]) : null
+    },
+    async list({ limit, before, status, createdBy }) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Content release page limit must be between 1 and 100.')
+      const rows = await execute(sql`SELECT * FROM cms_content_release
+        WHERE (${before ?? null}::timestamptz IS NULL OR created_at < ${before ?? null}::timestamptz)
+          AND (${status ?? null}::text IS NULL OR status = ${status ?? null})
+          AND (${createdBy ?? null}::text IS NULL OR created_by = ${createdBy ?? null})
+        ORDER BY updated_at DESC, id LIMIT ${limit}`)
+      return rows.map(map)
+    },
+    async update(input) {
+      const rows = await execute(sql`UPDATE cms_content_release SET
+        name = COALESCE(${input.name ?? null}, name),
+        description = CASE WHEN ${input.description === undefined} THEN description ELSE ${input.description ?? null} END,
+        entries = COALESCE(${input.entries === undefined ? null : JSON.stringify(input.entries)}::jsonb, entries),
+        status = COALESCE(${input.status ?? null}, status),
+        scheduled_at = CASE WHEN ${input.scheduledAt === undefined} THEN scheduled_at ELSE ${input.scheduledAt ?? null}::timestamptz END,
+        time_zone = CASE WHEN ${input.timeZone === undefined} THEN time_zone ELSE ${input.timeZone ?? null} END,
+        execution_id = CASE WHEN ${input.executionId === undefined} THEN execution_id ELSE ${input.executionId ?? null}::uuid END,
+        history = COALESCE(${input.history === undefined ? null : JSON.stringify(input.history)}::jsonb, history),
+        failure_code = CASE WHEN ${input.failure === undefined} THEN failure_code ELSE ${input.failure?.code ?? null} END,
+        failure_message = CASE WHEN ${input.failure === undefined} THEN failure_message ELSE ${input.failure?.message.slice(0,1000) ?? null} END,
+        result = CASE WHEN ${input.result === undefined} THEN result ELSE ${input.result === null ? null : JSON.stringify(input.result)}::jsonb END,
+        version = version + 1, updated_at = clock_timestamp()
+        WHERE id = ${input.id}::uuid AND version = ${input.expectedVersion} RETURNING *`)
+      return rows[0] ? map(rows[0]) : null
+    },
+    async claim({ id, expectedVersion, executionId }) {
+      const rows = await execute(sql`UPDATE cms_content_release SET status = 'executing', execution_id = ${executionId}::uuid,
+        history = CASE WHEN history @> jsonb_build_array(jsonb_build_object('id', ${executionId}::text)) THEN history
+          ELSE history || jsonb_build_array(jsonb_build_object('id', ${executionId}::text, 'status', 'running', 'startedAt', clock_timestamp())) END,
+        version = version + 1, updated_at = clock_timestamp()
+        WHERE id = ${id}::uuid AND version = ${expectedVersion} AND execution_id = ${executionId}::uuid
+          AND ((status = 'scheduled' AND scheduled_at <= clock_timestamp()) OR status = 'executing')
+        RETURNING *`)
+      return rows[0] ? map(rows[0]) : null
+    },
+  }
+}
+
+function map(row: Record<string, unknown>): StoredContentRelease {
+  const failure = row.failure_code ? { code: String(row.failure_code), message: String(row.failure_message ?? '') } : undefined
+  const result = row.result as JsonValue | null
+  return {
+    id: String(row.id), name: String(row.name), ...(row.description ? { description: String(row.description) } : {}),
+    status: row.status as ContentReleaseStatus, entries: row.entries as StoredContentReleaseEntry[],
+    ...(row.scheduled_at ? { scheduledAt: new Date(String(row.scheduled_at)).toISOString() } : {}),
+    ...(row.time_zone ? { timeZone: String(row.time_zone) } : {}), ...(row.execution_id ? { executionId: String(row.execution_id) } : {}),
+    ...(Array.isArray(row.history) ? { history: row.history as NonNullable<StoredContentRelease['history']> } : {}),
+    createdBy: String(row.created_by), ...(failure ? { failure } : {}), ...(result === null ? {} : { result }),
+    createdAt: new Date(String(row.created_at)).toISOString(), updatedAt: new Date(String(row.updated_at)).toISOString(), version: Number(row.version),
+  }
+}

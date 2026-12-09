@@ -10,6 +10,8 @@ import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
+import { jobsSchemaStatements } from './jobs-schema.js'
+import { publicationSchedulesSchemaStatements } from './publication-schedules-schema.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
 import { orderableRootStatements, orderableSchemaStatements, orderingGlobalEnabledStatement, orderingOrderIndexStatement, orderingScopeVersionSeedsStatement, orderingScopeVersionsStatement, orderingSourcesStatement } from './orderable-schema.js'
 
@@ -240,7 +242,28 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     const split = (text: string) => text.split(/;\s*\n/).map(statement => statement.trim().replace(/;$/, '')).filter(Boolean)
     const hierarchical = options.schema.models.filter(entry => entry.model.hierarchy)
     const orderable = options.schema.models.filter(entry => entry.model.orderable)
-    if (!hierarchical.length && !orderable.length) return split(diff.up)
+    const [jobTables] = await databaseOf(orm.em).execute(sql`SELECT
+      to_regclass('public.cms_job_execution') IS NOT NULL AS executions,
+      to_regclass('public.cms_job_attempt') IS NOT NULL AS attempts,
+      to_regclass('public.cms_job_schedule') IS NOT NULL AS schedules`)
+    const jobPresence = [jobTables?.executions, jobTables?.attempts, jobTables?.schedules].filter(Boolean).length
+    if (jobPresence !== 0 && jobPresence !== 3) throw new MigrationHistoryError('Jobs storage is incomplete. Repair its migration before generating another migration.')
+    const jobStatements = jobPresence === 0 ? jobsSchemaStatements : []
+    let jobUpgradeStatements: string[] = []
+    if (jobPresence === 3) {
+      const columns = await databaseOf(orm.em).execute(sql`SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'cms_job_schedule'`)
+      const names = new Set(columns.map(row => String(row.column_name)))
+      if (!names.has('cron_expression')) jobUpgradeStatements = [
+        `ALTER TABLE cms_job_schedule ALTER COLUMN every_ms DROP NOT NULL`,
+        `ALTER TABLE cms_job_schedule DROP CONSTRAINT IF EXISTS cms_job_schedule_every_ms_check`,
+        `ALTER TABLE cms_job_schedule ADD COLUMN cron_expression text CHECK (cron_expression IS NULL OR length(cron_expression) BETWEEN 1 AND 120)`,
+        `ALTER TABLE cms_job_schedule ADD CONSTRAINT cms_job_schedule_recurrence_check CHECK ((every_ms IS NOT NULL AND cron_expression IS NULL) OR (every_ms IS NULL AND cron_expression IS NOT NULL))`,
+      ]
+    }
+    const [publicationTables] = await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_publication_schedule') IS NOT NULL AS schedules`)
+    const publicationStatements = publicationTables?.schedules ? [] : publicationSchedulesSchemaStatements
+    if (!hierarchical.length && !orderable.length) return [...split(diff.up), ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT
       to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS hierarchy_settings,
@@ -273,7 +296,7 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
         : existing.ordering_rankings ? [orderingGlobalEnabledStatement, ...(existing.ordering_order_index ? [] : [orderingOrderIndexStatement])]
         : []
     return [...(!existing.hierarchy_settings && hierarchical.length ? hierarchySchemaStatements : []),
-      ...orderingSchema, ...split(diff.up), ...roots]
+      ...orderingSchema, ...split(diff.up), ...roots, ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
   } finally { await orm.close() }
 }
 

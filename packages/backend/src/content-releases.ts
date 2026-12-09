@@ -1,0 +1,303 @@
+import { randomUUID } from 'node:crypto'
+import { defineJob, JobError } from './jobs.js'
+import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
+import type { AccessManagementAPI } from './access-management.js'
+import type { ContentReleaseDatabaseOperations, ContentReleaseExecutionRecord, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
+import type { CompiledModel } from './schema.js'
+import type { LocalAPI } from './operations/types.js'
+import { OperationError } from './errors.js'
+import type { JsonValue } from './types.js'
+
+const jobName = 'cms.content-release.execute'
+type JobInput = { readonly releaseId: string; readonly version: number }
+const input = { parse(value: unknown): JobInput {
+  if (!value || typeof value !== 'object' || typeof (value as Record<string, unknown>).releaseId !== 'string' || !Number.isSafeInteger((value as Record<string, unknown>).version)) throw new TypeError('Expected a release identity and version.')
+  return value as JobInput
+} }
+
+export interface ContentReleaseInput {
+  readonly name: string
+  readonly description?: string
+  readonly entries: readonly StoredContentReleaseEntry[]
+}
+export interface ContentRelease extends StoredContentRelease { readonly execution?: JobExecution }
+export interface ContentReleaseAPI {
+  create(input: ContentReleaseInput, actorId: string): Promise<ContentRelease>
+  get(id: string): Promise<ContentRelease | null>
+  list(input?: { readonly limit?: number; readonly before?: string; readonly status?: StoredContentRelease['status']; readonly createdBy?: string }): Promise<readonly ContentRelease[]>
+  update(id: string, input: ContentReleaseInput & { readonly expectedVersion: number }, actorId: string): Promise<ContentRelease>
+  review(id: string, expectedVersion: number, actorId: string): Promise<{ readonly release: ContentRelease; readonly issues: readonly string[]; readonly ready: boolean }>
+  publish(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
+  retry(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
+  schedule(id: string, expectedVersion: number, at: Date, timeZone: string, actorId: string): Promise<ContentRelease>
+  reschedule(id: string, expectedVersion: number, at: Date, timeZone: string, actorId: string): Promise<ContentRelease>
+  cancel(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
+  archive(id: string, expectedVersion: number, actorId: string): Promise<ContentRelease>
+}
+
+export function createContentReleases(options: {
+  readonly api: LocalAPI
+  readonly database: ContentReleaseDatabaseOperations | undefined
+  readonly accessManagement: AccessManagementAPI
+  readonly models: readonly CompiledModel[]
+  readonly getJobs: () => JobsAPI
+}): { readonly api: ContentReleaseAPI; readonly job: JobDefinition<JobInput, JsonValue> } {
+  const store = () => {
+    if (!options.database) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter does not provide durable content releases.')
+    return options.database
+  }
+  const modelFor = (id: string) => {
+    const model = options.models.find(item => item.id === id)
+    if (!model?.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${id}" does not support publication.`)
+    return model
+  }
+  const authorize = async (actor: string, entry: StoredContentReleaseEntry) => {
+    const permission = `model.${entry.model.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}:${entry.operation}`
+    if (!await options.accessManagement.canUser(actor, permission)) throw new OperationError('INVALID_OPERATION', `The current user does not have ${permission}.`)
+    if (entry.operation === 'publish' && !await options.accessManagement.canUser(actor, 'publication:publish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:publish.')
+    if (entry.operation === 'unpublish' && !await options.accessManagement.canUser(actor, 'publication:unpublish')) throw new OperationError('INVALID_OPERATION', 'The current user does not have publication:unpublish.')
+  }
+  const assertManager = async (record: StoredContentRelease, actorId: string) => {
+    if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can manage this release.')
+  }
+  const executions = async (record: StoredContentRelease): Promise<ContentRelease> => {
+    const execution = record.executionId ? await options.getJobs().get(record.executionId) : undefined
+    return { ...record, ...(execution ? { execution } : {}) }
+  }
+  const validateEntries = (entries: readonly StoredContentReleaseEntry[]) => {
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 100) throw new OperationError('INVALID_OPERATION', 'A release must contain between 1 and 100 content operations.')
+    const intents = new Map<string, StoredContentReleaseEntry['operation']>()
+    for (const entry of entries) {
+      const model = modelFor(entry.model)
+      if (!entry.documentId || !Number.isSafeInteger(entry.expectedVersion) || entry.expectedVersion < 1 || !Array.isArray(entry.locales) || new Set(entry.locales).size !== entry.locales.length) throw new OperationError('INVALID_OPERATION', 'Every release entry needs a document, reviewed version, and unique locale selection.')
+      if (model.localization === 'none' && (entry.locales.length !== 0 || entry.includeShared !== true)) throw new OperationError('INVALID_LOCALIZATION', `Model "${entry.model}" is not localized and must publish its document scope.`)
+      if (model.localization !== 'none' && !entry.locales.length) throw new OperationError('INVALID_LOCALIZATION', 'Select one or more explicit locales for localized content. Shared fields can be included alongside those locales.')
+      for (const locale of entry.locales) {
+        if (!/^[A-Za-z0-9-]{2,35}$/.test(locale)) throw new OperationError('INVALID_LOCALIZATION', `Invalid locale "${locale}".`)
+        const key = `${entry.model}\0${entry.documentId}\0${locale}`
+        const existing = intents.get(key)
+        if (existing) throw new OperationError('INVALID_OPERATION', existing === entry.operation ? 'A release cannot contain duplicate operations for the same document and locale.' : 'A release cannot publish and unpublish the same document locale.')
+        intents.set(key, entry.operation)
+      }
+      if (!entry.locales.length) {
+        const key = `${entry.model}\0${entry.documentId}\0*`
+        if (intents.has(key) || [...intents.keys()].some(existing => existing.startsWith(`${entry.model}\0${entry.documentId}\0`))) throw new OperationError('INVALID_OPERATION', 'A release cannot contain duplicate or overlapping document operations.')
+        intents.set(key, entry.operation)
+      } else if (intents.has(`${entry.model}\0${entry.documentId}\0*`)) {
+        throw new OperationError('INVALID_OPERATION', 'A release cannot combine document-wide and locale-specific operations for the same document.')
+      }
+    }
+  }
+  const review = async (record: StoredContentRelease, actor: string) => {
+    validateEntries(record.entries)
+    const issues: string[] = []
+    for (const entry of record.entries) {
+      await authorize(actor, entry)
+      const state = (await options.api.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
+      if (!state) { issues.push(`${entry.model}/${entry.documentId} no longer exists.`); continue }
+      if (state.version !== entry.expectedVersion) issues.push(`${entry.model}/${entry.documentId} changed from reviewed version ${entry.expectedVersion} to ${state.version}.`)
+      if (entry.operation === 'publish') {
+        if (entry.locales.length) for (const locale of entry.locales) {
+          if (!state.locales.some(item => item.locale === locale && item.working)) issues.push(`${entry.model}/${entry.documentId} has no working content for ${locale}.`)
+          else {
+            const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, locale, operation: 'publish', includeShared: entry.includeShared })
+            if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId} (${locale}): ${issue.message}`))
+          }
+        }
+        else {
+          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, operation: 'publish', includeShared: true })
+          if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
+        }
+      } else {
+        const locales = entry.locales.length ? entry.locales : [undefined]
+        for (const locale of locales) {
+          const impact = await options.api.previewImpact({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}), operation: 'unpublish' })
+          if (impact.status === 'blocked' || impact.status === 'unavailable') issues.push(...impact.issues.map(issue => `${entry.model}/${entry.documentId}: ${issue.message}`))
+        }
+      }
+    }
+    return issues
+  }
+  const run = async (id: string, expectedVersion: number, actorId: string, executionId?: string, signal?: AbortSignal): Promise<StoredContentRelease | { readonly outcome: string }> => {
+    const record = await store().get(id)
+    const recoveringExecution = !!executionId && record?.status === 'executing' && record.executionId === executionId && record.version === expectedVersion + 1
+    if (!record || record.version !== expectedVersion && !recoveringExecution) throw new JobError('Release definition changed after review.', { code: 'RELEASE_STALE', retryable: false })
+    if (record.status !== 'draft' && record.status !== 'scheduled' && record.status !== 'executing') return { outcome: record.status }
+    const activeExecutionId = executionId ?? randomUUID()
+    const startedAt = new Date().toISOString()
+    const history: ContentReleaseExecutionRecord[] = [...(record.history ?? []), { id: activeExecutionId, status: 'running', startedAt }]
+    // Permission and content checks happen before the atomic publication transaction.
+    // Persist their terminal outcome too, so scheduled failures are visible in release
+    // history even when no document operation was attempted.
+    try {
+      const issues = await review(record, actorId)
+      if (issues.length) throw new JobError(`Release requires review: ${issues.slice(0, 5).join(' ')}`, { code: 'RELEASE_REVIEW_REQUIRED', retryable: false })
+    } catch (error) {
+      const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : error instanceof OperationError ? error.code : 'RELEASE_FAILED'
+      const message = (error instanceof Error ? error.message : 'Release review failed.').slice(0, 1000)
+      const completedAt = new Date().toISOString()
+      const status = error instanceof JobError ? 'conflict' as const : 'failed' as const
+      await store().update({
+        id,
+        expectedVersion: record.version,
+        status,
+        history: [...(record.history ?? []), { id: activeExecutionId, status, startedAt, completedAt, error: { code, message } }],
+        failure: { code, message },
+      })
+      throw error
+    }
+    const claimVersion = recoveringExecution ? record.version : expectedVersion
+    const claimed = executionId ? await store().claim({ id, expectedVersion: claimVersion, executionId }) : await store().update({ id, expectedVersion, status: 'executing', executionId: activeExecutionId, history })
+    if (!claimed) throw new JobError('Release changed before execution could claim it.', { code: 'RELEASE_CONFLICT', retryable: false })
+    try {
+      const completed = await options.api.transaction(async (tx, database) => {
+        const versions = new Map<string, number>()
+        // Each lifecycle operation uses the authoritative publisher inside this one transaction.
+        for (const entry of claimed.entries) {
+          const state = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
+          if (!state || state.version !== entry.expectedVersion) throw new JobError(`Content ${entry.model}/${entry.documentId} changed after review.`, { code: 'RELEASE_CONTENT_STALE', retryable: false })
+          versions.set(`${entry.model}\0${entry.documentId}`, state.version)
+        }
+        for (const entry of claimed.entries) {
+          signal?.throwIfAborted()
+          const locales = entry.locales.length ? entry.locales : [undefined]
+          for (let index = 0; index < locales.length; index++) {
+            const locale = locales[index]
+            const version = versions.get(`${entry.model}\0${entry.documentId}`)!
+            const context = { source: 'system' as const, actor: { type: 'system' as const, id: 'aonida.content-release' }, correlationId: `content-release:${id}` }
+            if (entry.operation === 'publish') {
+              const published = await tx.publish({ model: entry.model, id: entry.documentId, expectedVersion: version, ...(locale ? { locale } : {}), includeShared: index === 0 && entry.includeShared, context })
+              if (published.version !== undefined) versions.set(`${entry.model}\0${entry.documentId}`, published.version)
+            } else {
+              await tx.unpublish({ model: entry.model, id: entry.documentId, expectedVersion: version, ...(locale ? { locale } : {}), context })
+              const next = (await tx.getLifecycleMetadata({ model: entry.model, ids: [entry.documentId] }))[0]
+              if (next?.version !== undefined) versions.set(`${entry.model}\0${entry.documentId}`, next.version)
+            }
+          }
+        }
+        if (!database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot coordinate content release state with publication transactions.')
+        const completedAt = new Date().toISOString()
+        const completedHistory = (claimed.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: 'succeeded' as const, completedAt } : item)
+        const saved = await database.contentReleases.update({ id, expectedVersion: claimed.version, status: 'completed', history: completedHistory, result: { outcome: 'published', entries: claimed.entries.length } })
+        if (!saved) throw new JobError('Release definition changed while publication was being committed.', { code: 'RELEASE_CONFLICT', retryable: false })
+        return saved
+      })
+      return completed
+    } catch (error) {
+      const latest = await store().get(id)
+      if (latest && latest.status !== 'completed' && latest.status !== 'cancelled') {
+        const completedAt = new Date().toISOString()
+        const code = error instanceof JobError ? error.options.code ?? 'RELEASE_CONFLICT' : 'RELEASE_FAILED'
+        const message = (error instanceof Error ? error.message : 'Release failed.').slice(0, 1000)
+        const failedHistory = (latest.history ?? history).map(item => item.id === activeExecutionId ? { ...item, status: error instanceof JobError ? 'conflict' as const : 'failed' as const, completedAt, error: { code, message } } : item)
+        await store().update({ id, expectedVersion: latest.version, status: error instanceof JobError ? 'conflict' : 'failed', history: failedHistory, failure: { code, message } })
+      }
+      throw error
+    }
+  }
+  const job = defineJob<JobInput, JsonValue>({ name: jobName, input, run: async ({ input: data, executionId, signal }) => {
+    const record = await store().get(data.releaseId)
+    if (!record) return { outcome: 'missing' }
+    const result = await run(data.releaseId, data.version, record.createdBy, executionId, signal)
+    return ('id' in result ? result.result ?? { outcome: result.status } : { outcome: result.outcome }) as JsonValue
+  } })
+  const persistSchedule = async (record: StoredContentRelease, expectedVersion: number, at: Date, timeZone: string) => options.api.transaction(async (_transaction, database) => {
+    if (!database.jobs || !database.contentReleases) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot atomically schedule content releases with native jobs.')
+    const generation = expectedVersion + 1
+    const executionId = randomUUID()
+    const scheduledInput = input.parse({ releaseId: record.id, version: generation })
+    await database.jobs.enqueue({ id: executionId, name: jobName, input: scheduledInput as JsonValue, scheduledAt: at.toISOString(),
+      maxAttempts: job.maxAttempts ?? 3, idempotencyKey: `content-release:${record.id}:${generation}`, actorType: 'system' })
+    const updated = await database.contentReleases.update({ id: record.id, expectedVersion, status: 'scheduled', scheduledAt: at.toISOString(), timeZone, executionId })
+    if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed before its schedule was saved.')
+    return { updated, executionId }
+  })
+  const api: ContentReleaseAPI = {
+    async create(inputData, actorId) {
+      validateEntries(inputData.entries)
+      if (!inputData.name.trim() || inputData.name.trim().length > 160 || (inputData.description?.length ?? 0) > 2000) throw new OperationError('INVALID_OPERATION', 'Release name and description exceed their allowed lengths.')
+      for (const entry of inputData.entries) await authorize(actorId, entry)
+      return executions(await store().create({ id: randomUUID(), name: inputData.name.trim(), ...(inputData.description ? { description: inputData.description.trim() } : {}), status: 'draft', entries: inputData.entries, createdBy: actorId }))
+    },
+    async get(id) { const result = await store().get(id); return result ? executions(result) : null },
+    async list(inputData = {}) { return Promise.all((await store().list({ limit: inputData.limit ?? 50, ...(inputData.before ? { before: inputData.before } : {}), ...(inputData.status ? { status: inputData.status } : {}), ...(inputData.createdBy ? { createdBy: inputData.createdBy } : {}) })).map(executions)) },
+    async update(id, inputData, actorId) {
+      validateEntries(inputData.entries)
+      for (const entry of inputData.entries) await authorize(actorId, entry)
+      const current = await store().get(id)
+      if (!current || !['draft','failed','conflict'].includes(current.status)) throw new OperationError('INVALID_OPERATION', 'Only draft releases or releases requiring review can be edited.')
+      await assertManager(current, actorId)
+      const updated = await store().update({ id, expectedVersion: inputData.expectedVersion, name: inputData.name.trim(), description: inputData.description ?? null, entries: inputData.entries, status: 'draft', failure: null })
+      if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed. Reload it before saving.')
+      return executions(updated)
+    },
+    async review(id, expectedVersion, actorId) {
+      const record = await store().get(id)
+      if (!record || record.version !== expectedVersion || record.status !== 'draft') throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed or is not in draft.')
+      await assertManager(record, actorId)
+      const issues = await review(record, actorId)
+      return { release: await executions(record), issues, ready: issues.length === 0 }
+    },
+    async publish(id, expectedVersion, actorId) {
+      const current = await store().get(id)
+      if (current) await assertManager(current, actorId)
+      const result = await run(id, expectedVersion, actorId)
+      if (!('id' in result)) throw new OperationError('INVALID_OPERATION', `Release is already ${result.outcome}.`)
+      return executions(result)
+    },
+    async retry(id, expectedVersion, actorId) {
+      const current = await store().get(id)
+      if (!current || current.version !== expectedVersion || current.status !== 'failed') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current failed release can be retried.')
+      if (current.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can retry it.')
+      const reset = await store().update({ id, expectedVersion, status: 'draft', failure: null })
+      if (!reset) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed before retry.')
+      const result = await run(id, reset.version, actorId)
+      if (!('id' in result)) throw new OperationError('INVALID_OPERATION', `Release is already ${result.outcome}.`)
+      return executions(result)
+    },
+    async schedule(id, expectedVersion, at, timeZone, actorId) {
+      if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) throw new OperationError('INVALID_OPERATION', 'Scheduled release time must be in the future.')
+      try { new Intl.DateTimeFormat('en', { timeZone }) } catch { throw new OperationError('INVALID_OPERATION', `Unknown time zone "${timeZone}".`) }
+      const record = await store().get(id)
+      if (!record || record.version !== expectedVersion || record.status !== 'draft') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current draft release can be scheduled.')
+      await assertManager(record, actorId)
+      const issues = await review(record, actorId)
+      if (issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${issues.slice(0, 5).join(' ')}`)
+      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
+      return executions(updated)
+    },
+    async reschedule(id, expectedVersion, at, timeZone, actorId) {
+      if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) throw new OperationError('INVALID_OPERATION', 'Scheduled release time must be in the future.')
+      try { new Intl.DateTimeFormat('en', { timeZone }) } catch { throw new OperationError('INVALID_OPERATION', `Unknown time zone "${timeZone}".`) }
+      const record = await store().get(id)
+      if (!record || record.version !== expectedVersion || record.status !== 'scheduled') throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current scheduled release can be rescheduled.')
+      if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can reschedule it.')
+      const issues = await review(record, actorId)
+      if (issues.length) throw new OperationError('INVALID_OPERATION', `Release requires review: ${issues.slice(0, 5).join(' ')}`)
+      const { updated } = await persistSchedule(record, expectedVersion, at, timeZone)
+      if (record.executionId) await options.getJobs().cancel(record.executionId)
+      return executions(updated)
+    },
+    async cancel(id, expectedVersion, actorId) {
+      const record = await store().get(id)
+      if (!record || record.version !== expectedVersion || !['scheduled', 'executing'].includes(record.status)) throw new OperationError('CONCURRENCY_CONFLICT', 'Only the current scheduled or executing release can be cancelled.')
+      if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can cancel it.')
+      if (record.executionId) await options.getJobs().cancel(record.executionId)
+      const current = await store().get(id)
+      if (!current || !['scheduled', 'executing'].includes(current.status)) throw new OperationError('CONCURRENCY_CONFLICT', 'Release execution completed before cancellation took effect.')
+      const history = (current.history ?? []).map(item => item.id === current.executionId && item.status === 'running' ? { ...item, status: 'cancelled' as const, completedAt: new Date().toISOString() } : item)
+      const updated = await store().update({ id, expectedVersion: current.version, status: 'cancelled', scheduledAt: null, timeZone: null, history })
+      if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed while it was being cancelled.')
+      return executions(updated)
+    },
+    async archive(id, expectedVersion, actorId) {
+      const record = await store().get(id)
+      if (!record || record.version !== expectedVersion || !['completed', 'failed', 'conflict', 'cancelled'].includes(record.status)) throw new OperationError('INVALID_OPERATION', 'Only a finished release can be archived.')
+      if (record.createdBy !== actorId && !await options.accessManagement.canUser(actorId, 'documents:write')) throw new OperationError('INVALID_OPERATION', 'Only the release owner or an authorized editor can archive it.')
+      const updated = await store().update({ id, expectedVersion, status: 'archived' })
+      if (!updated) throw new OperationError('CONCURRENCY_CONFLICT', 'The release changed before it could be archived.')
+      return executions(updated)
+    },
+  }
+  return { api, job }
+}

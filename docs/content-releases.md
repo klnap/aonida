@@ -1,0 +1,17 @@
+# Content releases
+
+Content Releases coordinate ordinary document publication operations. A release stores stable document identities, publish or unpublish intent, a frozen locale selection, a reviewed document version, and whether reviewed shared fields are included. Content itself remains in the normal working and published projections; releases do not create draft branches.
+
+The public runtime surface is `runtime.contentReleases`. The Management API exposes create, update, review, immediate publish, schedule, reschedule, cancellation, retry of eligible failed executions, and archive operations. The Dashboard has a Releases workspace with a native relationship picker, locale selection, reviewed version display, validation issues, schedule controls, and execution history.
+
+Every create, review, and execution checks the current human's existing per-model publish or unpublish permissions. Scheduled execution rechecks the release owner's current authority. The release API does not create or alter IAM permissions. An editor must have the ordinary publication grant for every included operation; release membership itself grants no publication authority.
+
+Immediate and scheduled execution recheck the full frozen release and execute every item through the authoritative Local API inside one outer PostgreSQL transaction. Document lifecycle writes, revisions, activity rows, public-content Outbox events, and release completion state commit together. A failed operation rolls back all release document writes. After commit, existing callbacks and external consumers retain their ordinary post-commit behavior; database atomicity does not guarantee exactly-once external side effects.
+
+Locale membership is frozen to explicit locale codes. An empty locale list represents an unlocalized model. Newly registered locales are not implicitly added. Each entry is guarded by the document's optimistic version. A stale document, removed locale, invalid reference, blocked impact, or revoked permission fails closed and leaves no partially published release.
+
+Scheduled execution uses Native Jobs. Its execution ID and attempt history are attached to the release. A runner retry may reclaim the same release execution using its optimistic version. Cancellation can invalidate an in-progress transaction before its completion record commits; a release that already committed cannot be cancelled retroactively. A missed one-time execution follows Native Jobs catch-up behavior and revalidates the release before publication.
+
+The current publication validator evaluates references against the persisted published state. Therefore a release whose selected documents reference each other while the referenced targets are not already published is rejected by ordinary validation; coordinated final-state reference preview and cyclic reference publication are not implemented. Unsupported combinations fail as a whole rather than bypassing reference checks.
+
+The Dashboard currently supports selecting multiple documents across collections and several locales per release. The locale list is explicit and frozen at release creation. Revision binding uses the native logical document version; per-entry named revision identities are not separately selectable. Release membership is editable while the release is a draft or requires review. Activity is recorded through the existing per-document lifecycle operations rather than a separate event bus.

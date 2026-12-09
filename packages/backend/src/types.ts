@@ -341,7 +341,66 @@ export interface Module {
   readonly dashboardTranslations?: Readonly<Record<string, TranslationMessages>>
   readonly searchableFields?: readonly SearchableFieldContribution[]
   readonly qualityRules?: readonly QualityRule[]
+  /**
+   * Capabilities owned by this module. The runtime validates these alongside Core permissions and exposes
+   * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
+   */
+  readonly permissions?: readonly PermissionDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
+  /** Trusted server-side background handlers contributed by this module. */
+  readonly jobs?: readonly JobDefinition[]
+}
+
+/** A minimal runtime parser keeps job payload validation independent of a schema library. */
+export interface JobInputSchema<Input> {
+  parse(value: unknown): Input
+}
+
+export interface JobProgress {
+  readonly percent?: number
+  readonly phase?: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+}
+
+export interface JobHandlerContext {
+  readonly executionId: string
+  readonly attempt: number
+  readonly signal: AbortSignal
+  /** Stable across automatic retries. Handlers should pass this to external systems that support idempotency. */
+  readonly idempotencyKey: string
+  readonly actor: { readonly type: 'user' | 'system'; readonly id?: string }
+  reportProgress(progress: JobProgress): Promise<void>
+}
+
+export interface JobDefinition<Input = unknown, Result = JsonValue> {
+  readonly name: string
+  readonly input: JobInputSchema<Input>
+  /** Optional result parser. Without it, the runtime still enforces JSON serialization and size bounds. */
+  readonly result?: JobInputSchema<Result>
+  readonly maxAttempts?: number
+  /** Cooperative handler deadline. A timed-out handler is abandoned by the runner after its signal is aborted. */
+  readonly timeoutMs?: number
+  /** Opt a registered handler into administrator supplied schedule inputs. */
+  readonly admin?: { readonly input?: boolean }
+  /** Recheck a user actor's current authority immediately before execution. */
+  readonly authorize?: (context: { readonly input: Input; readonly actor: { readonly type: 'user'; readonly id: string } }) => Promise<boolean>
+  readonly run: (context: JobHandlerContext & { readonly input: Input }) => Promise<Result>
+}
+
+/** A stable, server-enforced capability contributed by Core or a registered module. */
+export interface PermissionDefinition {
+  /** Stable machine identity in `resource:action` form. */
+  readonly id: string
+  /** Stable resource identity used for grouping and future resource-level checks. */
+  readonly resource: string
+  /** Operation or capability within the resource. */
+  readonly action: string
+  /** Human-readable label shown by access-management interfaces. */
+  readonly label: LocalizedDashboardText
+  /** Stable presentation group, for example `content`, `system`, or a module identifier. */
+  readonly group: string
+  /** Marks capabilities whose assignment is protected by the owning system. */
+  readonly protected?: boolean
 }
 
 export type OperationName = 'create' | 'update' | 'delete'
@@ -364,6 +423,8 @@ export interface OperationHookContext {
   readonly metadata?: Readonly<Record<string, JsonValue>>
   /** Present on before hooks while the operation's database transaction is active. */
   readonly transaction?: import('./database/types.js').DatabaseTransaction
+  /** Transaction-bound durable job registration, available to trusted before hooks. */
+  readonly jobs?: import('./jobs.js').JobTransactionAPI
 }
 export type OperationHook = (context: OperationHookContext) => void | Readonly<Record<string, JsonValue>> | Promise<void | Readonly<Record<string, JsonValue>>>
 export interface OperationHookRegistration {

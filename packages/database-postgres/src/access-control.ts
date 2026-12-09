@@ -1,0 +1,101 @@
+import type { AccessControlDatabaseOperations, AccessRoleMember, AccessRoleRecord } from '@aonida/backend/database'
+import { sql } from './orm/index.js'
+import type { Database } from './orm/index.js'
+
+/** RBAC records are CMS state; Better Auth remains authoritative for credentials and sessions. */
+export function postgresAccessControl(db: Database): AccessControlDatabaseOperations {
+  const role = (row: Record<string, unknown>): AccessRoleRecord => ({
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ''),
+    permissions: parsePermissionIds(row.permissions),
+    version: Number(row.version),
+    createdAt: asIso(row.created_at),
+    updatedAt: asIso(row.updated_at),
+  })
+
+  return {
+    async listRoles() {
+      const rows = await db.execute(sql`SELECT id, name, description, permissions, version, created_at, updated_at
+        FROM public.cms_roles ORDER BY lower(name), id`)
+      return rows.map(role)
+    },
+    async getRole(id) {
+      const [row] = await db.execute(sql`SELECT id, name, description, permissions, version, created_at, updated_at
+        FROM public.cms_roles WHERE id = ${id}`)
+      return row ? role(row) : null
+    },
+    async createRole(input) {
+      const [row] = await db.execute(sql`INSERT INTO public.cms_roles (id, name, description, permissions, created_by, updated_by)
+        VALUES (${input.id}, ${input.name}, ${input.description}, ${JSON.stringify(input.permissions)}::jsonb, ${input.actorId}, ${input.actorId})
+        RETURNING id, name, description, permissions, version, created_at, updated_at`)
+      return role(row!)
+    },
+    async updateRole(input) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`UPDATE public.cms_roles
+          SET name = ${input.name}, description = ${input.description}, permissions = ${JSON.stringify(input.permissions)}::jsonb,
+              version = version + 1, updated_at = clock_timestamp(), updated_by = ${input.actorId}
+          WHERE id = ${input.id} AND version = ${input.expectedVersion}
+          RETURNING id, name, description, permissions, version, created_at, updated_at`)
+        if (row) return role(row)
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_roles WHERE id = ${input.id}`)
+        return existing ? 'conflict' : 'not-found'
+      })
+    },
+    async deleteRole(id) {
+      return db.transaction(async tx => {
+        const [deleted] = await tx.execute(sql`DELETE FROM public.cms_roles WHERE id = ${id}
+          AND NOT EXISTS (SELECT 1 FROM public.cms_user_roles WHERE role_id = ${id}) RETURNING id`)
+        if (deleted) return 'deleted'
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_roles WHERE id = ${id}`)
+        if (!existing) return 'not-found'
+        return 'assigned'
+      })
+    },
+    async listRoleMembers(id): Promise<readonly AccessRoleMember[]> {
+      const rows = await db.execute(sql`SELECT u.id, u.name, u.email FROM public.cms_user_roles ur
+        JOIN auth."user" u ON u.id = ur.user_id WHERE ur.role_id = ${id} ORDER BY lower(u.name), u.id LIMIT 1000`)
+      return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
+    },
+    async getUserAuthorization(userId) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`SELECT u.id, coalesce(c.status, 'inactive') AS status,
+          EXISTS (SELECT 1 FROM public.cms_administrators owner WHERE owner.user_id = u.id) AS owner
+          FROM auth."user" u LEFT JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
+        if (!row) return null
+        const roleRows = await tx.execute(sql`SELECT r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
+          FROM public.cms_user_roles ur JOIN public.cms_roles r ON r.id = ur.role_id
+          WHERE ur.user_id = ${userId} ORDER BY lower(r.name), r.id`)
+        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true, roles: roleRows.map(role) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async replaceUserRoles(input) {
+      return db.transaction(async tx => {
+        const [user] = await tx.execute(sql`SELECT id FROM auth."user" WHERE id = ${input.userId} FOR UPDATE`)
+        if (!user) return 'not-found'
+        const ids = [...new Set(input.roleIds)]
+        const existing = ids.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(ids.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
+        if (existing.length !== ids.length) return 'role-not-found'
+        await tx.execute(sql`DELETE FROM public.cms_user_roles WHERE user_id = ${input.userId}`)
+        for (const id of ids) await tx.execute(sql`INSERT INTO public.cms_user_roles (user_id, role_id, granted_by)
+          VALUES (${input.userId}, ${id}, ${input.actorId})`)
+        return 'updated'
+      })
+    },
+  }
+}
+
+function parsePermissionIds(value: unknown): readonly string[] {
+  let parsed = value
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value) } catch { return [] }
+  }
+  if (!Array.isArray(parsed)) return []
+  return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string' && entry.length <= 256))]
+}
+
+function asIso(value: unknown): string {
+  const date = value instanceof Date ? value : new Date(String(value))
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
+}

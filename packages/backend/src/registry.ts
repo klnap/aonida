@@ -602,6 +602,7 @@ function cloneModule(module: Module): Module {
     ...(module.blocks ? { blocks: module.blocks.map(cloneBlock) } : {}),
     ...(module.searchableFields ? { searchableFields: module.searchableFields.map(item => ({ model: item.model, fields: [...item.fields] })) } : {}),
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
+    ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
   }
 }
 

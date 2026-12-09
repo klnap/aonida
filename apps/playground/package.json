@@ -23,7 +23,7 @@
   },
   "scripts": {
     "start": "aonida start",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun run content:typegen && tsc -p tsconfig.json --noEmit",
     "database": "bun run database.ts",
     "playground:lifecycle": "bun run lifecycle.ts",
     "db:up": "bun run scripts/db-up.ts",

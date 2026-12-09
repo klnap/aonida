@@ -150,6 +150,9 @@
       "@aonida/backend/media/image-processing": [
         "./packages/backend/src/media/image-processing.ts"
       ],
+      "@aonida/jobs-bullmq": [
+        "./packages/jobs-bullmq/src/index.ts"
+      ],
       "@aonida/cms/dashboard": [
         "./packages/cms/src/dashboard.ts"
       ],

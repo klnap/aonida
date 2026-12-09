@@ -6,7 +6,11 @@ export type { PostgresOutboxOptions } from './outbox.js'
 import type { PresetLibrary } from '@aonida/backend'
 import { postgresComments } from './comments.js'
 import { postgresMedia } from './media.js'
+import { postgresAccessControl } from './access-control.js'
 import { postgresSearch } from './search.js'
+import { postgresJobs } from './jobs.js'
+import { postgresPublicationSchedules } from './publication-schedules.js'
+import { postgresContentReleases } from './content-releases.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
@@ -88,6 +92,7 @@ type Scope = 'document' | 'localized'
 function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
   const db = databaseOf(orm.em)
   const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox)
+  const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(transaction => callback(query => transaction.execute(query))))
   const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
   const capabilities: DatabaseCapabilities = {
     transactions: true,
@@ -105,11 +110,15 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
   return {
     id: 'postgres',
     capabilities,
+    accessControl: postgresAccessControl(db),
     documents,
     hierarchy,
     ordering,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
+    jobs,
+    publicationSchedules: postgresPublicationSchedules(query => db.execute(query)),
+    contentReleases: postgresContentReleases(query => db.execute(query)),
     operations: {
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
@@ -173,6 +182,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
+              contentReleases: postgresContentReleases(query => executor.execute(query)),
               ...(outbox ? { outbox: {
                 source: outbox.source,
                 read: async deadline => {
@@ -261,7 +272,7 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
     async read() {
       return localizationOperation('read project localization settings', async () => {
         const row = firstRow(await executor.execute(sql`
-          SELECT settings.project_name, settings.default_locale, settings.initialized_at,
+          SELECT settings.project_name, settings.default_locale, settings.initialized_at, settings.default_scheduling_time_zone,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('code', code, 'label', label, 'direction', direction, 'flag', flag) ORDER BY code)
               FROM cms_content_locales), '[]'::jsonb) AS locales,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('model', selected.model, 'locales', selected.locales) ORDER BY selected.model)
@@ -283,6 +294,7 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
           ...(typeof row.project_name === 'string' ? { projectName: row.project_name } : {}),
           ...(typeof row.default_locale === 'string' ? { defaultLocale: row.default_locale } : {}),
           ...(row.initialized_at ? { initializedAt: timestampValue(row.initialized_at) } : {}),
+          ...(typeof row.default_scheduling_time_zone === 'string' ? { defaultSchedulingTimeZone: row.default_scheduling_time_zone } : {}),
           locales,
           modelLocaleSelections: parseModelLocaleSelections(row.model_locale_selections, new Set(locales.map(locale => locale.code))),
         }
@@ -305,6 +317,13 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
           : await executor.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${localizationLockKey}, 0))`)
         void result
       })
+    },
+    async setDefaultSchedulingTimeZone(timeZone) {
+      await localizationOperation('update project scheduling time zone', async () => {
+        await executor.execute(sql`UPDATE cms_project_settings SET default_scheduling_time_zone = ${timeZone} WHERE id = 1`)
+      })
+      const state = await this.read()
+      return state
     },
     async lockModelLocalePolicy(model, exclusive) {
       if (!model || model.trim() !== model) throw new OperationError('INVALID_LOCALIZATION', 'Model locale policy requires a stable model identifier.')

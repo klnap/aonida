@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -127,11 +127,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
+      const jobAdministration = /^\/api\/admin\/management\/v1\/(?:jobs\/[^/]+\/(?:cancel|retry)|schedules(?:\/[^/]+(?:\/active)?)?)$/.test(path)
       // Deciding on a connection request changes no content, so a read-only installation can still connect read-only clients.
       const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
       const layoutPreference = path.startsWith('/api/admin/layouts/')
-      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
+      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !jobAdministration && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -234,6 +235,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor), ...(runtime.config.uploadTransport ? { uploadTransport: { id: runtime.config.uploadTransport.id } } : {}), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
       workspaceIdentity: resolved.principal.id,
       dashboardModules: runtime.modules.ordered.map(module => module.id),
+      jobs: runtime.modules.ordered.flatMap(module => module.jobs ?? []).map(job => ({ name: job.name, adminInput: job.admin?.input === true })),
     } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
   })
 
@@ -246,6 +248,47 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   })
 
   app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
+
+  app.get('/api/admin/management/v1/access/permissions', context => context.json({ contractVersion: 1, permissions: runtime.permissions.all() }))
+  app.get('/api/admin/management/v1/access/roles', async context => {
+    try { return context.json({ contractVersion: 1, roles: await runtime.accessManagement.listRoles() }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/roles', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'roleCreate')
+      const role = await runtime.accessManagement.createRole({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, role }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/roles/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'roleUpdate')
+      const role = await runtime.accessManagement.updateRole({ ...input, id: context.req.param('id'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, role })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/roles/:id', async context => {
+    try {
+      const id = context.req.param('id')
+      await runtime.accessManagement.deleteRole({ id, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, deleted: true, id })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/roles/:id/members', async context => {
+    try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/roles', async context => {
+    try {
+      const userId = context.req.param('userId')
+      const { roleIds } = await managementBody(context.req.raw, 'roleAssignments')
+      await runtime.accessManagement.assignRoles({ userId, roleIds, actorId: humanIssuer() })
+      const access = await runtime.accessManagement.resolveUser(userId)
+      if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
+      return context.json({ contractVersion: 1, userId, roles: access.roles, permissions: access.permissions })
+    } catch (error) { return handleError(context, error) }
+  })
 
   app.get('/api/admin/management/v1/project', async context => {
     context.header('Cache-Control', 'private, no-store')
@@ -459,6 +502,226 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           : errorResponse(context, 409, 'CONCURRENCY_CONFLICT', result.reason === 'active' ? 'The delivery is being processed. Check its state again later.' : 'Only a permanently rejected or exhausted delivery can be retried.')
       }
       return context.json({ contractVersion: 1, retried: true, eventId, target } satisfies ManagementOutboxRetryResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/jobs', async context => {
+    try {
+      const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
+      const limit = parseInteger(params.get('limit'), 50, 'limit')
+      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const before = params.get('before') ?? undefined
+      if (before && !Number.isFinite(Date.parse(before))) throw new OperationError('QUERY_VALIDATION_ERROR', 'before must be a valid timestamp.')
+      const status = params.get('status') ?? undefined
+      if (status && !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown job status.')
+      return context.json({ contractVersion: 1, jobs: await runtime.jobs.list({ limit, ...(before ? { before } : {}), ...(status ? { status: status as import('@aonida/backend').JobStatus } : {}) }) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/jobs/:id', async context => {
+    try {
+      const job = await runtime.jobs.get(requireJobId(context.req.param('id')))
+      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
+      return context.json({ contractVersion: 1, job } satisfies ManagementJobResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/jobs/:id/cancel', async context => {
+    try {
+      await managementBody(context.req.raw, 'jobAction')
+      const id = requireJobId(context.req.param('id'))
+      const changed = await runtime.jobs.cancel(id)
+      const job = await runtime.jobs.get(id)
+      if (!job) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such job execution.')
+      return context.json({ contractVersion: 1, changed, job })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/jobs/:id/retry', async context => {
+    try {
+      await managementBody(context.req.raw, 'jobAction')
+      const job = await runtime.jobs.retry(requireJobId(context.req.param('id')))
+      return context.json({ contractVersion: 1, changed: true, job })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/schedules', async context => {
+    try { return context.json({ contractVersion: 1, schedules: await runtime.jobs.listSchedules() }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/scheduling-settings', async context => {
+    try { return context.json({ contractVersion: 1, defaultTimeZone: (await runtime.project.get()).defaultSchedulingTimeZone ?? null }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/scheduling-settings', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'schedulingSettingsUpdate')
+      const project = await runtime.project.setDefaultSchedulingTimeZone(input.defaultTimeZone)
+      return context.json({ contractVersion: 1, defaultTimeZone: project.defaultSchedulingTimeZone ?? null })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/schedules', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'jobScheduleCreate')
+      const definition = runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === input.name)
+      if (!definition) throw new OperationError('OPERATION_NOT_FOUND', `Job "${input.name}" is not registered.`)
+      if (!definition.admin?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
+      const schedule = await runtime.jobs.createSchedule(input)
+      return context.json({ contractVersion: 1, schedule }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/schedules/:id', async context => {
+    try {
+      const id = requireJobId(context.req.param('id'))
+      const input = await managementBody(context.req.raw, 'jobScheduleUpdate')
+      if (input.input !== undefined) {
+        const current = (await runtime.jobs.listSchedules()).find(item => item.id === id)
+        const definition = current && runtime.modules.ordered.flatMap(module => module.jobs ?? []).find(job => job.name === current.name)
+        if (!definition?.admin?.input) return errorResponse(context, 403, 'INVALID_OPERATION', 'This registered job does not allow administrator supplied inputs.')
+      }
+      const changed = await runtime.jobs.updateSchedule(id, input)
+      return context.json({ contractVersion: 1, changed })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/schedules/:id/active', async context => {
+    try {
+      const { active } = await managementBody(context.req.raw, 'jobScheduleActive')
+      const changed = await runtime.jobs.setScheduleActive(requireJobId(context.req.param('id')), active)
+      return context.json({ contractVersion: 1, changed })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/schedules/:id', async context => {
+    try { return context.json({ contractVersion: 1, changed: await runtime.jobs.cancelSchedule(requireJobId(context.req.param('id'))) }) }
+    catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/publication-schedules', async context => {
+    try {
+      const actorId = humanIssuer()
+      const params = requireSearch(context.req.url, ['limit', 'before', 'status', 'model', 'documentId', 'locale'])
+      const limit = parseInteger(params.get('limit'), 50, 'limit')
+      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const status = params.get('status') ?? undefined
+      if (status && !['modifying', 'scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown publication schedule status.')
+      const all = await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')
+      const schedules = await runtime.publicationSchedules.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status: status as import('@aonida/backend').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
+      return context.json({ contractVersion: 1, schedules } satisfies ManagementPublicationSchedulesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/publication-schedules/:id', async context => {
+    try {
+      const actorId = humanIssuer(), schedule = await runtime.publicationSchedules.get(requireJobId(context.req.param('id')))
+      if (!schedule) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such publication schedule.')
+      if (schedule.createdBy !== actorId && !await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')) return errorResponse(context, 403, 'INVALID_OPERATION', 'This schedule is not available to the current editor.')
+      return context.json({ contractVersion: 1, schedule } satisfies ManagementPublicationScheduleResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/models/:model/documents/:id/publication-schedules', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'publicationScheduleCreate')
+      const schedule = await runtime.publicationSchedules.create({ ...input, model: context.req.param('model'), documentId: context.req.param('id') }, humanIssuer())
+      return context.json({ contractVersion: 1, schedule } satisfies ManagementPublicationScheduleResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/publication-schedules/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'publicationScheduleUpdate')
+      const schedule = await runtime.publicationSchedules.update(requireJobId(context.req.param('id')), input, humanIssuer())
+      return context.json({ contractVersion: 1, schedule } satisfies ManagementPublicationScheduleResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/publication-schedules/:id/cancel', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'publicationScheduleAction')
+      const schedule = await runtime.publicationSchedules.cancel(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, schedule } satisfies ManagementPublicationScheduleResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/publication-schedules/:id/retry', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'publicationScheduleAction')
+      const schedule = await runtime.publicationSchedules.retry(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, schedule } satisfies ManagementPublicationScheduleResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/content-releases', async context => {
+    try {
+      const actorId = humanIssuer()
+      const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
+      const limit = parseInteger(params.get('limit'), 50, 'limit')
+      if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
+      const status = params.get('status') as import('@aonida/backend').ContentReleaseStatus | null
+      if (status && !['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown content release status.')
+      const releases = await runtime.contentReleases.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status } : {}), createdBy: actorId })
+      return context.json({ contractVersion: 1, releases } satisfies ManagementContentReleasesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/content-releases/:id', async context => {
+    try {
+      const actorId = humanIssuer(), release = await runtime.contentReleases.get(requireJobId(context.req.param('id')))
+      if (!release) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such content release.')
+      if (release.createdBy !== actorId && !await runtime.accessManagement.canUser(actorId, 'documents:write')) return errorResponse(context, 403, 'INVALID_OPERATION', 'This release is not available to the current editor.')
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'contentReleaseCreate')
+      const release = await runtime.contentReleases.create(input, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/content-releases/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'contentReleaseUpdate')
+      const release = await runtime.contentReleases.update(requireJobId(context.req.param('id')), input, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/review', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
+      const result = await runtime.contentReleases.review(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, release: result.release, review: { ready: result.ready, issues: result.issues } } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/publish', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
+      const release = await runtime.contentReleases.publish(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/retry', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
+      const release = await runtime.contentReleases.retry(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/schedule', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'contentReleaseSchedule')
+      const release = await runtime.contentReleases.schedule(requireJobId(context.req.param('id')), input.expectedVersion, new Date(input.at), input.timeZone, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/content-releases/:id/schedule', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'contentReleaseSchedule')
+      const release = await runtime.contentReleases.reschedule(requireJobId(context.req.param('id')), input.expectedVersion, new Date(input.at), input.timeZone, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/cancel', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
+      const release = await runtime.contentReleases.cancel(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-releases/:id/archive', async context => {
+    try {
+      const { expectedVersion } = await managementBody(context.req.raw, 'contentReleaseAction')
+      const release = await runtime.contentReleases.archive(requireJobId(context.req.param('id')), expectedVersion, humanIssuer())
+      return context.json({ contractVersion: 1, release } satisfies ManagementContentReleaseResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2639,6 +2902,11 @@ function validateJsonValue(value: unknown, depth: number): void {
 
 function requiredString(value: unknown, name: string): string {
   if (typeof value !== 'string' || !value) throw new OperationError('INVALID_OPERATION', `${name} must be a non-empty string.`)
+  return value
+}
+
+function requireJobId(value: string): string {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) throw new OperationError('INVALID_OPERATION', 'The job identity is invalid.')
   return value
 }
 
