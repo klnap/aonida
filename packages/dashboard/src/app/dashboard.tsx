@@ -269,6 +269,7 @@ const accountPage: DashboardPage = { id: 'account-settings', path: '/account', l
 const accessPage: DashboardPage = { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement, settings: { group: 'access', order: 10 } }
 const teamsPage: DashboardPage = { id: 'access-teams', path: '/settings/access/teams', label: 'Teams', labelKey: 'settings.teams.title', icon: dashboardIcons.navigation.account, component: TeamsManagement, settings: { group: 'access', order: 20 } }
 const apiKeysPage: DashboardPage = { id: 'access-api-keys', path: '/settings/access/api-keys', label: 'API Keys', labelKey: 'account.tokens.title', icon: dashboardIcons.navigation.tokens, component: AccessTokens, settings: { group: 'access', order: 30 } }
+const ownerPages = [accessPage, teamsPage, apiKeysPage] satisfies readonly DashboardPage[]
 const inboxPage: DashboardPage = { id: 'notifications-inbox', path: '/inbox', label: 'Inbox', labelKey: 'notifications.title', icon: dashboardIcons.navigation.notifications, component: NotificationInboxPage }
 const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
@@ -339,7 +340,10 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage, accessPage, teamsPage, apiKeysPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage, inboxPage], [configuration.pages])
+  const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage,
+    ...(bootstrap.data?.administrator === false ? [] : ownerPages),
+    jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage, inboxPage],
+  [configuration.pages, bootstrap.data?.administrator])
   const navigation = useMemo(() => bootstrap.data?.administrator === false
     ? filterDashboardNavigationModels(configuration.navigation, models ?? [])
     : configuration.navigation, [bootstrap.data?.administrator, configuration.navigation, models])
