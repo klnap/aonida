@@ -36,6 +36,7 @@ export interface DashboardField {
   readonly optionsFrom?: import('../types.js').DynamicOptionsSource
   readonly relationTo?: string
   readonly targets?: readonly string[]
+  readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
   readonly hasMany?: boolean
   readonly assignment?: 'non-overlapping'
   readonly min?: number

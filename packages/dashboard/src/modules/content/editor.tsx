@@ -2640,6 +2640,23 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
   if (field.type === 'polymorphicRelationship' && !CustomEditor) return <PolymorphicRelationshipEditor field={field}
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
+  if (field.type === 'union' && !CustomEditor) return renderInFocus(layout(<Controller control={control} name={name} render={({ field: input }) => {
+    const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+    const variant = field.variants?.find(item => item.id === current.type) ?? field.variants?.[0]
+    const changeVariant = (id: string) => {
+      const selected = field.variants?.find(item => item.id === id)
+      if (selected) input.onChange({ type: selected.id, value: selected.valueType === 'boolean' ? false : selected.valueType === 'number' ? 0 : '' })
+    }
+    return <div className="grid gap-2 sm:grid-cols-[minmax(8rem,0.4fr)_minmax(0,1fr)]">
+      <Select value={variant?.id ?? ''} onValueChange={changeVariant} disabled={disabled}>
+        <Select.Trigger aria-label={`${label} type`}><Select.Value /></Select.Trigger>
+        <Select.Content>{field.variants?.map(item => <Select.Item key={item.id} value={item.id}>{resolveDashboardText(item.label, i18n.language) ?? item.id}</Select.Item>)}</Select.Content>
+      </Select>
+      {variant?.valueType === 'boolean' ? <Switch checked={current.value === true} disabled={disabled} onCheckedChange={value => input.onChange({ type: variant.id, value })} aria-label={label} /> :
+        <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} type={variant?.valueType === 'number' ? 'number' : 'text'}
+          value={current.value == null ? '' : String(current.value)} onChange={event => input.onChange({ type: variant?.id, value: variant?.valueType === 'number' ? event.target.value === '' ? null : Number(event.target.value) : event.target.value })} />}
+    </div>
+  }} />))
   const numeric = ['number', 'integer', 'percentage'].includes(field.type)
   const scalarInputProps = {
     ...a11y,

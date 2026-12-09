@@ -207,6 +207,13 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string' || !isDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
+      if (field.type === 'union') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'type' && key !== 'value') || typeof value.type !== 'string' || !field.variants?.some(variant => variant.id === value.type)) throw invalid(path, 'expected a configured tagged union value', { reason: 'invalidObject' })
+        const variant = field.variants.find(candidate => candidate.id === value.type)!
+        const valid = variant.valueType === 'string' ? typeof value.value === 'string' : variant.valueType === 'number' ? typeof value.value === 'number' && Number.isFinite(value.value) : typeof value.value === 'boolean'
+        if (!valid) throw invalid(`${path}.value`, `expected a ${variant.valueType} union value`, { reason: 'invalidObject' })
+        return validateCustomValue(field, { type: variant.id, value: value.value } as JsonValue, path, options)
+      }
       if (field.type === 'polymorphicRelationship') {
         const values = field.hasMany ? value : [value]
         if (!Array.isArray(values) || values.length > 1000 || values.some(item => !isRecord(item) || Object.keys(item).some(key => key !== 'model' && key !== 'id') || typeof item.model !== 'string' || !field.targets?.includes(item.model) || typeof item.id !== 'string')) throw invalid(path, 'expected references to configured models and valid document IDs', { reason: 'invalidReferenceShape' })

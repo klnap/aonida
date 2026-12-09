@@ -210,7 +210,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
     ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['checkbox', 'boolean'],
     ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
-    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['polymorphicRelationship', 'json'],
+    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['polymorphicRelationship', 'json'], ['union', 'json'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
 
@@ -355,7 +355,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
-    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'], polymorphicRelationship: ['targets', 'hasMany'],
+    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
   }
@@ -467,6 +467,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (field.assignment !== undefined && (field.assignment !== 'non-overlapping' || field.hasMany !== true)) fail('INVALID_FIELD', `assignment at "${path}.${field.name}" only supports "non-overlapping" on hasMany relationships.`)
   }
   if (field.type === 'polymorphicRelationship' && (!Array.isArray(field.targets) || field.targets.length === 0 || field.targets.length > 32 || field.targets.some(target => typeof target !== 'string' || !/^[a-z][a-zA-Z0-9_-]*$/.test(target)) || new Set(field.targets).size !== field.targets.length || field.hasMany !== undefined && typeof field.hasMany !== 'boolean')) fail('INVALID_FIELD', `Polymorphic relationship targets at "${path}.${field.name}" must be a non-empty list of unique model IDs.`)
+  if (field.type === 'union' && (!Array.isArray(field.variants) || field.variants.length < 2 || field.variants.length > 32 || field.variants.some(variant => !isObject(variant) || Object.keys(variant).some(key => !['id', 'label', 'valueType'].includes(key)) || typeof variant.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(variant.id) || !['string', 'number', 'boolean'].includes(String(variant.valueType))) || new Set(field.variants.map(variant => variant.id)).size !== field.variants.length)) fail('INVALID_FIELD', `Union variants at "${path}.${field.name}" must contain 2 to 32 uniquely named primitive alternatives.`)
+  if (field.type === 'union') for (const variant of field.variants ?? []) validateDashboardText(variant.label, `${path}.${field.name}.variants.${variant.id}.label`)
   if (field.defaultValue !== undefined) validateDefault(field.defaultValue, definition.dataType, field, path)
   if (field.type === 'bigInteger' && typeof field.defaultValue === 'string' && !normalizeBigInteger(field.defaultValue, field.precision ?? 1000)) fail('INVALID_FIELD', `BigInteger default at "${path}.${field.name}" exceeds its precision.`)
   if ((field.type === 'decimal' || field.type === 'decimalRange') && typeof field.defaultValue === 'string' && !normalizeDecimal(field.defaultValue, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')) fail('INVALID_FIELD', `Decimal default at "${path}.${field.name}" is invalid for its precision, scale, or rounding mode.`)

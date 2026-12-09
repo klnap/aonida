@@ -62,6 +62,7 @@ export interface CompiledField {
   readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
   readonly targets?: readonly string[]
+  readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
@@ -381,6 +382,7 @@ function compileField(
       ...(field.assignment ? { assignment: field.assignment } : {}),
     } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
+    ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),

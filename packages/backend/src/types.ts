@@ -263,6 +263,11 @@ export interface PolymorphicRelationshipField extends FieldBase<'polymorphicRela
   readonly hasMany?: boolean
 }
 
+/** A bounded JSON tagged union. Each alternative has one primitive runtime type. */
+export interface UnionField extends FieldBase<'union'> {
+  readonly variants: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+}
+
 export interface CustomField extends FieldBase {
   readonly type: string
   readonly min?: number
@@ -301,6 +306,7 @@ export interface CustomField extends FieldBase {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly variants?: UnionField['variants']
 }
 
 export type Field =
@@ -357,6 +363,7 @@ export type Field =
   | BlocksField
   | RelationshipField
   | PolymorphicRelationshipField
+  | UnionField
   | CustomField
 
 export interface BaseModel {
