@@ -203,10 +203,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const modelId = matched.params.model
     const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-    const scalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'identifier'])
     if (!model || model.singleton || model.localization !== 'none' || model.publishing || model.upload || model.hierarchy ||
-      model.fields.some(field => !scalarTypes.has(field.type) || field.localized || containsRelationship(field))) {
-      return { allowed: false, reason: 'Role-based reads currently require a flat, nonlocalized, nonpublishing model without relationships or upload behavior.' }
+      model.fields.some(field => field.localized || !isRoleSupportedField(field))) {
+      return { allowed: false, reason: 'Role-based content currently requires a nonlocalized, nonpublishing model with supported scalar or structured fields and no relationships or upload behavior.' }
     }
     if (url.searchParams.has('locale') || url.searchParams.has('stage')) {
       return { allowed: false, reason: 'Role-based reads do not accept locale or stage overrides for this model.' }
@@ -220,14 +219,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const action = operationId === 'createDocument' ? 'create' : 'update'
       const actionGrant = authorizeHumanPermissions(principal, [rule.permission, `model.${permissionSegment(model.id)}:${action}`], true)
       if (!actionGrant.allowed) return actionGrant
-      const allowedFields = runtime.permissions.forModel(model.id)
-        .filter(permission => permission.action === 'write')
-        .map(permission => permission.id)
-      const granted = new Set(principal.permissions)
       for (const key of Object.keys(body.data)) {
-        const fieldPermission = `field.${permissionSegment(model.id)}.${permissionSegment(key)}:write`
-        if (!allowedFields.includes(fieldPermission) || !granted.has(fieldPermission)) {
-          return { allowed: false, reason: `The user cannot write the ${key} field.` }
+        const field = model.fields.find(candidate => candidate.name === key)
+        if (!field || !authorizeRoleFieldWrite(model.id, field, body.data[key], principal.permissions)) {
+          return { allowed: false, reason: `The user cannot write the ${key} field or one of its nested fields.` }
         }
       }
       return { allowed: true }
@@ -3050,8 +3045,46 @@ function permissionSegment(value: string): string {
   return segment
 }
 
-function containsRelationship(field: CompiledField): boolean {
-  if (field.type === 'relationship') return true
-  if (field.fields?.some(containsRelationship)) return true
-  return field.blocks?.some(block => block.fields.some(containsRelationship)) ?? false
+const roleScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'identifier'])
+
+function isRoleSupportedField(field: CompiledField): boolean {
+  if (roleScalarTypes.has(field.type)) return true
+  if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
+  if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
+  return false
+}
+
+function authorizeRoleFieldWrite(modelId: string, field: CompiledField, value: unknown, grants: readonly string[], path = field.name, blockId?: string): boolean {
+  const fieldPath = blockId ? `${blockId}.${path}` : path
+  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`
+  if (!grants.includes(permission)) return false
+  if (field.type === 'group') {
+    if (!isRecord(value)) return value === undefined
+    return Object.entries(value).every(([key, childValue]) => {
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId)
+    })
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => isRecord(item) && Object.entries(item).every(([key, childValue]) => {
+      if (key === 'id') return true
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId)
+    }))
+  }
+  if (field.type === 'blocks') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => {
+      if (!isRecord(item) || typeof item.type !== 'string') return false
+      const block = field.blocks?.find(candidate => candidate.id === item.type)
+      if (!block) return false
+      return Object.entries(item).every(([key, childValue]) => {
+        if (key === 'id' || key === 'type') return true
+        const child = block.fields.find(candidate => candidate.name === key)
+        return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, block.id)
+      })
+    })
+  }
+  return true
 }
