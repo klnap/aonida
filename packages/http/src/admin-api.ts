@@ -448,6 +448,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const matched = matchManagementOperation(context.req.method, url.pathname)
     if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
     const rule = matched.operation.access
+    if (matched.operation.id === 'listEditorialCalendar') {
+      const required = ['publication:schedule-manage', 'documents:read']
+      const modelId = url.searchParams.get('model')
+      if (modelId) required.push(`model.${permissionSegment(modelId)}:read`)
+      return authorizeHumanPermissions(principal, required)
+    }
     if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
     if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
