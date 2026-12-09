@@ -177,7 +177,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     async retry(id) { const record = await store().retry(id); if (!record) throw new OperationError('INVALID_OPERATION', 'Only failed jobs can be retried.'); return toExecution(record) },
     async createSchedule(input) {
       const { definition, input: payload } = validate(input.name, input.input)
-      const timeZone = input.timeZone ?? 'UTC'
+      const timeZone = input.timeZone ?? (await database?.localization?.read())?.defaultSchedulingTimeZone ?? 'UTC'
       validateTimeZone(timeZone)
       const recurrence = normalizeRecurrence(input)
       const now = new Date().toISOString()

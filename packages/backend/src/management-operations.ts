@@ -37,6 +37,8 @@ export const idParam = { name: 'id', description: 'Logical document ID (singleto
 
 
 export const managementOperations: readonly ManagementOperation[] = [
+  { id: 'getSchedulingSettings', access: { permission: 'scheduling-settings:read' }, method: 'get', path: '/scheduling-settings', summary: 'Read project scheduling defaults.', response: 'SchedulingSettingsResponse' },
+  { id: 'updateSchedulingSettings', access: { permission: 'scheduling-settings:write' }, method: 'put', path: '/scheduling-settings', summary: 'Update the project default scheduling time zone for new schedules.', input: 'schedulingSettingsUpdate', response: 'SchedulingSettingsResponse' },
   { id: 'getProject', access: { permission: 'schema:read' }, method: 'get', path: '/project', summary: 'Project state, locale registry and supported operation names.', response: 'ProjectResponse' },
   { id: 'listAccessPermissions', access: { permission: 'schema:read' }, method: 'get', path: '/access/permissions', summary: 'Registered Core, model, field and module permission metadata.', response: 'AccessPermissionListResponse' },
   { id: 'listAccessRoles', access: { permission: 'human' }, method: 'get', path: '/access/roles', summary: 'Roles and registered permission grants.', response: 'AccessRoleListResponse' },

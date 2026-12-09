@@ -27,6 +27,8 @@ export interface ProjectLocalizationState {
   readonly projectName?: string
   readonly defaultLocale?: string
   readonly initializedAt?: string
+  /** Project default used only when creating schedules without an explicit zone. */
+  readonly defaultSchedulingTimeZone?: string
   readonly locales: readonly ContentLocale[]
   readonly modelLocaleSelections: readonly PersistedModelLocaleSelection[]
 }
@@ -34,6 +36,7 @@ export interface ProjectLocalizationState {
 /** Low-level persistence operations for the single, database-backed project locale registry. */
 export interface LocalizationDatabaseOperations {
   read(): Promise<ProjectLocalizationState>
+  setDefaultSchedulingTimeZone(timeZone: string): Promise<ProjectLocalizationState>
   /** Transaction-scoped lock shared by content writes and exclusive for locale deletion. */
   lockLocale(code: string, exclusive: boolean): Promise<void>
   /** Serializes initialization and project-level locale/default changes. */

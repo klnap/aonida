@@ -52,6 +52,7 @@ const schemas: Record<string, Schema> = {
   JobActionResponse: envelope({ changed: bool, job: ref('JobExecution') }, ['contractVersion', 'changed']),
   JobSchedule: obj({ id: str, name: str, recurrence: obj({ kind: { enum: ['interval', 'calendar'] }, everyMs: int, cron: str }, ['kind']), everyMs: int, cron: str, timeZone: str, overlap: { enum: ['allow', 'skip'] }, active: bool, nextRunAt: str, lastRunAt: str }, ['id', 'name', 'recurrence', 'timeZone', 'overlap', 'active', 'nextRunAt']),
   SchedulesResponse: envelope({ schedules: list(ref('JobSchedule')) }),
+  SchedulingSettingsResponse: envelope({ defaultTimeZone: { type: ['string', 'null'], maxLength: 100 } }),
   PublicationSchedule: obj({ id: str, model: str, documentId: str, action: { enum: ['publish', 'unpublish'] }, locales: list(str), startsAt: str, endsAt: str, timeZone: str, expectedVersion: int, includeShared: bool, status: str, createdBy: str, createdAt: str, updatedAt: str, version: int, result: json, failure: json, startExecution: ref('JobExecution'), endExecution: ref('JobExecution') }, ['id', 'model', 'documentId', 'action', 'locales', 'startsAt', 'timeZone', 'expectedVersion', 'includeShared', 'status', 'createdBy', 'createdAt', 'updatedAt', 'version']),
   PublicationSchedulesResponse: envelope({ schedules: list(ref('PublicationSchedule')) }),
   PublicationScheduleResponse: envelope({ schedule: ref('PublicationSchedule') }),

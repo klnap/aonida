@@ -199,6 +199,28 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('project scheduling time zone is validated, persisted, and only defaults new schedules', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const job = defineJob({ name: 'test.time-zone-default', input: { parse: value => value as {} }, async run() { return {} } })
+      const runtime = await createRuntime({ models: [], modules: [{ id: 'time-zone-test', jobs: [job] }], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        await runtime.project.initialize({ projectName: 'Scheduling test', locale: { code: 'en' } })
+        await expect(runtime.project.setDefaultSchedulingTimeZone('Not/A_Zone')).rejects.toThrow('Unknown time zone')
+        await runtime.project.setDefaultSchedulingTimeZone('Europe/Warsaw')
+        expect((await runtime.project.get()).defaultSchedulingTimeZone).toBe('Europe/Warsaw')
+        const inherited = await runtime.jobs.createSchedule({ name: 'test.time-zone-default', input: {}, cron: '0 9 * * *' })
+        const overridden = await runtime.jobs.createSchedule({ name: 'test.time-zone-default', input: {}, cron: '0 9 * * *', timeZone: 'Asia/Tokyo' })
+        expect((await runtime.jobs.listSchedules()).find(item => item.id === inherited.id)?.timeZone).toBe('Europe/Warsaw')
+        expect((await runtime.jobs.listSchedules()).find(item => item.id === overridden.id)?.timeZone).toBe('Asia/Tokyo')
+        await runtime.project.setDefaultSchedulingTimeZone('America/Los_Angeles')
+        const schedules = await runtime.jobs.listSchedules()
+        expect(schedules.find(item => item.id === inherited.id)?.timeZone).toBe('Europe/Warsaw')
+        expect(schedules.find(item => item.id === overridden.id)?.timeZone).toBe('Asia/Tokyo')
+      } finally { await runtime.close() }
+    })
+  })
+
   test('calendar recurrences preserve IANA wall time through DST gaps and overlaps', async () => {
     await withJobs(async (jobs, sql) => {
       const spring = CronExpressionParser.parse('0 30 2 * * *', { currentDate: '2026-03-28T12:00:00Z', tz: 'Europe/Warsaw' })

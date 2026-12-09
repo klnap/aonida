@@ -16,6 +16,132 @@
     }
   ],
   "paths": {
+    "/api/admin/management/v1/scheduling-settings": {
+      "get": {
+        "operationId": "getSchedulingSettings",
+        "summary": "Read project scheduling defaults.",
+        "description": "Credential or grant permission: scheduling-settings:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "scheduling-settings:read",
+        "tags": [
+          "scheduling-settings"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "put": {
+        "operationId": "updateSchedulingSettings",
+        "summary": "Update the project default scheduling time zone for new schedules.",
+        "description": "Credential or grant permission: scheduling-settings:write.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "scheduling-settings:write",
+        "tags": [
+          "scheduling-settings"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchedulingSettingsUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/project": {
       "get": {
         "operationId": "getProject",
@@ -8818,6 +8944,26 @@
         ],
         "additionalProperties": false
       },
+      "SchedulingSettingsResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "defaultTimeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "contractVersion",
+          "defaultTimeZone"
+        ],
+        "additionalProperties": false
+      },
       "PublicationSchedule": {
         "type": "object",
         "properties": {
@@ -11676,7 +11822,9 @@
                 "media:delete",
                 "translation:generate",
                 "configuration:read",
-                "configuration:write"
+                "configuration:write",
+                "scheduling-settings:read",
+                "scheduling-settings:write"
               ]
             }
           },
@@ -11855,6 +12003,20 @@
       "JobActionInput": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      },
+      "SchedulingSettingsUpdateInput": {
+        "type": "object",
+        "properties": {
+          "defaultTimeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "defaultTimeZone"
+        ],
         "additionalProperties": false
       },
       "JobScheduleCreateInput": {

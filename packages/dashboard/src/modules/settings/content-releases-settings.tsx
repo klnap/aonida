@@ -43,6 +43,7 @@ export function ContentReleasesSettings() {
   const [baselineShared, setBaselineShared] = useState(false)
   const [scheduleAt, setScheduleAt] = useState('')
   const [timeZone, setTimeZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  useEffect(() => { if (bootstrap.data?.project.defaultSchedulingTimeZone) setTimeZone(bootstrap.data.project.defaultSchedulingTimeZone) }, [bootstrap.data?.project.defaultSchedulingTimeZone])
   const [busy, setBusy] = useState<string>()
   const [issues, setIssues] = useState<readonly string[]>([])
   const [changes, setChanges] = useState<readonly RevisionChange[]>([])
@@ -51,7 +52,7 @@ export function ContentReleasesSettings() {
   const releaseTable = useDataTable({
     data: [...(releases.data ?? [])], getRowId: release => release.id,
     columns: [
-      releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); setIssues([]) }}>{row.original.name}</Button> }),
+      releaseColumn.accessor('name', { header: t('settings.contentReleases.name'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" className="h-auto max-w-full justify-start whitespace-normal text-start" onClick={() => { setSelected(row.original); if (row.original.timeZone) setTimeZone(row.original.timeZone); setIssues([]) }}>{row.original.name}</Button> }),
       releaseColumn.accessor('status', { header: t('settings.contentReleases.status'), cell: ({ row }) => <StatusBadge>{t(`settings.contentReleases.statuses.${row.original.status}`)}</StatusBadge> }),
       releaseColumn.accessor(row => row.entries.length, { id: 'items', header: t('settings.contentReleases.items') }),
       releaseColumn.accessor('updatedAt', { header: t('settings.contentReleases.updated'), cell: ({ row }) => new Date(row.original.updatedAt).toLocaleString() }),

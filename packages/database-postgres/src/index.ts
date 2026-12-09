@@ -263,7 +263,7 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
     async read() {
       return localizationOperation('read project localization settings', async () => {
         const row = firstRow(await executor.execute(sql`
-          SELECT settings.project_name, settings.default_locale, settings.initialized_at,
+          SELECT settings.project_name, settings.default_locale, settings.initialized_at, settings.default_scheduling_time_zone,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('code', code, 'label', label, 'direction', direction, 'flag', flag) ORDER BY code)
               FROM cms_content_locales), '[]'::jsonb) AS locales,
             COALESCE((SELECT jsonb_agg(jsonb_build_object('model', selected.model, 'locales', selected.locales) ORDER BY selected.model)
@@ -285,6 +285,7 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
           ...(typeof row.project_name === 'string' ? { projectName: row.project_name } : {}),
           ...(typeof row.default_locale === 'string' ? { defaultLocale: row.default_locale } : {}),
           ...(row.initialized_at ? { initializedAt: timestampValue(row.initialized_at) } : {}),
+          ...(typeof row.default_scheduling_time_zone === 'string' ? { defaultSchedulingTimeZone: row.default_scheduling_time_zone } : {}),
           locales,
           modelLocaleSelections: parseModelLocaleSelections(row.model_locale_selections, new Set(locales.map(locale => locale.code))),
         }
@@ -307,6 +308,13 @@ function makeLocalization(executor: Executor, models: ReadonlyMap<string, Postgr
           : await executor.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${localizationLockKey}, 0))`)
         void result
       })
+    },
+    async setDefaultSchedulingTimeZone(timeZone) {
+      await localizationOperation('update project scheduling time zone', async () => {
+        await executor.execute(sql`UPDATE cms_project_settings SET default_scheduling_time_zone = ${timeZone} WHERE id = 1`)
+      })
+      const state = await this.read()
+      return state
     },
     async lockModelLocalePolicy(model, exclusive) {
       if (!model || model.trim() !== model) throw new OperationError('INVALID_LOCALIZATION', 'Model locale policy requires a stable model identifier.')

@@ -72,6 +72,14 @@ export class DashboardClient {
     const url = new URL(this.#baseUrl, window.location.origin)
     return url.origin + url.pathname
   }
+  getSchedulingSettings(signal?: AbortSignal): Promise<{ defaultTimeZone: string | null }> {
+    return this.#request('/management/v1/scheduling-settings', signal,
+      (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
+  }
+  updateSchedulingSettings(defaultTimeZone: string): Promise<{ defaultTimeZone: string | null }> {
+    return this.#mutation('/management/v1/scheduling-settings', 'PUT', { defaultTimeZone },
+      (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
+  }
 
   queryPlayground(signal?: AbortSignal): Promise<QueryPlaygroundData> {
     return this.#request('/query-playground', signal, (value): value is QueryPlaygroundData =>

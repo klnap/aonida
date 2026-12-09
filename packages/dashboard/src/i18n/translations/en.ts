@@ -319,6 +319,13 @@ export const en = {
       cancelTitle: 'Cancel recurring schedule?', cancelDescription: 'Stop future invocations of {{name}}. Existing executions will continue.',
       intervalFor: 'Interval for {{job}}', createFailed: 'The schedule could not be created.', actionFailed: 'The schedule could not be changed.', empty: 'No recurring schedules registered.',
     },
+    scheduling: {
+      title: 'Scheduling', description: 'Set project defaults for new schedules.', timeZone: 'Default scheduling time zone',
+      timeZoneHelp: 'Used only for new schedules that do not choose a different time zone. Existing schedule times stay unchanged.',
+      unset: 'Not configured (browser time zone)', missedRuns: 'Missed recurring runs',
+      missedRunsHelp: 'Missed interval ticks coalesce into one catch-up run. This engine behavior is fixed and is not configurable.',
+      saveFailed: 'The scheduling setting could not be saved.',
+    },
     locales: {
       title: 'Localization',
       description: 'Manage content languages and localization policies for {{project}}.',

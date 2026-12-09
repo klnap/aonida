@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -77,6 +77,7 @@ export function SchedulesSettings() {
   const [cron, setCron] = useState('0 9 * * 1-5')
   const [recurrence, setRecurrence] = useState<'interval' | 'calendar'>('interval')
   const [timeZone, setTimeZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  useEffect(() => { if (bootstrap.data?.project.defaultSchedulingTimeZone) setTimeZone(bootstrap.data.project.defaultSchedulingTimeZone) }, [bootstrap.data?.project.defaultSchedulingTimeZone])
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<string>()
   async function create(event: FormEvent) {

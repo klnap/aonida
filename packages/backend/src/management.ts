@@ -25,7 +25,7 @@ export type ManagementText = string | Readonly<Record<string, string>>
 
 /** Supported local Management API operations, not a claim about caller authorization. */
 export const managementCapabilities = [
-  'project.read', 'project.diagnostics', 'models.list', 'models.inspect',
+  'project.read', 'project.diagnostics', 'schedulingSettings.read', 'schedulingSettings.write', 'models.list', 'models.inspect',
   'locales.list', 'locales.get', 'locales.create', 'locales.update', 'locales.setDefault', 'locales.delete',
   'modelLocales.read', 'modelLocales.update', 'modelLocales.reset',
   'documents.list', 'documents.get', 'documents.create', 'documents.update', 'documents.publish', 'documents.unpublish',
@@ -451,6 +451,7 @@ type ManagementInputMap = {
   jobAction: Record<string, never>
   jobScheduleCreate: { readonly name: string; readonly input: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
   jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
+  schedulingSettingsUpdate: { readonly defaultTimeZone: string }
   jobScheduleActive: { readonly active: boolean }
   publicationScheduleCreate: import('./publication-scheduling.js').PublicationScheduleInput
   publicationScheduleUpdate: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string | null }

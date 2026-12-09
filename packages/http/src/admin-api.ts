@@ -545,6 +545,17 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try { return context.json({ contractVersion: 1, schedules: await runtime.jobs.listSchedules() }) }
     catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/scheduling-settings', async context => {
+    try { return context.json({ contractVersion: 1, defaultTimeZone: (await runtime.project.get()).defaultSchedulingTimeZone ?? null }) }
+    catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/scheduling-settings', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'schedulingSettingsUpdate')
+      const project = await runtime.project.setDefaultSchedulingTimeZone(input.defaultTimeZone)
+      return context.json({ contractVersion: 1, defaultTimeZone: project.defaultSchedulingTimeZone ?? null })
+    } catch (error) { return handleError(context, error) }
+  })
   app.post('/api/admin/management/v1/schedules', async context => {
     try {
       const input = await managementBody(context.req.raw, 'jobScheduleCreate')

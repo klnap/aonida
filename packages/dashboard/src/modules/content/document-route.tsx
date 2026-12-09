@@ -506,8 +506,10 @@ function PublicationScheduleModal({ model, documentId, version, action, window, 
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
+  const projectTimeZone = useBootstrap().data?.project.defaultSchedulingTimeZone
   const choices = existing?.locales ?? (action === 'publish' ? availableLocales : publishedLocales)
   const [timeZone, setTimeZone] = useState(existing?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
+  useEffect(() => { if (!existing && projectTimeZone) setTimeZone(projectTimeZone) }, [existing, projectTimeZone])
   const [windowEnabled, setWindowEnabled] = useState(window)
   const [selected, setSelected] = useState<readonly string[]>(existing?.locales ?? (currentLocale && choices.includes(currentLocale) ? [currentLocale] : choices.slice(0, 1)))
   const [when, setWhen] = useState(() => existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone) : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone))

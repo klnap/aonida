@@ -66,6 +66,7 @@ export const managementInputSchemas = {
   }, required: ['name', 'redirectUris'], additionalProperties: false },
   outboxRetry: { type: 'object', properties: { eventId: { type: 'string', pattern: '^[0-9a-fA-F-]{36}$' }, target: { type: 'string', pattern: '^[\\w.-]{1,80}$' } }, required: ['eventId', 'target'], additionalProperties: false },
   jobAction: { type: 'object', properties: {}, additionalProperties: false },
+  schedulingSettingsUpdate: { type: 'object', properties: { defaultTimeZone: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['defaultTimeZone'], additionalProperties: false },
   jobScheduleCreate: { oneOf: [
     { type: 'object', properties: { ...jobScheduleCommon, everyMs: { type: 'integer', minimum: 1000, maximum: 31536000000 } }, required: ['name', 'input', 'everyMs'], additionalProperties: false },
     { type: 'object', properties: { ...jobScheduleCommon, cron: { type: 'string', minLength: 1, maxLength: 120 } }, required: ['name', 'input', 'cron'], additionalProperties: false },

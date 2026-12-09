@@ -76,6 +76,7 @@ export interface ProjectAPI {
   registerLocale(input: ContentLocaleInput): Promise<ContentLocale>
   updateLocale(input: ContentLocaleInput): Promise<ContentLocale>
   setDefaultLocale(code: string): Promise<ProjectLocalizationState>
+  setDefaultSchedulingTimeZone(timeZone: string): Promise<ProjectLocalizationState>
   deleteLocale(code: string): Promise<void>
   getModelLocalePolicy(model: string): Promise<ModelLocalePolicyResult>
   listModelLocalePolicies(): Promise<readonly ModelLocalePolicyEntry[]>
@@ -288,6 +289,16 @@ export function createProjectAPI(database: DatabaseAdapter | undefined, options:
     async setDefaultLocale(input) {
       const code = canonicalLocaleCode(input)
       return mutate(tx => transactions.setDefaultLocale(tx, code))
+    },
+    async setDefaultSchedulingTimeZone(input) {
+      if (typeof input !== 'string' || input.length > 100) throw new OperationError('INVALID_OPERATION', 'Choose a valid IANA time zone.')
+      try { new Intl.DateTimeFormat('en', { timeZone: input }) } catch { throw new OperationError('INVALID_OPERATION', `Unknown time zone "${input}".`) }
+      return mutate(async tx => {
+        const repository = requireRepository(tx)
+        await repository.lockConfiguration(true)
+        await initializedState(tx)
+        return repository.setDefaultSchedulingTimeZone(input)
+      })
     },
     async deleteLocale(input) {
       const code = canonicalLocaleCode(input)
