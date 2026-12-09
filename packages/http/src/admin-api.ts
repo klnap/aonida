@@ -2731,7 +2731,9 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
       read: true,
       create: (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:create`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       update: canUpdate,
-      trash: canUpdate && grants.includes('trash:read') && grants.includes('trash:write') && grants.includes(`model.${modelSegment}:delete`),
+      // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
+      // Keep Trash actions out of this Dashboard projection until that endpoint can scope the complete response.
+      trash: false,
       publication: false,
       revisions: false,
     } }]
