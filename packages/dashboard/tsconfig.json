@@ -12,6 +12,9 @@
     "src/**/*.tsx"
   ],
   "exclude": [
-    "src/**/*.test.ts"
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/**/*.spec.ts",
+    "src/**/*.type-test.ts"
   ]
 }

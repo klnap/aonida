@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { consoleEmailAdapter, createEmailService } from '@aonida/backend'
 import type { LogEntry } from '@aonida/backend'
 import { createAuthentication } from '../src/authentication.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${path}`, {
   method: 'POST', headers: { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }, body: '{}',

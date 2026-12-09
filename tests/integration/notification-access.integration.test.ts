@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
-import { createRuntime, defineNotification } from '@aonida/backend'
-import type { NotificationPage, NotificationResource } from '@aonida/backend'
-import { createAdminAPI } from '../../http/src/admin-api.js'
-import type { AdminAuthentication } from '../src/authentication.js'
-import { postgres } from '../src/index.js'
-import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { createRuntime, defineNotification } from '../../packages/backend/src/index.js'
+import type { NotificationPage, NotificationResource } from '../../packages/backend/src/index.js'
+import { createAdminAPI } from '../../packages/http/src/admin-api.js'
+import type { AdminAuthentication } from '../../packages/database-postgres/src/authentication.js'
+import { postgres } from '../../packages/database-postgres/src/index.js'
+import { migrate } from '../../packages/database-postgres/src/migrations.js'
+import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('notification routes apply current document, locale, comment and team grants before reading or mutating', async () => {
   await withDatabase(async (url, sql) => {

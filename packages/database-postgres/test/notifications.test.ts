@@ -4,7 +4,7 @@ import { postgres } from '../src/index.js'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { migrate } from '../src/migrations.js'
-import { withDatabase } from './support.js'
+import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const migrationNames = [
   'Migration20261208020000_notifications.ts',

@@ -5,7 +5,7 @@ import { createAdminAPI } from '../../http/src/admin-api.js'
 import type { AdminAuthentication } from '../src/authentication.js'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 test('translation authorizes both locale snapshots and reviews selected structures without saving', async () => {
   await withDatabase(async (url, sql) => {

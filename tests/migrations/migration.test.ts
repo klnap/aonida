@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { createAuthentication } from '../src/authentication.js'
-import { migrate, readMigrationStatus } from '../src/migrations.js'
-import { createOrm, databaseOf } from '../src/orm/index.js'
-import { applyLegacy, fingerprint, migrationFolder, withDatabase } from './support.js'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createAuthentication } from '../../packages/database-postgres/src/authentication.js'
+import { migrate, readMigrationStatus } from '../../packages/database-postgres/src/migrations.js'
+import { createOrm, databaseOf } from '../../packages/database-postgres/src/orm/index.js'
+import { aonidaRepositoryRoot, applyLegacy, fingerprint, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 const status = async (url: string, folder: string) => {
   const orm = await createOrm({ url, maxConnections: 1 })
@@ -135,7 +136,7 @@ describe('migration adoption', () => {
 })
 
 test('fresh application migration history installs only the framework schema and leaves setup uninitialized', async () => {
-  const folder = join(import.meta.dir, `.tmp-migrations-${crypto.randomUUID()}`)
+  const folder = join(tmpdir(), `aonida-migrations-${crypto.randomUUID()}`)
   try {
     await withDatabase(async (url, sql) => {
       expect(await status(url, folder)).toMatchObject({ state: 'pending', pending: 1 })
@@ -152,13 +153,14 @@ test('fresh application migration history installs only the framework schema and
 })
 
 test('the default consumer migrates private transfer storage and provisions an active native Owner', async () => {
-  const project = await mkdtemp(join(import.meta.dir, '.tmp-migrations-'))
+  const project = await mkdtemp(join(tmpdir(), 'aonida-starter-migrations-'))
   const folder = join(project, 'migrations')
   try {
-    await cp(join(import.meta.dir, '../../../starters/default/migrations'), folder, { recursive: true })
+    await cp(resolve(aonidaRepositoryRoot, 'starters/default/migrations'), folder, { recursive: true })
     const packages = join(project, 'node_modules', '@aonida')
     await mkdir(packages, { recursive: true })
-    await symlink(join(import.meta.dir, '../../cms'), join(packages, 'cms'), 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), join(packages, 'cms'), 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/database-postgres'), join(packages, 'database-postgres'), 'dir')
     const ormFiles = (await readdir(join(folder, 'orm'))).filter(name => /^Migration\d{14}_.+\.ts$/.test(name)).sort()
     await withDatabase(async (url, sql) => {
       const installed = await migrate({ url, folder })

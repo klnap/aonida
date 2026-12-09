@@ -3,7 +3,7 @@ import { SQL } from 'bun'
 import { createEmailService } from '@aonida/backend'
 import { createAuthentication } from '../src/authentication.js'
 import { migrate } from '../src/migrations.js'
-import { migrationFolder, withDatabase } from './support.js'
+import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 import { smtpAdapter } from '../../email-smtp/src/index.js'
 
 const smtpHost = process.env.MAILPIT_SMTP_HOST

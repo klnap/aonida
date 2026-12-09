@@ -8,7 +8,7 @@ import { postgresJobs } from '../src/jobs.js'
 import { jobsSchemaStatements } from '../src/jobs-schema.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 async function withJobs<T>(run: (jobs: ReturnType<typeof postgresJobs>, sql: import('bun').SQL) => Promise<T>): Promise<T> {
   return withDatabase(async (url, sql) => {

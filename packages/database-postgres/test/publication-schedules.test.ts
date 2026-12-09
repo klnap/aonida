@@ -4,7 +4,7 @@ import { createOrm, databaseOf } from '../src/orm/index.js'
 import { postgresPublicationSchedules } from '../src/publication-schedules.js'
 import { postgresContentReleases } from '../src/content-releases.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL publication schedules', () => {
   test('persists content releases with optimistic updates and transaction rollback', async () => {

@@ -4,7 +4,7 @@ import { createBullMQRunner } from '@aonida/jobs-bullmq'
 import { createRuntime, defineJob } from '@aonida/backend'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const redisUrl = process.env.AONIDA_JOBS_REDIS_URL
 

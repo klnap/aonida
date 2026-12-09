@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path'
 import { SQL } from 'bun'
 import { playgroundPostgres, playgroundPostgresBinding } from '../../../apps/playground/local-postgres.js'
 
-export const playgroundMigrations = resolve(import.meta.dir, '../../../apps/playground/migrations')
+export const aonidaRepositoryRoot = resolve(import.meta.dir, '../../..')
+export const playgroundMigrations = resolve(aonidaRepositoryRoot, 'apps/playground/migrations')
 export const playgroundAdminUrl = playgroundPostgres.adminUrl
 
 /** Creates and drops a uniquely named database in the labelled local Playground container. */
@@ -27,15 +28,15 @@ interface JournalEntry { idx: number; version: string; when: number; tag: string
 
 /** A copy of the migration folder that can be truncated or extended without touching the real one. */
 export async function migrationFolder(prefix?: number, withOrm = false): Promise<{ folder: string; entries: JournalEntry[]; dispose(): Promise<void> }> {
-  const folder = await mkdtemp(join(import.meta.dir, '.tmp-migrations-'))
+  const folder = await mkdtemp(join(aonidaRepositoryRoot, 'packages/database-postgres/test/.tmp-migrations-'))
   await cp(playgroundMigrations, folder, { recursive: true })
   if (withOrm) {
     // Public migration entrypoints are imported from the copied temporary folder;
     // reproduce the workspace package resolution a real consumer migration receives.
-    const packagePath = resolve(import.meta.dir, '../../cms')
     const linkPath = join(folder, 'node_modules', '@aonida', 'cms')
     await mkdir(join(folder, 'node_modules', '@aonida'), { recursive: true })
-    await symlink(packagePath, linkPath, 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), linkPath, 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/database-postgres'), join(folder, 'node_modules', '@aonida', 'database-postgres'), 'dir')
   }
   // The frozen history alone; tests add application migrations explicitly.
   if (!withOrm) await rm(join(folder, 'orm'), { recursive: true, force: true })

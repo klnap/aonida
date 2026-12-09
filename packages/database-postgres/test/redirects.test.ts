@@ -3,7 +3,7 @@ import { createRedirectAPI, persistAutomaticRedirect } from '../../backend/src/r
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { postgresRedirects } from '../src/redirects.js'
 import { DEFAULT_REDIRECT_SCOPE_ID, redirectsSchemaStatements, redirectsScopeUpgradeStatements } from '../src/redirects-schema.js'
-import { withDatabase } from './support.js'
+import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL Redirects persistence', () => {
   test('enforces source uniqueness and serializes opposing graph writes in real transactions', async () => {

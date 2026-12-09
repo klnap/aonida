@@ -7,7 +7,7 @@ import type { PostgresModelSchema } from '../src/schema.js'
 import { orderableSchemaStatements, orderableRootStatements } from '../src/orderable-schema.js'
 import { postgresOrderable } from '../src/orderable.js'
 import { migrate } from '../src/migrations.js'
-import { migrationFolder, withDatabase } from './support.js'
+import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const gap = 1n << 32n
 

@@ -3,7 +3,7 @@ import type { OutboxEvent } from '@aonida/backend/database'
 import { postgresOutbox } from '../src/outbox.js'
 import { migrate } from '../src/migrations.js'
 import { createOrm, databaseOf, sql } from '../src/orm/index.js'
-import { migrationFolder, withDatabase } from './support.js'
+import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const event = (id: string) => ({ id, type: 'content.changed', source: 'https://cms.test/', time: new Date().toISOString(), specversion: '1.0', data: {} }) as unknown as OutboxEvent
 

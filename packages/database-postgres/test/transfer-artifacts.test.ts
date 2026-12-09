@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL private transfer artifacts', () => {
   test('scopes artifacts to their initiating user and retains cleanup metadata after identity deletion', async () => {

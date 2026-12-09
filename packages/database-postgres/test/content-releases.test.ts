@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { createDocumentId, createRuntime } from '@aonida/backend'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from './support.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL content releases', () => {
   test('publishes multiple localized documents atomically through the existing lifecycle and records execution history', async () => {
