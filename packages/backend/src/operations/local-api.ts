@@ -137,6 +137,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const rule = model.access?.[input.operation]
     if (rule === undefined) return
     const connection = transaction ?? requireDatabase().documents
+    if (input.operation === 'restore' && input.id) {
+      const snapshot = await connection.integrity?.readTrashed({ model: model.id, id: input.id })
+      if (!snapshot?.working) throw new OperationError('RECORD_ACCESS_DENIED', 'Record restore is not permitted for this record.')
+      requireTrashRestoreAccess(model, input.context, snapshot)
+      return
+    }
     const locale = await resolveLocale(model, input.locale, connection)
     const stage = resolveStage(model, input.stage)
     if (!input.id) {

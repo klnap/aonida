@@ -117,7 +117,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
   const bootstrap = useBootstrap().data
-  const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true && model.access?.update !== false
+  const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true && (data?.document?.recordCapabilities?.update ?? model.access?.update !== false)
   const hierarchyQuery = useQuery({
     queryKey: ['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, stage],
     enabled: model.hierarchy === true && Boolean(documentId),
@@ -150,6 +150,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   const workspace = data?.workspace
   const document = data?.document
+  const recordCapabilities = document?.recordCapabilities
   const openWorkingDocument = async (id: string, targetLocale: string | undefined) => {
     const search = { locale: targetLocale, stage: 'draft' as const }
     if (singleton) {
@@ -317,7 +318,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}
       workspace={workspace} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
-      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={writable && model.access?.publication !== false}
+      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={writable && (recordCapabilities?.publish ?? model.access?.publication !== false)}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
@@ -1256,6 +1257,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     finally { if (mounted.current) setBusy(false) }
   }
   const canOpenActions = !disabled && !busy && !view && !jsonOpen && !blocked
+  const recordCapabilities = document.recordCapabilities
   const inspections = usePageActions([
     ...(onReview ? [{ id: 'document-review', label: 'editor.document.reviewChanges', icon: icons.content.document, enabled: canOpenActions, run: () => onReview(trigger.current) } as const] : []),
     ...(stage === 'draft' && model.publishing ? [{ id: 'document-readiness', label: 'integrity.readiness', icon: icons.navigation.health, enabled: canOpenActions, run: () => setView('readiness') } as const] : []),
@@ -1267,10 +1269,10 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const canPreviewJson = !contextual && !reviewOnly && Boolean(savedDocument || (allLocales && workspace))
   const publishedLocales = workspace?.locales.filter(variant => variant.published) ?? []
   const canManageDraft = editable && !reviewOnly && (model.access?.publication !== false || model.access?.trash !== false)
-  const canUnpublishLocales = model.access?.unpublish !== false && allLocales && publishedLocales.length > 0
-  const canDiscard = model.access?.discard !== false && !allLocales && model.publishing
-  const canDeleteTranslation = model.access?.trash !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
-  const canMoveToTrash = model.access?.trash !== false && canManageDraft && !contextual && !model.singleton && !model.upload
+  const canUnpublishLocales = (recordCapabilities?.unpublish ?? model.access?.unpublish !== false) && allLocales && publishedLocales.length > 0
+  const canDiscard = model.access?.discard !== false && (recordCapabilities?.unpublish ?? true) && !allLocales && model.publishing
+  const canDeleteTranslation = (recordCapabilities?.delete ?? model.access?.trash !== false) && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
+  const canMoveToTrash = (recordCapabilities?.delete ?? model.access?.trash !== false) && canManageDraft && !contextual && !model.singleton && !model.upload
 
   return <>
     <DropdownMenu>

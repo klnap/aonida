@@ -43,6 +43,7 @@ export interface TrashEntry {
   readonly trashedAt: string
   readonly actorId?: string
   readonly version?: number
+  readonly recordCapabilities?: { readonly update: boolean; readonly delete: boolean; readonly restore: boolean; readonly publish: boolean; readonly unpublish: boolean }
 }
 
 export interface RestoreTrashInput extends IntegrityTarget {

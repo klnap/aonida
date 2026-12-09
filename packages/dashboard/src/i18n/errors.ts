@@ -27,6 +27,7 @@ const messages = {
   PHYSICAL_NAME_COLLISION: 'errors.invalidSchema',
   DATABASE_MIGRATION_ERROR: 'errors.database',
   COMMENT_ACCESS_DENIED: 'errors.accessDenied',
+  RECORD_ACCESS_DENIED: 'errors.accessDenied',
   MUTATIONS_DISABLED: 'errors.accessDenied',
   PERSPECTIVE_READ_ONLY: 'errors.readOnly',
   OPERATION_NOT_FOUND: 'errors.notFound',

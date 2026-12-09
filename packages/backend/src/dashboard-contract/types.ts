@@ -130,6 +130,16 @@ export interface DashboardDocument {
   readonly publishedAt?: string
   readonly hasLocalizedChanges?: boolean
   readonly hasSharedChanges?: boolean
+  /** Server-evaluated record-level actions for this exact document and request context. */
+  readonly recordCapabilities?: DashboardRecordCapabilities
+}
+
+export interface DashboardRecordCapabilities {
+  readonly update: boolean
+  readonly delete: boolean
+  readonly restore: boolean
+  readonly publish: boolean
+  readonly unpublish: boolean
 }
 
 export interface DashboardFindResult {

@@ -754,7 +754,9 @@ function isNumber(value: unknown): value is number { return typeof value === 'nu
 function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
 function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }
 function isTranslation(value: unknown): value is { readonly locale: string; readonly localeId: string } { return isRecord(value) && isString(value.locale) && isString(value.localeId) }
-function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) }
+function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) &&
+  (value.recordCapabilities === undefined || isRecordCapabilities(value.recordCapabilities)) }
+function isRecordCapabilities(value: unknown): boolean { return isRecord(value) && ['update', 'delete', 'restore', 'publish', 'unpublish'].every(key => typeof value[key] === 'boolean') }
 function isMediaMetadata(value: unknown): value is DashboardMediaMetadata { return isRecord(value) && isString(value.contentType) && isString(value.filename) && isNumber(value.size) && isString(value.createdAt) && ['image', 'video', 'audio', 'file'].includes(String(value.kind)) && optionalNumber(value, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) && optionalString(value, ['format', 'videoCodec', 'audioCodec']) }
 function isMediaRendition(value: unknown): value is MediaRendition {
   return isRecord(value) && isString(value.model) && isString(value.id) && isString(value.renditionId) &&

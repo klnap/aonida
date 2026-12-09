@@ -106,6 +106,25 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator,
     } : { roles: [], permissions: [], owner: false }
   } }
+  const recordCapabilities = async (model: string, id: string, locale: string | undefined, stage: 'draft' | 'published', trashed = false) => {
+    const compiled = runtime.schema.models.find(candidate => candidate.id === model)
+    const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
+      if (trashed && operation !== 'restore') return false
+      if ((operation === 'publish' || operation === 'unpublish') && !compiled?.publishing) return false
+      if (compiled?.access?.[operation] === undefined) return true
+      try {
+        await runtime.api.assertRecordAccess({ operation, model, id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+        return true
+      } catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
+        throw error
+      }
+    }
+    const [update, remove, restore, publish, unpublish] = await Promise.all([
+      can('update'), can('delete'), can('restore'), can('publish'), can('unpublish'),
+    ])
+    return { update, delete: remove, restore, publish, unpublish }
+  }
 
   const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
     Boolean(runtime.database?.documents.integrity?.permanentDeletion)
@@ -1359,7 +1378,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         }
         return projection as ManagementDocumentListItem
       }) : result.docs
-      const response: ManagementDocumentListResponse = { contractVersion: 1, items, total: result.totalDocs, page, limit }
+      const withCapabilities = await Promise.all(items.map(async item => ({ ...item,
+        recordCapabilities: await recordCapabilities(model.id, item.id, locale, stage),
+      })))
+      const response: ManagementDocumentListResponse = { contractVersion: 1, items: withCapabilities, total: result.totalDocs, page, limit }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1379,9 +1401,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         ? roleReadableFields(model.id, runtime.schema.models.find(candidate => candidate.id === model.id)!.fields, rolePrincipal.permissions)
         : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const response: ManagementDocumentResponse = { contractVersion: 1, document: roleReadFields
+      const capabilities = await recordCapabilities(model.id, document.id, locale, stage)
+      const projected = roleReadFields
         ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadFields.includes(field.name)), rolePrincipal!.permissions) as typeof document
-        : document }
+        : document
+      const response: ManagementDocumentResponse = { contractVersion: 1, document: { ...projected, recordCapabilities: capabilities } as typeof document }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1540,7 +1564,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = parseInteger(params.get('page'), 1, 'page')
       if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000.')
       const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page, context: dashboardContext })
-      const response: ManagementTrashResponse = { contractVersion: 1, ...result, page }
+      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+        recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
+      })))
+      const response: ManagementTrashResponse = { contractVersion: 1, ...result, entries, page }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -2065,7 +2092,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (model) requireModel(models, model)
       const query = params.get('q')
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search must be at most 120 characters.')
-      return context.json(await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext }))
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext })
+      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+        recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
+      })))
+      return context.json({ ...result, entries })
     } catch (error) { return handleError(context, error) }
   })
 

@@ -435,7 +435,7 @@ function TrashRowActions({ entry, purgeAllowed, onOpen }: {
         openingDrawer.current = false
         event.preventDefault()
       }}>
-      <DropdownMenu.Item onSelect={() => inspect('restore')}><Icon icon={icons.action.preview} />{t('trash.inspect')}</DropdownMenu.Item>
+      <DropdownMenu.Item disabled={entry.recordCapabilities?.restore === false} onSelect={() => inspect('restore')}><Icon icon={icons.action.preview} />{t('trash.inspect')}</DropdownMenu.Item>
       {purgeAllowed && <>
         <DropdownMenu.Separator />
         <DropdownMenu.Item variant="destructive" onSelect={() => inspect('purge')}><Icon icon={icons.action.delete} />{t('trash.deletePermanently')}</DropdownMenu.Item>
