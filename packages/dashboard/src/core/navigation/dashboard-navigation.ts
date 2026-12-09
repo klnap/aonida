@@ -152,6 +152,7 @@ const builtInPageSegments: Readonly<Record<string, string>> = {
   'account-settings': 'account',
   'access-management': 'access-management',
   'notifications-inbox': 'inbox',
+  'content-calendar': 'content-calendar',
 }
 
 function pageSegment(page: DashboardPage, errorPath: string): string {
