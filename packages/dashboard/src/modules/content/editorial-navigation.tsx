@@ -70,43 +70,53 @@ export function revealEditorialField(field: HTMLElement, block: ScrollLogicalPos
   return true
 }
 
-type OutlineNode = { entry: HTMLElement; key: string; label: string; description: string; children: OutlineNode[] }
+type OutlineNode = { entry: HTMLElement; key: string; target: string; label: string; description: string; children: OutlineNode[] }
 
 function outlineTree(entries: readonly HTMLElement[], unnamed: string): OutlineNode[] {
   const nodes: OutlineNode[] = []
   const byEntry = new Map<HTMLElement, OutlineNode>()
   const byKey = new Map<string, OutlineNode>()
   for (const entry of entries) {
-    const key = entry.dataset.editorialField
+    const key = entry.dataset.editorialField ?? entry.dataset.editorialOutlineKey
     if (!key) continue
     const existing = byKey.get(key)
     if (existing) {
       byEntry.set(entry, existing)
       continue
     }
-    const node: OutlineNode = { entry, key, label: entry.dataset.editorialLabel || unnamed, description: '', children: [] }
+    const node: OutlineNode = { entry, key, target: entry.dataset.editorialField ?? '', label: entry.dataset.editorialLabel || unnamed, description: '', children: [] }
     nodes.push(node)
     byEntry.set(entry, node)
     byKey.set(key, node)
   }
   const roots: OutlineNode[] = []
   for (const node of nodes) {
-    let ancestor = node.entry.parentElement?.closest<HTMLElement>('[data-editorial-field]')
+    let ancestor = node.entry.parentElement?.closest<HTMLElement>('[data-editorial-field], [data-editorial-outline-key]')
     let parent: OutlineNode | undefined
     while (ancestor && !parent) {
       const candidate = byEntry.get(ancestor)
       if (candidate !== node) parent = candidate
-      ancestor = ancestor.parentElement?.closest<HTMLElement>('[data-editorial-field]')
+      ancestor = ancestor.parentElement?.closest<HTMLElement>('[data-editorial-field], [data-editorial-outline-key]')
     }
     if (parent && parent !== node && !parent.children.some(child => child.key === node.key)) parent.children.push(node)
     else roots.push(node)
   }
+  const keepMeaningful = (node: OutlineNode): boolean => {
+    node.children = node.children.filter(keepMeaningful)
+    return node.entry.hasAttribute('data-editorial-field') || node.children.length > 0
+  }
+  for (let index = roots.length - 1; index >= 0; index -= 1) if (!keepMeaningful(roots[index]!)) roots.splice(index, 1)
   const describe = (node: OutlineNode, parents: readonly string[]) => {
+    if (!node.target) node.target = node.children.map(firstTarget).find(Boolean) ?? ''
     node.description = [...parents, node.label].join(' / ')
     node.children.forEach(child => describe(child, [...parents, node.label]))
   }
   roots.forEach(node => describe(node, []))
   return roots
+}
+
+function firstTarget(node: OutlineNode): string {
+  return node.target || node.children.map(firstTarget).find(Boolean) || ''
 }
 
 function outlineHasError(node: OutlineNode): boolean {
@@ -140,8 +150,8 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     if (!root) return
     const observer = new MutationObserver(records => {
       const containsOutlineEntry = (node: Node) => node instanceof Element &&
-        (node.matches('[data-editorial-field], [data-editorial-item], [data-editorial-section]') ||
-          Boolean(node.querySelector('[data-editorial-field], [data-editorial-item], [data-editorial-section]')))
+        (node.matches('[data-editorial-field], [data-editorial-outline-key], [data-editorial-item], [data-editorial-section]') ||
+          Boolean(node.querySelector('[data-editorial-field], [data-editorial-outline-key], [data-editorial-item], [data-editorial-section]')))
       if (records.some(record => record.type === 'attributes' ||
         [...record.addedNodes, ...record.removedNodes].some(containsOutlineEntry))) {
         setOutlineRevision(revision => revision + 1)
@@ -151,9 +161,14 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       attributeFilter: ['data-editorial-field', 'data-editorial-label', 'data-editorial-search', 'data-editorial-invalid', 'data-translation-visible', 'hidden'] })
     return () => observer.disconnect()
   }, [root])
-  const entries = useMemo(() => root ? [...root.querySelectorAll<HTMLElement>('[data-editorial-field]')].filter(entry => {
+  const entries = useMemo(() => root ? [...root.querySelectorAll<HTMLElement>('[data-editorial-field], [data-editorial-outline-key]')].filter(entry => {
     const hidden = entry.closest<HTMLElement>('[hidden]')
-    return (!hidden || hidden.matches('[role="tabpanel"][data-editorial-tab-panel]')) &&
+    const inTabPanel = entry.closest<HTMLElement>('[role="tabpanel"][data-editorial-tab-panel]')
+    const tabPanel = entry.matches('[role="tabpanel"][data-editorial-tab-panel]')
+    const fieldEntry = entry.hasAttribute('data-editorial-field')
+    const hasVisibleField = Boolean(entry.querySelector('[data-editorial-field]:not([hidden])'))
+    const visibleSection = fieldEntry || tabPanel || hasVisibleField && (Boolean(inTabPanel) || entry.getClientRects().length > 0)
+    return visibleSection && (!hidden || hidden.matches('[role="tabpanel"][data-editorial-tab-panel]') || tabPanel) &&
       !entry.closest('[data-editorial-translation-group]:not(:has([data-translation-visible=true]))')
   }) : [], [root, outlineRevision])
   const normalizedQuery = query.trim().toLocaleLowerCase(i18n.language)
@@ -169,7 +184,7 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
     }
     return tree.map(filterTree).filter((node): node is OutlineNode => Boolean(node))
   }, [i18n.language, keywords, tree])
-  const allKeys = useMemo(() => entries.flatMap(entry => entry.dataset.editorialField ? [entry.dataset.editorialField] : []), [entries])
+  const allKeys = useMemo(() => entries.flatMap(entry => entry.dataset.editorialField ?? entry.dataset.editorialOutlineKey ?? []), [entries])
   const isExpanded = (key: string) => expanded === null || expanded.has(key)
   const toggle = (key: string) => setExpanded(current => {
     const next = new Set(current ?? allKeys)
@@ -186,8 +201,9 @@ export function DocumentNavigation({ root, active, filter, onFilter, onReveal, o
       <div className="flex min-w-0 items-center gap-1">
         {hasChildren && !keywords.length ? <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t(open ? 'editor.document.outline.collapseField' : 'editor.document.outline.expandField', { field: node.label })}
           aria-expanded={open} onClick={() => toggle(node.key)}>{open ? <Icon icon={icons.control.caretDown} /> : <Icon icon={icons.control.right} />}</IconButton> : <span aria-hidden="true" className="size-7 shrink-0" />}
-        <Button type="button" size="sm" variant="ghost" aria-current={node.key === active ? 'location' : undefined}
-          className="h-auto min-w-0 flex-1 justify-start whitespace-normal" onClick={() => onReveal(node.key, desktop)}>
+        <Button type="button" size="sm" variant="ghost" aria-current={node.target === active ? 'location' : undefined}
+          className="h-auto min-w-0 flex-1 justify-start whitespace-normal" disabled={!node.target}
+          onClick={() => onReveal(node.target, desktop)}>
           <span className="min-w-0 text-start wrap-anywhere">{node.label}</span>
           {invalid && <Badge className="ms-auto shrink-0" aria-label={t('editor.document.outline.hasError')}>!</Badge>}
         </Button>

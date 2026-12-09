@@ -30,8 +30,21 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const storage = sanity ? [sanity.adapter] : [localStorage({ directory: storageDirectory })]
   const originalFetch = globalThis.fetch
   let cms: Awaited<ReturnType<typeof createCMS>> | undefined
+  const fixtureConfig = {
+    ...config,
+    models: config.models.map(model => model.id !== 'articles' ? model : {
+      ...model,
+      fields: model.fields.map(field => field.name === 'title' && field.type === 'text'
+        ? { ...field, minLength: 3, maxLength: 32 }
+        : field.name === 'externalId' && field.type === 'text'
+          ? { ...field, minLength: 2, maxLength: 24 }
+          : field.name === 'excerpt' && field.type === 'textarea'
+            ? { ...field, minLength: 2, maxLength: 32, admin: { ...field.admin, condition: { field: 'featured', equals: true } } }
+            : field),
+    }),
+  }
   try {
-    cms = await createCMS({ ...config, database: postgres({ url }), storage,
+    cms = await createCMS({ ...fixtureConfig, database: postgres({ url }), storage,
       ...(sanity ? { defaultStorage: sanity.adapter.id } : {}),
       ...(workerServer ? { uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: 'sanity', protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 } } : {}) })
     const runtime = cms

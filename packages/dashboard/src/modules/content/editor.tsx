@@ -155,7 +155,8 @@ function renderAdminFields(fields: readonly DashboardField[], renderField: (fiel
   return groups.map(group => {
     if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}</Fragment>
     const headingId = `editor-section-${group.section.id}-${group.fields[0]?.path.replace(/[^A-Za-z0-9_-]/g, '-') ?? 'fields'}`
-    return <section key={group.key} data-editorial-section aria-labelledby={headingId}
+    return <section key={group.key} data-editorial-section data-editorial-outline-key={`section:${group.section.id}:${group.fields[0]?.path ?? ''}`}
+      data-editorial-label={group.section.label} aria-labelledby={headingId}
       className="grid min-w-0 gap-3 [&:has([data-editorial-field]):not(:has([data-editorial-field]:not([hidden])))]:hidden">
       <div className="grid gap-0.5">
         {level === 'h4'
@@ -275,7 +276,8 @@ function SchemaTabs({ model, tabs, active, onChange, errors, renderField }: {
           </Tabs.Trigger>
         })}
       </Tabs.List>
-      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id} className="min-w-0 pt-4">
+      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id}
+        data-editorial-outline-key={`tab:${tab.id}`} data-editorial-label={tab.label} className="min-w-0 pt-4">
         <ActiveEditorTab.Provider value={tab.id === activeId}>
           {tab.description && <Text size="small" className="mb-3 text-muted-foreground">{tab.description}</Text>}
           {renderAdminFields(tab.fields, renderField)}
@@ -2896,11 +2898,16 @@ function FieldMetadata({ field }: { field: DashboardField }) {
   const count = field.minLength !== undefined || field.maxLength !== undefined
   const preview = field.defaultValue !== undefined && (!editorial || editorial.stored(field.name) === undefined)
   const value = useWatch({ control, name: field.name, exact: true, disabled: !count && !preview })
+  const characters = typeof value === 'string' ? value.length : 0
+  const belowMinimum = typeof value === 'string' && field.minLength !== undefined && characters < field.minLength
+  const aboveMaximum = typeof value === 'string' && field.maxLength !== undefined && characters > field.maxLength
   return <>
-    {count && <Text size="xsmall" className="text-muted-foreground">
-      {field.maxLength === undefined ? t('editor.fields.characters', { count: typeof value === 'string' ? value.length : 0 })
-        : t('editor.fields.characterLimit', { count: typeof value === 'string' ? value.length : 0, limit: field.maxLength })}
+    {count && <Text size="xsmall" role="status" aria-live="polite" className={belowMinimum || aboveMaximum ? 'text-destructive' : 'text-muted-foreground'}>
+      {field.maxLength === undefined ? t('editor.fields.characters', { count: characters })
+        : t('editor.fields.characterLimit', { count: characters, limit: field.maxLength })}
       {field.minLength !== undefined && <span className="ms-2">{t('editor.fields.minimumLength', { count: field.minLength })}</span>}
+      {belowMinimum && <span className="ms-2">{t('editor.fields.belowMinimumLength', { count: field.minLength })}</span>}
+      {aboveMaximum && <span className="ms-2">{t('editor.fields.aboveMaximumLength', { count: field.maxLength })}</span>}
     </Text>}
     {preview && (value === undefined || (value !== null && stable(value) === stable(field.defaultValue))) && <Text size="xsmall" className="wrap-anywhere text-muted-foreground">
       {t('editor.fields.defaultValue', { value: typeof field.defaultValue === 'string' ? field.defaultValue || t('editor.fields.emptyText') : JSON.stringify(field.defaultValue) })}

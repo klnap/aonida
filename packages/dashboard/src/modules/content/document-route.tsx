@@ -1124,7 +1124,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
             { value: left, onChange: setLeft, key: 'compareBefore' },
             { value: right, onChange: setRight, key: 'compareAfter' },
           ] as const).map(({ value, onChange, key }, index) => <div key={key} className="grid min-w-0 gap-1.5">
-            <Text size="xsmall" weight="plus">{t(`editor.document.${key}`)}</Text><Select value={value} onValueChange={onChange}>
+            <Text size="xsmall" className="font-medium">{t(`editor.document.${key}`)}</Text><Select value={value} onValueChange={onChange}>
               <Select.Trigger aria-label={t(`editor.document.${key}`)}><Select.Value /></Select.Trigger><Select.Content>
                 <Select.Item value="draft">{t('editor.document.currentDraft')}</Select.Item><Select.Item value="published">{t('editor.document.currentPublished')}</Select.Item>
                 {revisionOptions(index === 0 ? right : left).map(revision => <Select.Item key={revision.id} value={`revision:${revision.id}`}>{revisionLabel(revision)}</Select.Item>)}
@@ -1136,7 +1136,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
             : comparison.isPending ? <Text size="small" role="status">{t('editor.document.loadingComparison')}</Text>
             : comparisonResult && (!comparisonResult.left.snapshot || !comparisonResult.right.snapshot) ? <Text size="small">{t('editor.document.noSavedComparison', { version: comparisonLabel(!comparisonResult.left.snapshot ? left : right) })}</Text>
             : <><div className="flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
-              <Text size="small" weight="plus">{t('editor.document.comparisonChanges', { count: comparisonResult?.diff.changedFields.length ?? 0 })}</Text>
+              <Text size="small" className="font-medium">{t('editor.document.comparisonChanges', { count: comparisonResult?.diff.changedFields.length ?? 0 })}</Text>
               <label className="flex items-center gap-2 text-sm"><span>{t('editor.document.onlyChanges')}</span><Switch checked={onlyChanges} onCheckedChange={setOnlyChanges} aria-label={t('editor.document.onlyChanges')} /></label>
             </div>
               {[comparisonResult?.left, comparisonResult?.right].map((source, index) => source?.unavailablePaths?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground" key={index}>
@@ -1144,7 +1144,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
               </Text> : null)}{compared.length ? <RevisionChangeList changes={compared} metadata={metadata}
                 before={comparisonLabel(left)} after={comparisonLabel(right)} renderValue={(field, value, locale) => <FieldValue field={field} value={value} locale={locale} metadata={metadata} />} />
                 : <div className="grid justify-items-center gap-2 rounded-lg border border-dashed border-border px-6 py-12 text-center"><icons.status.success className="size-6 text-success" aria-hidden="true" />
-                  <Text size="small" weight="plus">{t(onlyChanges ? 'editor.document.noComparisonChanges' : 'editor.document.noComparableFields')}</Text>
+                  <Text size="small" className="font-medium">{t(onlyChanges ? 'editor.document.noComparisonChanges' : 'editor.document.noComparableFields')}</Text>
                   <Text size="xsmall" className="max-w-md text-muted-foreground">{t('editor.document.comparisonReadOnly')}</Text></div>}</>}
         </div></FocusModal.Body>
         <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary">{t('common.actions.close')}</Button></FocusModal.Close></FocusModal.Footer>
@@ -1305,6 +1305,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
     finally { if (mounted.current) setBusy(false) }
   }
   const copyDocumentLink = async () => {
+    if (!savedDocument) return
     const href = router.buildLocation({ to: dashboardRoutes.document, params: { model: model.id, id: document.id },
       search: { ...(allLocales ? { locale: allLocaleOption } : locale ? { locale } : {}), stage } }).publicHref
     const url = new URL(href, window.location.origin).href
@@ -1319,6 +1320,21 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
       toast.error(message('editor.document.documentLinkCopyFailed'), { contextAction: {
         label: message('common.actions.retry'), run: copy, success: message('editor.document.documentLinkCopied'),
         error: message('editor.document.documentLinkCopyFailed'),
+      } })
+    }
+  }
+  const copyIdentifier = async (value: string) => {
+    const copy = async () => {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(value)
+    }
+    try {
+      await copy()
+      toast.success(message('developer.inspector.copied'))
+    } catch {
+      toast.error(message('developer.inspector.copyFailed'), { contextAction: {
+        label: message('common.actions.retry'), run: copy,
+        success: message('developer.inspector.copied'), error: message('developer.inspector.copyFailed'),
       } })
     }
   }
@@ -1446,7 +1462,11 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
             {!model.singleton && editable && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndReturn()}><Icon icon={icons.action.save} />{t('editor.document.saveReturn')}</DropdownMenu.Item>}
             {canCreateAnother && <DropdownMenu.Item disabled={busy} onSelect={() => void saveAndCreateAnother()}><Icon icon={icons.action.save} />{t('editor.document.saveCreateAnother')}</DropdownMenu.Item>}
             {duplicateDraft && canCreateAnother && savedDocument && <DropdownMenu.Item disabled={busy} onSelect={() => void runDuplicate()}><Icon icon={icons.action.duplicate} />{t('editor.document.duplicateDraft')}</DropdownMenu.Item>}
-            <DropdownMenu.Item onSelect={() => void copyDocumentLink()}><Icon icon={icons.action.copyLink} />{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
+            {savedDocument && <>
+              <DropdownMenu.Item onSelect={() => void copyIdentifier(savedDocument.id)}>{t('editor.document.copyId')}</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => void copyDocumentLink()}><Icon icon={icons.action.copyLink} />{t('editor.document.copyDocumentLink')}</DropdownMenu.Item>
+            </>}
+            <DropdownMenu.Item onSelect={() => void copyIdentifier(model.id)}>{t('developer.inspector.copyIdentifier', { kind: t('developer.inspector.modelId') })}</DropdownMenu.Item>
           </DropdownMenu.Group>
           {onCopyMissing && <>
             <DropdownMenu.Separator />
