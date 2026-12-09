@@ -223,7 +223,9 @@ function tabularToTransfer(model: CompiledModel, rows: readonly Readonly<Record<
       const field = allFields(model.fields).find(candidate => candidate.path === mapping.field)!
       const raw = row[mapping.column]!
       if ((raw === '' || raw === null) && (options.emptyCell === 'omit' || options.emptyCell === undefined)) continue
-      const value = raw === '' && options.emptyCell === 'null' ? null : transferValue(raw, field.dataType)
+      const value = raw === '' && options.emptyCell === 'null' ? null
+        : raw === '' && options.emptyCell === 'empty-string' ? ''
+          : transferValue(raw, field.dataType)
       if (model.localization === 'none') setGroupPath(data, mapping.field, value)
       else if (model.localization === 'document' || field.localized) setGroupPath(localized, mapping.field, value)
       else setGroupPath(shared, mapping.field, value)

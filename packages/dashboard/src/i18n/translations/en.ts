@@ -586,6 +586,7 @@ export const en = {
       chooseFile: 'Choose a file or drop it here', remove: 'Remove', worksheet: 'Worksheet', inputItems: '{{format}} · {{count}} input items',
       importMode: 'Import mode', createOnly: 'Create only', updateExisting: 'Update existing', upsert: 'Create or update',
       identityColumn: 'Document identity column', noIdColumn: 'No document ID', localeColumn: 'Locale column (optional)', localeColumnRequired: 'Locale column (required for All Locales)', selectedLocale: 'Use selected locale',
+      emptyCells: 'Empty cell behavior', keepExisting: 'Leave the field unchanged', clearToEmpty: 'Set an empty string', clearToNull: 'Set null',
       matchField: 'Also match by eligible unique field', noMatchField: 'Do not use a unique field', ignoreColumn: 'Ignore column', contentField: 'Content field',
       rowRequired: 'required', review: '{{model}} · {{mode}} · {{locale}} · {{matching}}', validation: 'Validation', total: '{{count}} total', valid: '{{count}} valid', invalid: '{{count}} invalid', warnings: '{{count}} warnings',
       expected: 'Expected {{creates}} creates and {{updates}} updates. These are predictions; execution revalidates. Independent document failures do not roll back successful documents.',
