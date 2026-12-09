@@ -145,7 +145,8 @@ function renderAdminFields(fields: readonly DashboardField[], renderField: (fiel
   return groups.map(group => {
     if (!group.section) return <Fragment key={group.key}>{group.fields.map(field => <Fragment key={field.path}>{renderField(field)}</Fragment>)}</Fragment>
     const headingId = `editor-section-${group.section.id}-${group.fields[0]?.path.replace(/[^A-Za-z0-9_-]/g, '-') ?? 'fields'}`
-    return <section key={group.key} data-editorial-section aria-labelledby={headingId}
+    return <section key={group.key} data-editorial-section data-editorial-outline-key={`section:${group.section.id}:${group.fields[0]?.path ?? ''}`}
+      data-editorial-label={group.section.label} aria-labelledby={headingId}
       className="grid min-w-0 gap-3 [&:has([data-editorial-field]):not(:has([data-editorial-field]:not([hidden])))]:hidden">
       <div className="grid gap-0.5">
         {level === 'h4'
@@ -230,7 +231,8 @@ function SchemaTabs({ model, tabs, active, onChange, errors, renderField }: {
           </Tabs.Trigger>
         })}
       </Tabs.List>
-      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id} className="min-w-0 pt-4">
+      {tabs.map(tab => <Tabs.Content key={tab.id} value={tab.id} forceMount data-editorial-tab-panel={tab.id}
+        data-editorial-outline-key={`tab:${tab.id}`} data-editorial-label={tab.label} className="min-w-0 pt-4">
         <ActiveEditorTab.Provider value={tab.id === activeId}>
           {tab.description && <Text size="small" className="mb-3 text-muted-foreground">{tab.description}</Text>}
           {renderAdminFields(tab.fields, renderField)}

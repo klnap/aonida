@@ -13,7 +13,20 @@ const executable = process.env.AONIDA_DASHBOARD_CHROMIUM
 if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
 
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
-  const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
+  const fixtureConfig = {
+    ...config,
+    models: config.models.map(model => model.id !== 'articles' ? model : {
+      ...model,
+      fields: model.fields.map(field => field.name === 'title' && field.type === 'text'
+        ? { ...field, minLength: 3, maxLength: 32 }
+        : field.name === 'externalId' && field.type === 'text'
+          ? { ...field, minLength: 2, maxLength: 24 }
+          : field.name === 'excerpt' && field.type === 'textarea'
+            ? { ...field, minLength: 2, maxLength: 32, admin: { ...field.admin, condition: { field: 'featured', equals: true } } }
+            : field),
+    }),
+  }
+  const cms = await createCMS({ ...fixtureConfig, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
   try {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64')
     const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
