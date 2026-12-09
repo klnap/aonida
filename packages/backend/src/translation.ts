@@ -1,6 +1,7 @@
 import { OperationError } from './errors.js'
 import { canonicalLocaleCode, effectiveModelLocales } from './localization.js'
 import { canonicalJson } from './configuration.js'
+import { isDocumentId } from './identity.js'
 import type { CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ProjectAPI } from './localization.js'
 import type { LocalAPI, OperationContext } from './operations/types.js'
@@ -34,7 +35,7 @@ export interface TranslationResult {
  * the adapter returns text only, and the CMS decides what is written.
  */
 export interface TranslationProvider {
-  /** External providers are disabled unless the application explicitly approves sending content outside its deployment. */
+  /** Declare local processing explicitly. External or unspecified boundaries require application opt-in. */
   readonly dataBoundary?: 'local' | 'external'
   translate(request: TranslationRequest): Promise<TranslationResult>
 }
@@ -126,7 +127,7 @@ export function validateTranslationConfig(config: TranslationConfig | undefined)
   if (provider.dataBoundary !== undefined && provider.dataBoundary !== 'local' && provider.dataBoundary !== 'external') {
     throw new OperationError('INVALID_CONFIG', 'Translation provider dataBoundary must be "local" or "external".')
   }
-  if (provider.dataBoundary === 'external' && config.allowExternalContent !== true) {
+  if (provider.dataBoundary !== 'local' && config.allowExternalContent !== true) {
     throw new OperationError('INVALID_CONFIG', 'External translation providers require allowExternalContent: true.')
   }
 }
@@ -147,7 +148,7 @@ export function createTranslationAPI(options: {
   readonly config: TranslationConfig | undefined
   readonly schema: CompiledSchema
   readonly project: ProjectAPI
-  readonly api: Pick<LocalAPI, 'getLocalization' | 'assertRecordAccess'>
+  readonly api: Pick<LocalAPI, 'transaction'>
   readonly richText: RichTextFeatureRegistry
   readonly validateCustomField: (field: CompiledField, value: JsonValue, path: string) => import('./errors.js').OperationMessage | undefined
 }): TranslationAPI {
@@ -161,27 +162,33 @@ export function createTranslationAPI(options: {
     if (!provider || !config) throw new OperationError('TRANSLATION_UNAVAILABLE', 'No translation provider is configured for this project.')
     const model = models.get(input.model)
     if (!model) throw new OperationError('OPERATION_NOT_FOUND', `Model "${input.model}" does not exist.`)
+    if (!isDocumentId(input.id)) throw new OperationError('OPERATION_NOT_FOUND', 'The requested document does not exist.')
     if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', `Model "${model.id}" is not localized.`)
     const sourceLocale = canonicalLocaleCode(input.sourceLocale)
     const targetLocale = canonicalLocaleCode(input.targetLocale)
     if (sourceLocale === targetLocale) throw new OperationError('INVALID_LOCALIZATION', 'Source and target locales must differ.')
-    const read = async () => {
-      const state = await project.get()
+    const read = () => api.transaction(async (operations, database) => {
+      await database.localization?.lockConfiguration(false)
+      await database.localization?.lockModelLocalePolicy(model.id, false)
+      const state = await (database.localization?.read() ?? project.get())
       if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before translating content.')
       const allowed = effectiveModelLocales(model, state)
       for (const locale of [sourceLocale, targetLocale]) {
         if (!allowed.includes(locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not available for model "${model.id}".`, { errorReason: 'localeNotSupported' })
       }
-      if (input.context) {
-        await api.assertRecordAccess({ operation: 'read', model: model.id, id: input.id, locale: sourceLocale, stage: 'draft', context: input.context })
-        await api.assertRecordAccess({ operation: 'update', model: model.id, id: input.id, locale: targetLocale, stage: 'draft', context: input.context })
-      }
-      const workspace = await api.getLocalization({ model: model.id, id: input.id, stage: 'draft', includeReviews: false })
-      if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'The requested document does not exist.')
-      const source = workspace.locales.find(variant => variant.locale === sourceLocale)?.values
-      const target = workspace.locales.find(variant => variant.locale === targetLocale)?.values ?? null
-      return { workspace, source, target }
-    }
+      const identity = { model: model.id, id: input.id }
+      const check = { ...identity, stage: 'draft' as const, ...(input.context ? { context: input.context } : {}) }
+      await database.integrity?.lock(identity, false)
+      // The target read needs its own authorization because the review returns current target values.
+      await operations.assertRecordAccess({ ...check, operation: 'read', locale: sourceLocale })
+      await operations.assertRecordAccess({ ...check, operation: 'read', locale: targetLocale, allowMissingLocale: true })
+      await operations.assertRecordAccess({ ...check, operation: 'update', locale: targetLocale, allowMissingLocale: true })
+      const [snapshot] = await database.getLifecycleSnapshots({ model: model.id, ids: [input.id] })
+      if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The requested document does not exist.')
+      const source = snapshot.locales.find(variant => variant.locale === sourceLocale)?.working?.data
+      const target = snapshot.locales.find(variant => variant.locale === targetLocale)?.working?.data ?? null
+      return { version: snapshot.working.version, source, target }
+    })
     const before = await read()
     if (!before.source) throw new OperationError('INVALID_OPERATION', `The source locale "${sourceLocale}" has no working content to translate.`)
 
@@ -215,13 +222,13 @@ export function createTranslationAPI(options: {
 
     const after = await read()
     const touched = final.filter(item => item.status === 'proposed').map(item => item.field)
-    const basis = (snapshot: typeof before) => canonicalJson([snapshot.workspace.version, touched.map(name => [snapshot.source?.[name], snapshot.target?.[name], snapshot.target === null])])
+    const basis = (snapshot: typeof before) => canonicalJson([snapshot.version, touched.map(name => [snapshot.source?.[name], snapshot.target?.[name], snapshot.target === null])])
     if (basis(before) !== basis(after)) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed while it was being translated. Nothing was applied; request the translation again.', { errorReason: 'documentChanged' })
     }
     return {
       model: model.id, id: input.id, sourceLocale, targetLocale,
-      ...(before.workspace.version === undefined ? {} : { version: before.workspace.version }),
+      ...(before.version === undefined ? {} : { version: before.version }),
       targetExists: before.target !== null, fields: final, values,
       usage: { units: operation.units.length, characters: operation.characters, requests: translated.requests },
     }

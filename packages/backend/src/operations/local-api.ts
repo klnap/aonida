@@ -235,6 +235,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const condition = typeof result === 'boolean' ? undefined : compileWhere(model, result, stage)
     const where = combinePredicates(byId, condition)
     const matches = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage,
+      ...(input.allowMissingLocale && locale && stage === 'draft' ? { allLocales: true } : {}),
       ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
     const current = matches.records[0]
     if (!current) throw new OperationError('RECORD_ACCESS_DENIED', `Record ${input.operation} is not permitted for this record.`)

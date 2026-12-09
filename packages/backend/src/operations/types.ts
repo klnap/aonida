@@ -348,6 +348,8 @@ export interface RecordAccessCheckInput {
   readonly model: string
   readonly id?: string
   readonly locale?: string
+  /** Evaluate the policy against the parent and an empty locale when preparing a new draft translation. */
+  readonly allowMissingLocale?: boolean
   readonly stage?: 'draft' | 'published'
   readonly data?: Readonly<Record<string, JsonValue>>
   readonly context?: OperationContext
