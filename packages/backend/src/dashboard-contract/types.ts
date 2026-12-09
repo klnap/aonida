@@ -145,6 +145,8 @@ export interface DashboardField {
   readonly type: string
   readonly previousName?: string
   readonly dataType: string
+  readonly resultType?: import('../types.js').ComputationResultType
+  readonly expression?: import('../types.js').ComputationExpression
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean
@@ -152,22 +154,51 @@ export interface DashboardField {
   readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean
   readonly defaultValue?: import('../types.js').JsonValue
+  readonly defaultFrom?: string
   readonly label?: string
   readonly description?: string
+  readonly placeholder?: LocalizedDashboardText
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
+  readonly pattern?: string
   readonly admin?: Omit<import('../types.js').FieldAdminConfig, 'conditionDescription' | 'section'> & {
     readonly conditionDescription?: string
     readonly section?: { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
   }
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
+  readonly optionsFrom?: import('../types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly targets?: readonly string[]
+  readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+  readonly allowedHosts?: readonly string[]
   readonly hasMany?: boolean
   readonly assignment?: 'non-overlapping'
+  readonly filter?: import('../types.js').RelationshipFilter
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
   readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('../exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly DashboardField[]
@@ -180,6 +211,13 @@ export interface DashboardField {
 export interface DashboardModelAdmin {
   readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
   readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide'; readonly thumbnail?: string }[]
+  readonly layout?: readonly (
+    | { readonly type: 'row'; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+    | { readonly type: 'heading'; readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
+    | { readonly type: 'divider'; readonly id: string }
+    | { readonly type: 'notice'; readonly id: string; readonly title: string; readonly body: string; readonly dashboardText?: { readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText }; readonly tone?: 'info' | 'warning' | 'success' }
+    | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: import('../types.js').JsonValue }
+  )[]
 }
 
 export interface DashboardModel {

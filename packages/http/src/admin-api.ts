@@ -1,3 +1,4 @@
+import { canReadLocalComputation } from '@aonida/backend'
 import { parseMediaFilterExpression } from '@aonida/backend/browser'
 import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/backend/dashboard-contract'
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
@@ -3816,6 +3817,16 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
         ...(column.width === undefined ? {} : { width: column.width }),
         ...(column.thumbnail === undefined ? {} : { thumbnail: column.thumbnail }),
       })) } : {}),
+      ...(model.admin.layout ? { layout: model.admin.layout.map(element => {
+        if (element.type === 'heading') {
+          const description = element.description === undefined ? undefined : resolveDashboardText(element.description, 'en')
+          return { type: element.type, id: element.id, label: resolveDashboardText(element.label, 'en') ?? element.id,
+            ...(description === undefined ? {} : { description }),
+            ...projectDisplayText({ label: element.label, ...(element.description === undefined ? {} : { description: element.description }) }) }
+        }
+        if (element.type === 'notice') return { type: element.type, id: element.id, title: resolveDashboardText(element.title, 'en') ?? element.id, body: resolveDashboardText(element.body, 'en') ?? '', ...(element.tone ? { tone: element.tone } : {}), dashboardText: { title: element.title, body: element.body } }
+        return element
+      }) } : {}),
     } } : {}),
     ...(model.manualOrderField ? { manualOrderField: model.manualOrderField } : {}),
     ...(titleField ? { titleField: titleField.name } : {}),
@@ -3888,6 +3899,8 @@ function projectField(field: CompiledField): DashboardField {
     type: field.type,
     ...(field.previousName ? { previousName: field.previousName } : {}),
     dataType: field.dataType,
+    ...(field.resultType ? { resultType: field.resultType } : {}),
+    ...(field.expression ? { expression: field.expression } : {}),
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,
     required: field.required,
@@ -3895,8 +3908,13 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.content ? { publicContent: { public: field.content.public, filter: Boolean(field.content.filter?.length), sort: field.content.sort === true, search: field.content.search === true } } : {}),
     unique: field.unique,
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...(field.defaultFrom ? { defaultFrom: field.defaultFrom } : {}),
     ...(label === undefined ? {} : { label }),
     ...projectDisplayText({ label: field.label, description: field.description, conditionDescription }),
+    ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+    ...(field.prefix === undefined ? {} : { prefix: field.prefix }),
+    ...(field.suffix === undefined ? {} : { suffix: field.suffix }),
+    ...(field.pattern === undefined ? {} : { pattern: field.pattern }),
     ...(field.admin ? { admin: {
       ...admin,
       ...(conditionLabel === undefined ? {} : { conditionDescription: conditionLabel }),
@@ -3912,11 +3930,23 @@ function projectField(field: CompiledField): DashboardField {
     } } : {}),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value,
       label: resolveDashboardText(option.label, 'en') ?? option.value, ...projectDisplayText({ label: option.label }) })) } : {}),
+    ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo } : {}),
+    ...(field.targets ? { targets: [...field.targets] } : {}),
+    ...(field.variants ? { variants: field.variants.map(variant => ({ ...variant })) } : {}),
+    ...(field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
     ...(field.hasMany ? { hasMany: field.hasMany } : {}),
     ...(field.assignment ? { assignment: field.assignment } : {}),
+    ...(field.filter ? { filter: { ...field.filter } } : {}),
     ...(field.min !== undefined ? { min: field.min } : {}),
     ...(field.max !== undefined ? { max: field.max } : {}),
+    ...(field.step !== undefined ? { step: field.step } : {}),
+    ...(field.precision !== undefined ? { precision: field.precision } : {}),
+    ...(field.scale !== undefined ? { scale: field.scale } : {}),
+    ...(field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}),
+    ...(field.minValue !== undefined ? { minValue: field.minValue } : {}),
+    ...(field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
+    ...(field.currencies ? { currencies: [...field.currencies] } : {}),
     ...(field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...(field.minRows !== undefined ? { minRows: field.minRows } : {}),
@@ -4520,7 +4550,7 @@ export function secretFieldPermissions(modelId: string, fields: readonly Compile
       const path = parent ? `${parent}.${field.name}` : field.name
       const grant = byPath.get(field.path)
       const fieldPath = blockId ? `${blockId}.${path}` : path
-      if (grant?.read) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
+      if (grant?.read && canReadLocalComputation(fields, field, dependency => dependency.split('.').every((_segment, index, parts) => byPath.get(parts.slice(0, index + 1).join('.'))?.read === true))) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
       if (grant?.write) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`)
       visit(field.fields ?? [], path, blockId)
       for (const block of field.blocks ?? []) visit(block.fields, path, block.id)

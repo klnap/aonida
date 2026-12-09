@@ -8,11 +8,12 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue } from '../types.js'
 import { isDocumentId } from '../identity.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../exact-number.js'
 import type { ProjectLocalizationState } from '../database/types.js'
 
 const forbiddenKeys = new Set(['__proto__', 'prototype', 'constructor'])
 const filterOperators = new Set<ContentFilterOperator>(['equals', 'notEquals', 'in', 'contains', 'startsWith', 'endsWith', 'gt', 'gte', 'lt', 'lte', 'exists'])
-const scalarTypes = new Set(['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime'])
+const scalarTypes = new Set(['text', 'textarea', 'identifier', 'number', 'bigInteger', 'decimal', 'checkbox', 'select', 'date', 'datetime'])
 
 export function createContentQueryPlan(
   schema: CompiledSchema,
@@ -290,10 +291,42 @@ function parsePagination(value: unknown, operation: ContentOperation, key?: stri
 function parseProjection(schema: CompiledSchema, model: CompiledModel, value: unknown, key?: string): ContentProjection {
   if (value === undefined) {
     const fields = model.fields.filter(field => isPublicContentProjectionField(schema, field)).map(field => projectField(schema, model, field, undefined, key, `select.${field.name}`))
-    return { fields: [{ name: 'id', mode: 'identity', identity: true }, ...fields] }
+    return withComputedSources(schema, model, { fields: [{ name: 'id', mode: 'identity', identity: true }, ...fields] }, key)
   }
   if (!isRecord(value) || !isPlainRecord(value)) invalid('select must be an object.', key, 'select')
-  return parseSelection(schema, model, model.fields, value as ContentSelect, key, 'select', 1, true, 0)
+  return withComputedSources(schema, model, parseSelection(schema, model, model.fields, value as ContentSelect, key, 'select', 1, true, 0), key)
+}
+
+function withComputedSources(schema: CompiledSchema, model: CompiledModel, projection: ContentProjection, key?: string): ContentProjection {
+  const selected = projection.fields.filter(item => item.field?.type === 'computed')
+  if (!selected.length) return projection
+  const roots = new Set<string>()
+  const computedSeen = new Set<string>()
+  const visit = (expression: NonNullable<CompiledField['expression']>) => {
+    if (expression.op === 'field') {
+      const dependency = fieldAt(model.fields, expression.path.split('.'))
+      if (dependency?.type === 'computed') {
+        if (!computedSeen.has(dependency.path)) { computedSeen.add(dependency.path); visit(dependency.expression!) }
+      } else roots.add(expression.path.split('.')[0]!)
+    }
+    else if (expression.op === 'concat' || expression.op === 'coalesce' || expression.op === 'and' || expression.op === 'or') expression.values.forEach(visit)
+    else if ('left' in expression) { visit(expression.left); visit(expression.right) }
+    else if (expression.op === 'not') visit(expression.value)
+    else if (expression.op === 'if') { visit(expression.condition); visit(expression.then); visit(expression.else) }
+    else if (expression.op === 'aggregate') roots.add(expression.relation.split('.')[0]!)
+  }
+  selected.forEach(item => visit(item.field!.expression!))
+  const sources: ContentProjectionField[] = []
+  for (const root of roots) {
+    const field = model.fields.find(candidate => candidate.name === root)
+    if (!field || !(field.type === 'primitiveList' ? isPublicContentField(field) : isPublicContentProjectionField(schema, field))) throw new ContentError(400, 'INVALID_SELECTION', 'A computed field dependency is unavailable.', { path: `select.${root}`, queryKey: key })
+    if (field.type === 'computed') continue
+    const projected = field.type === 'primitiveList'
+      ? { name: field.name, field, mode: 'value' as const }
+      : projectField(schema, model, field, undefined, key, `select.${root}`)
+    sources.push({ ...projected, name: `__aonida_computed_source_${sources.length}`, computedSourcePath: root })
+  }
+  return { fields: [...projection.fields, ...sources] }
 }
 
 function parseSelection(schema: CompiledSchema, model: CompiledModel, fields: readonly CompiledField[], input: ContentSelect,
@@ -328,6 +361,7 @@ function parseSelection(schema: CompiledSchema, model: CompiledModel, fields: re
     }
     const field = fields.find(candidate => candidate.name === name)
     if (!field || !isPublicContentProjectionField(schema, field)) throw new ContentError(400, 'INVALID_SELECTION', 'Selected field is unavailable.', { path: `${path}.${name}`, queryKey: key })
+    if (field.type === 'computed' && fields !== model.fields) throw new ContentError(400, 'INVALID_SELECTION', 'Public virtual computed fields must be declared at the model root.', { path: `${path}.${name}`, queryKey: key })
     if (selection !== true && (!isRecord(selection) || !isPlainRecord(selection))) invalid('Field selection must be true or an object.', key, `${path}.${name}`)
     output.push(projectField(schema, model, field, selection === true ? undefined : selection as ContentNestedSelect, key, `${path}.${name}`, depth + 1, relationDepth))
   }
@@ -371,7 +405,7 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
     return { name: field.name, field, mode: 'value' }
   }
   if (field.type === 'group' || field.type === 'array') {
-    const publicChildren = (field.fields ?? []).filter(child => isPublicContentProjectionField(schema, child))
+    const publicChildren = (field.fields ?? []).filter(child => child.type !== 'computed' && isPublicContentProjectionField(schema, child))
     let childSelection: ContentSelect | undefined
     let limit: number | undefined
     if (field.type === 'array' && selection) {
@@ -409,7 +443,8 @@ function projectField(schema: CompiledSchema, model: CompiledModel, field: Compi
     if (!Object.keys(blocks).length) invalid('At least one block type must be selected.', key, path)
     return { name: field.name, field, mode: 'nested', blocks }
   }
-  if (field.dataType === 'json' || field.type === 'mediaFraming') invalid('This field does not have a safe public projection.', key, path)
+  const safeMoney = field.type === 'money' || (field.type === 'computed' || field.type === 'generated') && field.resultType === 'money'
+  if (field.dataType === 'json' && !safeMoney || field.type === 'mediaFraming') invalid('This field does not have a safe public projection.', key, path)
   if (selection) invalid('Scalar field selection must be true.', key, path)
   return { name: field.name, field, mode: 'value' }
 }
@@ -625,17 +660,20 @@ function validateOperator(field: CompiledField, operator: ContentFilterOperator,
     const matchesType = (item: unknown) => item === null ||
       (['string', 'date', 'datetime'].includes(field.dataType) && typeof item === 'string') ||
       (field.dataType === 'number' && typeof item === 'number') ||
+      (['bigInteger', 'decimal'].includes(field.dataType) && typeof item === 'string') ||
       (field.dataType === 'boolean' && typeof item === 'boolean')
     if (!values.every(matchesType)) invalid('Filter value does not match the field type.', key, `${path}.${operator}`)
   }
   if (['startsWith', 'endsWith', 'contains'].includes(operator) && field.dataType !== 'string') invalid('Text operators require a string field.', key, `${path}.${operator}`)
-  if (['gt', 'gte', 'lt', 'lte'].includes(operator) && !['number', 'date', 'datetime'].includes(field.dataType)) invalid('Range operators require a number or date field.', key, `${path}.${operator}`)
+  if (['gt', 'gte', 'lt', 'lte'].includes(operator) && !['number', 'bigInteger', 'decimal', 'date', 'datetime'].includes(field.dataType)) invalid('Range operators require a number or date field.', key, `${path}.${operator}`)
   if (operator !== 'exists') {
     const values = operator === 'in' && Array.isArray(value) ? value : [value]
     for (const item of values) {
       if (item === null) continue
       if (field.type === 'date' && (typeof item !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(item) || !validCalendarDate(item))) invalid('Date filters require a valid YYYY-MM-DD value.', key, `${path}.${operator}`)
       if (field.type === 'datetime' && !validDateTime(item)) invalid('Date-time filters require a valid ISO timestamp with an explicit timezone.', key, `${path}.${operator}`)
+      if (field.dataType === 'bigInteger' && (typeof item !== 'string' || normalizeBigInteger(item, field.precision ?? 1000) === undefined || field.minValue !== undefined && BigInt(item) < BigInt(field.minValue) || field.maxValue !== undefined && BigInt(item) > BigInt(field.maxValue))) invalid('Integer filter value is invalid or outside configured bounds.', key, `${path}.${operator}`)
+      if (field.dataType === 'decimal' && (typeof item !== 'string' || normalizeDecimal(item, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject') === undefined || field.minValue !== undefined && compareDecimals(item, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(item, field.maxValue) === 1)) invalid('Decimal filter value is invalid or outside configured bounds.', key, `${path}.${operator}`)
     }
   }
 }
@@ -670,14 +708,14 @@ export function isPublicContentSortField(field: CompiledField): boolean {
 }
 
 export function isPublicContentProjectionField(schema: CompiledSchema, field: CompiledField): boolean {
-  if (!isPublicContentField(field) || field.type === 'mediaFraming' || field.dataType === 'json' && field.type !== 'assetUsage' && field.type !== 'table') return false
+  if (!isPublicContentField(field) || field.type === 'mediaFraming' || field.dataType === 'json' && !['assetUsage', 'money', 'table'].includes(field.type) && !(['computed', 'generated'].includes(field.type) && field.resultType === 'money')) return false
   if (field.type === 'assetUsage' && !(field.content?.media?.length)) return false
   if (field.type === 'relationship') return schema.models.some(model => model.id === field.relationTo && model.contentPublic)
   return true
 }
 
 export function isPublicContentFilterField(schema: CompiledSchema, field: CompiledField): boolean {
-  if (!isPublicContentField(field, 'filter') || field.type === 'blocks' || field.type === 'link' || field.type === 'richText' ||
+  if (!isPublicContentField(field, 'filter') || field.type === 'computed' || field.type === 'blocks' || field.type === 'link' || field.type === 'richText' ||
       field.type === 'assetUsage' || field.type === 'mediaFraming') return false
   if (field.type === 'relationship') return schema.models.some(model => model.id === field.relationTo && model.contentPublic)
   return scalarTypes.has(field.type) || field.type === 'group' || field.type === 'array'

@@ -1,12 +1,14 @@
 import { OperationError } from '@aonida/backend'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from '@aonida/backend/database'
 
-export type PhysicalDataType = 'text' | 'doublePrecision' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
+export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 
 export interface PhysicalColumn {
   readonly name: string
   readonly fieldPath?: readonly string[]
   readonly dataType: PhysicalDataType
+  readonly precision?: number
+  readonly scale?: number
   readonly unique: boolean
   readonly defaultValue?: import('@aonida/backend').DatabaseValue
   readonly relationTo?: string
@@ -118,6 +120,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
     for (const child of field.fields ?? []) addFieldColumns(child, kind, path, columns, names, modelId, defaults)
     return
   }
+  if (field.type === 'computed') return
   if (field.localized !== (kind === 'localized')) return
   if (field.type === 'array' || field.type === 'blocks') assertUniformLocalization(field, field.localized, modelId)
   if (field.type === 'relationship' && field.hasMany) return
@@ -130,6 +133,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
     name: columnName,
     fieldPath: path,
     dataType: type,
+    ...(field.dataType === 'bigInteger' || field.dataType === 'decimal' ? { precision: field.precision ?? (field.dataType === 'bigInteger' ? 1000 : 38), scale: field.dataType === 'bigInteger' ? 0 : field.scale ?? 18 } : {}),
     unique: field.unique,
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : inheritedDefault && field.name in inheritedDefault ? { defaultValue: inheritedDefault[field.name] } : {}),
     ...(field.type === 'relationship' ? { relationTo: field.relationTo } : {}),
@@ -140,6 +144,8 @@ function physicalDataType(field: CompiledField, modelId: string): PhysicalDataTy
   switch (field.dataType) {
     case 'string': return 'text'
     case 'number': return 'doublePrecision'
+    case 'bigInteger': return 'numeric'
+    case 'decimal': return 'numeric'
     case 'boolean': return 'boolean'
     case 'date': return 'date'
     case 'datetime': return 'timestamp'

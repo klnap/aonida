@@ -53,6 +53,11 @@ export function inspectReferences(model: CompiledModel, data: unknown, uploads: 
           references.push({ model: field.relationTo, id, path, kind: media ? 'media' : 'relationship',
             ...(media && model.upload && path === 'poster' ? { mediaKind: 'image' as const } : {}) })
         }
+      } else if (field.type === 'polymorphicRelationship' && field.targets) {
+        for (const ref of Array.isArray(value) ? value : [value]) {
+          if (!record(ref) || typeof ref.model !== 'string' || !field.targets.includes(ref.model) || typeof ref.id !== 'string') { unsupported.push(path); continue }
+          references.push({ model: ref.model, id: ref.id, path, kind: 'relationship' })
+        }
       } else if (field.type === 'richText') {
         if (field.richTextFeatures?.some(name => !referenceFreeFeatures.has(name))) unsupported.push(path)
         richText(value, path)
@@ -76,7 +81,7 @@ function opaqueField(field: CompiledField): boolean {
 }
 
 export function mayReference(fields: readonly CompiledField[], target: string): boolean {
-  return fields.some(field => field.type === 'richText' || field.type === 'link' || field.type === 'assetUsage' || opaqueField(field) ||
+  return fields.some(field => field.type === 'richText' || field.type === 'link' || field.type === 'assetUsage' || field.type === 'polymorphicRelationship' && field.targets?.includes(target) || opaqueField(field) ||
     field.type === 'relationship' && field.relationTo === target ||
     mayReference(field.fields ?? [], target) || field.blocks?.some(block => mayReference(block.fields, target)))
 }

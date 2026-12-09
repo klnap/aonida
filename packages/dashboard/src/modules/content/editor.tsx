@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { integrityFieldKey } from './integrity-drawer.js'
 import { LinkFieldControl } from './link-picker.js'
+import { MarkdownPreview } from './markdown-preview.js'
 import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ContextType, ReactNode } from 'react'
 import { Controller, FormProvider, useController, useFieldArray, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form'
@@ -30,11 +31,14 @@ import { Button as IconButton } from '../../components/ui/button.js'
 import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { SearchInput } from '../../components/ui/search-input.js'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '../../components/ui/input-group.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
+import { RadioGroup } from '../../components/ui/radio-group.js'
+import { Combobox } from '../../components/ui/combobox.js'
 import { Switch } from "../../components/ui/switch.js"
 import { Tabs } from "../../components/ui/tabs.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
@@ -57,7 +61,7 @@ import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, Da
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/backend/browser'
 import type { FieldIssue } from '@aonida/backend/browser'
-import { matchesCondition } from '@aonida/backend/browser'
+import { matchesCondition, resolveDashboardText } from '@aonida/backend/browser'
 import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
@@ -104,6 +108,8 @@ function galleryAttachment(field: DashboardField): DashboardField | undefined {
     child.relationTo && !child.admin?.condition && !child.rendererModule ? child : undefined
 }
 const RichTextFieldEditor = lazy(() => import('./rich-text-editor.js').then(module => ({ default: module.RichTextFieldEditor })))
+const IconFieldControl = lazy(() => import('./icon-field-control.js').then(module => ({ default: module.IconFieldControl })))
+const CodeFieldControl = lazy(() => import('./code-field-control.js').then(module => ({ default: module.CodeFieldControl })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
 const ActiveEditorTab = createContext(true)
@@ -189,8 +195,43 @@ function SchemaFieldTabs({ model, active, onChange, errors, renderField }: {
 }) {
   const { t } = useTranslation('dashboard')
   const tabs = useMemo(() => editorTabs(model, t), [model, t])
-  if (!model.admin?.tabs?.length) return <>{renderAdminFields(tabs[0]?.fields ?? [], renderField)}</>
+  if (!model.admin?.tabs?.length) return model.admin?.layout?.length
+    ? <FormFieldLayout model={model} fields={model.fields} renderField={renderField} />
+    : <>{renderAdminFields(tabs[0]?.fields ?? [], renderField)}</>
   return <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
+}
+
+function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel; fields: readonly DashboardField[]; renderField(field: DashboardField): ReactNode }) {
+  const { i18n } = useTranslation('dashboard')
+  const extensions = useContext(DashboardExtensionsContext)
+  const elements = model.admin?.layout ?? []
+  const placed = new Set(elements.flatMap(element => element.type === 'row' ? element.fields : []))
+  return <div className="grid min-w-0 gap-4">
+    {elements.map(element => {
+      if (element.type === 'row') {
+        const columns = element.columns ?? element.fields.length as 2 | 3 | 4
+        const className = columns === 4 ? 'sm:grid-cols-2 xl:grid-cols-4' : columns === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+        return <div key={`row:${element.fields.join(':')}`} className={`grid min-w-0 gap-3 ${className}`}>
+          {element.fields.map(name => { const field = fields.find(candidate => candidate.name === name); return field ? <Fragment key={field.path}>{renderField(field)}</Fragment> : null })}
+        </div>
+      }
+      if (element.type === 'heading') return <section key={element.id} className="grid gap-1" aria-labelledby={`form-layout-${element.id}`}>
+        <Heading id={`form-layout-${element.id}`} level="h3">{resolveDashboardText(element.dashboardText?.label, i18n.language) ?? element.label}</Heading>
+        {(resolveDashboardText(element.dashboardText?.description, i18n.language) ?? element.description) && <Text size="small" className="text-muted-foreground">{resolveDashboardText(element.dashboardText?.description, i18n.language) ?? element.description}</Text>}
+      </section>
+      if (element.type === 'divider') return <hr key={element.id} className="border-border" />
+      if (element.type === 'notice') {
+        const title = resolveDashboardText(element.dashboardText?.title, i18n.language) ?? element.title
+        const body = resolveDashboardText(element.dashboardText?.body, i18n.language) ?? element.body
+        const tone = element.tone === 'warning' ? 'border-amber-500/40 bg-amber-500/5' : element.tone === 'success' ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-border bg-muted/40'
+        return <aside key={element.id} role="note" className={`grid gap-1 rounded-md border p-3 ${tone}`}><Text size="small" className="font-medium">{title}</Text><Text size="small" className="text-muted-foreground">{body}</Text></aside>
+      }
+      const [moduleId, slotId] = element.extension.split('.')
+      const Extension = extensions.find(extension => extension.id === moduleId)?.formLayouts?.find(slot => slot.id === slotId)?.component
+      return Extension ? <Extension key={element.id} {...(element.props === undefined ? {} : { props: element.props })} /> : null
+    })}
+    {renderAdminFields(orderedFields(fields.filter(field => !placed.has(field.name))), renderField)}
+  </div>
 }
 
 function layoutKey(value: string): string {
@@ -1735,11 +1776,9 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
 }) {
   const { t } = useTranslation('dashboard')
   const name = `shared.${path}`
-  const { control, setValue } = useFormContext<FieldValues>()
-  const value = useWatch({ control, name })
+  const { control } = useFormContext<FieldValues>()
   const unavailable = useUnavailableCondition(conditions, 'shared', anchor)
   const { admin, ...controlField } = field
-  const hasDefault = (value === undefined || value === null) && field.defaultValue !== undefined
   const Surface = contained ? Container : 'div'
   if (unavailable) return <Text size="xsmall" className="py-2 text-muted-foreground" data-translation-visible="true">
     {field.label ?? humanize(field.name)} · {unavailable.description ?? conditionExplanation(unavailable.condition, t)}
@@ -1750,7 +1789,6 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
       comments={comments} actionOptions={{
         label: field.label ?? humanize(field.name),
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, false, undefined, field.path.split('.')) : undefined,
-        onUseDefault: hasDefault && !disabled ? () => setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true }) : undefined,
       }} />
   </Surface>
 }
@@ -1898,8 +1936,6 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
         label: `${label} — ${language}`, description: field.description, triggerRef: reviewTrigger,
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, field.localized, variant.locale, field.path.split('.')) : undefined,
         onReview: !readOnly && !disabled && reviewState?.baseline ? () => setReview(true) : undefined,
-        onUseDefault: !readOnly && !disabled && !hasValue && field.defaultValue !== undefined
-          ? () => form.setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true }) : undefined,
         copyFromLocales,
         translateFromLocales,
       }} onFieldHistory={onFieldHistory ? (fieldPath, localized, _locale, identity) => onFieldHistory(fieldPath, localized, variant.locale, identity) : undefined} />}
@@ -2004,6 +2040,7 @@ function writeAt(root: EditorData, path: string, value: EditorData): void {
 function scopePatch(fields: readonly DashboardField[], before: EditorData, after: EditorData, localized?: boolean): EditorData {
   const patch: EditorData = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') continue
     const previous = before[field.name]
     const next = after[field.name]
     if (field.type === 'group') {
@@ -2020,6 +2057,7 @@ function scopePatch(fields: readonly DashboardField[], before: EditorData, after
 function localizedDocumentValues(fields: readonly DashboardField[], shared: EditorData, localized: EditorData): EditorData {
   const result: EditorData = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') continue
     if (field.type === 'group') {
       const value = localizedDocumentValues(field.fields ?? [],
         isRecord(shared[field.name]) ? shared[field.name] as EditorData : {},
@@ -2069,6 +2107,10 @@ function cloneFieldDefault(field: DashboardField, input: unknown): unknown {
   const data = { [field.name]: value }
   visitStructureRows([{ ...field, path: field.name }], data, row => { row.id = `new:${crypto.randomUUID()}` })
   return value
+}
+
+function supportsDefaultReset(type: DashboardField['type']): boolean {
+  return ['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'code', 'markdown', 'number', 'integer', 'percentage', 'slider', 'rating', 'date', 'datetime', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'multiSelect', 'checkboxGroup'].includes(type)
 }
 
 export function CreateDocumentForm(props: {
@@ -2330,7 +2372,7 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
-    tabIndex={key ? -1 : undefined} hidden={!visible}>
+    tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
       <FieldAvailability {...props} onFieldHistory={props.onFieldHistory && isStable ? (canonical, localized, locale, identity) =>
         props.onFieldHistory?.(canonical, localized, locale ?? props.locale, identity ?? path.filter((part): part is string => part !== null)) : undefined} copyFieldLink={key && isStable ? () => {
@@ -2379,8 +2421,80 @@ function useCommentAnchor(field: DashboardField, locale: string | undefined, com
   return field.localized && locale ? { scope: 'localized', path, locale } : { scope: 'shared', path }
 }
 
-function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+function PrimitiveListInput({ value, itemType, disabled, inputProps, onChange, onBlur }: {
+  value: unknown
+  itemType: 'string' | 'number' | 'boolean'
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  onChange(value: string[] | number[] | boolean[]): void
+  onBlur(): void
+}) {
   const { t } = useTranslation('dashboard')
+  const current = Array.isArray(value) ? value.map(item => String(item)).join('\n') : ''
+  const [draft, setDraft] = useState(current)
+  const [invalid, setInvalid] = useState(false)
+  useEffect(() => { setDraft(current); setInvalid(false) }, [current])
+  const commit = () => {
+    const lines = draft.split(/\r?\n/).filter((line, index, list) => line !== '' || index < list.length - 1)
+    const parsed: string[] | number[] | boolean[] | undefined = itemType === 'string' ? lines
+      : itemType === 'number' && lines.every(line => line.trim() !== '' && Number.isFinite(Number(line))) ? lines.map(Number)
+        : itemType === 'boolean' && lines.every(line => line === 'true' || line === 'false') ? lines.map(line => line === 'true')
+          : undefined
+    setInvalid(parsed === undefined)
+    if (parsed !== undefined) onChange(parsed)
+    onBlur()
+  }
+  return <div className="grid gap-1"><Textarea {...inputProps} rows={Math.min(8, Math.max(3, draft.split('\n').length + 1))} disabled={disabled} value={draft}
+    onChange={event => { setDraft(event.target.value); setInvalid(false) }} onBlur={commit} />
+    {invalid && <Text size="xsmall" role="alert" className="text-destructive">{t('editor.fields.invalidListValue', { type: itemType })}</Text>}
+  </div>
+}
+
+function TagListInput({ value, disabled, inputProps, onChange, onBlur }: {
+  value: unknown
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  onChange(value: string[]): void
+  onBlur(): void
+}) {
+  const current = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').join('\n') : ''
+  const [draft, setDraft] = useState(current)
+  useEffect(() => setDraft(current), [current])
+  return <Textarea {...inputProps} rows={Math.min(8, Math.max(3, draft.split('\n').length + 1))} disabled={disabled} value={draft}
+    onChange={event => setDraft(event.target.value)} onBlur={() => { onChange(draft.split(/\r?\n/).map(tag => tag.trim()).filter(Boolean)); onBlur() }} />
+}
+
+function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onChange, onBlur }: {
+  value: unknown
+  type: 'dateRange' | 'dateTimeRange' | 'timeRange'
+  disabled: boolean
+  inputProps: { id: string; 'aria-invalid': boolean | undefined; 'aria-required': boolean | undefined; 'aria-describedby': string | undefined }
+  inputRef(element: HTMLElement | null): void
+  onChange(value: { start: string; end: string }): void
+  onBlur(): void
+}) {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+  const serialize = (item: unknown) => typeof item === 'string' ? type === 'dateTimeRange' ? toLocalDateTime(item) : item : ''
+  const stored = `${String(record.start ?? '')}\n${String(record.end ?? '')}`
+  const [start, setStart] = useState(serialize(record.start))
+  const [end, setEnd] = useState(serialize(record.end))
+  useEffect(() => { setStart(serialize(record.start)); setEnd(serialize(record.end)) }, [stored, type])
+  const commit = () => {
+    onBlur()
+    if (!start || !end) return
+    const normalize = (item: string) => type === 'dateTimeRange' ? new Date(item).toISOString() : item
+    if (type !== 'dateTimeRange' || Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end))) onChange({ start: normalize(start), end: normalize(end) })
+  }
+  const inputType = type === 'dateRange' ? 'date' : type === 'timeRange' ? 'time' : 'datetime-local'
+  return <div className="grid grid-cols-2 gap-2">
+    <Input {...inputProps} ref={inputRef} type={inputType} disabled={disabled} value={start} onChange={event => setStart(event.target.value)} onBlur={commit} />
+    <Input aria-label={`${inputProps.id} end`} type={inputType} disabled={disabled} value={end} onChange={event => setEnd(event.target.value)} onBlur={commit} />
+  </div>
+}
+
+function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+  const { t, i18n } = useTranslation('dashboard')
+  const disabled = inheritedDisabled || field.admin?.readOnly === true
   const dashboardToast = useDashboardToast()
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
   const extensions = useContext(DashboardExtensionsContext)
@@ -2389,8 +2503,23 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     : undefined
   const name = field.name as Path<FieldValues>
   const { errors } = useFormState({ control, name, exact: true })
+  const defaultFromPath = field.defaultFrom ? [...field.name.split('.').slice(0, -1), field.defaultFrom].join('.') as Path<FieldValues> : undefined
+  const defaultFromValue = useWatch({ control, name: defaultFromPath ?? name, disabled: !defaultFromPath })
+  const currentValue = useWatch({ control, name, disabled: !defaultFromPath })
+  const optionsFromPath = field.optionsFrom ? [...field.name.split('.').slice(0, -1), field.optionsFrom.field].join('.') as Path<FieldValues> : undefined
+  const optionsFromValue = useWatch({ control, name: optionsFromPath ?? name, disabled: !optionsFromPath })
+  useEffect(() => {
+    if (!defaultFromPath || defaultFromValue === undefined || currentValue !== undefined && currentValue !== null && currentValue !== '' || getFieldState(name).isDirty) return
+    setValue(name, defaultFromValue, { shouldDirty: false, shouldTouch: false, shouldValidate: false })
+  }, [currentValue, defaultFromPath, defaultFromValue, getFieldState, name, setValue])
   const error = useFieldError(errors, field.name, t)
   const label = field.label ?? humanize(field.name)
+  const placeholder = resolveDashboardText(field.placeholder, i18n.language)
+  const prefix = resolveDashboardText(field.prefix, i18n.language)
+  const suffix = resolveDashboardText(field.suffix, i18n.language)
+  const sourceKey = optionsFromValue == null ? '' : String(optionsFromValue)
+  const dynamicOptions = optionsFromPath && field.optionsFrom && Object.hasOwn(field.optionsFrom.choices, sourceKey) ? field.optionsFrom.choices[sourceKey] ?? [] : []
+  const options = optionsFromPath ? dynamicOptions.map(option => ({ value: option.value, label: resolveDashboardText(option.label, i18n.language) ?? option.value })) : field.options ?? []
   const anchor = useCommentAnchor(field, locale, comments)
   const defaultHistory = onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(historyPath.replaceAll('[]', ''), field.localized, locale) : undefined
   const editorial = useContext(EditorialFields)
@@ -2468,6 +2597,8 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     label: focusLabel,
     description: actionOptions?.description ?? field.description,
     triggerRef: actionOptions?.triggerRef ?? focusOpener,
+    onUseDefault: actionOptions?.onUseDefault ?? (!disabled && field.defaultValue !== undefined && supportsDefaultReset(field.type)
+      ? () => setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true, shouldValidate: true }) : undefined),
     onCopyLink: copyFieldLink,
     onFocus: canFocus ? () => requestAnimationFrame(() => {
       if (!mounted.current) return
@@ -2517,6 +2648,11 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     (row, column) => t('editor.fields.table.requiredCell', { row, column }), () => t('validation.required')) }} render={({ field: input }) =>
       <TableEditor field={field} value={input.value} disabled={disabled} onChange={input.onChange} error={error} />
     } />), true)
+  if (field.type === 'computed' || field.type === 'generated') return renderInFocus(layout(
+    <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} readOnly disabled
+      value={input.value == null ? '' : typeof input.value === 'string' || typeof input.value === 'number' || typeof input.value === 'boolean'
+        ? String(input.value) : JSON.stringify(input.value)} placeholder={placeholder} /> } />,
+  ))
   if (field.type === 'checkbox' && !CustomEditor) return renderInFocus(layout(
     <Controller control={control} name={name} render={({ field: input }) =>
       <Switch {...a11y} data-editorial-control ref={input.ref} disabled={disabled} checked={input.value === true}
@@ -2525,6 +2661,40 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
   ))
   if (field.type === 'relationship' && !CustomEditor) return <RelationshipEditor field={field}
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
+  if (field.type === 'polymorphicRelationship' && !CustomEditor) return <PolymorphicRelationshipEditor field={field}
+    client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
+  if (field.type === 'union' && !CustomEditor) return renderInFocus(layout(<Controller control={control} name={name} render={({ field: input }) => {
+    const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+    const variant = field.variants?.find(item => item.id === current.type) ?? field.variants?.[0]
+    const changeVariant = (id: string) => {
+      const selected = field.variants?.find(item => item.id === id)
+      if (selected) input.onChange({ type: selected.id, value: selected.valueType === 'boolean' ? false : selected.valueType === 'number' ? 0 : '' })
+    }
+    return <div className="grid gap-2 sm:grid-cols-[minmax(8rem,0.4fr)_minmax(0,1fr)]">
+      <Select value={variant?.id ?? ''} onValueChange={changeVariant} disabled={disabled}>
+        <Select.Trigger aria-label={`${label} type`}><Select.Value /></Select.Trigger>
+        <Select.Content>{field.variants?.map(item => <Select.Item key={item.id} value={item.id}>{resolveDashboardText(item.label, i18n.language) ?? item.id}</Select.Item>)}</Select.Content>
+      </Select>
+      {variant?.valueType === 'boolean' ? <Switch checked={current.value === true} disabled={disabled} onCheckedChange={value => input.onChange({ type: variant.id, value })} aria-label={label} /> :
+        <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} type={variant?.valueType === 'number' ? 'number' : 'text'}
+          value={current.value == null ? '' : String(current.value)} onChange={event => input.onChange({ type: variant?.id, value: variant?.valueType === 'number' ? event.target.value === '' ? null : Number(event.target.value) : event.target.value })} />}
+    </div>
+  }} />))
+  const numeric = ['number', 'integer', 'percentage'].includes(field.type)
+  const scalarInputProps = {
+    ...a11y,
+    lang: field.type === 'text' && textDirection ? locale : undefined,
+    dir: field.type === 'text' ? textDirection : undefined,
+    placeholder,
+    type: numeric ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' || field.type === 'externalReference' ? 'url' : 'text',
+    step: ['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined,
+    inputMode: numeric ? 'decimal' as const : undefined,
+    disabled,
+    min: field.type === 'percentage' ? field.min ?? 0 : field.min,
+    max: field.type === 'percentage' ? field.max ?? 100 : field.max,
+    maxLength: field.maxLength,
+    ...register(name, numeric ? { setValueAs: value => value === '' ? null : Number(value) } : {}),
+  }
   const surface = layout(CustomEditor ? <Controller control={control} name={name} render={({ field: input }) =>
       <CustomEditor field={field} model={modelId} locale={field.localized ? locale : undefined} disabled={disabled}
         value={input.value as JsonValue | undefined} inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur}
@@ -2543,27 +2713,147 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
       rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
-    : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const current = field.options?.find(option => option.value === input.value)
-      return <Select disabled={disabled} value={current ? `option:${current.value}` : 'empty'}
-        onValueChange={value => input.onChange(value === 'empty' ? '' : value.slice('option:'.length))}>
-        <Select.Trigger {...a11y} data-editorial-control ref={input.ref} onBlur={input.onBlur}><Select.Value /></Select.Trigger>
-        <Select.Content>
-          <Select.Item value="empty">{t('editor.fields.selectPlaceholder')}</Select.Item>
-          {field.options?.map(option => <Select.Item key={option.value} value={`option:${option.value}`}>{option.label}</Select.Item>)}
-        </Select.Content>
-      </Select>
-    }} /> : field.type === 'datetime' ? <Controller control={control} name={name} render={({ field: input }) =>
-      <Input {...a11y} type="datetime-local" ref={input.ref} onBlur={input.onBlur} disabled={disabled}
-        value={typeof input.value === 'string' ? toLocalDateTime(input.value) : ''}
-        onChange={event => input.onChange(event.target.value ? new Date(event.target.value).toISOString() : null)} />}
-    /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
-    : field.type === 'number' && field.admin?.currency ? <CurrencyInput {...a11y} code={field.admin.currency} disabled={disabled}
-      min={field.min} max={field.max} {...register(name, { setValueAs: value => value === '' ? null : Number(value) })} />
-    : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
-      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-      disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}
-      {...register(name, field.type === 'number' ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
+    : field.type === 'icon' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) => <IconFieldControl field={field} disabled={disabled} value={input.value}
+        inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'color' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      const chooseColor = (color: string) => input.onChange(color)
+      const palette = field.palette ?? []
+      return <div className="grid gap-2">
+        {palette.length > 0 ? <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+          {palette.map(color => <Button key={color} type="button" size="icon-sm" variant="outline" disabled={disabled} aria-label={color} aria-pressed={current.toLowerCase() === color.toLowerCase()} onClick={() => chooseColor(color)} className="rounded-full border-2" style={{ backgroundColor: color }} />)}
+        </div> : field.alpha ? <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={placeholder ?? '#RRGGBBAA'} onChange={event => input.onChange(event.target.value)} /> :
+          <Input {...a11y} type="color" ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(current) ? current : '#000000'} onChange={event => input.onChange(event.target.value)} />}
+        {palette.length > 0 && <span className="text-xs text-muted-foreground">{current || t('common.actions.blank')}</span>}
+        {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+      </div>
+    }} /> : field.type === 'slug' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const sourceName = name.replace(/[^.]+$/, field.source!) as Path<FieldValues>
+      const generate = () => {
+        const source = getValues(sourceName)
+        if (typeof source === 'string') input.onChange(slugify(source))
+      }
+      return <div className="flex flex-wrap items-center gap-2">
+        <Input {...a11y} type="text" placeholder={placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
+      </div>
+    }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) => <CodeFieldControl value={input.value} language={field.language} disabled={disabled}
+        inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      return <div className="grid gap-3">
+        <Textarea {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={placeholder} onChange={event => input.onChange(event.target.value)} />
+        <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
+          {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
+      </div>
+    }} /> : field.type === 'bigInteger' || field.type === 'decimal' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} type="text" inputMode="decimal" disabled={disabled} ref={input.ref} onBlur={input.onBlur}
+      value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} placeholder={placeholder} /> } /> : field.type === 'money' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const currencies = field.currencies ?? []
+      return <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
+        <Input {...a11y} type="text" inputMode="decimal" disabled={disabled} ref={input.ref} onBlur={input.onBlur} value={typeof current.amount === 'string' ? current.amount : ''}
+          placeholder={placeholder ?? '0.00'} onChange={event => input.onChange({ amount: event.target.value, currency: current.currency ?? currencies[0] ?? '' })} />
+        {currencies.length ? <Select value={typeof current.currency === 'string' ? current.currency : currencies[0]} onValueChange={currency => input.onChange({ amount: current.amount ?? '', currency })} disabled={disabled}>
+          <Select.Trigger aria-label={`${label} currency`}><Select.Value /></Select.Trigger><Select.Content>{currencies.map(currency => <Select.Item key={currency} value={currency}>{currency}</Select.Item>)}</Select.Content>
+        </Select> : <Input aria-label={`${label} currency`} disabled={disabled} value={typeof current.currency === 'string' ? current.currency : ''} maxLength={3}
+          onChange={event => input.onChange({ amount: current.amount ?? '', currency: event.target.value.toUpperCase() })} />}
+      </div>
+    }} /> : field.type === 'numberRange' || field.type === 'decimalRange' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const exact = field.type === 'decimalRange'
+      const change = (key: 'start' | 'end', value: string) => input.onChange({ start: current.start ?? '', end: current.end ?? '', [key]: exact ? value : value === '' ? '' : Number(value) })
+      return <div className="grid grid-cols-2 gap-2">
+        <Input {...a11y} type={exact ? 'text' : 'number'} inputMode={exact ? 'decimal' : undefined} disabled={disabled} ref={input.ref} onBlur={input.onBlur}
+          value={current.start == null ? '' : String(current.start)} onChange={event => change('start', event.target.value)} placeholder={t('editor.fields.rangeStart')} />
+        <Input aria-label={`${label} ${t('editor.fields.rangeEnd')}`} type={exact ? 'text' : 'number'} inputMode={exact ? 'decimal' : undefined} disabled={disabled}
+          value={current.end == null ? '' : String(current.end)} onBlur={input.onBlur} onChange={event => change('end', event.target.value)} placeholder={t('editor.fields.rangeEnd')} />
+      </div>
+    }} /> : field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange' ? <Controller control={control} name={name} render={({ field: input }) => <TemporalRangeInput value={input.value} type={field.type as 'dateRange' | 'dateTimeRange' | 'timeRange'} disabled={disabled}
+      inputProps={a11y} inputRef={input.ref} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'time' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} ref={input.ref} type="time" step="1" disabled={disabled}
+      value={typeof input.value === 'string' ? input.value : ''} onChange={event => input.onChange(event.target.value || null)} onBlur={input.onBlur} />} /> : field.type === 'duration' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const factor = field.unit === 'hours' ? 3600 : field.unit === 'minutes' ? 60 : 1
+      return <div className="flex items-center gap-2"><Input {...a11y} ref={input.ref} type="number" min={field.min === undefined ? 0 : field.min / factor} max={field.max === undefined ? undefined : field.max / factor} step="1"
+        value={typeof input.value === 'number' ? input.value / factor : ''} disabled={disabled} onBlur={input.onBlur} onChange={event => input.onChange(event.target.value === '' ? null : Number(event.target.value) * factor)} />
+        <Text size="small" className="text-muted-foreground">{field.unit ?? 'seconds'}</Text></div>
+    }} /> : field.type === 'geolocation' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const update = (key: 'latitude' | 'longitude', raw: string) => input.onChange({ ...current, [key]: raw === '' ? null : Number(raw) })
+      return <div className="grid grid-cols-2 gap-2">
+        {(['latitude', 'longitude'] as const).map((key, index) => <Input key={key} {...(index === 0 ? a11y : { 'aria-label': `${label} ${t(`editor.fields.${key}`)}` })} ref={index === 0 ? input.ref : undefined} type="number" step="any" min={key === 'latitude' ? -90 : -180} max={key === 'latitude' ? 90 : 180} disabled={disabled} onBlur={input.onBlur} value={typeof current[key] === 'number' ? current[key] : ''} placeholder={t(`editor.fields.${key}`)} onChange={event => update(key, event.target.value)} />)}
+      </div>
+    }} /> : field.type === 'address' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const keys = ['line1', 'line2', 'locality', 'region', 'postalCode', 'country'] as const
+      return <div className="grid gap-2 sm:grid-cols-2">
+        {keys.map((key, index) => <Input key={key} {...(index === 0 ? a11y : { 'aria-label': `${label} ${t(`editor.fields.address.${key}`)}` })} ref={index === 0 ? input.ref : undefined} disabled={disabled} maxLength={256} onBlur={input.onBlur} value={typeof current[key] === 'string' ? current[key] : ''} placeholder={t(`editor.fields.address.${key}`)} onChange={event => input.onChange({ ...current, [key]: event.target.value })} />)}
+      </div>
+    }} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
+      <Input {...a11y} type="range" ref={input.ref} onBlur={input.onBlur} disabled={disabled} min={field.min} max={field.max} step={field.step ?? 1}
+        value={typeof input.value === 'number' ? input.value : field.min} onChange={event => input.onChange(Number(event.target.value))} />
+      <span className="min-w-12 text-end text-sm tabular-nums">{String(input.value ?? field.min)}</span>
+    </div>} /> : field.type === 'rating' ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+      {Array.from({ length: field.max ?? 5 }, (_, index) => index + 1).map(value => <Button key={value} type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={`${value}`} aria-pressed={typeof input.value === 'number' && input.value >= value}
+        onClick={() => input.onChange(value)} className={typeof input.value === 'number' && input.value >= value ? 'text-amber-500' : 'text-muted-foreground'}>★</Button>)}
+      {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !input.value} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+    </div>} /> : field.type === 'alignment' ? <Controller control={control} name={name} render={({ field: input }) => <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {(['left', 'center', 'right', 'justify'] as const).map(value => <Button key={value} type="button" size="sm" variant={input.value === value ? 'secondary' : 'outline'} aria-pressed={input.value === value} disabled={disabled} onClick={() => input.onChange(value)}>{humanize(value)}</Button>)}
+    </div>} /> : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const selected = Array.isArray(input.value) ? input.value.filter((value): value is string => typeof value === 'string') : []
+      return <div role="group" aria-label={label} className="grid gap-2">{options.map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
+        <Checkbox checked={selected.includes(option.value)} disabled={disabled} onCheckedChange={checked => input.onChange(checked ? [...selected, option.value] : selected.filter(value => value !== option.value))} />{option.label}
+      </label>)}</div>
+    }} /> : field.type === 'radioGroup' ? <Controller control={control} name={name} render={({ field: input }) => <RadioGroup className="flex flex-wrap gap-3" aria-label={label} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onValueChange={input.onChange}>
+      {options.map((option, index) => { const id = `${controlId}-radio-${index}`; return <div key={option.value} className="flex items-center gap-2"><RadioGroup.Item id={id} value={option.value} /><Label htmlFor={id}>{option.label}</Label></div> })}
+    </RadioGroup>} /> : ['segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? 'default' : 'sm'} variant={input.value === option.value ? 'secondary' : 'outline'} aria-pressed={input.value === option.value}
+        disabled={disabled} onClick={() => input.onChange(option.value)}>{option.label}</Button>)}
+    </div>} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = options.find(option => option.value === input.value) ?? null
+      return <div className="flex min-w-0 items-center gap-2">
+        <Combobox.Root items={options} value={current} disabled={disabled}
+          itemToStringLabel={option => option.label} itemToStringValue={option => option.value}
+          isItemEqualToValue={(option, value) => option.value === value.value}
+          filter={(option, query) => option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())}
+          onValueChange={option => input.onChange(option?.value ?? null)}>
+          <Combobox.Trigger {...a11y} data-editorial-control ref={input.ref} onBlur={input.onBlur}
+            aria-labelledby={`${controlId}-label ${controlId}-selected`} className="min-w-0">
+            <span id={`${controlId}-selected`} className={current ? 'truncate' : 'truncate text-muted-foreground'}>{current?.label ?? t('editor.fields.selectPlaceholder')}</span>
+          </Combobox.Trigger>
+          <Combobox.Content>
+            <Combobox.Input aria-label={t('editor.fields.searchOptions')} />
+            <Combobox.Empty>{t('editor.fields.noMatchingOptions')}</Combobox.Empty>
+            <Combobox.List><Combobox.Collection>{option => <Combobox.Item key={option.value} value={option}>{option.label}</Combobox.Item>}</Combobox.Collection></Combobox.List>
+          </Combobox.Content>
+        </Combobox.Root>
+        {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+      </div>
+    }} /> : field.type === 'datetime' || field.type === 'date' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      const localValue = field.type === 'datetime' ? toLocalDateTime(current) : current
+      const setNow = () => {
+        const now = new Date()
+        const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString()
+        input.onChange(field.type === 'date' ? local.slice(0, 10) : now.toISOString())
+      }
+      return <div className="flex flex-wrap items-center gap-2">
+        <Input {...a11y} type={field.type === 'datetime' ? 'datetime-local' : 'date'} step={field.type === 'datetime' ? 60 : undefined}
+          ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={localValue}
+          onChange={event => input.onChange(field.type === 'datetime' ? event.target.value ? new Date(event.target.value).toISOString() : null : event.target.value || null)} />
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={setNow}>{field.type === 'date' ? t('editor.fields.today') : t('editor.fields.now')}</Button>
+          {!field.required && <Button type="button" variant="ghost" size="sm" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+        </div>
+      </div>
+    }} /> : field.type === 'primitiveList' ? <Controller control={control} name={name} render={({ field: input }) => <PrimitiveListInput value={input.value} itemType={field.itemType!} disabled={disabled}
+      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'tags' ? <Controller control={control} name={name} render={({ field: input }) => <TagListInput value={input.value} disabled={disabled}
+      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' || field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
+    : prefix || suffix ? <InputGroup>
+      {prefix && <InputGroupAddon>{prefix}</InputGroupAddon>}
+      <InputGroupInput {...scalarInputProps} />
+      {suffix && <InputGroupAddon align="inline-end">{suffix}</InputGroupAddon>}
+    </InputGroup> : <Input {...scalarInputProps} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
 }
 
@@ -3113,6 +3403,10 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
   const { field: input } = useController({ control, name: field.name })
   const model = field.relationTo
   if (!model) return null
+  const filterPath = field.filter ? [...field.name.split('.').slice(0, -1), field.filter.sourceField].join('.') as Path<FieldValues> : undefined
+  const filterValue = useWatch({ control, name: filterPath ?? field.name, disabled: !filterPath })
+  const filters = field.filter && filterValue !== undefined && filterValue !== null && filterValue !== '' ? { [field.filter.targetField]: String(filterValue) } : undefined
+  const canBrowse = !field.filter || filters !== undefined
   const transferScope = field.name.split('.').some(segment => /^\d+$/.test(segment)) ? undefined
     : editorial?.workspace ? field.name.split('.').slice(0, field.localized ? 2 : 1).join('.')
     : field.localized ? 'localized' : 'shared'
@@ -3120,7 +3414,38 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
     locale={locale} multiple={field.hasMany} ordered={field.hasMany} disabled={disabled} value={input.value}
     getCurrent={() => getValues(field.name)} onChange={input.onChange} renderSurface={renderSurface}
     fieldName={field.name} transferScope={transferScope} {...(field.assignment ? { assignment: field.assignment } : {})} canWrite={() => !hasUnparsedField({ field: getFieldState(field.name).error })}
-    onCreate={id => input.onChange(id)} />
+    onCreate={id => input.onChange(id)} filters={filters} canBrowse={canBrowse} />
+}
+
+function PolymorphicRelationshipEditor({ field, client, locale, disabled, describedBy, invalid, renderSurface }: {
+  field: DashboardField; client: DashboardClient; locale?: string | undefined; disabled: boolean
+  describedBy?: string | undefined; invalid?: boolean | undefined
+  renderSurface(content: ReactNode, wide: boolean): ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const { control } = useFormContext<FieldValues>()
+  const { field: input } = useController({ control, name: field.name })
+  const targets = field.targets ?? []
+  const stored = Array.isArray(input.value) ? input.value.filter(value => value && typeof value === 'object' && typeof value.model === 'string' && typeof value.id === 'string') as { model: string; id: string }[]
+    : input.value && typeof input.value === 'object' && typeof input.value.model === 'string' && typeof input.value.id === 'string' ? [input.value as { model: string; id: string }] : []
+  const [selectedModel, setSelectedModel] = useState(stored[0]?.model && targets.includes(stored[0].model) ? stored[0].model : targets[0] ?? '')
+  const selectedIds = stored.filter(reference => reference.model === selectedModel).map(reference => reference.id)
+  const transferScope = field.name.split('.').some(segment => /^\d+$/.test(segment)) ? undefined
+    : field.localized ? 'localized' : 'shared'
+  return <div className="grid gap-2">
+    <Select value={selectedModel} onValueChange={setSelectedModel} disabled={disabled}>
+      <Select.Trigger aria-label={t('editor.relationships.link.collection')}><Select.Value /></Select.Trigger>
+      <Select.Content>{targets.map(target => <Select.Item key={target} value={target}>{target}</Select.Item>)}</Select.Content>
+    </Select>
+    {selectedModel && <RelationshipPicker client={client} model={selectedModel} label={field.label ?? selectedModel} inputId={`field-${field.path}`} describedBy={describedBy} invalid={invalid}
+      locale={locale} multiple={field.hasMany} ordered={field.hasMany} disabled={disabled} value={field.hasMany ? selectedIds : selectedIds[0] ?? null}
+      onChange={value => {
+        const ids = Array.isArray(value) ? value : value ? [value] : []
+        if (field.hasMany) input.onChange([...stored.filter(reference => reference.model !== selectedModel), ...ids.map(id => ({ model: selectedModel, id }))])
+        else input.onChange(ids[0] ? { model: selectedModel, id: ids[0] } : null)
+      }}
+      fieldName={field.name} transferScope={transferScope} renderSurface={renderSurface} />}
+  </div>
 }
 
 const FieldFailures = createContext<ReadonlyMap<string, FieldIssue | DashboardRequestError>>(new Map())
@@ -3182,7 +3507,21 @@ function visitStructureRows(fields: readonly DashboardField[], data: EditorData,
 function persistedStructureData(fields: readonly DashboardField[], input: EditorData): EditorData {
   const data = structuredClone(input)
   visitStructureRows(fields, data, row => { if (isTemporaryRowId(row.id)) delete row.id })
+  stripDerivedFields(fields, data)
   return data
+}
+
+function stripDerivedFields(fields: readonly DashboardField[], data: EditorData): void {
+  for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') { delete data[field.name]; continue }
+    const value = data[field.name]
+    if (field.type === 'group' && isRecord(value)) stripDerivedFields(field.fields ?? [], value)
+    else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) for (const row of value) {
+      if (!isRecord(row)) continue
+      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === row.type)?.fields : field.fields
+      if (children) stripDerivedFields(children, row)
+    }
+  }
 }
 
 function withTemporaryStructureIds(field: DashboardField, value: unknown): unknown {
@@ -3221,6 +3560,7 @@ function humanize(value: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
 }
 function toLocalDateTime(value: string): string { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16) }
+function slugify(value: string): string { return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }
 function validationPath(error: unknown, root: string): string | undefined {
   const raw = error instanceof DashboardRequestError ? error.validation?.path : undefined
   if (!raw) return undefined

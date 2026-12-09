@@ -75,6 +75,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const text = sql`(${value} #>> ARRAY[]::text[])`
     switch (field.dataType) {
       case 'number': return sql`(CASE WHEN jsonb_typeof(${value}) = 'number' THEN (${text})::double precision END)`
+      case 'bigInteger': case 'decimal': return sql`(CASE WHEN jsonb_typeof(${value}) = 'string' AND ${text} ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (${text})::numeric END)`
       case 'boolean': return sql`(CASE WHEN jsonb_typeof(${value}) = 'boolean' THEN (${text})::boolean END)`
       case 'date': return sql`(${text})::date`
       case 'datetime': return sql`(${text})::timestamptz`
@@ -182,6 +183,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     if (item.mode === 'hierarchy') return hierarchyProjection(entry, item, view)
     const { field } = item
     if (!field) throw new Error('Public projection field unavailable')
+    if (field.type === 'computed') return nullJson
     if (item.mode === 'relation') {
       if (!item.target) return field.hasMany ? emptyArray : nullJson
       const target = scope(item.target)
@@ -233,7 +235,9 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
           FROM jsonb_array_elements(${jsonArray(sourceValue)}) WITH ORDINALITY AS ${sql.identifier(child)}(value, pos)
           ${blockWhere} ORDER BY ${qualified(child, 'pos')} LIMIT ${limit + Number(item.limit === undefined)}) AS ${sql.identifier(rows)}) END`
     }
-    return sql`to_jsonb(${raw(entry, field, element)})`
+    const rawValue = raw(entry, field, element)
+    if (field.dataType === 'bigInteger' || field.dataType === 'decimal') return element ? rawValue : sql`to_jsonb((${rawValue})::text)`
+    return sql`to_jsonb(${rawValue})`
   }
 
   function hierarchyLocale(model: CompiledModel, locale: string | undefined): SQL {

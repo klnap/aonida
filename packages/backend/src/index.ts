@@ -74,13 +74,14 @@ export { searchFilename } from './search.js'
 
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
 export { table } from './types.js'
-export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, TableColumnField, TableColumnType, TableField, UploadOptions } from './types.js'
 export { defineJob, JobError } from './jobs.js'
 export type { JobAttempt, JobDefinition, JobEnqueueOptions, JobExecution, JobHandlerContext, JobInputSchema, JobProgress, JobRecurrence, JobSchedule, JobScheduleInput, JobTransactionAPI, JobsAPI, JobStatus } from './jobs.js'
 export type { PublicationSchedule, PublicationScheduleAPI, PublicationScheduleInput } from './publication-scheduling.js'
 export type { PublicationScheduleStatus } from './database/types.js'
 export type { ContentRelease, ContentReleaseAPI, ContentReleaseInput } from './content-releases.js'
 export type { ContentReleaseExecutionRecord, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry } from './database/types.js'
+export type { AddressField, AdminTabConfig, AlignmentField, AssetUsageField, BigIntegerField, Block, BlockIcon, ButtonGroupField, CardSelectField, CheckboxField, CheckboxGroupField, CodeField, ColorField, Collection, CollectionColumnConfig, Config, ComputationExpression, ComputationResultType, ComputedField, CountryField, CurrencyField, DateField, DateRangeField, DateTimeRangeField, DecimalField, DecimalRangeField, DictionaryField, DurationField, DynamicOptionsSource, EmailField, ExactRoundingMode, ExternalReferenceField, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, GeolocationField, IconField, IntegerField, JsonValue, LanguageField, LifecycleOperation, LocalizationMode, LocaleField, LocaleMetadata, MarkdownField, ModelAdminConfig, MoneyField, MultiSelectField, NumberField, NumberRangeField, OptionField, PercentageField, PolymorphicRelationshipField, PrimitiveListField, PublicationCompleteness, RelationshipFilter, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RadioGroupField, RatingField, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectField, SelectOption, SegmentedControlField, SliderField, Singleton, SlugField, TagsField, TableColumnField, TableColumnType, TableField, TelephoneField, TimeField, TimeRangeField, TimezoneField, URLField, UnionField, UserReferenceField, UploadOptions } from './types.js'
+export { addDecimals, compareDecimals, normalizeBigInteger, normalizeDecimal } from './exact-number.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
@@ -428,7 +429,8 @@ function copyField(field: Field): Field {
   const adminProperty = field.admin ? { admin: structuredClone(field.admin) } : {}
   if (isGroupField(field) || isArrayField(field)) return { ...field, ...adminProperty, fields: field.fields.map(copyField) }
   if (isBlocksField(field)) return { ...field, ...adminProperty, blocks: field.blocks.map(block => typeof block === 'string' ? block : ({ ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(copyField) })) }
-  if (isSelectField(field)) return { ...field, ...adminProperty, options: field.options.map(option => ({ ...option })) }
+  if (isSelectField(field)) return { ...field, ...adminProperty, ...(field.options ? { options: field.options.map(option => ({ ...option })) } : {}), ...(field.optionsFrom ? { optionsFrom: { field: field.optionsFrom.field, choices: Object.fromEntries(Object.entries(field.optionsFrom.choices).map(([key, options]) => [key, options.map(option => ({ ...option }))])) } } : {}) }
+  if (field.type === 'color') return { ...field, ...adminProperty, ...(field.palette ? { palette: [...field.palette] } : {}) }
   return { ...field, ...adminProperty }
 }
 
@@ -455,3 +457,5 @@ export type { PresetLibrary, PresetStore, PublicQueryField, PublicQuerySchema } 
 export { identifier } from './identifier.js'
 export type { IdentifierOptions } from './identifier.js'
 export type { IdentifierField } from './types.js'
+
+export { canReadLocalComputation } from './computation.js'

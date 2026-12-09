@@ -1275,6 +1275,9 @@ function isDashboardField(value: unknown): boolean {
     (value.previousName === undefined || value.type === 'identifier' && isString(value.previousName) && /^[A-Za-z][A-Za-z0-9]*$/.test(value.previousName)) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
+    (value.defaultFrom === undefined || isString(value.defaultFrom)) &&
+    (value.filter === undefined || isRecord(value.filter) && isString(value.filter.sourceField) && isString(value.filter.targetField)) &&
+    (value.variants === undefined || Array.isArray(value.variants) && value.variants.every(variant => isRecord(variant) && isString(variant.id) && isLocalizedText(variant.label) && ['string', 'number', 'boolean'].includes(String(variant.valueType)))) &&
     (value.admin === undefined || isDashboardFieldAdmin(value.admin, value.type)) &&
     (value.richTextFeatures === undefined || Array.isArray(value.richTextFeatures) && value.richTextFeatures.every(isString)) &&
     (value.excludedRichTextFeatures === undefined || Array.isArray(value.excludedRichTextFeatures) && value.excludedRichTextFeatures.every(item => item === 'table' || item === 'taskList')) &&
@@ -1284,9 +1287,10 @@ function isDashboardField(value: unknown): boolean {
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
 function isDashboardFieldAdmin(value: unknown, fieldType: string): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency'].includes(key)) ||
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'currency', 'readOnly', 'hidden'].includes(key)) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
     value.currency !== undefined && (fieldType !== 'number' || !isString(value.currency) || !/^[A-Za-z]{3}$/.test(value.currency)) ||
+    value.readOnly !== undefined && typeof value.readOnly !== 'boolean' || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
       !isString(value.section.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(value.section.id) || !isString(value.section.label) ||
@@ -1322,7 +1326,13 @@ function isDashboardAdmin(value: unknown): boolean {
     (value.columns === undefined || Array.isArray(value.columns) && value.columns.every(column => isRecord(column) && isString(column.field) &&
       (column.label === undefined || isString(column.label)) && (column.visible === undefined || typeof column.visible === 'boolean') &&
       (column.thumbnail === undefined || isString(column.thumbnail)) &&
-      (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide')))
+      (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide'))) &&
+    (value.layout === undefined || Array.isArray(value.layout) && value.layout.every(element => isRecord(element) &&
+      (element.type === 'row' && Array.isArray(element.fields) && element.fields.length >= 2 && element.fields.length <= 4 && element.fields.every(isString) ||
+       element.type === 'heading' && isString(element.id) && isString(element.label) && (element.description === undefined || isString(element.description)) ||
+       element.type === 'divider' && isString(element.id) ||
+       element.type === 'notice' && isString(element.id) && isString(element.title) && isString(element.body) ||
+       element.type === 'extension' && isString(element.id) && isString(element.extension) && (element.props === undefined || isJsonPayload(element.props)))))
 }
 function isDashboardModel(value: unknown): boolean {
   return isRecord(value) && isString(value.id) && isString(value.label) && typeof value.singleton === 'boolean' &&

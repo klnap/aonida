@@ -46,3 +46,15 @@ describe('Secret Key field grants', () => {
     expect(isRoleQueryablePath('articles', fields, 'profile.privateNote', grants)).toBe(false)
   })
 })
+
+test('a Secret Key cannot read a computed or generated value without its nested sources', () => {
+  const fields = [
+    field('profile', 'profile', 'group', { fields: [field('privateNote', 'profile.privateNote', 'text')] }),
+    field('derived', 'derived', 'computed', { expression: { op: 'field', path: 'profile.privateNote' } }),
+    field('stored', 'stored', 'generated', { expression: { op: 'field', path: 'derived' } }),
+  ]
+  const grants = ['profile', 'derived', 'stored'].map(path => ({ path, read: true, write: false }))
+  expect(secretFieldPermissions('articles', fields, grants)).toEqual(['field.articles.profile:read'])
+  expect(secretFieldPermissions('articles', fields, [...grants, { path: 'profile.privateNote', read: true, write: false }]))
+    .toContain('field.articles.stored:read')
+})

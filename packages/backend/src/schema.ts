@@ -9,6 +9,7 @@ import type { CompiledModelSearch } from './search.js'
 import type { ArrayField, Block, BlocksField, Config, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
 import type { FieldRegistry, ModelRegistry } from './registry.js'
 import { canonicalLocaleCode, prepareContentLocale } from './localization.js'
+import { validateComputationGraph } from './computation.js'
 
 export interface CompiledField {
   readonly name: string
@@ -28,19 +29,50 @@ export interface CompiledField {
   readonly content?: import('./types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: LocalizedDashboardText
+  readonly pattern?: string
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
+  readonly defaultFrom?: string
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
   readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
+  readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly targets?: readonly string[]
+  readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+  readonly allowedHosts?: readonly string[]
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: import('./types.js').RelationshipFilter
+  readonly expression?: import('./types.js').ComputationExpression
+  readonly resultType?: import('./types.js').ComputationResultType
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -229,10 +261,22 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     if (field.type === 'relationship' && field.relationTo && !modelIds.has(field.relationTo)) {
       fail('INVALID_FIELD', `Relationship "${model.id}.${field.path}" targets unknown model "${field.relationTo}".`)
     }
+    if (field.type === 'polymorphicRelationship') for (const target of field.targets ?? []) if (!modelIds.has(target)) fail('INVALID_FIELD', `Polymorphic relationship "${model.id}.${field.path}" targets unknown model "${target}".`)
     if (field.type === 'relationship' && field.assignment === 'non-overlapping' && !compiledModels.some(target => target.id === field.relationTo && target.hierarchy)) {
       fail('INVALID_FIELD', `Non-overlapping relationship "${model.id}.${field.path}" must target a hierarchy-enabled collection.`)
     }
+    if (field.type === 'relationship' && field.filter) {
+      const source = model.fields.find(candidate => candidate.name === field.filter!.sourceField)
+      const target = compiledModels.find(candidate => candidate.id === field.relationTo)
+      const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
+      const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.localized !== field.localized || !scalarTypes.has(source.dataType) || !targetField || !scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType) {
+        fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
+      }
+    }
   }
+  for (const model of compiledModels) validateFieldDefaults(model.fields, model.id)
+  validateComputationGraph(compiledModels)
   for (const model of compiledModels) if (model.path) {
     const slug = model.fields.find(field => field.name === 'slug' && field.type !== 'identifier' && field.dataType === 'string' && !field.hasMany)
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
@@ -326,6 +370,9 @@ function compileField(
   if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
   const definition = fieldTypes.get(field.type)
   if (!definition) fail('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at "${modelId}.${path}".`)
+  const dataType: LogicalDataType = field.type === 'computed' || field.type === 'generated'
+    ? field.resultType === 'money' ? 'json' : field.resultType ?? 'json'
+    : definition.dataType
   let children: CompiledField[] | undefined
   let compiledBlocks: CompiledBlock[] | undefined
   let compiledColumns: CompiledField[] | undefined
@@ -358,8 +405,8 @@ function compileField(
   return {
     name: field.name,
     path,
-    type: field.type,
-    dataType: definition.dataType,
+    type: field.type === 'userReference' ? 'relationship' : field.type,
+    dataType,
     ...(definition.searchText ? { searchText: true } : {}),
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
@@ -376,6 +423,10 @@ function compileField(
     } } : {}),
     ...(field.label !== undefined ? { label: normalizeDashboardText(field.label, `${modelId}.${path}.label`) } : {}),
     ...(field.description !== undefined ? { description: normalizeDashboardText(field.description, `${modelId}.${path}.description`) } : {}),
+    ...(field.placeholder !== undefined ? { placeholder: normalizeDashboardText(field.placeholder, `${modelId}.${path}.placeholder`) } : {}),
+    ...(field.prefix !== undefined ? { prefix: normalizeDashboardText(field.prefix, `${modelId}.${path}.prefix`) } : {}),
+    ...(field.suffix !== undefined ? { suffix: normalizeDashboardText(field.suffix, `${modelId}.${path}.suffix`) } : {}),
+    ...(field.pattern !== undefined ? { pattern: field.pattern } : {}),
     ...(field.admin !== undefined ? { admin: {
       ...structuredClone(field.admin),
       ...(field.admin.conditionDescription === undefined ? {} : { conditionDescription: normalizeDashboardText(field.admin.conditionDescription, `${modelId}.${path}.admin.conditionDescription`) }),
@@ -386,19 +437,44 @@ function compileField(
       } }),
     } } : {}),
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...('defaultFrom' in field && field.defaultFrom !== undefined ? { defaultFrom: field.defaultFrom } : {}),
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
+    ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
+    ...('precision' in field && field.precision !== undefined ? { precision: field.precision } : field.type === 'bigInteger' ? { precision: 1000 } : field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange' ? { precision: 38 } : {}),
     ...('minLength' in field && field.minLength !== undefined ? { minLength: field.minLength } : {}),
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
-    ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
+    ...('source' in field && field.source !== undefined ? { source: field.source } : {}),
+    ...('alpha' in field && field.alpha !== undefined ? { alpha: field.alpha } : {}),
+    ...('palette' in field && field.palette !== undefined ? { palette: [...field.palette] } : {}),
+    ...('language' in field && field.language !== undefined ? { language: field.language } : {}),
+    ...('minSelections' in field && field.minSelections !== undefined ? { minSelections: field.minSelections } : {}),
+    ...('maxSelections' in field && field.maxSelections !== undefined ? { maxSelections: field.maxSelections } : {}),
+    ...('itemType' in field ? { itemType: field.itemType } : {}),
+    ...('valueType' in field ? { valueType: field.valueType } : {}),
+    ...('minItems' in field && field.minItems !== undefined ? { minItems: field.minItems } : {}),
+    ...('maxItems' in field && field.maxItems !== undefined ? { maxItems: field.maxItems } : {}),
+    ...('uniqueItems' in field && field.uniqueItems !== undefined ? { uniqueItems: field.uniqueItems } : {}),
+    ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : field.type === 'money' ? { scale: 2 } : field.type === 'bigInteger' ? { scale: 0 } : field.type === 'decimal' || field.type === 'decimalRange' ? { scale: 18 } : {}),
+    ...('roundingMode' in field ? { roundingMode: field.roundingMode ?? 'reject' } : {}),
+    ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
+    ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
+    ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
+    ...(isSelectField(field) ? compileOptions(field, modelId, path) : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
       hasMany: field.hasMany === true,
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
+      ...(field.filter ? { filter: { ...field.filter } } : {}),
     } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
+    ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
+    ...(field.type === 'externalReference' && 'allowedHosts' in field && field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
+    ...(field.type === 'computed' || field.type === 'generated' ? { resultType: field.resultType, expression: structuredClone(field.expression) } : {}),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),
@@ -410,14 +486,54 @@ function compileField(
   }
 }
 
+function compileOptions(field: Field, modelId: string, path: string): Pick<CompiledField, 'options' | 'optionsFrom'> {
+  const choice = field as import('./types.js').SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField
+  const source = choice.optionsFrom
+  const all = [...(choice.options ?? []), ...Object.values(source?.choices ?? {}).flat()]
+  const unique = new Map<string, { readonly label: LocalizedDashboardText; readonly value: string }>()
+  for (const option of all) if (!unique.has(option.value)) unique.set(option.value, { ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })
+  const options = [...unique.values()]
+  const optionsFrom = source ? {
+    field: source.field,
+    choices: Object.fromEntries(Object.entries(source.choices).map(([key, values]) => [key, values.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.optionsFrom.${key}.${option.value}`) }))])),
+  } : undefined
+  return { ...(options.length ? { options } : {}), ...(optionsFrom ? { optionsFrom } : {}) }
+}
+
 function compileModelAdmin(model: Model, fields: readonly CompiledField[]): import('./types.js').ModelAdminConfig {
   const raw = model.admin as unknown
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('INVALID_MODEL', `Model "${model.id}" admin configuration must be an object.`)
   const admin = raw as import('./types.js').ModelAdminConfig
-  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns') {
+  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns' && key !== 'layout') {
     fail('INVALID_MODEL', `Model "${model.id}" admin configuration does not support "${key}".`)
   }
   const known = new Map(fields.map(field => [field.name, field]))
+  if (admin.layout !== undefined) {
+    if (admin.tabs?.length) fail('INVALID_MODEL', `Model "${model.id}" cannot combine admin.layout with admin.tabs.`)
+    if (!Array.isArray(admin.layout) || admin.layout.length > 200) fail('INVALID_MODEL', `Model "${model.id}" admin.layout must contain at most 200 elements.`)
+    const elementIds = new Set<string>()
+    const assigned = new Set<string>()
+    for (const [index, element] of admin.layout.entries()) {
+      const path = `${model.id}.admin.layout[${index}]`
+      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
+      if (element.type === 'row') {
+        if (Object.keys(element).some(key => !['type', 'fields', 'columns'].includes(key)) || !Array.isArray(element.fields) || element.fields.length < 2 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange two to four root fields into matching columns.`)
+        for (const name of element.fields) {
+          const field = known.get(name)
+          if (!field || field.type === 'group' || field.type === 'array' || field.type === 'blocks' || assigned.has(name)) fail('INVALID_MODEL', `${path} references an unknown, structural, or repeated root field "${name}".`)
+          assigned.add(name)
+        }
+      } else {
+        if (typeof element.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(element.id) || elementIds.has(element.id)) fail('INVALID_MODEL', `${path}.id must be unique and path-safe.`)
+        elementIds.add(element.id)
+        const allowed = element.type === 'heading' ? ['type', 'id', 'label', 'description'] : element.type === 'divider' ? ['type', 'id'] : element.type === 'notice' ? ['type', 'id', 'title', 'body', 'tone'] : ['type', 'id', 'extension', 'props']
+        if (Object.keys(element).some(key => !allowed.includes(key))) fail('INVALID_MODEL', `${path} contains an unsupported property.`)
+        if (element.type === 'heading') { normalizeDashboardText(element.label, `${path}.label`); if (element.description !== undefined) normalizeDashboardText(element.description, `${path}.description`) }
+        if (element.type === 'notice') { normalizeDashboardText(element.title, `${path}.title`); normalizeDashboardText(element.body, `${path}.body`); if (element.tone !== undefined && !['info', 'warning', 'success'].includes(element.tone)) fail('INVALID_MODEL', `${path}.tone is invalid.`) }
+        if (element.type === 'extension' && (typeof element.extension !== 'string' || !/^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/.test(element.extension))) fail('INVALID_MODEL', `${path}.extension must be a module-scoped extension ID.`)
+      }
+    }
+  }
   if (admin.tabs !== undefined) {
     if (!Array.isArray(admin.tabs) || admin.tabs.length < 2) {
       fail('INVALID_MODEL', `Model "${model.id}" admin.tabs must contain at least two tabs.`)
@@ -457,7 +573,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'identifier', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'identifier', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {
@@ -477,6 +593,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       ...(tab.description === undefined ? {} : { description: normalizeDashboardText(tab.description, `${model.id}.admin.tabs[${index}].description`) }),
       fields: [...tab.fields],
     })) } : {}),
+    ...(admin.layout ? { layout: admin.layout.map((element, index) => element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
     ...(admin.columns ? { columns: admin.columns.map((column, index) => ({
       field: column.field,
       ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),
@@ -498,7 +615,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
     if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
     if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
     names.add(name)
-    if (field.admin?.condition || !['text', 'textarea', 'number', 'checkbox', 'select'].includes(field.type)) {
+    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'integer', 'percentage', 'slider', 'rating', 'duration', 'bigInteger', 'decimal', 'checkbox', 'select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'alignment'].includes(field.type)) {
       fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
     }
   }
@@ -508,11 +625,34 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
-function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field }
+function isRelationshipField(field: Field): field is RelationshipField | import('./types.js').UserReferenceField { return (field.type === 'relationship' || field.type === 'userReference') && 'relationTo' in field }
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [field, ...(field.fields ? flattenFields(field.fields) : []), ...(field.blocks?.flatMap(block => flattenFields(block.fields)) ?? [])])
+}
+
+function validateFieldDefaults(fields: readonly CompiledField[], modelId: string): void {
+  const byName = new Map(fields.map(field => [field.name, field]))
+  for (const field of fields) if (field.defaultFrom) {
+    const source = byName.get(field.defaultFrom)
+    if (!source || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    const visited = new Set([field.name])
+    let current: CompiledField | undefined = source
+    while (current?.defaultFrom) {
+      if (visited.has(current.name)) fail('INVALID_FIELD', `Dynamic default cycle at "${modelId}.${field.path}".`)
+      visited.add(current.name)
+      current = byName.get(current.defaultFrom)
+    }
+  }
+  for (const field of fields) if (field.optionsFrom) {
+    const source = byName.get(field.optionsFrom.field)
+    if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+  }
+  for (const field of fields) {
+    if (field.fields) validateFieldDefaults(field.fields, modelId)
+    for (const block of field.blocks ?? []) validateFieldDefaults(block.fields, modelId)
+  }
 }
 
 function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string): void {

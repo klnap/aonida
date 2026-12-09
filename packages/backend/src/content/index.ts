@@ -1,3 +1,4 @@
+import { canReadLocalComputation } from '../computation.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from './media-delivery.js'
 import { isDocumentId } from '../identity.js'
 import type { ContentAssetRecord } from './database.js'
@@ -179,23 +180,23 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               for (const { value } of result.rows.slice(0, limit)) {
                 acquiredBytes += Buffer.byteLength(JSON.stringify(value))
                 if (acquiredBytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
-                projection.collect(query, value)
+                await projection.collect(query, value)
               }
               acquired.push({ query, result, ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
           await projection.load(check)
-          const payload = acquired.map(({ query, result, binding }) => {
+          const payload = await Promise.all(acquired.map(async ({ query, result, binding }) => {
             try {
               check()
               if (query.operation === 'count') {
                 if (result.total === undefined) throw new Error('Content count missing')
                 return result.total
               }
-              if (query.operation !== 'find') return result.rows[0] ? projection.render(query, result.rows[0].value) : null
+              if (query.operation !== 'find') return result.rows[0] ? await projection.render(query, result.rows[0].value) : null
               const limit = query.pagination?.limit ?? 20
               const selected = result.rows.slice(0, limit)
-              const items = selected.map(row => projection.render(query, row.value))
+              const items = await Promise.all(selected.map(row => projection.render(query, row.value)))
               const hasNextPage = result.rows.length > limit
               if (query.pagination?.mode === 'cursor') {
                 const nextCursor = hasNextPage && selected.length ? encodeCursor(secret!, binding!, selected.at(-1)!.keys) : null
@@ -208,7 +209,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               return { items, pageInfo: { mode: 'page', page, limit, hasNextPage, hasPreviousPage: page > 1,
                 ...(result.total === undefined ? {} : { total: result.total, totalPages: Math.ceil(result.total / limit) }) } }
             } catch (error) { throw errorAt(query, error) }
-          })
+          }))
           const response = (plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
           if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
           check()
@@ -226,18 +227,19 @@ function contentSchemaForKey(schema: CompiledSchema, grants: NonNullable<Content
   const models = schema.models.map(model => {
     const grant = grants.find(candidate => candidate.model === model.id)
     const fieldGrants = new Map((grant?.fields ?? []).map(field => [field.path, field]))
-    const fields = restrictFields(model.fields, fieldGrants)
+    const fields = restrictFields(model.fields, fieldGrants, model.fields)
     return { ...model, contentPublic: model.contentPublic && allowedModel(model.id), fields }
   })
   return { ...schema, models }
 }
 
-function restrictFields(fields: readonly CompiledField[], grants: ReadonlyMap<string, NonNullable<ContentExecutionContext['publishableGrants']>[number]['fields'][number]>): CompiledField[] {
+function restrictFields(fields: readonly CompiledField[], grants: ReadonlyMap<string, NonNullable<ContentExecutionContext['publishableGrants']>[number]['fields'][number]>, rootFields: readonly CompiledField[]): CompiledField[] {
   return fields.map(field => {
     const grant = grants.get(field.path)
+    const dependenciesVisible = canReadLocalComputation(rootFields, field, path => path.split('.').every((_segment, index, parts) => grants.get(parts.slice(0, index + 1).join('.'))?.read === true))
     const content = field.content ? {
       ...field.content,
-      public: field.content.public && grant?.read === true,
+      public: field.content.public && grant?.read === true && dependenciesVisible,
       filter: field.content.filter && grant?.filter === true ? field.content.filter : [],
       sort: field.content.sort === true && grant?.sort === true,
       search: field.content.search === true && grant?.search === true,
@@ -245,8 +247,8 @@ function restrictFields(fields: readonly CompiledField[], grants: ReadonlyMap<st
     return {
       ...field,
       ...(content ? { content } : {}),
-      ...(field.fields ? { fields: restrictFields(field.fields, grants) } : {}),
-      ...(field.blocks ? { blocks: field.blocks.map(block => ({ ...block, fields: restrictFields(block.fields, grants) })) } : {}),
+      ...(field.fields ? { fields: restrictFields(field.fields, grants, rootFields) } : {}),
+      ...(field.blocks ? { blocks: field.blocks.map(block => ({ ...block, fields: restrictFields(block.fields, grants, rootFields) })) } : {}),
     }
   })
 }

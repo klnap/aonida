@@ -1273,7 +1273,7 @@ async function selectLocalized(executor: Executor, table: PhysicalTable, id: str
 async function readDocumentWithLocale(executor: Executor, model: PostgresModelSchema, id: string, locale: string): Promise<StoredDocumentResult | null> {
   const localized = model.localized
   if (!localized) throw new OperationError('DATABASE_OPERATION_ERROR', `Model "${model.model.id}" has localization disabled.`)
-  const query = sql`SELECT to_jsonb(p) AS parent_row, to_jsonb(l) AS locale_row FROM ${sql.identifier(model.document.name)} AS p INNER JOIN ${sql.identifier(localized.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+  const query = sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(localized, 'l')} AS locale_row FROM ${sql.identifier(model.document.name)} AS p INNER JOIN ${sql.identifier(localized.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} WHERE p.${sql.identifier('id')} = ${id} AND l.${sql.identifier('locale')} = ${locale} AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   const row = firstRow(await executor.execute(query))
   if (!row) return null
   return storedResult(executor, model.model.id, model, asRow(row.parent_row), asRow(row.locale_row))
@@ -1312,8 +1312,8 @@ async function findDocuments(executor: Executor, models: ReadonlyMap<string, Pos
   })
   const orderClause = orderBy.length ? sql` ORDER BY ${sql.join(orderBy, sql`, `)}` : sql``
   const query = localized
-    ? sql`SELECT to_jsonb(p) AS parent_row, to_jsonb(l) AS locale_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
-    : sql`SELECT to_jsonb(p) AS parent_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
+    ? sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
+    : sql`SELECT ${rowJson(model.document, 'p')} AS parent_row${from}${whereClause}${orderClause} LIMIT ${input.limit} OFFSET ${input.offset}`
   const rows = rowsOf(await executor.execute(query))
   const parentRows = rows.map(row => asRow(row.parent_row))
   const localeRows = localized ? rows.flatMap(row => row.locale_row == null ? [] : [asRow(row.locale_row)]) : []
@@ -1380,9 +1380,18 @@ async function loadRelationValues(executor: Executor, model: PostgresModelSchema
 
 function singletonSelect(model: PostgresModelSchema, localized: boolean, locale?: string): SQL {
   if (localized) {
-    return sql`SELECT to_jsonb(p) AS parent_row, to_jsonb(l) AS locale_row FROM ${sql.identifier(model.document.name)} AS p LEFT JOIN ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+    return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row, ${rowJson(model.localized!, 'l')} AS locale_row FROM ${sql.identifier(model.document.name)} AS p LEFT JOIN ${sql.identifier(model.localized!.name)} AS l ON l.${sql.identifier('parent_id')} = p.${sql.identifier('id')} AND l.${sql.identifier('locale')} = ${locale!} WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
   }
-  return sql`SELECT to_jsonb(p) AS parent_row FROM ${sql.identifier(model.document.name)} AS p WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+  return sql`SELECT ${rowJson(model.document, 'p')} AS parent_row FROM ${sql.identifier(model.document.name)} AS p WHERE p.${sql.identifier('singleton_key')} = 1 AND ${activeContent(model.model.id, sql`p.id`)} LIMIT 1`
+}
+
+function rowJson(table: PhysicalTable, alias: string): SQL {
+  const exact = table.columns.filter(column => column.dataType === 'numeric')
+  const row = sql`to_jsonb(${sql.identifier(alias)})`
+  if (!exact.length) return row
+  const names = sql`ARRAY[${sql.join(exact.map(column => sql`${column.name}`), sql`, `)}]::text[]`
+  const entries = sql.join(exact.flatMap(column => [sql`${column.name}`, sql`${sql.identifier(alias)}.${sql.identifier(column.name)}::text`]), sql`, `)
+  return sql`(${row} - ${names}) || jsonb_build_object(${entries})`
 }
 
 function differencesBetweenStages(model: PostgresModelSchema, table: PhysicalTable, draftAlias: string, publishedAlias: string): SQL {
@@ -1600,6 +1609,7 @@ function validateScalar(field: CompiledField, value: JsonValue): void {
   if (value === null) return
   const valid = field.dataType === 'string' ? typeof value === 'string'
     : field.dataType === 'number' ? typeof value === 'number' && Number.isFinite(value)
+      : field.dataType === 'bigInteger' || field.dataType === 'decimal' ? typeof value === 'string'
       : field.dataType === 'boolean' ? typeof value === 'boolean'
         : field.dataType === 'date' ? typeof value === 'string' && isDate(value)
       : field.dataType === 'datetime' ? typeof value === 'string' && isDateTime(value)

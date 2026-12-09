@@ -25,7 +25,6 @@ export const Example: Module = {
   dashboardTranslations: { en: { callout: { title: 'Callout', group: 'Custom' }, navigation: { reference: 'Module reference' } } },
   models: [ExampleRecord],
   searchableFields: [{ model: 'articles', fields: ['layout.hero.description'] }],
-  fields: [{ type: 'color', dataType: 'string', referenceFree: true }],
   blocks: [Hero],
   richTextFeatures: [CalloutFeature],
   extensions: [{ model: 'articles', fields: [

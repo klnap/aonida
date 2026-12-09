@@ -16,7 +16,7 @@ type PropertyOptions = Record<string, unknown>
 type EntityReference = (name: string) => () => EntitySchema
 
 const columnTypes: Record<PhysicalColumn['dataType'], string> = {
-  text: 'text', doublePrecision: 'double precision', boolean: 'boolean', date: 'date', timestamp: 'timestamptz', jsonb: 'jsonb', smallint: 'smallint', integer: 'int',
+  text: 'text', doublePrecision: 'double precision', numeric: 'numeric', boolean: 'boolean', date: 'date', timestamp: 'timestamptz', jsonb: 'jsonb', smallint: 'smallint', integer: 'int',
 }
 const notNullColumns = new Set(['id', 'parent_id', 'locale', 'created_at', 'updated_at', 'version', 'singleton_key'])
 
@@ -33,7 +33,8 @@ function defaultExpression(column: PhysicalColumn): string | undefined {
 }
 
 function property(column: PhysicalColumn, table: string, target: string | undefined, ref: EntityReference): PropertyOptions {
-  const common = { fieldName: column.name, columnType: columnTypes[column.dataType], nullable: !notNullColumns.has(column.name) && column.dataType !== 'smallint', ...(defaultExpression(column) ? { defaultRaw: defaultExpression(column) } : {}) }
+  const columnType = column.dataType === 'numeric' ? `numeric(${column.precision ?? 38},${column.scale ?? 0})` : columnTypes[column.dataType]
+  const common = { fieldName: column.name, columnType, nullable: !notNullColumns.has(column.name) && column.dataType !== 'smallint', ...(defaultExpression(column) ? { defaultRaw: defaultExpression(column) } : {}) }
   if (column.name === 'id') return { type: 'string', primary: true, ...common, nullable: false }
   if (target) {
     return {

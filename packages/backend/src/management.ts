@@ -1,4 +1,5 @@
 import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
+import type { LocalizedDashboardText } from './i18n.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
 import type { DashboardField } from './dashboard-contract/types.js'
@@ -301,19 +302,50 @@ export interface ManagementFieldSchema {
   readonly path: string
   readonly type: string
   readonly dataType: LogicalDataType
+  readonly resultType?: import('./types.js').ComputationResultType
+  readonly expression?: import('./types.js').ComputationExpression
   readonly label?: ManagementText
   readonly description?: ManagementText
+  readonly placeholder?: LocalizedDashboardText
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
+  readonly pattern?: string
+  readonly defaultFrom?: string
   readonly localized: boolean
   readonly required: boolean
   readonly unique: boolean
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
   readonly minLength?: number
   readonly maxLength?: number
   readonly minRows?: number
   readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly scale?: number
+  readonly roundingMode?: import('./exact-number.js').DecimalRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly currencies?: readonly string[]
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
+  readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly filter?: import('./types.js').RelationshipFilter
+  readonly targets?: readonly string[]
+  readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+  readonly allowedHosts?: readonly string[]
   readonly cardinality?: 'one' | 'many'
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
@@ -830,19 +862,50 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     path: field.path,
     type: field.type,
     dataType: field.dataType,
+    ...(field.resultType ? { resultType: field.resultType } : {}),
+    ...(field.expression ? { expression: field.expression } : {}),
     ...(field.label === undefined ? {} : { label: field.label }),
     ...(field.description === undefined ? {} : { description: field.description }),
+    ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+    ...(field.prefix === undefined ? {} : { prefix: field.prefix }),
+    ...(field.suffix === undefined ? {} : { suffix: field.suffix }),
+    ...(field.pattern === undefined ? {} : { pattern: field.pattern }),
+    ...(field.defaultFrom === undefined ? {} : { defaultFrom: field.defaultFrom }),
     localized: field.localized,
     required: field.required,
     unique: field.unique,
     ...(field.min === undefined ? {} : { min: field.min }),
     ...(field.max === undefined ? {} : { max: field.max }),
+    ...(field.step === undefined ? {} : { step: field.step }),
+    ...(field.precision === undefined ? {} : { precision: field.precision }),
     ...(field.minLength === undefined ? {} : { minLength: field.minLength }),
     ...(field.maxLength === undefined ? {} : { maxLength: field.maxLength }),
     ...(field.minRows === undefined ? {} : { minRows: field.minRows }),
     ...(field.maxRows === undefined ? {} : { maxRows: field.maxRows }),
+    ...(field.source === undefined ? {} : { source: field.source }),
+    ...(field.alpha === undefined ? {} : { alpha: field.alpha }),
+    ...(field.palette === undefined ? {} : { palette: [...field.palette] }),
+    ...(field.language === undefined ? {} : { language: field.language }),
+    ...(field.minSelections === undefined ? {} : { minSelections: field.minSelections }),
+    ...(field.maxSelections === undefined ? {} : { maxSelections: field.maxSelections }),
+    ...('itemType' in field && field.itemType !== undefined ? { itemType: field.itemType } : {}),
+    ...('valueType' in field && field.valueType !== undefined ? { valueType: field.valueType } : {}),
+    ...(field.minItems === undefined ? {} : { minItems: field.minItems }),
+    ...(field.maxItems === undefined ? {} : { maxItems: field.maxItems }),
+    ...(field.uniqueItems === undefined ? {} : { uniqueItems: field.uniqueItems }),
+    ...('unit' in field && field.unit !== undefined ? { unit: field.unit } : {}),
+    ...('scale' in field && field.scale !== undefined ? { scale: field.scale } : {}),
+    ...('roundingMode' in field && field.roundingMode !== undefined ? { roundingMode: field.roundingMode } : {}),
+    ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
+    ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
+    ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
+    ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
+    ...(field.filter ? { filter: { ...field.filter } } : {}),
+    ...(field.targets ? { targets: [...field.targets], cardinality: field.hasMany ? 'many' : 'one' } : {}),
+    ...(field.variants ? { variants: field.variants.map(variant => ({ ...variant })) } : {}),
+    ...(field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),
     ...(field.excludedRichTextFeatures ? { excludedRichTextFeatures: [...field.excludedRichTextFeatures] } : {}),
     ...(field.content ? { content: managementContentAccess(field.content) } : {}),

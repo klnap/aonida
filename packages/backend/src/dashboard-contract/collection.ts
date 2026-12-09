@@ -6,6 +6,7 @@ import type { DashboardField, DashboardModel } from './types.js'
 export function humanize(value: string): string { return value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase()) }
 
 export const collectionBatchLimit = 50
+const numericFieldTypes = ['number', 'integer', 'percentage', 'slider', 'rating', 'duration']
 
 const numericFilterOperators = ['eq', 'gt', 'gte', 'lt', 'lte'] as const
 export type NumericFilterOperator = typeof numericFilterOperators[number]
@@ -13,20 +14,22 @@ export type NumericFilterOperator = typeof numericFilterOperators[number]
 export function readNumericCollectionFilter(raw: string, field: DashboardField) {
   const [operator, operand, extra] = raw.includes(':') ? raw.split(':') : ['eq', raw]
   if (!numericFilterOperators.some(item => item === operator) || !operand?.trim() || extra !== undefined) return
-  const value = Number(operand)
+  const scale = field.type === 'duration' ? field.unit === 'hours' ? 3600 : field.unit === 'minutes' ? 60 : 1 : 1
+  const value = Number(operand) * scale
   if (!Number.isFinite(value) || field.min !== undefined && value < field.min || field.max !== undefined && value > field.max) return
+  if (field.type === 'integer' && !Number.isSafeInteger(value) || field.type === 'percentage' && (value < 0 || value > 100) || field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) return
   return { operator: operator as NumericFilterOperator, value }
 }
 
 export function canFilterCollectionField(field: DashboardField): boolean {
   return !field.admin?.condition && !field.hasMany && field.trackChanges !== false &&
-    (['text', 'textarea', 'identifier', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
+    (['text', 'textarea', 'identifier', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'checkbox', ...numericFieldTypes, 'date', 'datetime'].includes(field.type) ||
       field.type === 'select' && Boolean(field.options?.length) ||
       field.type === 'relationship' && Boolean(field.relationTo))
 }
 
 export function canSortCollectionField(field: DashboardField): boolean {
-  return !field.admin?.condition && !['json', 'richText'].includes(field.dataType) && !['group', 'blocks', 'array'].includes(field.type) &&
+  return !field.admin?.condition && field.type !== 'computed' && !['json', 'richText'].includes(field.dataType) && !['group', 'blocks', 'array'].includes(field.type) &&
     !(field.type === 'relationship' && field.hasMany)
 }
 
@@ -40,7 +43,7 @@ export function collectionSortFields(fields: readonly DashboardField[], prefix =
 
 export function isCollectionFilterValue(field: DashboardField, value: string): boolean {
   if (!value.trim()) return false
-  if (field.type === 'number') return Boolean(readNumericCollectionFilter(value, field))
+  if (numericFieldTypes.includes(field.type)) return Boolean(readNumericCollectionFilter(value, field))
   if (field.type === 'select') return Boolean(field.options?.some(option => option.value === value))
   if (field.type === 'checkbox') return value === 'true' || value === 'false'
   if (field.type === 'relationship') return isDocumentId(value)
@@ -59,7 +62,7 @@ export function supportsTrash(model: Pick<DashboardModel, 'singleton' | 'upload'
 
 export function replaceableText(field: DashboardField): boolean {
   return !field.admin?.condition && !field.unique && !field.hasMany && field.trackChanges !== false &&
-    ['text', 'textarea', 'richText'].includes(field.type) &&
+    ['text', 'textarea', 'email', 'telephone', 'url', 'markdown', 'richText'].includes(field.type) &&
     !/slug|url|password|secret|token|^(id|code)$|(?:external|technical|reference).*id$/i.test(field.name)
 }
 

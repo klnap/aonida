@@ -22,6 +22,8 @@ export interface FieldAdminConfig {
     readonly description?: LocalizedDashboardText
   }
   readonly conditionDescription?: LocalizedDashboardText
+  readonly readOnly?: boolean
+  readonly hidden?: boolean
   readonly condition?: {
     /** A root field name, a path relative to this field's group, or `$root.<path>`. */
     readonly field: string
@@ -39,6 +41,8 @@ export interface AdminTabConfig {
   readonly id: string
   readonly label: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: LocalizedDashboardText
+  readonly pattern?: string
   readonly fields: readonly string[]
 }
 
@@ -57,16 +61,31 @@ export interface ModelAdminConfig {
   readonly tabs?: readonly AdminTabConfig[]
   /** Presentation of the identity column and optional scalar or asset columns. */
   readonly columns?: readonly CollectionColumnConfig[]
+  /** Editor-only layout; elements never become fields or document values. Available only when tabs are not configured. */
+  readonly layout?: readonly FormLayoutElement[]
 }
+
+export type FormLayoutElement =
+  | { readonly type: 'row'; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+  | { readonly type: 'heading'; readonly id: string; readonly label: LocalizedDashboardText; readonly description?: LocalizedDashboardText }
+  | { readonly type: 'divider'; readonly id: string }
+  | { readonly type: 'notice'; readonly id: string; readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText; readonly tone?: 'info' | 'warning' | 'success' }
+  | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: JsonValue }
 
 export interface FieldBase<TType extends string = string> {
   readonly name: string
   readonly type: TType
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: LocalizedDashboardText
+  readonly pattern?: string
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly required?: boolean
   readonly localized?: boolean
   readonly defaultValue?: JsonValue
+  /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
+  readonly defaultFrom?: string
   readonly unique?: boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
@@ -104,11 +123,33 @@ export interface IdentifierField extends Omit<FieldBase<'identifier'>, 'localize
   readonly required?: never
   readonly defaultValue?: never
 }
+export interface EmailField extends FieldBase<'email'> { readonly minLength?: number; readonly maxLength?: number }
+export interface TelephoneField extends FieldBase<'telephone'> { readonly minLength?: number; readonly maxLength?: number }
+export interface URLField extends FieldBase<'url'> { readonly minLength?: number; readonly maxLength?: number }
+export interface SlugField extends FieldBase<'slug'> {
+  readonly source: string
+  readonly minLength?: number
+  readonly maxLength?: number
+}
+export interface ColorField extends FieldBase<'color'> {
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+}
+export interface IconField extends FieldBase<'icon'> {}
+export interface CodeField extends FieldBase<'code'> { readonly language?: 'javascript' | 'json' | 'text' }
+export interface MarkdownField extends FieldBase<'markdown'> {}
 
 export interface NumberField extends FieldBase<'number'> {
   readonly min?: number
   readonly max?: number
+  readonly step?: number
+  readonly precision?: number
 }
+
+export interface IntegerField extends FieldBase<'integer'> { readonly min?: number; readonly max?: number; readonly step?: number }
+export interface PercentageField extends FieldBase<'percentage'> { readonly min?: number; readonly max?: number; readonly step?: number; readonly precision?: number }
+export interface SliderField extends FieldBase<'slider'> { readonly min: number; readonly max: number; readonly step?: number }
+export interface RatingField extends FieldBase<'rating'> { readonly max?: number }
 
 export interface CheckboxField extends FieldBase<'checkbox'> {}
 
@@ -117,8 +158,68 @@ export interface SelectOption {
   readonly value: string
 }
 
+export interface DynamicOptionsSource {
+  /** Sibling field name; its scalar value selects one bounded configured option list. */
+  readonly field: string
+  readonly choices: Readonly<Record<string, readonly SelectOption[]>>
+}
+
 export interface SelectField extends FieldBase<'select'> {
-  readonly options: readonly SelectOption[]
+  readonly options?: readonly SelectOption[]
+  readonly optionsFrom?: DynamicOptionsSource
+}
+
+export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource; readonly minSelections?: number; readonly maxSelections?: number }
+export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupField | CardSelectField
+export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
+export interface AlignmentField extends FieldBase<'alignment'> {}
+
+export interface PrimitiveListField extends FieldBase<'primitiveList'> {
+  readonly itemType: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+}
+export interface TagsField extends FieldBase<'tags'> { readonly minItems?: number; readonly maxItems?: number }
+export interface DictionaryField extends FieldBase<'dictionary'> { readonly valueType: 'string' | 'number' | 'boolean' }
+export interface CountryField extends FieldBase<'country'> {}
+export interface LanguageField extends FieldBase<'language'> {}
+export interface LocaleField extends FieldBase<'locale'> {}
+export interface CurrencyField extends FieldBase<'currency'> {}
+export interface TimezoneField extends FieldBase<'timezone'> {}
+export interface TimeField extends FieldBase<'time'> {}
+export interface DurationField extends FieldBase<'duration'> { readonly min?: number; readonly max?: number; readonly unit?: 'seconds' | 'minutes' | 'hours' }
+export interface DateRangeField extends FieldBase<'dateRange'> {}
+export interface DateTimeRangeField extends FieldBase<'dateTimeRange'> {}
+export interface TimeRangeField extends FieldBase<'timeRange'> {}
+export interface GeolocationField extends FieldBase<'geolocation'> {}
+export interface AddressField extends FieldBase<'address'> {}
+export type ExactRoundingMode = import('./exact-number.js').DecimalRoundingMode
+export interface BigIntegerField extends FieldBase<'bigInteger'> { readonly precision?: number; readonly minValue?: string; readonly maxValue?: string }
+export interface DecimalField extends FieldBase<'decimal'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+}
+export interface MoneyField extends FieldBase<'money'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly currencies?: readonly string[]
+}
+export interface NumberRangeField extends FieldBase<'numberRange'> { readonly min?: number; readonly max?: number }
+export interface DecimalRangeField extends FieldBase<'decimalRange'> {
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
 }
 
 export interface DateField extends FieldBase<'date' | 'datetime'> {}
@@ -174,6 +275,61 @@ export interface RelationshipField extends FieldBase<'relationship'> {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
+}
+
+export interface RelationshipFilter {
+  /** Root scalar field on the target model to match. */
+  readonly targetField: string
+  /** Same-scope scalar sibling on the source model. */
+  readonly sourceField: string
+}
+
+/** A CMS-managed user/profile reference stored and authorized as a normal relationship. */
+export interface UserReferenceField extends FieldBase<'userReference'> {
+  readonly relationTo: string
+  readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
+}
+
+/** A relationship whose target model is selected per value; targets are still checked by the Operations Engine. */
+export interface PolymorphicRelationshipField extends FieldBase<'polymorphicRelationship'> {
+  readonly targets: readonly string[]
+  readonly hasMany?: boolean
+}
+
+/** A bounded JSON tagged union. Each alternative has one primitive runtime type. */
+export interface UnionField extends FieldBase<'union'> {
+  readonly variants: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
+}
+
+/** An outbound HTTP(S) link; it never creates an internal document relationship. */
+export interface ExternalReferenceField extends FieldBase<'externalReference'> {
+  readonly allowedHosts?: readonly string[]
+}
+
+export type ComputationResultType = 'string' | 'number' | 'bigInteger' | 'decimal' | 'boolean' | 'date' | 'datetime' | 'money' | 'json'
+export type ComputationExpression =
+  | { readonly op: 'field'; readonly path: string }
+  | { readonly op: 'literal'; readonly value: string | number | boolean | null; readonly valueType: Exclude<ComputationResultType, 'json' | 'money'> }
+  | { readonly op: 'concat' | 'coalesce'; readonly values: readonly ComputationExpression[] }
+  | { readonly op: 'add' | 'subtract' | 'multiply' | 'divide'; readonly left: ComputationExpression; readonly right: ComputationExpression }
+  | { readonly op: 'equal' | 'notEqual' | 'lessThan' | 'lessThanOrEqual' | 'greaterThan' | 'greaterThanOrEqual'; readonly left: ComputationExpression; readonly right: ComputationExpression }
+  | { readonly op: 'and' | 'or'; readonly values: readonly ComputationExpression[] }
+  | { readonly op: 'not'; readonly value: ComputationExpression }
+  | { readonly op: 'if'; readonly condition: ComputationExpression; readonly then: ComputationExpression; readonly else: ComputationExpression }
+  | { readonly op: 'lookup'; readonly relation: string; readonly field: string }
+  | { readonly op: 'aggregate'; readonly relation: string; readonly field?: string; readonly operation: 'count' | 'sum' | 'average' | 'min' | 'max' }
+
+/** A declarative expression; interpreted by the bounded Operations Engine, never evaluated as code. */
+export interface ComputedField extends FieldBase<'computed' | 'generated'> {
+  readonly resultType: ComputationResultType
+  readonly expression: ComputationExpression
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
 }
 
 export type TableColumnField = TextField | NumberField | CheckboxField | SelectField | DateField | LinkField
@@ -189,14 +345,93 @@ export interface TableField extends FieldBase<'table'> {
 
 export interface CustomField extends FieldBase {
   readonly type: string
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minRows?: number
+  readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
+  readonly options?: readonly SelectOption[]
+  readonly optionsFrom?: DynamicOptionsSource
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly currencies?: readonly string[]
+  readonly fields?: readonly Field[]
+  readonly blocks?: readonly (Block | string)[]
+  readonly relationTo?: string
+  readonly targets?: readonly string[]
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
+  readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
+  readonly variants?: UnionField['variants']
+  readonly allowedHosts?: ExternalReferenceField['allowedHosts']
+  readonly resultType?: ComputationResultType
+  readonly expression?: ComputationExpression
 }
 
 export type Field =
   | TextField
   | IdentifierField
+  | EmailField
+  | TelephoneField
+  | URLField
+  | SlugField
+  | ColorField
+  | IconField
+  | CodeField
+  | MarkdownField
   | NumberField
+  | IntegerField
+  | PercentageField
+  | SliderField
+  | RatingField
   | CheckboxField
   | SelectField
+  | RadioGroupField
+  | SegmentedControlField
+  | ButtonGroupField
+  | CardSelectField
+  | MultiSelectField
+  | AlignmentField
+  | PrimitiveListField
+  | TagsField
+  | DictionaryField
+  | CountryField
+  | LanguageField
+  | LocaleField
+  | CurrencyField
+  | TimezoneField
+  | TimeField
+  | DurationField
+  | DateRangeField
+  | DateTimeRangeField
+  | TimeRangeField
+  | GeolocationField
+  | AddressField
+  | BigIntegerField
+  | DecimalField
+  | MoneyField
+  | NumberRangeField
+  | DecimalRangeField
   | DateField
   | JSONField
   | LinkField
@@ -208,6 +443,11 @@ export type Field =
   | BlocksField
   | RelationshipField
   | TableField
+  | UserReferenceField
+  | PolymorphicRelationshipField
+  | UnionField
+  | ExternalReferenceField
+  | ComputedField
   | CustomField
 
 /** Define a native structured table field. Omit columns for an editor-managed schema. */
@@ -264,7 +504,7 @@ export interface ModelExtension {
   readonly fields: readonly Field[]
 }
 
-export type LogicalDataType = 'string' | 'number' | 'boolean' | 'date' | 'datetime' | 'json' | 'richText' | 'group' | 'array' | 'blocks' | 'relationship'
+export type LogicalDataType = 'string' | 'number' | 'bigInteger' | 'decimal' | 'boolean' | 'date' | 'datetime' | 'json' | 'richText' | 'group' | 'array' | 'blocks' | 'relationship'
 
 export interface RichTextFeatureDefinition {
   /** The feature adds no references beyond standard child nodes and marks. */

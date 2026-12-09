@@ -10,6 +10,8 @@ import type { JsonValue } from '../types.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { isRichTextRequiredValue, validateAndNormalizeRichText } from '../rich-text/validation.js'
 import { normalizeMediaFraming } from '../media/framing.js'
+import { hasFlag } from 'country-flag-icons'
+import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../exact-number.js'
 
 const protectedKeys = new Set(['id', 'localeId', 'locale', 'parentId', 'documentId', 'createdAt', 'updatedAt', 'singletonKey'])
 
@@ -22,10 +24,12 @@ interface ValidationOptions {
   readonly complete: boolean
   readonly defaults: boolean
   readonly generateIdentifiers?: boolean
+  readonly allowGenerated?: boolean
   readonly richText?: RichTextFeatureRegistry | undefined
   readonly normalizeRichTextIds?: boolean | undefined
   readonly normalizeRichTextAnchors?: boolean | undefined
   readonly conditionRoot?: Readonly<Record<string, unknown>> | undefined
+  readonly siblingValues?: Readonly<Record<string, unknown>> | undefined
   readonly validateCustomField?: ((field: CompiledField, value: JsonValue, path: string) => import('../errors.js').OperationMessage | undefined) | undefined
 }
 
@@ -58,9 +62,14 @@ export function assertInputScope(fields: readonly CompiledField[], input: unknow
 function projectFields(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>, scope: 'document' | 'localized', options: ValidationOptions, path: string): Record<string, JsonValue> {
   const output: Record<string, JsonValue> = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated' && !options.allowGenerated) {
+      if (Object.hasOwn(input, field.name)) throw invalid(`${path}.${field.name}`, 'computed values are read-only', { reason: 'invalid' })
+      continue
+    }
+    if (field.type === 'generated' && !Object.hasOwn(input, field.name)) continue
     const condition = field.admin?.condition
     const active = scope !== 'localized' || !options.conditionRoot || !condition || matchesCondition(conditionValue(condition, input, options.conditionRoot), condition)
-    const fieldOptions = active ? options : { ...options, complete: false }
+    const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }
     const supplied = Object.hasOwn(input, field.name)
     if (field.type === 'group') {
       const defaultValue = options.defaults && isRecord(field.defaultValue) ? field.defaultValue : undefined
@@ -83,7 +92,10 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
       value = Object.hasOwn(input, field.identifierFrom) ? input[field.identifierFrom] : source?.defaultValue
       if (typeof value !== 'string') throw invalid(`${path}.${field.name}`, 'provide an identifier or fill in its source field', { reason: 'identifierSourceMissing' })
     }
-    if (!supplied && options.defaults && field.defaultValue !== undefined) value = field.defaultValue
+    if (!supplied && options.defaults) {
+      if (field.defaultFrom && Object.hasOwn(input, field.defaultFrom)) value = input[field.defaultFrom]
+      if (value === undefined && field.defaultValue !== undefined) value = field.defaultValue
+    }
     if (value === undefined) {
       if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
       continue
@@ -151,13 +163,66 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string') throw invalid(path, 'expected a string', { reason: 'expectedText' })
       if (field.minLength !== undefined && value.length < field.minLength) throw invalid(path, `must have at least ${field.minLength} characters`, { reason: 'minLength', limit: field.minLength })
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
+      if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
       if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
-      if (field.type === 'select' && !field.options?.some(option => option.value === value)) throw invalid(path, 'value is not a configured select option', { reason: 'invalidOption' })
+      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
+      if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
+      if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
+      if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
+      if (field.type === 'url' && value !== '') {
+        try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() }
+        catch { throw invalid(path, 'expected an absolute HTTP or HTTPS URL', { reason: 'invalid' }) }
+      }
+      if (field.type === 'externalReference' && value !== '') {
+        try {
+          const url = new URL(value)
+          if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || field.allowedHosts?.length && !field.allowedHosts.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`))) throw new Error()
+        } catch { throw invalid(path, 'external reference must be an HTTP(S) URL on an allowed host', { reason: 'invalid' }) }
+      }
+      if (field.type === 'slug' && value !== '' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw invalid(path, 'expected a lowercase slug using letters, numbers, and hyphens', { reason: 'invalid' })
+      if (field.type === 'color') {
+        const pattern = field.alpha ? /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i : /^#(?:[\da-f]{3}|[\da-f]{6})$/i
+        if (!pattern.test(value) || field.palette && !field.palette.some(color => color.toLowerCase() === value.toLowerCase())) throw invalid(path, 'color is not supported by this field', { reason: 'invalid' })
+      }
+      if (field.type === 'icon' && value !== '' && !/^Icon[A-Z][A-Za-z0-9]*$/.test(value)) throw invalid(path, 'expected a registered icon name', { reason: 'invalid' })
+      if (field.type === 'country' && (!/^[A-Z]{2}$/.test(value) || !hasFlag(value))) throw invalid(path, 'expected a supported uppercase ISO 3166-1 alpha-2 country code', { reason: 'invalid' })
+      if (field.type === 'currency' && (!/^[A-Z]{3}$/.test(value) || new Intl.DisplayNames(['en'], { type: 'currency' }).of(value) === value)) throw invalid(path, 'expected a supported uppercase ISO 4217 currency code', { reason: 'invalid' })
+      if (field.type === 'timezone') {
+        try { new Intl.DateTimeFormat('en', { timeZone: value }) } catch { throw invalid(path, 'expected a supported IANA time zone', { reason: 'invalid' }) }
+      }
+      if (field.type === 'time' && !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) throw invalid(path, 'expected a 24-hour time such as HH:mm or HH:mm:ss', { reason: 'invalid' })
+      if (field.type === 'language' || field.type === 'locale') {
+        try { if (Intl.getCanonicalLocales(value).length !== 1) throw new RangeError() }
+        catch { throw invalid(path, 'expected a valid BCP 47 language tag', { reason: 'invalid' }) }
+      }
+      if (field.type === 'code' && field.language === 'json' && value !== '') {
+        try { JSON.parse(value) } catch { throw invalid(path, 'expected valid JSON source', { reason: 'invalid' }) }
+      }
       break
+    case 'bigInteger': {
+      if (typeof value !== 'string') throw invalid(path, 'expected an exact integer string', { reason: 'expectedText' })
+      const normalized = normalizeBigInteger(value, field.precision ?? 1000)
+      if (normalized === undefined || field.minValue !== undefined && BigInt(normalized) < BigInt(field.minValue) || field.maxValue !== undefined && BigInt(normalized) > BigInt(field.maxValue)) throw invalid(path, 'integer is outside the configured precision or bounds', { reason: 'invalid' })
+      return validateCustomValue(field, normalized, path, options)
+    }
+    case 'decimal': {
+      if (typeof value !== 'string') throw invalid(path, 'expected an exact decimal string', { reason: 'expectedText' })
+      const normalized = normalizeDecimal(value, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+      if (normalized === undefined || field.minValue !== undefined && compareDecimals(normalized, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(normalized, field.maxValue) === 1) throw invalid(path, 'decimal is outside the configured precision, scale, rounding, or bounds', { reason: 'invalid' })
+      return validateCustomValue(field, normalized, path, options)
+    }
     case 'number':
       if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(path, 'expected a finite number', { reason: 'expectedNumber' })
       if (field.min !== undefined && value < field.min) throw invalid(path, `must be at least ${field.min}`, { reason: 'minValue', limit: field.min })
       if (field.max !== undefined && value > field.max) throw invalid(path, `must be at most ${field.max}`, { reason: 'maxValue', limit: field.max })
+      if (field.type === 'integer' && !Number.isSafeInteger(value)) throw invalid(path, 'expected a safe integer', { reason: 'invalid' })
+      if (field.type === 'percentage' && (value < 0 || value > 100)) throw invalid(path, 'percentage must be between 0 and 100', { reason: 'invalid' })
+      if (field.type === 'slider' && field.min !== undefined && field.step !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
+      if (field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) throw invalid(path, `rating must be a whole number from 0 to ${field.max ?? 5}`, { reason: 'invalid' })
+      if (field.type === 'duration' && (!Number.isSafeInteger(value) || value < (field.min ?? 0) || field.max !== undefined && value > field.max)) throw invalid(path, 'duration must be a whole number of seconds inside its configured bounds', { reason: 'invalid' })
+      if ((field.type === 'number' || field.type === 'percentage') && field.precision !== undefined && Math.abs(value - Number(value.toFixed(field.precision))) > Number.EPSILON * Math.max(1, Math.abs(value)) * 4) throw invalid(path, `value must have at most ${field.precision} decimal places`, { reason: 'invalid' })
+      if ((field.type === 'number' || field.type === 'percentage') && field.step !== undefined && field.min !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
+      if (field.type === 'integer' && field.step !== undefined && field.min !== undefined && (value - field.min) % field.step !== 0) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
       break
     case 'boolean':
       if (typeof value !== 'boolean') throw invalid(path, 'expected a boolean', { reason: 'expectedBoolean' })
@@ -169,6 +234,21 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string' || !isDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
+      if (field.type === 'union') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'type' && key !== 'value') || typeof value.type !== 'string' || !field.variants?.some(variant => variant.id === value.type)) throw invalid(path, 'expected a configured tagged union value', { reason: 'invalidObject' })
+        const variant = field.variants.find(candidate => candidate.id === value.type)!
+        const valid = variant.valueType === 'string' ? typeof value.value === 'string' : variant.valueType === 'number' ? typeof value.value === 'number' && Number.isFinite(value.value) : typeof value.value === 'boolean'
+        if (!valid) throw invalid(`${path}.value`, `expected a ${variant.valueType} union value`, { reason: 'invalidObject' })
+        return validateCustomValue(field, { type: variant.id, value: value.value } as JsonValue, path, options)
+      }
+      if (field.type === 'polymorphicRelationship') {
+        const values = field.hasMany ? value : [value]
+        if (!Array.isArray(values) || values.length > 1000 || values.some(item => !isRecord(item) || Object.keys(item).some(key => key !== 'model' && key !== 'id') || typeof item.model !== 'string' || !field.targets?.includes(item.model) || typeof item.id !== 'string')) throw invalid(path, 'expected references to configured models and valid document IDs', { reason: 'invalidReferenceShape' })
+        for (const [index, item] of values.entries()) assertPrefixedId((item as Record<string, unknown>).id as string, 'doc', `${path}[${index}]`)
+        const unique = values.map(item => `${(item as Record<string, unknown>).model}/${(item as Record<string, unknown>).id}`)
+        if (new Set(unique).size !== unique.length) throw invalid(path, 'polymorphic relationship targets must be unique', { reason: 'duplicateReference' })
+        return validateCustomValue(field, (field.hasMany ? values : values[0] ?? null) as JsonValue, path, options)
+      }
       if (field.type === 'assetUsage') {
         try {
           const usage = normalizeAssetUsage(value)
@@ -181,6 +261,69 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.type === 'mediaFraming') {
         try { return normalizeMediaFraming(value) as JsonValue }
         catch (error) { throw invalid(path, error instanceof Error ? error.message : 'invalid media framing', { reason: 'invalidMediaFraming' }) }
+      }
+      if (field.type === 'multiSelect' || field.type === 'checkboxGroup') {
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && choiceOptions(field, options).some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
+        if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
+        if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
+        break
+      }
+      if (field.type === 'primitiveList') {
+        const validItem = (item: unknown) => field.itemType === 'string' ? typeof item === 'string' : field.itemType === 'number' ? typeof item === 'number' && Number.isFinite(item) : typeof item === 'boolean'
+        if (!Array.isArray(value) || !value.every(validItem)) throw invalid(path, `expected a list of ${field.itemType} values`, { reason: 'invalidList' })
+        if (value.length < (field.minItems ?? 0) || value.length > (field.maxItems ?? 1000)) throw invalid(path, 'list length is outside the configured bounds', { reason: 'invalidList' })
+        if (field.uniqueItems && new Set(value).size !== value.length) throw invalid(path, 'list values must be unique', { reason: 'duplicateItem' })
+        break
+      }
+      if (field.type === 'tags') {
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && item.trim() !== '')) throw invalid(path, 'expected a list of non-empty tags', { reason: 'invalidList' })
+        if (value.length < (field.minItems ?? 0) || value.length > (field.maxItems ?? 1000)) throw invalid(path, 'tag count is outside the configured bounds', { reason: 'invalidList' })
+        if (new Set(value.map(item => (item as string).trim().toLocaleLowerCase())).size !== value.length) throw invalid(path, 'tags must be unique ignoring case', { reason: 'duplicateItem' })
+        break
+      }
+      if (field.type === 'dictionary') {
+        if (!isRecord(value)) throw invalid(path, 'expected a key-value object', { reason: 'invalidObject' })
+        const entries = Object.entries(value)
+        if (entries.length > 1000 || entries.some(([key, item]) => !key.trim() || (field.valueType === 'string' ? typeof item !== 'string' : field.valueType === 'number' ? typeof item !== 'number' || !Number.isFinite(item) : typeof item !== 'boolean'))) throw invalid(path, `expected at most 1000 entries with ${field.valueType} values`, { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'dateRange' || field.type === 'dateTimeRange' || field.type === 'timeRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'string' || typeof value.end !== 'string') throw invalid(path, 'expected a range with start and end values', { reason: 'invalidObject' })
+        const valid = field.type === 'dateRange' ? isDate(value.start) && isDate(value.end)
+          : field.type === 'dateTimeRange' ? isDateTime(value.start) && isDateTime(value.end)
+            : isTime(value.start) && isTime(value.end)
+        if (!valid) throw invalid(path, 'range values do not match the configured temporal type', { reason: 'invalid' })
+        const start = field.type === 'dateTimeRange' ? Date.parse(value.start) : value.start
+        const end = field.type === 'dateTimeRange' ? Date.parse(value.end) : value.end
+        if (start > end) throw invalid(path, 'range start must not be after range end', { reason: 'invalid' })
+        break
+      }
+      if (field.type === 'geolocation') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'latitude' && key !== 'longitude') || typeof value.latitude !== 'number' || typeof value.longitude !== 'number' || !Number.isFinite(value.latitude) || !Number.isFinite(value.longitude) || value.latitude < -90 || value.latitude > 90 || value.longitude < -180 || value.longitude > 180) throw invalid(path, 'expected latitude and longitude within geographic bounds', { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'address') {
+        const allowed = new Set(['line1', 'line2', 'locality', 'region', 'postalCode', 'country'])
+        if (!isRecord(value) || Object.keys(value).length > allowed.size || Object.entries(value).some(([key, item]) => !allowed.has(key) || typeof item !== 'string' || item.length > 256) || typeof value.country === 'string' && value.country !== '' && (!/^[A-Z]{2}$/.test(value.country) || !hasFlag(value.country))) throw invalid(path, 'expected an address containing supported string properties and an optional ISO country code', { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'money') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'amount' && key !== 'currency') || typeof value.amount !== 'string' || typeof value.currency !== 'string') throw invalid(path, 'expected an amount string and currency code', { reason: 'invalidObject' })
+        const amount = normalizeDecimal(value.amount, field.precision ?? 38, field.scale ?? 2, field.roundingMode ?? 'reject')
+        const currency = value.currency
+        if (amount === undefined || !/^[A-Z]{3}$/.test(currency) || new Intl.DisplayNames(['en'], { type: 'currency' }).of(currency) === currency || field.currencies && !field.currencies.includes(currency)) throw invalid(path, 'money amount or currency is not supported', { reason: 'invalid' })
+        return validateCustomValue(field, { amount, currency }, path, options)
+      }
+      if (field.type === 'numberRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'number' || typeof value.end !== 'number' || !Number.isFinite(value.start) || !Number.isFinite(value.end) || value.start > value.end || field.min !== undefined && value.start < field.min || field.max !== undefined && value.end > field.max) throw invalid(path, 'expected an ordered finite numeric range inside configured bounds', { reason: 'invalidObject' })
+        break
+      }
+      if (field.type === 'decimalRange') {
+        if (!isRecord(value) || Object.keys(value).some(key => key !== 'start' && key !== 'end') || typeof value.start !== 'string' || typeof value.end !== 'string') throw invalid(path, 'expected an exact decimal range', { reason: 'invalidObject' })
+        const start = normalizeDecimal(value.start, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+        const end = normalizeDecimal(value.end, field.precision ?? 38, field.scale ?? 18, field.roundingMode ?? 'reject')
+        if (start === undefined || end === undefined || compareDecimals(start, end) === 1 || field.minValue !== undefined && compareDecimals(start, field.minValue) === -1 || field.maxValue !== undefined && compareDecimals(end, field.maxValue) === 1) throw invalid(path, 'decimal range is outside configured precision, scale, or bounds', { reason: 'invalidObject' })
+        return validateCustomValue(field, { start, end }, path, options)
       }
       if (!isJsonValue(value)) throw invalid(path, 'expected a JSON value', { reason: 'invalidJson' })
       break
@@ -330,6 +473,14 @@ function validateCustomValue(field: CompiledField, value: JsonValue, path: strin
   return value
 }
 
+function choiceOptions(field: CompiledField, options: ValidationOptions): readonly { readonly value: string; readonly label: import('../i18n.js').LocalizedDashboardText }[] {
+  if (!field.optionsFrom) return field.options ?? []
+  const sourceValue = options.siblingValues?.[field.optionsFrom.field]
+  if (sourceValue === undefined || sourceValue === null) return []
+  const key = String(sourceValue)
+  return Object.hasOwn(field.optionsFrom.choices, key) ? field.optionsFrom.choices[key] ?? [] : []
+}
+
 function assertKnownFields(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>, path: string): void {
   const known = new Set(fields.map(field => field.name))
   for (const key of Object.keys(input)) {
@@ -388,6 +539,8 @@ function isDate(value: string): boolean {
 function isDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
 }
+function isTime(value: string): boolean { return /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value) }
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
