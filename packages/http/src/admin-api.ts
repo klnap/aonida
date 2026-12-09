@@ -933,11 +933,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         ...(status ? { status } : {}),
         ...(roleId ? { roleId } : {}), page, limit,
       })
-      const users = await Promise.all(result.users.map(async user => {
-        const effective = await runtime.accessManagement.resolveUser(user.userId)
-        return { ...user, roles: effective?.roles ?? [], permissions: effective?.permissions ?? [] }
-      }))
-      return context.json({ contractVersion: 1, users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+      return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/teams', async context => {

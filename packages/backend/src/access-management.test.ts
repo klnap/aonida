@@ -15,7 +15,11 @@ const store = {
   async updateRole() { return roles[0]! },
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
-  async listUsers() { return { users: [], total: 0 } },
+  async listUsers() { return { users: [
+    { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, owner: false, roles, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'owner', email: 'owner@example.test', name: 'Owner', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: true, roles, version: 1, createdAt: '', updatedAt: '' },
+  ], total: 3 } },
   async getUserProfile(id: string) {
     if (id === 'missing') return null
     return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: [], version: 1, createdAt: '', updatedAt: '' }
@@ -57,6 +61,17 @@ describe('native access management', () => {
     expect(user?.permissions).not.toContain('unknown:grant')
     expect(await api.canUser('editor', 'documents:write')).toBe(true)
     expect(await api.canUser('editor', 'unknown:grant')).toBe(false)
+  })
+
+  test('lists effective grants from the already-loaded user and role snapshot', async () => {
+    const result = await api.listUsers({ page: 1, limit: 20 })
+    expect(result.users[0]).toMatchObject({ userId: 'editor', email: 'editor@example.test', status: 'active' })
+    expect(result.users[0]?.permissions).toContain('documents:write')
+    expect(result.users[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.users[0]?.roles[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.users[1]?.permissions).toEqual([])
+    expect(result.users[1]?.roles[0]?.permissions).not.toContain('unknown:grant')
+    expect(result.users[2]?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
   })
 
   test('inactive and missing identities receive no authority', async () => {

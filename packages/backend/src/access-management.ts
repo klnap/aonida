@@ -17,6 +17,8 @@ export interface EffectiveUserAccess extends AccessUserState {
   readonly permissions: readonly string[]
 }
 
+export type EffectiveAccessUserRecord = AccessUserRecord & { readonly permissions: readonly string[] }
+
 export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry
   readonly userFields: readonly CompiledField[]
@@ -27,7 +29,7 @@ export interface AccessManagementAPI {
   updateRole(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
   deleteRole(input: { readonly id: string; readonly actorId: string }): Promise<void>
   roleMembers(id: string): Promise<readonly { readonly id: string; readonly name: string; readonly email: string }[]>
-  listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly AccessUserRecord[]; readonly total: number }>
+  listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly EffectiveAccessUserRecord[]; readonly total: number }>
   getOwnProfile(userId: string): Promise<AccessUserRecord | null>
   updateOwnProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   /** Bounded active-recipient directory. Exposes only identity fields and rechecks status on every call. */
@@ -82,16 +84,16 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     ...role,
     permissions: role.permissions.filter(id => permissions.has(id) && !permissions.get(id)?.protected),
   })
+  const effectiveAccess = <T extends AccessUserState>(state: T): T & { readonly permissions: readonly string[] } => {
+    const roles = state.roles.map(validRole)
+    if (state.status !== 'active') return { ...state, roles, permissions: [] }
+    if (state.owner) return { ...state, roles, permissions: permissions.all().map(entry => entry.id) }
+    const grants = new Set(roles.flatMap(role => role.permissions))
+    return { ...state, roles, permissions: [...grants].sort() }
+  }
   const resolveUser = async (userId: string): Promise<EffectiveUserAccess | null> => {
     const state = await requireStore().getUserAuthorization(userId)
-    if (!state) return null
-    if (state.status !== 'active') return { ...state, permissions: [] }
-    if (state.owner) return { ...state, permissions: permissions.all().map(entry => entry.id) }
-    const grants = new Set<string>()
-    for (const role of state.roles) for (const id of role.permissions) {
-      if (permissions.has(id) && !permissions.get(id)?.protected) grants.add(id)
-    }
-    return { ...state, roles: state.roles.map(validRole), permissions: [...grants].sort() }
+    return state ? effectiveAccess(state) : null
   }
 
   return {
@@ -136,7 +138,10 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OperationError('INVALID_OPERATION', 'User pagination is invalid.')
       if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
-      return requireStore().listUsers({ ...query, page, limit })
+      return requireStore().listUsers({ ...query, page, limit }).then(result => ({
+        users: result.users.map(effectiveAccess),
+        total: result.total,
+      }))
     },
     async getOwnProfile(userId) {
       const current = await resolveUser(userId)

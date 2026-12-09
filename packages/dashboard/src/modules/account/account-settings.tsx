@@ -11,7 +11,6 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AccessTokens } from './access-tokens.js'
 import { Page, Section } from '../../layouts/page.js'
 import { PasswordField } from '../../layouts/auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
@@ -24,7 +23,6 @@ const accountLayout: LayoutDefinition = {
   id: 'dashboard.settings.account', zones: [{ id: 'main' }], entries: [
     { id: 'profile', zone: 'main', required: true },
     { id: 'security', zone: 'main', required: true },
-    { id: 'tokens', zone: 'main', required: true },
     { id: 'applications', zone: 'main', required: true },
     { id: 'sessions', zone: 'main', required: true },
   ],
@@ -48,7 +46,6 @@ export function AccountSettings() {
     switch (entry.id) {
       case 'profile': return t('account.title')
       case 'security': return t('account.changePassword')
-      case 'tokens': return t('account.tokens.title')
       case 'applications': return t('account.apps.title')
       default: return t('account.sessions')
     }
@@ -148,7 +145,6 @@ export function AccountSettings() {
         <div><Button type="submit" loading={busy} disabled={busy || !current || !next || !confirmation}><Icon icon={icons.navigation.tokens} />{t('account.changePassword')}</Button></div>
       </form>
     </Container>,
-    tokens: <AccessTokens />,
     applications: <ConnectedApplications />,
     sessions: <Section>
       <Section.Header><Heading level="h2">{t('account.sessions')}</Heading></Section.Header>

@@ -89,7 +89,7 @@ export function AccessTokens() {
   const prompt = useDashboardPrompt()
   const bootstrap = useBootstrap().data
   const [activeKind, setActiveKind] = useState<'publishable' | 'secret'>('secret')
-  const credentials = useQuery({ queryKey: ['dashboard', 'account', 'credentials'], queryFn: () => client.listCredentials(), staleTime: 0 })
+  const credentials = useQuery({ queryKey: ['dashboard', 'access', 'credentials'], queryFn: () => client.listCredentials(), staleTime: 0 })
   const [open, setOpen] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [name, setName] = useState('')
@@ -110,7 +110,7 @@ export function AccessTokens() {
   const localeCodes = bootstrap?.locales ?? []
   const complete = Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0) &&
       (activeKind !== 'publishable' || contentMatrix.some(grant => grant.operations.length > 0 && grant.fields.some(field => field.read)))
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'account', 'credentials'] })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'credentials'] })
   const reset = () => { setOpen(false); setReviewing(false); setName(''); setDays('30'); setGranted(new Set()); setModels({ all: false, selected: new Set() }); setLocales({ all: false, selected: new Set() }); setEditing(undefined); setContentMatrix([]); setSecretMatrix([]); setError(undefined) }
 
   async function create(event: FormEvent) {
