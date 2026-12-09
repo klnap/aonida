@@ -276,7 +276,9 @@ export function createAuthentication(options: AuthenticationOptions) {
       enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
       defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
       apiKeyHeaders: apiKeyHeader,
-      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
+      // Creation and Dashboard edits enforce whole-day choices. Keep Better Auth's internal minimum at one second so
+      // rotation can preserve the original expiry when a key has less than one day remaining.
+      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1 / 86_400, maxExpiresIn: 365 },
       rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
       }), ...remotePlugins(remote, dashboardPath, pool)],
     rateLimit: {
@@ -371,6 +373,23 @@ export function createAuthentication(options: AuthenticationOptions) {
   }
 
   const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, administrator: async userId => Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount) }) : undefined
+  async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
+    const client = await pool.connect()
+    let releaseError: Error | undefined
+    let locked = false
+    try {
+      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 17291)) AS locked', [id])
+      locked = result.rows[0]?.locked === true
+      if (!locked) return 'busy'
+      return await operation()
+    } finally {
+      if (locked) {
+        try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 17291))', [id]) }
+        catch (error) { releaseError = error instanceof Error ? error : new Error('Failed to release credential mutation lock.') }
+      }
+      client.release(releaseError)
+    }
+  }
   return {
     recoveryEnabled,
     otpEnabled,
@@ -573,59 +592,70 @@ export function createAuthentication(options: AuthenticationOptions) {
       })
     },
     /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
-    async revokeCredential(id: string): Promise<boolean> {
-      const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
-      const owner = found.rows[0]?.referenceId as string | undefined
-      if (!owner) return false
-      await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
-      options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
-      return true
+    async revokeCredential(id: string): Promise<boolean | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
+        const owner = found.rows[0]?.referenceId as string | undefined
+        if (!owner) return false
+        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
+        options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
+        return true
+      })
     },
-    async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean> {
-      const { rows } = await pool.query('SELECT "referenceId", metadata FROM apikey WHERE id = $1', [id])
-      const owner = rows[0]?.referenceId as string | undefined
-      if (!owner) return false
-      const metadata = (typeof rows[0]?.metadata === 'string' ? safeJson(rows[0].metadata) : rows[0]?.metadata) as { kind?: unknown } | undefined
-      const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
-      const name = input.name.trim()
-      if (!name || name.length > 32 || input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('Use a name and a valid expiry from 1 to 365 days, or never.')
-      if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
-      if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
-      if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
-      if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
-      if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
-      if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
-      const scope = (value: '*' | readonly string[]) => value === '*' || Array.isArray(value) && value.length > 0 && value.length <= 100
-      if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
-      const grants: Record<string, string[]> = {}
-      for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-      await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
-        permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
-          ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
-      return true
+    async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const { rows } = await pool.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
+        const row = rows[0]
+        const owner = row?.referenceId as string | undefined
+        if (!owner) return false
+        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
+        if (row.enabled === false || expiresAt && expiresAt.getTime() <= Date.now()) return false
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown } | undefined
+        const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+        const name = input.name.trim()
+        if (!name || name.length > 32 || input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('Use a name and a valid expiry from 1 to 365 days, or never.')
+        if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+        if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
+        if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
+        if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
+        if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
+        if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
+        const scope = (value: '*' | readonly string[]) => value === '*' || Array.isArray(value) && value.length > 0 && value.length <= 100
+        if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
+        const grants: Record<string, string[]> = {}
+        for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
+        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
+          permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
+            ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
+        return true
+      })
     },
-    async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined> {
-      const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
-      const row = rows[0]
-      if (!row?.referenceId) return undefined
-      const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
-      const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
-      if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
-      const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
-      if (expirySeconds !== null && expirySeconds < 1) return undefined
-      const grants = parsePermissions(row.permissions)
-      const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
-      const replacementPermissions: Record<string, string[]> = {}
-      for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
-      const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
-        ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
-        metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
-      const created = { id: replacement.id, secret: replacement.key }
-      if (!await this.revokeCredential(id)) {
-        await this.revokeCredential(created.id)
-        throw new Error('The previous key could not be revoked; the new key was revoked as well.')
-      }
-      return created
+    async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+        const row = rows[0]
+        if (!row?.referenceId) return undefined
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
+        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
+        if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
+        const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
+        if (expirySeconds !== null && expirySeconds < 1) return undefined
+        const grants = parsePermissions(row.permissions)
+        const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+        const replacementPermissions: Record<string, string[]> = {}
+        for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
+        const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
+          ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
+          metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
+        const created = { id: replacement.id, secret: replacement.key }
+        const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
+        if (updated.rowCount !== 1) {
+          await auth.api.updateApiKey({ body: { keyId: created.id, userId: String(row.referenceId), enabled: false } })
+          throw new Error('The previous key could not be revoked; the new key was revoked as well.')
+        }
+        options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
+        return created
+      })
     },
     /** Trusted-operator password reset: authority is shell access to the database and server secret. Revokes all sessions. */
     async operatorResetPassword(email: string, password: string): Promise<void> {

@@ -83,6 +83,27 @@ describe('native access-control persistence', () => {
           expect(await auth.revokeCredential(rotated!.id)).toBe(true)
           expect(await principalFor(rotated!.secret)).toMatchObject({ status: 'unauthenticated' })
 
+          const concurrent = await auth.createCredential('key-owner', { kind: 'secret', name: 'concurrent', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
+          const rotations = await Promise.all([auth.rotateCredential(concurrent.id), auth.rotateCredential(concurrent.id)])
+          expect(rotations.filter(result => typeof result === 'object')).toHaveLength(1)
+          expect(rotations.filter(result => result === 'busy' || result === undefined)).toHaveLength(1)
+          expect(await principalFor(concurrent.secret)).toMatchObject({ status: 'unauthenticated' })
+          const [activeReplacements] = await sql`SELECT count(*)::int AS count FROM apikey
+            WHERE enabled = true AND name = 'concurrent' AND id <> ${concurrent.id}`
+          expect(Number(activeReplacements?.count)).toBe(1)
+
+          const shortLived = await auth.createCredential('key-owner', { kind: 'secret', name: 'short-lived', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
+          await sql`UPDATE apikey SET "expiresAt" = now() + interval '12 hours' WHERE id = ${shortLived.id}`
+          const shortRotation = await auth.rotateCredential(shortLived.id)
+          expect(shortRotation?.secret).toMatch(/^sk_/)
+          expect(await principalFor(shortLived.secret)).toMatchObject({ status: 'unauthenticated' })
+          expect(await principalFor(shortRotation!.secret)).toMatchObject({ status: 'ok', principal: { access: { permissions: ['documents:read'] } } })
+          const [shortExpiry] = await sql`SELECT "expiresAt" FROM apikey WHERE id = ${shortRotation!.id}`
+          expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeGreaterThan(11 * 60 * 60 * 1000)
+          expect(new Date(String(shortExpiry?.expiresAt)).getTime() - Date.now()).toBeLessThanOrEqual(12 * 60 * 60 * 1000)
+
           const legacy = await auth.createCredential('key-owner', { kind: 'secret', name: 'legacy', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
           await sql`UPDATE apikey SET metadata = ${JSON.stringify({ models: ['articles'], locales: ['en'] })} WHERE id = ${legacy.id}`
@@ -94,8 +115,11 @@ describe('native access-control persistence', () => {
           const expiring = await auth.createCredential('key-owner', { kind: 'secret', name: 'expiring', expiresInDays: 1,
             permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
           await sql`UPDATE apikey SET "expiresAt" = now() - interval '1 second' WHERE id = ${expiring.id}`
-          expect(await principalFor(expiring.secret)).toMatchObject({ status: 'unauthenticated' })
           expect((await auth.listCredentials()).find(item => item.id === expiring.id)?.status).toBe('expired')
+          expect(await auth.updateCredential(expiring.id, { name: 'resurrected', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })).toBe(false)
+          expect(await principalFor(expiring.secret)).toMatchObject({ status: 'unauthenticated' })
+          expect((await auth.listCredentials()).some(item => item.id === expiring.id)).toBe(false)
         } finally { await auth.close() }
       })
     } finally { await migrations.dispose() }

@@ -1129,9 +1129,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!current) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
       await validateContentKeyGrants(current.kind, body)
       const locales = body.locales === '*' ? '*' as const : body.locales.map(code => canonicalLocaleCode(code))
-      let updated: boolean
+      let updated: boolean | 'busy'
       try { updated = await authentication.updateCredential(context.req.param('id'), { ...body, locales }) }
       catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
+      if (updated === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
       if (!updated) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
       const credential = (await authentication.listCredentials()).find(item => item.id === context.req.param('id'))
       if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The key was updated but could not be read back.')
@@ -1142,6 +1143,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       humanIssuer()
       const created = await authentication.rotateCredential(context.req.param('id'))
+      if (created === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
       if (!created) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No active key to rotate.')
       const credential = (await authentication.listCredentials()).find(item => item.id === created.id)
       if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The replacement key was created but could not be read back.')
@@ -1152,7 +1154,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       humanIssuer()
       const id = context.req.param('id')
-      if (!await authentication.revokeCredential(id)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such credential.')
+      const revoked = await authentication.revokeCredential(id)
+      if (revoked === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
+      if (!revoked) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such credential.')
       return context.json({ contractVersion: 1, revoked: true, id } satisfies ManagementCredentialRevokeResponse)
     } catch (error) { return handleError(context, error) }
   })
