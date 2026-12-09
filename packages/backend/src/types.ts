@@ -246,6 +246,38 @@ export interface RelationshipField extends FieldBase<'relationship'> {
 
 export interface CustomField extends FieldBase {
   readonly type: string
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+  readonly minValue?: string
+  readonly maxValue?: string
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly minRows?: number
+  readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
+  readonly minSelections?: number
+  readonly maxSelections?: number
+  readonly options?: readonly SelectOption[]
+  readonly itemType?: 'string' | 'number' | 'boolean'
+  readonly valueType?: 'string' | 'number' | 'boolean'
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly unit?: 'seconds' | 'minutes' | 'hours'
+  readonly currencies?: readonly string[]
+  readonly fields?: readonly Field[]
+  readonly blocks?: readonly (Block | string)[]
+  readonly relationTo?: string
+  readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
 }
 
 export type Field =

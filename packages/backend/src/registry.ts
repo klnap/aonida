@@ -241,7 +241,7 @@ function validateFields(model: Model, fields: FieldRegistry): void {
     names.add(field.name)
   }
   const rootFields = new Map(model.fields.map(field => [field.name, field]))
-  for (const field of model.fields) if (field.type === 'slug') {
+  for (const field of model.fields) if (field.type === 'slug' && typeof field.source === 'string') {
     const source = rootFields.get(field.source)
     if (!source || fields.get(source.type)?.dataType !== 'string') fail('INVALID_FIELD', `Slug source "${field.source}" must be a sibling string field on model "${model.id}".`)
   }
@@ -403,15 +403,15 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.type === 'rating' && ((field.max ?? 5) < 1 || (field.max ?? 5) > 10 || !Number.isInteger(field.max ?? 5))) fail('INVALID_FIELD', `rating max at "${path}.${field.name}" must be an integer from 1 to 10.`)
   if (field.type === 'slider' && (field.min === undefined || field.max === undefined)) fail('INVALID_FIELD', `slider at "${path}.${field.name}" must define min and max.`)
   if (field.type === 'alignment' && field.defaultValue !== undefined && !['left', 'center', 'right', 'justify'].includes(field.defaultValue as string)) fail('INVALID_FIELD', `alignment default at "${path}.${field.name}" must be left, center, right, or justify.`)
-  if (field.type === 'primitiveList' && !['string', 'number', 'boolean'].includes(field.itemType)) fail('INVALID_FIELD', `itemType at "${path}.${field.name}" is unsupported.`)
-  if (field.type === 'dictionary' && !['string', 'number', 'boolean'].includes(field.valueType)) fail('INVALID_FIELD', `valueType at "${path}.${field.name}" is unsupported.`)
+  if (field.type === 'primitiveList' && (typeof field.itemType !== 'string' || !['string', 'number', 'boolean'].includes(field.itemType))) fail('INVALID_FIELD', `itemType at "${path}.${field.name}" is unsupported.`)
+  if (field.type === 'dictionary' && (typeof field.valueType !== 'string' || !['string', 'number', 'boolean'].includes(field.valueType))) fail('INVALID_FIELD', `valueType at "${path}.${field.name}" is unsupported.`)
   if (field.type === 'duration') {
     if (field.unit !== undefined && !['seconds', 'minutes', 'hours'].includes(field.unit)) fail('INVALID_FIELD', `duration unit at "${path}.${field.name}" is unsupported.`)
     if (field.min !== undefined && (!Number.isSafeInteger(field.min) || field.min < 0) || field.max !== undefined && (!Number.isSafeInteger(field.max) || field.max < 0)) fail('INVALID_FIELD', `duration bounds at "${path}.${field.name}" must be non-negative integer seconds.`)
   }
   if (field.type === 'bigInteger' || field.type === 'decimal' || field.type === 'money' || field.type === 'decimalRange') {
     const precision = field.precision ?? (field.type === 'bigInteger' ? 1000 : 38)
-    const scale = field.type === 'bigInteger' ? 0 : field.scale ?? (field.type === 'money' ? 2 : 18)
+    const scale = field.type === 'bigInteger' ? 0 : ('scale' in field ? field.scale : undefined) ?? (field.type === 'money' ? 2 : 18)
     if (!Number.isInteger(precision) || precision < 1 || precision > 1000 || !Number.isInteger(scale) || scale < 0 || scale > precision) fail('INVALID_FIELD', `Precision and scale at "${path}.${field.name}" must satisfy 1 <= precision <= 1000 and 0 <= scale <= precision.`)
     if ('roundingMode' in field && field.roundingMode !== undefined && !['reject', 'half-up', 'half-even', 'toward-zero'].includes(field.roundingMode)) fail('INVALID_FIELD', `roundingMode at "${path}.${field.name}" is unsupported.`)
   }
@@ -577,7 +577,7 @@ function cloneField(field: Field): Field {
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field && field.type !== 'alignment' }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field }
 function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
 
 

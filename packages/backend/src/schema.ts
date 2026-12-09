@@ -475,7 +475,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field && field.type !== 'alignment' }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field }
 function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
