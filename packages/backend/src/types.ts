@@ -447,7 +447,7 @@ export interface MediaAPI {
   createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<import('./media/upload-transport.js').UploadTransfer>
   claimUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
   completeUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
-  cancelUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
+  cancelUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
   get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
   stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string }): Promise<import('./media/api.js').MediaMetadata | null>

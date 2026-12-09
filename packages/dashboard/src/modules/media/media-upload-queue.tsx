@@ -12,7 +12,7 @@ import { Text } from '../../components/ui/typography.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useBlocker, useNavigate } from '@tanstack/react-router'
-import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
+import type { MediaIdentity, MediaKind, UploadTransfer } from '@aonida/backend/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
@@ -78,7 +78,7 @@ export function MediaUploadAction({ client, models, enabled, label, variant, col
 
 const uploadColors = { waiting: 'grey', uploading: 'blue', complete: 'green', failed: 'red', stopped: 'grey', unknown: 'orange' } as const
 type Status = keyof typeof uploadColors
-interface Upload { id: string; file: File; model: string; status: Status; progress?: number; error?: unknown }
+interface Upload { id: string; file: File; model: string; status: Status; progress?: number; error?: unknown; transfer?: UploadTransfer }
 
 export function MediaUploadQueue({ client, models, collection, kinds, droppedFiles, onUploaded, onAssetUploaded, onBusyChange }: {
   client: DashboardClient
@@ -114,7 +114,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     setBusy(true)
     onBusyChange?.(true)
     const update = (id: string, status: Status, error?: unknown, progress?: number) =>
-      setUploads(current => current.map(item => item.id === id ? { ...item, status, ...(progress === undefined ? {} : { progress }), ...(error ? { error } : {}) } : item))
+      setUploads(current => current.map(item => item.id === id ? { ...item, status, ...(progress === undefined ? {} : { progress }), ...(error === undefined ? { error: undefined } : { error }) } : item))
     let next = 0
     const accepted = new Set<string>()
     const assets: MediaIdentity[] = []
@@ -127,6 +127,8 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
         activeUploads.current.set(job.id, controller)
         try {
           const result = await client.uploadAsset(job.model, job.file, undefined, kinds, {
+            ...(job.transfer ? { transfer: job.transfer } : {}),
+            onTransfer: transfer => setUploads(current => current.map(item => item.id === job.id ? { ...item, transfer } : item)),
             signal: controller.signal,
             onProgress: (loaded, total) => update(job.id, 'uploading', undefined, total > 0 ? Math.min(100, loaded / total * 100) : undefined),
           })
@@ -139,7 +141,14 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
           update(job.id, 'complete')
         } catch (error) {
           if (controller.signal.aborted) {
-            update(job.id, 'unknown', message('media.uploadUnknown'))
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              setUploads(current => current.map(item => {
+                if (item.id !== job.id) return item
+                const stopped: Upload = { ...item, status: 'stopped' }
+                delete stopped.transfer
+                return stopped
+              }))
+            } else update(job.id, 'unknown', message('media.uploadUnknown'))
             continue
           }
           const status = typeof error === 'object' && error && 'status' in error ? Number(error.status) : 0
@@ -188,7 +197,7 @@ export function MediaUploadQueue({ client, models, collection, kinds, droppedFil
     consumed.current = droppedFiles
     add(droppedFiles)
   }, [droppedFiles, model?.id])
-  const retryable = uploads.filter(item => item.status === 'failed' || item.status === 'stopped')
+  const retryable = uploads.filter(item => item.status === 'failed' || item.status === 'stopped' || item.status === 'unknown' && item.transfer !== undefined)
   const accept = kinds?.length && !kinds.includes('file')
     ? kinds.map(kind => `${kind}/*`).join(',') : model?.upload?.mimeTypes.join(',')
   return <section className="rounded-lg border border-dashed border-input px-3 py-2.5" aria-label={t('media.uploadFiles')}

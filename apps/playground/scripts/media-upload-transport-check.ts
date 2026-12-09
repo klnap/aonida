@@ -37,7 +37,7 @@ await withIsolatedFixture(async ({ url }) => {
     assert(Date.parse(transfer.expiresAt) > Date.now())
     await assert.rejects(cms.media.claimUploadTransfer({ ...identity, ticket: 'A'.repeat(43) }))
     await cms.media.claimUploadTransfer({ ...identity, ticket: transfer.ticket })
-    await assert.rejects(cms.media.claimUploadTransfer({ ...identity, ticket: transfer.ticket }), 'claim is one-time')
+    await cms.media.claimUploadTransfer({ ...identity, ticket: transfer.ticket })
     objectKey = `image-${crypto.randomUUID().replaceAll('-', '')}-2x2-png`
     provider.seed(objectKey, png, 'image/png', transfer.filename)
     const claims = await verifySanityUploadTicket(transfer.ticket, uploadSecret, { audience: transfer.endpoint })
@@ -56,7 +56,7 @@ await withIsolatedFixture(async ({ url }) => {
 
     const cancelled = await cms.media.createUploadTransfer({ model: 'assets', filename: 'cancelled.pdf', contentType: 'application/pdf', size: 12, subject: 'fixture-actor', origin: 'https://cms.test' })
     const cancelIdentity = { model: cancelled.model, id: cancelled.id }
-    await cms.media.cancelUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket })
+    assert.equal(await cms.media.cancelUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket }), true)
     await assert.rejects(cms.media.claimUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket }))
     await assert.rejects(cms.media.completeUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket, receipt, subject: 'fixture-actor' }))
   } finally { await cms.close() }
@@ -67,7 +67,7 @@ await withIsolatedFixture(async ({ url }) => {
     assert(metadata)
     assert.equal(metadata.filename, 'transport-check.png')
     assert.deepEqual(Buffer.from(await new Response((await cms.media.get(identity!))!.body).arrayBuffer()), png)
-    console.log('Upload-intent contract passed: CMS authorization, opaque expiring tickets, destination binding, provider completion verification, duplicate completion, cancellation, canonical Sanity-style identity, and PostgreSQL restart persistence.')
+    console.log('Upload-intent contract passed: CMS authorization, destination-bound tickets, replayable claims, provider verification, cancellation, canonical Sanity-style identity, duplicate finalization, and PostgreSQL restart persistence.')
   } finally { await cms.close() }
 
   await acceptWorkerSanityIntegration(url, png)
@@ -76,7 +76,7 @@ await withIsolatedFixture(async ({ url }) => {
 async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
   const ffmpegPath = process.env.AONIDA_FFMPEG_PATH
   const ffprobePath = process.env.AONIDA_FFPROBE_PATH
-  if (!ffmpegPath?.startsWith('/') || !ffprobePath?.startsWith('/')) throw new Error('Set AONIDA_FFMPEG_PATH and AONIDA_FFPROBE_PATH to administrator-provisioned absolute executable paths.')
+  if (Boolean(ffmpegPath) !== Boolean(ffprobePath) || ffmpegPath && !ffmpegPath.startsWith('/') || ffprobePath && !ffprobePath.startsWith('/')) throw new Error('AONIDA_FFMPEG_PATH and AONIDA_FFPROBE_PATH must both be administrator-provisioned absolute executable paths.')
   const projectId = 'testproject', dataset = 'testdataset'
   const objects = new Map<string, { document: Record<string, unknown>; bytes: Uint8Array }>()
   const storeSanityObject = (bytes: Uint8Array, filename: string, contentType: string) => {
@@ -114,7 +114,7 @@ async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
   const cmsConfig = {
     ...config, database: postgres({ url }), storage: [provider], defaultStorage: provider.id,
     uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
-    serverMediaProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }),
+    ...(ffmpegPath && ffprobePath ? { serverMediaProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }) } : {}),
   }
   let cms: Awaited<ReturnType<typeof createCMS>> | undefined
   let cmsServer: ReturnType<typeof Bun.serve> | undefined
@@ -136,6 +136,12 @@ async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
     }) as typeof globalThis.fetch
 
     const transfer = await cms.media.createUploadTransfer({ model: 'assets', filename: 'worker-original.png', contentType: 'image/png', size: png.byteLength, subject: 'fixture-actor', origin: cmsServer.url.origin })
+    const firstAttempt = await originalFetch(transfer.endpoint, { method: 'POST', headers: {
+      authorization: `Bearer ${transfer.ticket}`, origin: 'https://dashboard.test', 'content-type': 'image/png', 'content-length': String(png.byteLength),
+    }, body: new Blob([Uint8Array.from(png)]) })
+    assert.equal(firstAttempt.status, 200, await firstAttempt.clone().text())
+    // Simulate the Worker succeeding while its signed receipt is lost in transit.
+    await firstAttempt.arrayBuffer()
     const result = await originalFetch(transfer.endpoint, { method: 'POST', headers: {
       authorization: `Bearer ${transfer.ticket}`, origin: 'https://dashboard.test', 'content-type': 'image/png', 'content-length': String(png.byteLength),
     }, body: new Blob([Uint8Array.from(png)]) })
@@ -145,17 +151,30 @@ async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
     const identity = { model: 'assets', id: transfer.id }
     const finalized = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt: receiptBody.receipt, subject: 'fixture-actor' })
     assert.equal(finalized.document.id, transfer.id)
+    const replayReceipt = await originalFetch(transfer.endpoint, { method: 'POST', headers: {
+      authorization: `Bearer ${transfer.ticket}`, origin: 'https://dashboard.test', 'content-type': 'image/png', 'content-length': String(png.byteLength),
+    }, body: new Blob([Uint8Array.from(png)]) }).then(response => response.json() as Promise<{ receipt: string }>)
+    const replayFinalized = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt: replayReceipt.receipt, subject: 'fixture-actor' })
+    assert.equal(replayFinalized.document.id, transfer.id, 'a replayed receipt for the same provider object recovers the existing logical asset')
+    assert.equal(objects.size, 1, 'replayed Sanity uploads resolve to one provider asset')
+    const conflictingReceipt = (await signSanityUploadReceipt({ assetId: `image-${'f'.repeat(40)}-2x2-png`, audience: transfer.endpoint,
+      dataset: 'testdataset', filename: transfer.filename, issuedAt: Date.now(), mimeType: transfer.contentType, nonce: (await verifySanityUploadTicket(transfer.ticket, uploadSecret)).nonce,
+      projectId: 'testproject', size: png.byteLength, version: 1 }, uploadSecret)).token
+    await assert.rejects(cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt: conflictingReceipt, subject: 'fixture-actor' }))
+    assert.equal(await cms.media.cancelUploadTransfer({ ...identity, ticket: transfer.ticket }), false, 'a completed asset cannot be cancelled')
     const original = await cms.media.get(identity)
     assert(original)
     assert.deepEqual(Buffer.from(await new Response(original.body).arrayBuffer()), png)
-    const rendition = await cms.media.createServerRendition({ ...identity,
-      recipe: { kind: 'image', resize: { width: 4, height: 4, fit: 'contain' }, output: { format: 'image/png' } } })
-    assert.equal(rendition.file.width, 4)
-    assert.equal(rendition.file.height, 4)
-    const delivered = await cms.media.get({ ...identity, renditionId: rendition.renditionId })
-    assert(delivered)
-    assert.equal(delivered.contentType, 'image/png')
-    console.log('Worker integration passed: local Worker to CMS intent verification, Sanity-compatible direct upload, provider readback, asset finalization, server rendition persistence and delivery.')
+    if (ffmpegPath && ffprobePath) {
+      const rendition = await cms.media.createServerRendition({ ...identity,
+        recipe: { kind: 'image', resize: { width: 4, height: 4, fit: 'contain' }, output: { format: 'image/png' } } })
+      assert.equal(rendition.file.width, 4)
+      assert.equal(rendition.file.height, 4)
+      const delivered = await cms.media.get({ ...identity, renditionId: rendition.renditionId })
+      assert(delivered)
+      assert.equal(delivered.contentType, 'image/png')
+      console.log('Worker integration passed: local Worker to CMS intent verification, Sanity-compatible direct upload, receipt recovery, one provider object, provider readback, asset finalization, server rendition persistence and delivery.')
+    } else console.log('Worker integration passed: local Worker to CMS intent verification, Sanity-compatible direct upload, receipt recovery, one provider object, provider readback and asset finalization. Server rendition check skipped because administrator-provisioned FFmpeg/ffprobe are unavailable.')
   } finally {
     globalThis.fetch = originalFetch
     cmsServer?.stop(true)

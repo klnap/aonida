@@ -1,10 +1,13 @@
 import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { serveStatic } from '@hono/bun'
 import { createCMS, localStorage } from '@aonida/cms'
+import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
 import { postgres } from '@aonida/database-postgres'
+import cloudflareUploadWorker from '@aonida/cloudflare-upload'
 import { config } from '../aonida.config.js'
 import { createAdminAPI } from '@aonida/http'
 import { withIsolatedFixture } from './isolated-fixture.js'
@@ -14,44 +17,61 @@ const executable = process.env.AONIDA_DASHBOARD_CHROMIUM
 if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
 
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
-  const cms = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
+  const mediaProvider = process.env.AONIDA_DASHBOARD_MEDIA_PROVIDER ?? 'local'
+  const uploadSecret = 'dashboard-media-fixture-secret-with-32-bytes-minimum'
+  const sanity = mediaProvider === 'local' ? undefined : createFixtureSanityStorage()
+  const workerEnvironment: Record<string, string> | undefined = mediaProvider === 'sanity-cloudflare' ? {
+    CMS_BASE_URL: 'http://127.0.0.1:1', SANITY_PROJECT_ID: 'testproject', SANITY_DATASET: 'testdataset',
+    SANITY_STORAGE_ID: 'sanity', SANITY_API_TOKEN: 'test-only-dashboard-worker-token', SANITY_UPLOAD_SECRET: uploadSecret,
+    ALLOW_LOCAL_HTTP: 'true', ALLOWED_ORIGINS: '*',
+  } : undefined
+  if (mediaProvider !== 'local' && mediaProvider !== 'sanity-native' && mediaProvider !== 'sanity-cloudflare') throw new Error('AONIDA_DASHBOARD_MEDIA_PROVIDER must be local, sanity-native, or sanity-cloudflare.')
+  const workerServer = workerEnvironment ? Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => cloudflareUploadWorker.fetch(request, workerEnvironment) }) : undefined
+  const storage = sanity ? [sanity.adapter] : [localStorage({ directory: storageDirectory })]
+  const originalFetch = globalThis.fetch
+  let cms: Awaited<ReturnType<typeof createCMS>> | undefined
   try {
+    cms = await createCMS({ ...config, database: postgres({ url }), storage,
+      ...(sanity ? { defaultStorage: sanity.adapter.id } : {}),
+      ...(workerServer ? { uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: 'sanity', protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 } } : {}) })
+    const runtime = cms
+    if (sanity) globalThis.fetch = sanity.fetch(originalFetch)
     const png = fixturePng()
-    const upload = (filename: string) => cms.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([new Uint8Array(png)]).stream() })
+    const upload = (filename: string) => runtime.media.upload({ model: 'assets', filename, contentType: 'image/png', data: {}, body: new Blob([new Uint8Array(png)]).stream() })
     const uploaded = await upload('reference-check.png')
     const target = { model: 'assets', id: uploaded.document.id }
-    assert.equal((await cms.media.usage(target)).ready, false)
-    assert.equal((await cms.media.deleteMany([target]))[0]?.errorReason, 'mediaReferenceIndexUnavailable')
+    assert.equal((await runtime.media.usage(target)).ready, false)
+    assert.equal((await runtime.media.deleteMany([target]))[0]?.errorReason, 'mediaReferenceIndexUnavailable')
     const illustration = { model: 'assets', assetId: target.id, framing: {} }
-    const owner = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Media reference owner', illustration } })
-    const rebuild = await cms.media.reconcile()
+    const owner = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Media reference owner', illustration } })
+    const rebuild = await runtime.media.reconcile()
     assert(!rebuild.issues.some(issue => issue.status === 'index-failed' || issue.status === 'cleanup-failed'))
-    assert.equal((await cms.media.usage(target)).ready, true)
-    assert.equal((await cms.media.usage(target)).working, 1)
-    assert.equal((await cms.media.deleteMany([target]))[0]?.errorReason, 'mediaDeleteReferences')
-    const removed = await cms.api.update({ model: 'articles', id: owner.id, locale: 'pl', expectedVersion: owner.version!, data: { illustration: null } })
-    const afterRemoval = await cms.media.usage(target)
+    assert.equal((await runtime.media.usage(target)).ready, true)
+    assert.equal((await runtime.media.usage(target)).working, 1)
+    assert.equal((await runtime.media.deleteMany([target]))[0]?.errorReason, 'mediaDeleteReferences')
+    const removed = await runtime.api.update({ model: 'articles', id: owner.id, locale: 'pl', expectedVersion: owner.version!, data: { illustration: null } })
+    const afterRemoval = await runtime.media.usage(target)
     assert.equal(afterRemoval.working, 0)
     assert(afterRemoval.historical > 0)
-    assert.equal((await cms.media.deleteMany([target]))[0]?.status, 'blocked')
-    await cms.api.delete({ model: 'articles', id: owner.id, expectedVersion: removed.version! })
-    assert((await cms.media.usage(target)).historical > 0)
-    assert.equal((await cms.media.deleteMany([target]))[0]?.status, 'blocked')
+    assert.equal((await runtime.media.deleteMany([target]))[0]?.status, 'blocked')
+    await runtime.api.delete({ model: 'articles', id: owner.id, expectedVersion: removed.version! })
+    assert((await runtime.media.usage(target)).historical > 0)
+    assert.equal((await runtime.media.deleteMany([target]))[0]?.status, 'blocked')
     const unreferenced = await upload('unreferenced.png')
     const unusedTarget = { model: 'assets', id: unreferenced.document.id }
-    assert.equal((await cms.media.deleteMany([unusedTarget]))[0]?.status, 'deleted')
-    assert.equal(await cms.media.stat(unusedTarget), null)
+    assert.equal((await runtime.media.deleteMany([unusedTarget]))[0]?.status, 'deleted')
+    assert.equal(await runtime.media.stat(unusedTarget), null)
     console.log('Media reference lifecycle passed: fail closed, reconcile, retained history, and unreferenced physical deletion.')
 
     const fixtureMedia = await upload('browser-fixture.png')
-    const category = await cms.api.create({ model: 'categories', data: { identifier: 'browser' } })
-    await cms.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
-    const other = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
-    const draft = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
-    const keyboardPublish = await cms.api.create({ model: 'articles', locale: 'pl', data: { title: 'Keyboard publish' } })
-    const english = await cms.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
-    const published = await cms.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
-    await cms.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
+    const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
+    await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
+    const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
+    const draft = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Original Polish', externalId: 'shared-base', seo: { metaTitle: 'Polish meta', canonicalUrl: 'https://example.test/base' }, illustration: { model: 'assets', assetId: fixtureMedia.document.id, framing: {} } } })
+    const keyboardPublish = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Keyboard publish' } })
+    const english = await runtime.api.createLocale({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: draft.version!, data: { title: 'Original English', seo: { metaTitle: 'English meta' } } })
+    const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
+    await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
     // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
     const fixtureAuthentication = {
@@ -72,7 +92,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       },
     }
 
-    const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
+    const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication })
     const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
     app.get('/dashboard/_assets/*', serveStatic({
       root: assets,
@@ -80,6 +100,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }), context => context.notFound())
     app.get('/dashboard/*', async context => context.html(await Bun.file(join(assets, 'index.html')).text()))
     const server = Bun.serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
+    if (workerEnvironment) workerEnvironment.CMS_BASE_URL = server.url.origin
     try {
       const job = Bun.spawn([process.execPath, join(import.meta.dir, 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
@@ -87,8 +108,53 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       })
       assert.equal(await job.exited, 0, 'Dashboard browser regression scenarios failed.')
     } finally { server.stop(true) }
-  } finally { await cms.close() }
+  } finally { globalThis.fetch = originalFetch; workerServer?.stop(true); await cms?.close() }
 })
+
+function createFixtureSanityStorage() {
+  const projectId = 'testproject', dataset = 'testdataset'
+  const assets = new Map<string, { document: Record<string, unknown>; bytes: Uint8Array }>()
+  const save = (bytes: Uint8Array, filename: string, contentType: string) => {
+    const hash = createHash('sha1').update(bytes).digest('hex')
+    const image = contentType.startsWith('image/')
+    const dimensions = image && contentType === 'image/png' && bytes.byteLength >= 24 ? `${readUInt32(bytes, 16)}x${readUInt32(bytes, 20)}` : '2x2'
+    const extension = contentType === 'image/jpeg' ? 'jpg' : contentType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin'
+    const assetId = image ? `image-${hash}-${dimensions}-${extension}` : `file-${hash}-${extension}`
+    const url = image ? `https://cdn.sanity.io/images/${projectId}/${dataset}/${hash}-${dimensions}.${extension}` : `https://cdn.sanity.io/files/${projectId}/${dataset}/${hash}.${extension}`
+    const document = { _id: assetId, _type: image ? 'sanity.imageAsset' : 'sanity.fileAsset', assetId: hash,
+      _createdAt: new Date().toISOString(), url, originalFilename: filename, mimeType: contentType, size: bytes.byteLength }
+    assets.set(assetId, { document, bytes: new Uint8Array(bytes) })
+    return document
+  }
+  const client: SanityStorageClient = { assets: { async upload(_type, body, options) {
+    const chunks: Uint8Array[] = []
+    for await (const chunk of body) chunks.push(new Uint8Array(chunk as Uint8Array))
+    const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0), bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    return save(bytes, options.filename, options.contentType)
+  } }, async getDocument(id) { return assets.get(id)?.document ?? null } }
+  const adapter = sanityStorage({ projectId, dataset, client, fetch: (async (input, init) => {
+    const value = [...assets.values()].find(item => item.document.url === String(input))
+    if (!value) return new Response(null, { status: 404 })
+    const range = new Headers(init?.headers).get('range')
+    if (!range) return new Response(Buffer.from(value.bytes), { headers: { 'content-length': String(value.bytes.byteLength) } })
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+    if (!match) return new Response(null, { status: 416 })
+    const start = Number(match[1]), end = Number(match[2]), bytes = value.bytes.slice(start, end + 1)
+    return new Response(Buffer.from(bytes), { status: 206, headers: { 'content-length': String(bytes.byteLength), 'content-range': `bytes ${start}-${end}/${value.bytes.byteLength}` } })
+  }) as typeof globalThis.fetch })
+  return { adapter, fetch: (fallback: typeof globalThis.fetch): typeof globalThis.fetch => (async (input, init) => {
+    const target = new URL(input instanceof Request ? input.url : String(input))
+    if (target.hostname === `${projectId}.api.sanity.io`) {
+      const bytes = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer())
+      const filename = target.searchParams.get('filename') ?? 'asset.bin'
+      const contentType = new Headers(init?.headers).get('content-type') ?? 'application/octet-stream'
+      return Response.json({ document: save(bytes, filename, contentType) }, { status: 201 })
+    }
+    return fallback(input, init)
+  }) as typeof globalThis.fetch }
+}
 
 function fixturePng(): Buffer {
   const chunk = (name: string, data: Buffer) => {
@@ -111,4 +177,8 @@ function crc32(data: Buffer): number {
     for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
   }
   return (crc ^ 0xffffffff) >>> 0
+}
+
+function readUInt32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset]! << 24) | (bytes[offset + 1]! << 16) | (bytes[offset + 2]! << 8) | bytes[offset + 3]!) >>> 0
 }

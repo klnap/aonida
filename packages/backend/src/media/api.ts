@@ -135,7 +135,9 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     const object = await queryMedia().findObject(input)
     const intent = object?.uploadIntent
     verifyTicket(input.ticket, intent?.ticketHash)
-    if (!object || object.state !== 'staged' || !intent || intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol || intent.status !== 'pending') throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+    const activeIntent = object?.state === 'staged' && ['pending', 'claimed'].includes(intent?.status ?? '')
+    const completedIntent = object?.state === 'ready' && intent?.status === 'completed'
+    if (!object || !intent || (!activeIntent && !completedIntent) || intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
     const claims = await verifySanityUploadTicket(input.ticket, uploadTransport.secret, { audience: uploadEndpoint() })
     if (claims.collection !== input.model || claims.nonce !== intent.nonce || claims.subject !== intent.subject || claims.claimEndpoint !== intent.claimEndpoint || claims.filename !== intent.filename || claims.mimeType !== intent.contentType || claims.size !== intent.size) throw new OperationError('INVALID_OPERATION', 'The upload ticket does not match the persisted intent.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (Date.parse(intent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has expired.', { errorReason: 'mediaUploadIntentExpired' })
@@ -145,18 +147,25 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const journal = dbMedia(db)
       const current = await journal.lockObject(input)
       verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
-      if (!current?.uploadIntent || current.uploadIntent.status !== 'pending' || Date.parse(current.uploadIntent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has already been claimed, cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
-      await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, status: 'claimed' } })
+      const currentActive = current?.state === 'staged' && ['pending', 'claimed'].includes(current.uploadIntent?.status ?? '')
+      const currentCompleted = current?.state === 'ready' && current.uploadIntent?.status === 'completed'
+      if (!current?.uploadIntent || (!currentActive && !currentCompleted) || Date.parse(current.uploadIntent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+      if (current.uploadIntent.status === 'pending') await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, status: 'claimed' } })
     })
   }
-  const cancelUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<void> => {
+  const cancelUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<boolean> => {
     checkIdentity(input)
-    await transaction(async (_tx, db) => {
+    return transaction(async (_tx, db) => {
       const journal = dbMedia(db)
       const object = await journal.lockObject(input)
       verifyTicket(input.ticket, object?.uploadIntent?.ticketHash)
       if (!object?.uploadIntent) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
-      if (['pending', 'claimed'].includes(object.uploadIntent.status) && object.state === 'staged') await journal.updateUploadIntent({ ...input, intent: { ...object.uploadIntent, status: 'cancelled' } })
+      if (object.uploadIntent.status === 'cancelled') return true
+      if (['pending', 'claimed'].includes(object.uploadIntent.status) && object.state === 'staged') {
+        await journal.updateUploadIntent({ ...input, intent: { ...object.uploadIntent, status: 'cancelled' } })
+        return true
+      }
+      return false
     })
   }
   const completeUploadTransfer = async (input: MediaIdentity & { ticket: string; receipt: string; subject: string }) => {
@@ -174,7 +183,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     if (adapter.id !== initial.storage || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
     const receiptHash = createHash('sha256').update(input.receipt).digest('hex')
     if (intent.status === 'completed') {
-      if (intent.receiptHash !== receiptHash) throw new OperationError('INVALID_OPERATION', 'A different upload receipt was already finalized.', { errorReason: 'mediaUploadCompletionInvalid' })
+      if (intent.receiptHash !== receiptHash && intent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The receipt identifies a different provider object than the completed upload.', { errorReason: 'mediaUploadCompletionInvalid' })
       const document = await assertDocument(input.model, input.id)
       const metadata = await adapter.stat(initial.objectKey)
       if (document && metadata) return { document, file: enrich(metadata) }
@@ -214,6 +223,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const reserved = await journal.lockObject(reference)
       verifyTicket(input.ticket, reserved?.uploadIntent?.ticketHash)
       if (!reserved?.uploadIntent || reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed') throw new OperationError('INVALID_OPERATION', 'The upload intent is no longer active.', { errorReason: 'mediaUploadIntentUnavailable' })
+      if (reserved.uploadIntent.providerObjectKey && reserved.uploadIntent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'A different provider object was already verified for this upload intent.', { errorReason: 'mediaUploadCompletionInvalid' })
       await journal.updateUploadIntent({ ...reference, intent: { ...reserved.uploadIntent, providerObjectKey: objectKey, receiptHash } })
     })
     activeUploads.add(input.id)

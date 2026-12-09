@@ -1513,7 +1513,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required.')
       context.header('Cache-Control', 'private, no-store')
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
-        contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: principal.id, origin: options.origin ?? '' }), 201)
+        contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: principal.id, origin: options.origin ?? context.req.header('origin') ?? '' }), 201)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1522,9 +1522,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['ticket'])
       const ticket = requiredString(body.ticket, 'ticket')
-      await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
+      const cancelled = await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
       context.header('Cache-Control', 'private, no-store')
-      return context.json({ ok: true })
+      return context.json({ ok: true, cancelled })
     } catch (error) { return handleError(context, error) }
   })
 

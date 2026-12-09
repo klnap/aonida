@@ -106,10 +106,11 @@ try {
     const bytes = new Uint8Array(await response.arrayBuffer())
     return btoa(String.fromCharCode(...bytes))
   }, ids.media)
-  const queueUpload = page.waitForResponse(response => response.url().includes('/api/admin/models/assets/assets?') && response.request().method() === 'POST')
+  const queueUpload = page.waitForResponse(response => response.request().method() === 'POST' && (
+    response.url().includes('/api/admin/models/assets/assets?') || response.url().includes('/api/admin/media/upload-intents/assets/') && response.url().endsWith('/finalize')))
   await page.getByLabel('Choose files to upload').setInputFiles({ name: 'queue-upload.png', mimeType: 'image/png', buffer: Buffer.from(queueFile, 'base64') })
   const queueResponse = await queueUpload
-  assert.equal(queueResponse.status(), 201, 'The native upload queue should register the uploaded asset.')
+  assert([200, 201].includes(queueResponse.status()), 'The upload queue should register the uploaded asset.')
   await page.getByRole('status').filter({ hasText: '1 of 1 uploaded' }).waitFor()
   await page.getByText('Complete', { exact: true }).waitFor()
   await button('Done').click()

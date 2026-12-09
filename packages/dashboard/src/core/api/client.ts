@@ -398,7 +398,7 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents`, 'POST', input, isDocumentResult)
   }
 
-  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void } = {}): Promise<DashboardDocumentResult> {
+  async uploadAsset(model: string, file: File, kind?: MediaKind, kinds?: readonly MediaKind[], options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void; onTransfer?: (transfer: UploadTransfer) => void; transfer?: UploadTransfer } = {}): Promise<DashboardDocumentResult> {
     const params = new URLSearchParams({ filename: file.name })
     if (kind) params.set('kind', kind)
     if (kinds?.length) params.set('kinds', kinds.join(','))
@@ -407,10 +407,11 @@ export class DashboardClient {
       return this.#request(path, options.signal, isDocumentResult, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file })
     }
     if (this.#uploadTransportConfigured) {
-      const transfer = await this.#request('/media/upload-intents', options.signal, isUploadTransfer, {
+      const transfer = options.transfer ?? await this.#request('/media/upload-intents', options.signal, isUploadTransfer, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model, filename: file.name, contentType: file.type || 'application/octet-stream', size: file.size }),
       })
+      options.onTransfer?.(transfer)
       return this.#sendUpload(transfer.endpoint, file, options.signal, options.onProgress, transfer)
     }
     return this.#sendUpload(`${this.#baseUrl}${path}`, file, options.signal, options.onProgress)
@@ -433,8 +434,11 @@ export class DashboardClient {
       request.onerror = () => { finish(); reject(new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')) }
       request.onabort = () => {
         finish()
-        if (transfer) void this.#cancelUploadTransfer(transfer).catch(() => undefined)
-        reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        if (transfer) {
+          void this.#cancelUploadTransfer(transfer).then(cancelled => {
+            reject(cancelled ? new DOMException('The upload was cancelled.', 'AbortError') : new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.'))
+          }, () => reject(new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')))
+        } else reject(new DOMException('The upload was cancelled.', 'AbortError'))
       }
       request.onload = () => {
         finish()
@@ -460,7 +464,15 @@ export class DashboardClient {
         onProgress?.(file.size, file.size)
         resolve(body)
       }
-      if (signal?.aborted) { finish(); reject(new DOMException('The upload was cancelled.', 'AbortError')); return }
+      if (signal?.aborted) {
+        finish()
+        if (transfer) void this.#cancelUploadTransfer(transfer).then(cancelled => reject(cancelled
+          ? new DOMException('The upload was cancelled.', 'AbortError')
+          : new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.')),
+        () => reject(new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')))
+        else reject(new DOMException('The upload was cancelled.', 'AbortError'))
+        return
+      }
       signal?.addEventListener('abort', abort, { once: true })
       request.send(file)
     })
@@ -473,8 +485,18 @@ export class DashboardClient {
         accept: 'application/json', 'content-type': file.type || 'application/octet-stream', ...(transfer ? { authorization: `Bearer ${transfer.ticket}` } : {}),
       }, body: file, ...(signal ? { signal } : {}) })
     } catch (error) {
-      if (transfer && signal?.aborted) void this.#cancelUploadTransfer(transfer)
-      if (signal?.aborted) throw error
+      if (signal?.aborted) {
+        if (transfer) {
+          try {
+            if (await this.#cancelUploadTransfer(transfer)) throw new DOMException('The upload was cancelled.', 'AbortError')
+            throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'The upload may have completed before cancellation. Retry to recover the same asset.')
+          } catch (cancelError) {
+            if (cancelError instanceof DOMException || cancelError instanceof DashboardRequestError) throw cancelError
+            throw new DashboardRequestError(0, 'UPLOAD_OUTCOME_UNKNOWN', 'Cancellation could not be confirmed. Retry to recover the same asset.')
+          }
+        }
+        throw error
+      }
       throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.')
     }
     const body: unknown = await response.json().catch(() => undefined)
@@ -493,10 +515,11 @@ export class DashboardClient {
     return body
   }
 
-  #cancelUploadTransfer(transfer: UploadTransfer): Promise<unknown> {
-    return this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/cancel`, undefined,
-      (value): value is { ok: true } => isRecord(value) && value.ok === true,
+  async #cancelUploadTransfer(transfer: UploadTransfer): Promise<boolean> {
+    const result = await this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/cancel`, undefined,
+      (value): value is { ok: true; cancelled: boolean } => isRecord(value) && value.ok === true && typeof value.cancelled === 'boolean',
       { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }) })
+    return result.cancelled
   }
 
   async #finalizeUpload(transfer: UploadTransfer, receipt: string): Promise<DashboardDocumentResult> {
