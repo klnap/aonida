@@ -203,6 +203,14 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string' || !isDateTime(value)) throw invalid(path, 'expected an ISO date-time with a timezone', { reason: 'invalidDateTime' })
       break
     case 'json':
+      if (field.type === 'polymorphicRelationship') {
+        const values = field.hasMany ? value : [value]
+        if (!Array.isArray(values) || values.length > 1000 || values.some(item => !isRecord(item) || Object.keys(item).some(key => key !== 'model' && key !== 'id') || typeof item.model !== 'string' || !field.targets?.includes(item.model) || typeof item.id !== 'string')) throw invalid(path, 'expected references to configured models and valid document IDs', { reason: 'invalidReferenceShape' })
+        for (const [index, item] of values.entries()) assertPrefixedId((item as Record<string, unknown>).id as string, 'doc', `${path}[${index}]`)
+        const unique = values.map(item => `${(item as Record<string, unknown>).model}/${(item as Record<string, unknown>).id}`)
+        if (new Set(unique).size !== unique.length) throw invalid(path, 'polymorphic relationship targets must be unique', { reason: 'duplicateReference' })
+        return validateCustomValue(field, (field.hasMany ? values : values[0] ?? null) as JsonValue, path, options)
+      }
       if (field.type === 'assetUsage') {
         try {
           const usage = normalizeAssetUsage(value)

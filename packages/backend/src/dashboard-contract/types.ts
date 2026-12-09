@@ -31,6 +31,7 @@ export interface DashboardField {
   }
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
   readonly relationTo?: string
+  readonly targets?: readonly string[]
   readonly hasMany?: boolean
   readonly assignment?: 'non-overlapping'
   readonly min?: number

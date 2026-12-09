@@ -244,6 +244,12 @@ export interface RelationshipField extends FieldBase<'relationship'> {
   readonly assignment?: 'non-overlapping'
 }
 
+/** A relationship whose target model is selected per value; targets are still checked by the Operations Engine. */
+export interface PolymorphicRelationshipField extends FieldBase<'polymorphicRelationship'> {
+  readonly targets: readonly string[]
+  readonly hasMany?: boolean
+}
+
 export interface CustomField extends FieldBase {
   readonly type: string
   readonly min?: number
@@ -275,6 +281,7 @@ export interface CustomField extends FieldBase {
   readonly fields?: readonly Field[]
   readonly blocks?: readonly (Block | string)[]
   readonly relationTo?: string
+  readonly targets?: readonly string[]
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
@@ -333,6 +340,7 @@ export type Field =
   | ArrayField
   | BlocksField
   | RelationshipField
+  | PolymorphicRelationshipField
   | CustomField
 
 export interface BaseModel {

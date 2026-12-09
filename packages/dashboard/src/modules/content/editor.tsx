@@ -2622,6 +2622,8 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
   ))
   if (field.type === 'relationship' && !CustomEditor) return <RelationshipEditor field={field}
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
+  if (field.type === 'polymorphicRelationship' && !CustomEditor) return <PolymorphicRelationshipEditor field={field}
+    client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
   const surface = layout(CustomEditor ? <Controller control={control} name={name} render={({ field: input }) =>
       <CustomEditor field={field} model={modelId} locale={field.localized ? locale : undefined} disabled={disabled}
         value={input.value as JsonValue | undefined} inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur}
@@ -3336,6 +3338,37 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
     getCurrent={() => getValues(field.name)} onChange={input.onChange} renderSurface={renderSurface}
     fieldName={field.name} transferScope={transferScope} {...(field.assignment ? { assignment: field.assignment } : {})} canWrite={() => !hasUnparsedField({ field: getFieldState(field.name).error })}
     onCreate={id => input.onChange(id)} />
+}
+
+function PolymorphicRelationshipEditor({ field, client, locale, disabled, describedBy, invalid, renderSurface }: {
+  field: DashboardField; client: DashboardClient; locale?: string | undefined; disabled: boolean
+  describedBy?: string | undefined; invalid?: boolean | undefined
+  renderSurface(content: ReactNode, wide: boolean): ReactNode
+}) {
+  const { t } = useTranslation('dashboard')
+  const { control } = useFormContext<FieldValues>()
+  const { field: input } = useController({ control, name: field.name })
+  const targets = field.targets ?? []
+  const stored = Array.isArray(input.value) ? input.value.filter(value => value && typeof value === 'object' && typeof value.model === 'string' && typeof value.id === 'string') as { model: string; id: string }[]
+    : input.value && typeof input.value === 'object' && typeof input.value.model === 'string' && typeof input.value.id === 'string' ? [input.value as { model: string; id: string }] : []
+  const [selectedModel, setSelectedModel] = useState(stored[0]?.model && targets.includes(stored[0].model) ? stored[0].model : targets[0] ?? '')
+  const selectedIds = stored.filter(reference => reference.model === selectedModel).map(reference => reference.id)
+  const transferScope = field.name.split('.').some(segment => /^\d+$/.test(segment)) ? undefined
+    : field.localized ? 'localized' : 'shared'
+  return <div className="grid gap-2">
+    <Select value={selectedModel} onValueChange={setSelectedModel} disabled={disabled}>
+      <Select.Trigger aria-label={t('editor.relationships.link.collection')}><Select.Value /></Select.Trigger>
+      <Select.Content>{targets.map(target => <Select.Item key={target} value={target}>{target}</Select.Item>)}</Select.Content>
+    </Select>
+    {selectedModel && <RelationshipPicker client={client} model={selectedModel} label={field.label ?? selectedModel} inputId={`field-${field.path}`} describedBy={describedBy} invalid={invalid}
+      locale={locale} multiple={field.hasMany} ordered={field.hasMany} disabled={disabled} value={field.hasMany ? selectedIds : selectedIds[0] ?? null}
+      onChange={value => {
+        const ids = Array.isArray(value) ? value : value ? [value] : []
+        if (field.hasMany) input.onChange([...stored.filter(reference => reference.model !== selectedModel), ...ids.map(id => ({ model: selectedModel, id }))])
+        else input.onChange(ids[0] ? { model: selectedModel, id: ids[0] } : null)
+      }}
+      fieldName={field.name} transferScope={transferScope} renderSurface={renderSurface} />}
+  </div>
 }
 
 const FieldFailures = createContext<ReadonlyMap<string, FieldIssue | DashboardRequestError>>(new Map())

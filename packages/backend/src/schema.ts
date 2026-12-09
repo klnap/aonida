@@ -57,6 +57,7 @@ export interface CompiledField {
   readonly currencies?: readonly string[]
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
+  readonly targets?: readonly string[]
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
@@ -189,6 +190,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     if (field.type === 'relationship' && field.relationTo && !modelIds.has(field.relationTo)) {
       fail('INVALID_FIELD', `Relationship "${model.id}.${field.path}" targets unknown model "${field.relationTo}".`)
     }
+    if (field.type === 'polymorphicRelationship') for (const target of field.targets ?? []) if (!modelIds.has(target)) fail('INVALID_FIELD', `Polymorphic relationship "${model.id}.${field.path}" targets unknown model "${target}".`)
     if (field.type === 'relationship' && field.assignment === 'non-overlapping' && !compiledModels.some(target => target.id === field.relationTo && target.hierarchy)) {
       fail('INVALID_FIELD', `Non-overlapping relationship "${model.id}.${field.path}" must target a hierarchy-enabled collection.`)
     }
@@ -370,6 +372,7 @@ function compileField(
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
     } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
+    ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),

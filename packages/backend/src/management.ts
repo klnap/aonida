@@ -228,6 +228,7 @@ export interface ManagementFieldSchema {
   readonly currencies?: readonly string[]
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly relationTo?: string
+  readonly targets?: readonly string[]
   readonly cardinality?: 'one' | 'many'
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
@@ -733,6 +734,7 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
+    ...(field.targets ? { targets: [...field.targets], cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),
     ...(field.excludedRichTextFeatures ? { excludedRichTextFeatures: [...field.excludedRichTextFeatures] } : {}),
     ...(field.content ? { content: managementContentAccess(field.content) } : {}),
