@@ -132,6 +132,8 @@ Future publication, unpublication, and publication windows use the existing publ
 
 Multi-document editorial changes use the native Content Releases workspace and reuse each model's publication operations. See [Content releases](docs/content-releases.md) for version binding, atomicity, authorization, scheduling, and supported reference combinations.
 
+The native Content Calendar projects publication schedules, window boundaries and scheduled Content Releases into month, week and agenda views. It does not own scheduling state. See [Content Calendar](docs/content-calendar.md) for range queries, timezone behavior and authorization integration requirements.
+
 Use a scoped key from **Account → Access tokens** in `AONIDA_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
 
 ```sh

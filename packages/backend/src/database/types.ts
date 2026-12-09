@@ -433,6 +433,7 @@ export interface PublicationScheduleDatabaseOperations {
   create(input: Omit<StoredPublicationSchedule, 'createdAt' | 'updatedAt' | 'version' | 'lastPhase'>): Promise<StoredPublicationSchedule>
   get(id: string): Promise<StoredPublicationSchedule | null>
   list(input: { readonly limit: number; readonly before?: string; readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }): Promise<readonly StoredPublicationSchedule[]>
+  listRange(input: { readonly from: string; readonly to: string; readonly limit: number }): Promise<readonly StoredPublicationSchedule[]>
   claim(input: { readonly id: string; readonly phase: 'publish' | 'unpublish'; readonly executionId: string; readonly now: string }): Promise<StoredPublicationSchedule | null>
   update(input: { readonly id: string; readonly expectedVersion: number; readonly status: PublicationScheduleStatus; readonly startsAt?: string; readonly endsAt?: string | null; readonly startExecutionId?: string | null; readonly endExecutionId?: string | null; readonly generation?: number; readonly publishedHash?: string | null; readonly endImpactTokens?: readonly { readonly locale?: string; readonly token: string }[] | null; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredPublicationSchedule | null>
   cancel(input: { readonly id: string; readonly expectedVersion: number }): Promise<StoredPublicationSchedule | null>
@@ -479,6 +480,7 @@ export interface ContentReleaseDatabaseOperations {
   create(input: Omit<StoredContentRelease, 'createdAt' | 'updatedAt' | 'version'>): Promise<StoredContentRelease>
   get(id: string): Promise<StoredContentRelease | null>
   list(input: { readonly limit: number; readonly before?: string; readonly status?: ContentReleaseStatus; readonly createdBy?: string }): Promise<readonly StoredContentRelease[]>
+  listScheduledRange(input: { readonly from: string; readonly to: string; readonly limit: number }): Promise<readonly StoredContentRelease[]>
   update(input: { readonly id: string; readonly expectedVersion: number; readonly name?: string; readonly description?: string | null; readonly entries?: readonly StoredContentReleaseEntry[]; readonly status?: ContentReleaseStatus; readonly scheduledAt?: string | null; readonly timeZone?: string | null; readonly executionId?: string | null; readonly history?: readonly ContentReleaseExecutionRecord[]; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredContentRelease | null>
   claim(input: { readonly id: string; readonly expectedVersion: number; readonly executionId: string }): Promise<StoredContentRelease | null>
 }

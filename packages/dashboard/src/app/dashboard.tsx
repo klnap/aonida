@@ -82,6 +82,7 @@ import { JobsSettings, SchedulesSettings } from '../modules/settings/jobs-settin
 import { PublicationSchedulesSettings } from '../modules/settings/publication-schedules-settings.js'
 import { ContentReleasesSettings } from '../modules/settings/content-releases-settings.js'
 import { SchedulingSettings } from '../modules/settings/scheduling-settings.js'
+import { ContentCalendar } from '../modules/content/content-calendar.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../core/navigation/dashboard-routes.js'
 import { compileDashboardNavigation, dashboardDestinationKey } from '../core/navigation/dashboard-navigation.js'
@@ -270,6 +271,7 @@ const schedulesPage: DashboardPage = { id: 'settings-schedules', path: '/setting
 const schedulingSettingsPage: DashboardPage = { id: 'settings-scheduling', path: '/settings/scheduling', label: 'Scheduling', labelKey: 'settings.scheduling.title', icon: dashboardIcons.navigation.recent, component: SchedulingSettings, settings: { group: 'system' } }
 const publicationSchedulesPage: DashboardPage = { id: 'settings-publication-schedules', path: '/settings/publication-schedules', label: 'Publication schedules', labelKey: 'publishing.scheduleOverview', icon: dashboardIcons.navigation.recent, component: PublicationSchedulesSettings, settings: { group: 'system' } }
 const contentReleasesPage: DashboardPage = { id: 'content-releases', path: '/releases', label: 'Content Releases', labelKey: 'settings.contentReleases.title', icon: dashboardIcons.navigation.recent, component: ContentReleasesSettings }
+const contentCalendarPage: DashboardPage = { id: 'content-calendar', path: '/content-calendar', label: 'Content Calendar', labelKey: 'calendar.title', icon: dashboardIcons.navigation.calendar, component: ContentCalendar }
 const DashboardConfigurationContext = createContext<{
   home?: ComponentType | undefined
   navigation?: DashboardNavigation | undefined
@@ -329,7 +331,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, settingsPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage], [configuration.pages])
+  const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage], [configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])

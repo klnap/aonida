@@ -556,6 +556,100 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return context.json({ contractVersion: 1, defaultTimeZone: project.defaultSchedulingTimeZone ?? null })
     } catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/editorial-calendar', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const actorId = humanIssuer()
+      const params = requireSearch(context.req.url, ['from', 'to', 'model', 'locale', 'type', 'status'])
+      const from = params.get('from'), to = params.get('to')
+      const start = from ? Date.parse(from) : NaN, end = to ? Date.parse(to) : NaN
+      if (!from || !to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 62 * 86400000 || new Date(start).toISOString() !== from || new Date(end).toISOString() !== to) {
+        throw new OperationError('QUERY_VALIDATION_ERROR', 'Calendar range must be a canonical UTC interval of at most 62 days.')
+      }
+      const type = params.get('type') ?? undefined
+      if (type && !['publish', 'unpublish', 'release'].includes(type)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown calendar event type.')
+      const requestedStatus = params.get('status') ?? undefined
+      if (requestedStatus && !['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying', 'draft', 'executing', 'archived'].includes(requestedStatus)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown calendar status.')
+      if ((params.get('model')?.length ?? 0) > 128 || (params.get('locale') && !/^[A-Za-z0-9-]{2,35}$/.test(params.get('locale')!))) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid calendar model or locale filter.')
+      const schedules = await runtime.database?.publicationSchedules?.listRange({ from, to, limit: 1000 }) ?? []
+      const releases = await runtime.database?.contentReleases?.listScheduledRange({ from, to, limit: 1000 }) ?? []
+      const readableModels = new Map<string, Promise<boolean>>()
+      const readableFields = new Map<string, Promise<boolean>>()
+      const canReadDocument = async (modelId: string, locales: readonly string[]) => {
+        if (locales.some(locale => !/^[A-Za-z0-9-]{2,35}$/.test(locale))) return false
+        let readable = readableModels.get(modelId)
+        if (!readable) {
+          const resource = modelId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+          readable = Promise.all([runtime.accessManagement.canUser(actorId, 'documents:read'), runtime.accessManagement.canUser(actorId, `model.${resource}:read`)]).then(([documents, model]) => documents && model)
+          readableModels.set(modelId, readable)
+        }
+        // The current grant engine has model and field permissions; locale-scoped reads are an AUTH integration seam.
+        return readable
+      }
+      const documentProjections = new Map<string, Promise<{ exists: boolean; title?: string }>>()
+      const authorizedDocumentProjection = async (modelId: string, documentId: string, locale?: string) => {
+        const key = `${modelId}\0${documentId}\0${locale ?? ''}`
+        const existing = documentProjections.get(key)
+        if (existing) return existing
+        const pending = (async (): Promise<{ exists: boolean; title?: string }> => {
+        const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+        if (!model || !await canReadDocument(modelId, locale ? [locale] : [])) return { exists: false }
+        const document = await runtime.api.findById({ model: modelId, id: documentId, ...(locale ? { locale } : {}), stage: 'draft' })
+        if (!document) return { exists: false }
+        const titleField = model.fields.find(field => field.name === model.search?.titleField) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string')
+        const titlePermission = titleField && `field.${resourceField(modelId)}.${resourceField(titleField.name)}:read`
+        if (titlePermission && !readableFields.has(titlePermission)) readableFields.set(titlePermission, runtime.accessManagement.canUser(actorId, titlePermission))
+        const title = titleField && titlePermission && await readableFields.get(titlePermission) && typeof document[titleField.name] === 'string'
+          ? String(document[titleField.name]) : undefined
+        return { exists: true, ...(title ? { title } : {}) }
+        })()
+        documentProjections.set(key, pending)
+        return pending
+      }
+      const canManageAny = await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')
+      const canManageReleases = await runtime.accessManagement.canUser(actorId, 'documents:write')
+      const events: import('@aonida/backend/dashboard-contract').DashboardCalendarEvent[] = []
+      const scheduleEvents = await mapLimit(schedules, 24, async schedule => {
+        if (schedule.createdBy !== actorId && !canManageAny) return []
+        if (params.get('model') && schedule.model !== params.get('model')) return []
+        if (!await canReadDocument(schedule.model, schedule.locales)) return []
+        const scheduleScopes: readonly (string | undefined)[] = schedule.locales.length ? schedule.locales : [undefined]
+        const projections = await Promise.all(scheduleScopes.map(locale => authorizedDocumentProjection(schedule.model, schedule.documentId, locale)))
+        if (projections.some(projection => !projection.exists)) return []
+        const locales = params.get('locale') ? schedule.locales.filter(locale => locale === params.get('locale')) : schedule.locales
+        if (params.get('locale') && !locales.length) return []
+        const titleIndex = schedule.locales.length ? scheduleScopes.indexOf(locales[0] ?? schedule.locales[0]!) : 0
+        const documentTitle = projections[titleIndex]?.title
+        const title = documentTitle || `${schedule.model} · ${schedule.documentId}`
+        const phases = [{ at: schedule.startsAt, type: schedule.action, boundary: 'start' as const }, ...(schedule.action === 'publish' && schedule.endsAt ? [{ at: schedule.endsAt, type: 'unpublish' as const, boundary: 'end' as const }] : [])]
+        return phases.filter(phase => phase.at >= from && phase.at < to && (!type || type === phase.type) && (!requestedStatus || requestedStatus === schedule.status))
+          .map(phase => ({ id: `schedule:${schedule.id}:${phase.boundary}`, type: phase.type, title, at: phase.at, timeZone: schedule.timeZone, status: schedule.status,
+            models: [schedule.model], locales, scheduleId: schedule.id, version: schedule.version, model: schedule.model, documentId: schedule.documentId, ...(documentTitle ? { documentTitle } : {}), boundary: phase.boundary }))
+      })
+      events.push(...scheduleEvents.flat())
+      const releaseEvents = await mapLimit(releases, 24, async release => {
+        if (release.createdBy !== actorId && !canManageReleases) return undefined
+        if (!release.scheduledAt || !release.timeZone || release.status === 'draft' || !release.entries.length) return undefined
+        if (requestedStatus && requestedStatus !== release.status || type && type !== 'release') return undefined
+        const visibleEntries = []
+        for (const entry of release.entries) {
+          if (!await canReadDocument(entry.model, entry.locales)) return undefined
+          const scopes = entry.locales.length ? entry.locales : [undefined]
+          const projections = await Promise.all(scopes.map(locale => authorizedDocumentProjection(entry.model, entry.documentId, locale)))
+          if (projections.some(projection => !projection.exists)) return undefined
+          visibleEntries.push(entry)
+        }
+        // Release metadata is visible only when every underlying operation is readable.
+        if (visibleEntries.length !== release.entries.length || params.get('model') && !visibleEntries.some(entry => entry.model === params.get('model')) || params.get('locale') && !visibleEntries.some(entry => entry.locales.includes(params.get('locale')!))) return undefined
+        return { id: `release:${release.id}`, type: 'release' as const, title: release.name, at: release.scheduledAt, timeZone: release.timeZone,
+          status: release.status, version: release.version, models: [...new Set(visibleEntries.map(entry => entry.model))], locales: [...new Set(visibleEntries.flatMap(entry => entry.locales))], releaseId: release.id }
+      })
+      events.push(...releaseEvents.filter((event): event is NonNullable<typeof event> => Boolean(event)))
+      events.sort((left, right) => left.at.localeCompare(right.at) || left.id.localeCompare(right.id))
+      const project = await runtime.project.get()
+      return context.json({ contractVersion: 1, defaultTimeZone: project.defaultSchedulingTimeZone ?? null, events })
+    } catch (error) { return handleError(context, error) }
+  })
   app.post('/api/admin/management/v1/schedules', async context => {
     try {
       const input = await managementBody(context.req.raw, 'jobScheduleCreate')
@@ -2987,6 +3081,18 @@ function requireSearch(url: string, allowed: readonly string[]): URLSearchParams
     throw new OperationError('INVALID_OPERATION', 'Unknown or duplicate query parameter.')
   }
   return params
+}
+function resourceField(value: string): string { return value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-') }
+async function mapLimit<T, R>(values: readonly T[], limit: number, map: (value: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(values.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, async () => {
+    while (next < values.length) {
+      const index = next++
+      results[index] = await map(values[index]!)
+    }
+  }))
+  return results
 }
 function optionalQueryInt(params: URLSearchParams, key: string): number | undefined {
   const value = params.get(key)

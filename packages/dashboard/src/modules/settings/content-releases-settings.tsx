@@ -31,6 +31,13 @@ export function ContentReleasesSettings() {
   const releases = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => client.listContentReleases({ limit: 50 }, signal), refetchInterval: 5000 })
   const models = (bootstrap.data?.models ?? []).filter(model => model.publishing && !model.upload)
   const [selected, setSelected] = useState<DashboardContentRelease>()
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('releaseId')
+    if (!id) return
+    const controller = new AbortController()
+    void client.getContentRelease(id, controller.signal).then(setSelected, () => undefined)
+    return () => controller.abort()
+  }, [client])
   const [editingId, setEditingId] = useState<string>()
   const [editingVersion, setEditingVersion] = useState<number>()
   const [name, setName] = useState('')

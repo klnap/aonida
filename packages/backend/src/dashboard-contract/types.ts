@@ -110,6 +110,26 @@ export interface DashboardContentRelease {
   readonly history?: readonly { readonly id: string; readonly status: 'running' | 'succeeded' | 'failed' | 'conflict' | 'cancelled'; readonly startedAt: string; readonly completedAt?: string; readonly error?: { readonly code: string; readonly message: string } }[]
 }
 
+export type DashboardCalendarEventType = 'publish' | 'unpublish' | 'release'
+export type DashboardCalendarEventStatus = DashboardPublicationScheduleStatus | DashboardContentReleaseStatus
+export interface DashboardCalendarEvent {
+  readonly id: string
+  readonly type: DashboardCalendarEventType
+  readonly title: string
+  readonly at: string
+  readonly timeZone: string
+  readonly status: DashboardCalendarEventStatus
+  readonly models: readonly string[]
+  readonly locales: readonly string[]
+  readonly scheduleId?: string
+  readonly releaseId?: string
+  readonly model?: string
+  readonly documentId?: string
+  readonly documentTitle?: string
+  readonly boundary?: 'start' | 'end'
+  readonly version?: number
+}
+
 export interface DashboardDisplayText {
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText

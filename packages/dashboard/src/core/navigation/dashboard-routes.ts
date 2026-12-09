@@ -27,6 +27,7 @@ export const dashboardReservedSegments = [
   'media',
   'trash',
   'content-health',
+  'content-calendar',
   'ui-playground',
   'settings',
   'account',

@@ -37,6 +37,7 @@ export const idParam = { name: 'id', description: 'Logical document ID (singleto
 
 
 export const managementOperations: readonly ManagementOperation[] = [
+  { id: 'listEditorialCalendar', access: { permission: 'human' }, method: 'get', path: '/editorial-calendar', summary: 'Read authorized editorial schedule projections for a bounded date range.', query: [q('from', { type: 'string', format: 'date-time' }), q('to', { type: 'string', format: 'date-time' }), q('model', str), q('locale', str), q('type', { enum: ['publish', 'unpublish', 'release'] }), q('status', { enum: ['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying', 'draft', 'executing', 'archived'] })], response: 'EditorialCalendarResponse' },
   { id: 'getSchedulingSettings', access: { permission: 'scheduling-settings:read' }, method: 'get', path: '/scheduling-settings', summary: 'Read project scheduling defaults.', response: 'SchedulingSettingsResponse' },
   { id: 'updateSchedulingSettings', access: { permission: 'scheduling-settings:write' }, method: 'put', path: '/scheduling-settings', summary: 'Update the project default scheduling time zone for new schedules.', input: 'schedulingSettingsUpdate', response: 'SchedulingSettingsResponse' },
   { id: 'getProject', access: { permission: 'schema:read' }, method: 'get', path: '/project', summary: 'Project state, locale registry and supported operation names.', response: 'ProjectResponse' },

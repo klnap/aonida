@@ -37,6 +37,7 @@ export const managementCapabilities = [
   'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
   'jobs.list', 'jobs.get', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
   'publicationSchedules.list', 'publicationSchedules.get', 'publicationSchedules.create', 'publicationSchedules.update', 'publicationSchedules.cancel', 'publicationSchedules.retry',
+  'editorialCalendar.list',
   'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
@@ -57,6 +58,11 @@ export interface ManagementProjectResponse {
   readonly contractVersion: 1
   readonly project: ManagementProjectSummary
   readonly capabilities: readonly ManagementCapability[]
+}
+export interface ManagementEditorialCalendarResponse {
+  readonly contractVersion: 1
+  readonly defaultTimeZone: string | null
+  readonly events: readonly import('./dashboard-contract/types.js').DashboardCalendarEvent[]
 }
 
 export interface ManagementAccessRole {

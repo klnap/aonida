@@ -36,6 +36,8 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'publication:schedule-manage': return t('account.tokens.permission.manageOwnSchedules')
     case 'publication:schedule-manage-any': return t('account.tokens.permission.manageAllSchedules')
     case 'publication:schedule-retry': return t('account.tokens.permission.retrySchedules')
+    case 'scheduling-settings:read': return t('account.tokens.permission.schedulingSettingsRead')
+    case 'scheduling-settings:write': return t('account.tokens.permission.schedulingSettingsWrite')
     case 'revisions:read': return t('account.tokens.permission.revisionsRead')
     case 'revisions:restore': return t('account.tokens.permission.revisionsRestore')
     case 'references:read': return t('account.tokens.permission.referencesRead')
