@@ -2762,6 +2762,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
       // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
       // The Dashboard scopes ordinary-user Trash to one authorized model at a time.
       trash: grants.includes('trash:read') && grants.includes('trash:write') &&
+        grants.includes('references:read') &&
         grants.includes(`model.${modelSegment}:delete`) && grants.includes(`model.${modelSegment}:update`) &&
         roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       publication: canPublish,
