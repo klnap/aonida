@@ -9,6 +9,8 @@ import { postgresMedia } from './media.js'
 import { postgresAccessControl } from './access-control.js'
 import { postgresSearch } from './search.js'
 import { postgresJobs } from './jobs.js'
+import { postgresPublicationSchedules } from './publication-schedules.js'
+import { postgresContentReleases } from './content-releases.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
@@ -108,6 +110,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     jobs,
+    publicationSchedules: postgresPublicationSchedules(query => db.execute(query)),
+    contentReleases: postgresContentReleases(query => db.execute(query)),
     operations: {
       async ping() {
         await safeOperation('check database availability', () => db.transaction(async tx => {
@@ -169,6 +173,8 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
             const executor = observeQueries(tx, options.onQuery)
             return {
               ...makeOperations(executor, models, operation => operation(executor)),
+              ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
+              contentReleases: postgresContentReleases(query => executor.execute(query)),
               ...(outbox ? { outbox: {
                 source: outbox.source,
                 read: async deadline => {

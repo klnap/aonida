@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-cms', 'packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-cms', 'packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/jobs-bullmq', 'apps/playground', 'apps/web', 'modules/example']
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {

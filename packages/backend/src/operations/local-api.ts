@@ -10,6 +10,7 @@ import { createDocumentId, createLocalizedDocumentId, createOperationId, createO
 import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
+import { createJobTransactionAPI } from '../jobs-runtime.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
@@ -35,6 +36,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const analyze = (model: CompiledModel, data: unknown) => inspectReferences(model, data, uploadModels, referenceFree)
   const modelMap = new Map(schema.models.map(model => [model.id, model]))
   const hooks = modules.flatMap(module => module.hooks ?? [])
+  const jobDefinitions = modules.flatMap(module => module.jobs ?? [])
   const validateCustomField = (field: import('../schema.js').CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })
   for (const registration of hooks) if (!modelMap.has(registration.model)) {
@@ -108,7 +110,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (registration.model !== model) continue
       const hook = registration[`${phase}${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
       if (!hook) continue
-      const replacement = await hook({ ...context, data, transaction })
+      const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
+      const replacement = await hook({ ...context, data, transaction, ...(transactionalJobs ? { jobs: transactionalJobs } : {}) })
       if (phase === 'before' && replacement !== undefined) data = validateHookData(replacement, model, phase)
     }
     return data
@@ -783,8 +786,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return result
   }
   const publicAPI: LocalAPI = Object.assign(makeAPI(), {
-    transaction<T>(callback: (transaction: LocalTransactionAPI) => Promise<T>): Promise<T> {
-      return withTransaction(callback)
+    transaction<T>(callback: (transaction: LocalTransactionAPI, database: DatabaseTransaction) => Promise<T>): Promise<T> {
+      return withTransaction((transaction, database) => callback(transaction, database))
     },
   })
 

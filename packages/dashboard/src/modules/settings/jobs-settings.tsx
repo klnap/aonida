@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -9,10 +9,11 @@ import { Textarea } from '../../components/ui/textarea.js'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table.js'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert.js'
 import { StatusBadge } from '../../components/status-badge.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { Page, Section } from '../../layouts/page.js'
-import type { JobExecution, JobSchedule } from '@aonida/backend'
+import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule } from '@aonida/backend/dashboard-contract'
 
 const jobsKey = ['dashboard', 'jobs'] as const
 const schedulesKey = ['dashboard', 'job-schedules'] as const
@@ -23,6 +24,8 @@ export function JobsSettings() {
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
   const jobs = useQuery({ queryKey: jobsKey, queryFn: ({ signal }) => client.listJobs({ limit: 50 }, signal), refetchInterval: 5000 })
+  const [selectedId, setSelectedId] = useState<string>()
+  const detail = useQuery({ queryKey: [...jobsKey, selectedId], queryFn: ({ signal }) => client.getJob(selectedId!, signal), enabled: !!selectedId, refetchInterval: selectedId ? 2000 : false })
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<string>()
   async function act(job: JobExecution, action: 'cancel' | 'retry') {
@@ -35,16 +38,27 @@ export function JobsSettings() {
     if (!accepted) return
     setBusy(job.id); setError(undefined)
     try { if (action === 'cancel') await client.cancelJob(job.id); else await client.retryJob(job.id); await queryClient.invalidateQueries({ queryKey: jobsKey }) }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    catch { setError(t('settings.jobs.actionFailed')) }
     finally { setBusy(undefined) }
   }
   return <Page><Page.Header title={t('settings.jobs.title')} subtitle={t('settings.jobs.description')} /><Page.Body>
     {error && <Alert variant="destructive"><AlertTitle>{t('settings.jobs.actionFailed')}</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     <Section><Section.Header><div><h2 className="font-medium text-foreground">{t('settings.jobs.history')}</h2><p className="mt-1 text-sm text-muted-foreground">{t('settings.jobs.historyDescription')}</p></div></Section.Header><Section.Body>
       {jobs.isLoading ? <p role="status">{t('common.status.loading')}</p> : jobs.isError ? <p role="alert">{jobs.error.message}</p> : !jobs.data?.length ? <p>{t('settings.jobs.empty')}</p> : <Table><TableHeader><TableRow><TableHead>{t('settings.jobs.name')}</TableHead><TableHead>{t('settings.jobs.status')}</TableHead><TableHead>{t('settings.jobs.scheduled')}</TableHead><TableHead>{t('settings.jobs.progress')}</TableHead><TableHead>{t('settings.jobs.attempts')}</TableHead><TableHead>{t('settings.jobs.duration')}</TableHead><TableHead>{t('settings.jobs.actions')}</TableHead></TableRow></TableHeader><TableBody>
-        {jobs.data.map(job => <TableRow key={job.id}><TableCell><span className="font-medium text-foreground">{job.name}</span>{job.error && <p className="max-w-xs truncate text-xs text-danger">{job.error.message}</p>}</TableCell><TableCell><StatusBadge color={job.status === 'failed' ? 'red' : job.status === 'succeeded' ? 'green' : job.status === 'running' ? 'blue' : job.status === 'queued' ? 'orange' : 'grey'}>{t(`settings.jobs.statuses.${job.status}`)}</StatusBadge></TableCell><TableCell>{formatDate(job.scheduledAt)}</TableCell><TableCell>{job.progress?.phase ?? (job.progress?.percent === undefined ? '—' : `${job.progress.percent}%`)}{job.progress?.percent !== undefined && <progress className="ms-2 w-20 align-middle" max={100} value={job.progress.percent} aria-label={`${job.progress.percent}%`} />}</TableCell><TableCell>{job.attempts}</TableCell><TableCell>{duration(job.startedAt, job.completedAt)}</TableCell><TableCell className="space-x-2">{job.status === 'failed' && <Button size="sm" variant="outline" loading={busy === job.id} onClick={() => void act(job, 'retry')}>{t('settings.jobs.retry')}</Button>}{['queued', 'running'].includes(job.status) && <Button size="sm" variant="outline" loading={busy === job.id} onClick={() => void act(job, 'cancel')}>{t('settings.jobs.cancel')}</Button>}</TableCell></TableRow>)}
+        {jobs.data.map(job => <TableRow key={job.id}><TableCell><button type="button" className="font-medium text-primary underline-offset-4 hover:underline" onClick={() => setSelectedId(job.id)}>{job.name}<span className="sr-only"> — {t('settings.jobs.details')}</span></button>{job.error && <p className="max-w-xs truncate text-xs text-danger">{job.error.message}</p>}</TableCell><TableCell><StatusBadge color={job.status === 'failed' ? 'red' : job.status === 'succeeded' ? 'green' : job.status === 'running' ? 'blue' : job.status === 'queued' ? 'orange' : 'grey'}>{t(`settings.jobs.statuses.${job.status}`)}</StatusBadge></TableCell><TableCell>{formatDate(job.scheduledAt)}</TableCell><TableCell>{job.progress?.phase ?? (job.progress?.percent === undefined ? '—' : `${job.progress.percent}%`)}{job.progress?.percent !== undefined && <progress className="ms-2 w-20 align-middle" max={100} value={job.progress.percent} aria-label={`${job.progress.percent}%`} />}</TableCell><TableCell>{job.attempts}</TableCell><TableCell>{duration(job.startedAt, job.completedAt)}</TableCell><TableCell className="space-x-2">{job.status === 'failed' && <Button size="sm" variant="outline" loading={busy === job.id} onClick={() => void act(job, 'retry')}>{t('settings.jobs.retry')}</Button>}{['queued', 'running'].includes(job.status) && <Button size="sm" variant="outline" loading={busy === job.id} onClick={() => void act(job, 'cancel')}>{t('settings.jobs.cancel')}</Button>}</TableCell></TableRow>)}
       </TableBody></Table>}
     </Section.Body></Section>
+    <Drawer.Root open={!!selectedId} onOpenChange={open => { if (!open) setSelectedId(undefined) }}>
+      <Drawer.Content><Drawer.Header><div><Drawer.Title>{detail.data?.name ?? t('settings.jobs.details')}</Drawer.Title><Drawer.Description>{selectedId}</Drawer.Description></div></Drawer.Header><Drawer.Body>
+        {detail.isLoading ? <p role="status">{t('common.status.loading')}</p> : detail.isError ? <p role="alert">{detail.error.message}</p> : detail.data && <div className="grid gap-6">
+          <dl className="grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">{t('settings.jobs.status')}</dt><dd>{t(`settings.jobs.statuses.${detail.data.status}`)}</dd></div><div><dt className="text-muted-foreground">{t('settings.jobs.scheduled')}</dt><dd>{formatDate(detail.data.scheduledAt)}</dd></div><div><dt className="text-muted-foreground">{t('settings.jobs.attempts')}</dt><dd>{detail.data.attempts}</dd></div><div><dt className="text-muted-foreground">{t('settings.jobs.duration')}</dt><dd>{duration(detail.data.startedAt, detail.data.completedAt)}</dd></div></dl>
+          {detail.data.progress && <section><h3 className="font-medium">{t('settings.jobs.progress')}</h3><pre className="mt-2 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(detail.data.progress, null, 2)}</pre></section>}
+          <section><h3 className="font-medium">{t('settings.jobs.attemptHistory')}</h3>{!detail.data.attemptHistory?.length ? <p className="mt-2 text-sm text-muted-foreground">{t('settings.jobs.noAttempts')}</p> : <ol className="mt-2 grid gap-3">{detail.data.attemptHistory.map(attempt => <li key={attempt.attempt} className="rounded-md border border-border p-3 text-sm"><div className="flex justify-between gap-3"><span>#{attempt.attempt} · {attempt.status}</span><span>{formatDate(attempt.startedAt)}</span></div>{attempt.finishedAt && <p className="mt-1 text-muted-foreground">{duration(attempt.startedAt, attempt.finishedAt)}</p>}{attempt.error && <p className="mt-2 text-danger">{attempt.error.code}: {attempt.error.message}</p>}</li>)}</ol>}</section>
+          {detail.data.error && <section><h3 className="font-medium">{t('settings.jobs.actionFailed')}</h3><p className="mt-1 text-sm text-danger">{detail.data.error.code}: {detail.data.error.message}</p></section>}
+          {detail.data.result !== undefined && <section><h3 className="font-medium">{t('settings.jobs.result')}</h3><pre className="mt-2 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(detail.data.result, null, 2)}</pre></section>}
+        </div>}
+      </Drawer.Body></Drawer.Content>
+    </Drawer.Root>
   </Page.Body></Page>
 }
 
@@ -60,6 +74,8 @@ export function SchedulesSettings() {
   const [name, setName] = useState(configurable[0]?.name ?? '')
   const [input, setInput] = useState('{}')
   const [everyMs, setEveryMs] = useState('3600000')
+  const [cron, setCron] = useState('0 9 * * 1-5')
+  const [recurrence, setRecurrence] = useState<'interval' | 'calendar'>('interval')
   const [timeZone, setTimeZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [busy, setBusy] = useState<string>()
   const [error, setError] = useState<string>()
@@ -67,12 +83,12 @@ export function SchedulesSettings() {
     event.preventDefault(); setError(undefined); setBusy('create')
     try {
       const parsed: unknown = JSON.parse(input)
-      await client.createJobSchedule({ name, input: parsed, everyMs: Number(everyMs), timeZone })
+      await client.createJobSchedule({ name, input: parsed, ...(recurrence === 'interval' ? { everyMs: Number(everyMs) } : { cron }), timeZone })
       await queryClient.invalidateQueries({ queryKey: schedulesKey })
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    } catch { setError(t('settings.schedules.createFailed')) }
     finally { setBusy(undefined) }
   }
-  async function change(schedule: JobSchedule, action: 'toggle' | 'cancel' | 'update', nextEveryMs?: string) {
+  async function change(schedule: JobSchedule, action: 'toggle' | 'cancel' | 'update', next?: { everyMs?: number; cron?: string; timeZone?: string }) {
     if (action === 'cancel') {
       const accepted = await prompt(translate => ({ title: translate('settings.schedules.cancelTitle'), description: translate('settings.schedules.cancelDescription', { name: schedule.name }), confirmText: translate('settings.schedules.cancel'), cancelText: translate('common.cancel'), variant: 'danger' }))
       if (!accepted) return
@@ -81,9 +97,9 @@ export function SchedulesSettings() {
     try {
       if (action === 'toggle') await client.setJobScheduleActive(schedule.id, !schedule.active)
       if (action === 'cancel') await client.cancelJobSchedule(schedule.id)
-      if (action === 'update') await client.updateJobSchedule(schedule.id, { everyMs: Number(nextEveryMs), timeZone: schedule.timeZone })
+      if (action === 'update') await client.updateJobSchedule(schedule.id, next ?? {})
       await queryClient.invalidateQueries({ queryKey: schedulesKey })
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    } catch { setError(t('settings.schedules.actionFailed')) }
     finally { setBusy(undefined) }
   }
   return <Page><Page.Header title={t('settings.schedules.title')} subtitle={t('settings.schedules.description')} /><Page.Body>
@@ -91,19 +107,34 @@ export function SchedulesSettings() {
     {configurable.length > 0 && <Section><Section.Header><h2 className="font-medium text-foreground">{t('settings.schedules.create')}</h2></Section.Header><Section.Body><form className="grid max-w-3xl gap-4" onSubmit={event => void create(event)}>
       <label className="grid gap-1 text-sm">{t('settings.schedules.job')}<Select value={name} onValueChange={value => setName(value ?? '')}><Select.Trigger aria-label={t('settings.schedules.job')}><Select.Value /></Select.Trigger><Select.Content>{configurable.map(job => <Select.Item key={job.name} value={job.name}>{job.name}</Select.Item>)}</Select.Content></Select></label>
       <label className="grid gap-1 text-sm">{t('settings.schedules.input')}<Textarea value={input} onChange={event => setInput(event.target.value)} aria-describedby="job-input-help" /><span id="job-input-help" className="text-xs text-muted-foreground">{t('settings.schedules.inputHelp')}</span></label>
-      <div className="grid gap-4 sm:grid-cols-2"><label className="grid gap-1 text-sm">{t('settings.schedules.interval')}<Input type="number" min={1000} max={31536000000} value={everyMs} onChange={event => setEveryMs(event.target.value)} required /></label><label className="grid gap-1 text-sm">{t('settings.schedules.timeZone')}<Input value={timeZone} onChange={event => setTimeZone(event.target.value)} required /></label></div>
+      <label className="grid gap-1 text-sm">{t('settings.schedules.recurrence')}<Select value={recurrence} onValueChange={value => setRecurrence(value as 'interval' | 'calendar')}><Select.Trigger aria-label={t('settings.schedules.recurrence')}><Select.Value /></Select.Trigger><Select.Content><Select.Item value="interval">{t('settings.schedules.interval')}</Select.Item><Select.Item value="calendar">{t('settings.schedules.calendar')}</Select.Item></Select.Content></Select></label>
+      <div className="grid gap-4 sm:grid-cols-2"><label className="grid gap-1 text-sm">{recurrence === 'interval' ? t('settings.schedules.interval') : t('settings.schedules.calendar')}<Input type={recurrence === 'interval' ? 'number' : 'text'} min={recurrence === 'interval' ? 1000 : undefined} max={recurrence === 'interval' ? 31536000000 : undefined} value={recurrence === 'interval' ? everyMs : cron} onChange={event => recurrence === 'interval' ? setEveryMs(event.target.value) : setCron(event.target.value)} required /></label><label className="grid gap-1 text-sm">{t('settings.schedules.timeZone')}<TimeZoneSelect value={timeZone} label={t('settings.schedules.timeZone')} onChange={setTimeZone} /></label></div>
       <div><Button type="submit" loading={busy === 'create'}>{t('settings.schedules.create')}</Button></div>
     </form></Section.Body></Section>}
     <Section><Section.Header><div><h2 className="font-medium text-foreground">{t('settings.schedules.registered')}</h2><p className="mt-1 text-sm text-muted-foreground">{t('settings.schedules.policy')}</p></div></Section.Header><Section.Body>
-      {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : !query.data?.length ? <p>{t('settings.schedules.empty')}</p> : <Table><TableHeader><TableRow><TableHead>{t('settings.schedules.job')}</TableHead><TableHead>{t('settings.schedules.interval')}</TableHead><TableHead>{t('settings.schedules.timeZone')}</TableHead><TableHead>{t('settings.schedules.next')}</TableHead><TableHead>{t('settings.schedules.last')}</TableHead><TableHead>{t('settings.schedules.status')}</TableHead><TableHead>{t('settings.jobs.actions')}</TableHead></TableRow></TableHeader><TableBody>{query.data.map(schedule => <TableRow key={schedule.id}><TableCell>{schedule.name}</TableCell><TableCell><ScheduleInterval schedule={schedule} disabled={busy === schedule.id} onSave={value => void change(schedule, 'update', value)} /></TableCell><TableCell>{schedule.timeZone}</TableCell><TableCell>{formatDate(schedule.nextRunAt)}</TableCell><TableCell>{schedule.lastRunAt ? formatDate(schedule.lastRunAt) : '—'}</TableCell><TableCell><StatusBadge>{schedule.active ? t('settings.schedules.active') : t('settings.schedules.inactive')}</StatusBadge></TableCell><TableCell className="space-x-2"><Button size="sm" variant="outline" loading={busy === schedule.id} onClick={() => void change(schedule, 'toggle')}>{schedule.active ? t('settings.schedules.disable') : t('settings.schedules.activate')}</Button><Button size="sm" variant="destructive" loading={busy === schedule.id} onClick={() => void change(schedule, 'cancel')}>{t('settings.schedules.cancel')}</Button></TableCell></TableRow>)}</TableBody></Table>}
+      {query.isLoading ? <p role="status">{t('common.status.loading')}</p> : query.isError ? <p role="alert">{query.error.message}</p> : !query.data?.length ? <p>{t('settings.schedules.empty')}</p> : <Table><TableHeader><TableRow><TableHead>{t('settings.schedules.job')}</TableHead><TableHead>{t('settings.schedules.recurrence')}</TableHead><TableHead>{t('settings.schedules.timeZone')}</TableHead><TableHead>{t('settings.schedules.next')}</TableHead><TableHead>{t('settings.schedules.last')}</TableHead><TableHead>{t('settings.schedules.status')}</TableHead><TableHead>{t('settings.jobs.actions')}</TableHead></TableRow></TableHeader><TableBody>{query.data.map(schedule => <TableRow key={schedule.id}><TableCell>{schedule.name}</TableCell><TableCell><ScheduleEditor schedule={schedule} disabled={busy === schedule.id} onSave={value => void change(schedule, 'update', value)} /></TableCell><TableCell>{schedule.timeZone}</TableCell><TableCell>{formatDate(schedule.nextRunAt)}</TableCell><TableCell>{schedule.lastRunAt ? formatDate(schedule.lastRunAt) : '—'}</TableCell><TableCell><StatusBadge>{schedule.active ? t('settings.schedules.active') : t('settings.schedules.inactive')}</StatusBadge></TableCell><TableCell className="space-x-2"><Button size="sm" variant="outline" loading={busy === schedule.id} onClick={() => void change(schedule, 'toggle')}>{schedule.active ? t('settings.schedules.disable') : t('settings.schedules.activate')}</Button><Button size="sm" variant="destructive" loading={busy === schedule.id} onClick={() => void change(schedule, 'cancel')}>{t('settings.schedules.cancel')}</Button></TableCell></TableRow>)}</TableBody></Table>}
     </Section.Body></Section>
   </Page.Body></Page>
 }
 
-function ScheduleInterval({ schedule, disabled, onSave }: { schedule: JobSchedule; disabled: boolean; onSave(value: string): void }) {
+function ScheduleEditor({ schedule, disabled, onSave }: { schedule: JobSchedule; disabled: boolean; onSave(value: { everyMs?: number; cron?: string; timeZone?: string }): void }) {
   const { t } = useTranslation('dashboard')
-  const [value, setValue] = useState(String(schedule.everyMs))
-  return <div className="flex items-center gap-2"><Input className="w-32" aria-label={t('settings.schedules.intervalFor', { job: schedule.name })} type="number" min={1000} max={31536000000} value={value} onChange={event => setValue(event.target.value)} /><Button size="sm" variant="outline" disabled={disabled || Number(value) === schedule.everyMs} onClick={() => onSave(value)}>{t('settings.schedules.update')}</Button></div>
+  const [value, setValue] = useState(schedule.recurrence.kind === 'interval' ? String(schedule.recurrence.everyMs) : schedule.recurrence.cron)
+  const [timeZone, setTimeZone] = useState(schedule.timeZone)
+  const unchanged = value === (schedule.recurrence.kind === 'interval' ? String(schedule.recurrence.everyMs) : schedule.recurrence.cron) && timeZone === schedule.timeZone
+  return <div className="flex items-center gap-2"><Input className="w-36" aria-label={t('settings.schedules.intervalFor', { job: schedule.name })} type={schedule.recurrence.kind === 'interval' ? 'number' : 'text'} min={schedule.recurrence.kind === 'interval' ? 1000 : undefined} max={schedule.recurrence.kind === 'interval' ? 31536000000 : undefined} value={value} onChange={event => setValue(event.target.value)} /><TimeZoneSelect value={timeZone} label={`${t('settings.schedules.timeZone')}: ${schedule.name}`} onChange={setTimeZone} compact /><Button size="sm" variant="outline" disabled={disabled || unchanged} onClick={() => onSave({ ...(schedule.recurrence.kind === 'interval' ? { everyMs: Number(value) } : { cron: value }), timeZone })}>{t('settings.schedules.update')}</Button></div>
+}
+
+function TimeZoneSelect({ value, label, onChange, compact = false }: { value: string; label: string; onChange(value: string): void; compact?: boolean }) {
+  const zones = useMemo(() => {
+    const supportedValuesOf = (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf
+    const supported = supportedValuesOf?.('timeZone') ?? ['UTC']
+    return [...new Set([value, ...supported])].sort((a, b) => a === value ? -1 : b === value ? 1 : a.localeCompare(b))
+  }, [value])
+  return <Select value={value} onValueChange={zone => { if (zone) onChange(zone) }}>
+    <Select.Trigger aria-label={label} className={compact ? 'w-40' : undefined}><Select.Value /></Select.Trigger>
+    <Select.Content className="max-h-(--available-height) overflow-y-auto">{zones.map(zone => <Select.Item key={zone} value={zone}>{zone}</Select.Item>)}</Select.Content>
+  </Select>
 }
 
 function formatDate(value: string): string { const date = new Date(value); return Number.isNaN(date.getTime()) ? value : date.toLocaleString() }

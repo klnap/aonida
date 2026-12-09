@@ -43,7 +43,8 @@ export const jobsSchemaStatements = [
     id uuid PRIMARY KEY,
     job_name text NOT NULL,
     input jsonb NOT NULL,
-    every_ms bigint NOT NULL CHECK (every_ms BETWEEN 1000 AND 31536000000),
+    every_ms bigint CHECK (every_ms IS NULL OR every_ms BETWEEN 1000 AND 31536000000),
+    cron_expression text CHECK (cron_expression IS NULL OR length(cron_expression) BETWEEN 1 AND 120),
     time_zone text NOT NULL,
     overlap text NOT NULL CHECK (overlap IN ('allow','skip')),
     max_attempts integer NOT NULL CHECK (max_attempts BETWEEN 1 AND 10),
@@ -51,7 +52,8 @@ export const jobsSchemaStatements = [
     next_run_at timestamptz NOT NULL,
     last_run_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT cms_job_schedule_recurrence_check CHECK ((every_ms IS NOT NULL AND cron_expression IS NULL) OR (every_ms IS NULL AND cron_expression IS NOT NULL))
   )`,
   `CREATE INDEX IF NOT EXISTS ix_cms_job_schedule_due ON cms_job_schedule (next_run_at, id) WHERE active`,
   `CREATE UNIQUE INDEX IF NOT EXISTS ux_cms_job_schedule_tick ON cms_job_execution (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL`,

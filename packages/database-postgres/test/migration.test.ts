@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { migrate, readMigrationStatus } from '../src/migrations.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
@@ -65,13 +65,13 @@ describe('migration adoption', () => {
   test('an existing database adopts the legacy history and then receives migrations created since', async () => {
     const frozen = await migrationFolder()
     const current = await migrationFolder(undefined, true)
+    const newMigrations = (await readdir(join(current.folder, 'orm'))).filter(name => /^Migration\d{14}_.+\.ts$/.test(name)).map(name => name.slice(0, -3)).sort()
     try {
       await withDatabase(async (url, sql) => {
         await applyLegacy(sql, frozen.folder, frozen.entries)
         const result = await migrate({ url, folder: current.folder })
         expect(result.adopted).toHaveLength(frozen.entries.length)
-        expect(result.applied).toHaveLength(1)
-        expect(result.applied[0]).toMatch(/^Migration\d{14}_/)
+        expect(result.applied).toEqual(newMigrations)
         expect(await status(url, current.folder)).toMatchObject({ state: 'up-to-date', pending: 0 })
       })
     } finally { await frozen.dispose(); await current.dispose() }

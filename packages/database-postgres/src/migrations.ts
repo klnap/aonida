@@ -11,6 +11,7 @@ import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
 import { jobsSchemaStatements } from './jobs-schema.js'
+import { publicationSchedulesSchemaStatements } from './publication-schedules-schema.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
 
 /**
@@ -246,7 +247,21 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     const jobPresence = [jobTables?.executions, jobTables?.attempts, jobTables?.schedules].filter(Boolean).length
     if (jobPresence !== 0 && jobPresence !== 3) throw new MigrationHistoryError('Jobs storage is incomplete. Repair its migration before generating another migration.')
     const jobStatements = jobPresence === 0 ? jobsSchemaStatements : []
-    if (!hierarchical.length) return [...split(diff.up), ...jobStatements]
+    let jobUpgradeStatements: string[] = []
+    if (jobPresence === 3) {
+      const columns = await databaseOf(orm.em).execute(sql`SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'cms_job_schedule'`)
+      const names = new Set(columns.map(row => String(row.column_name)))
+      if (!names.has('cron_expression')) jobUpgradeStatements = [
+        `ALTER TABLE cms_job_schedule ALTER COLUMN every_ms DROP NOT NULL`,
+        `ALTER TABLE cms_job_schedule DROP CONSTRAINT IF EXISTS cms_job_schedule_every_ms_check`,
+        `ALTER TABLE cms_job_schedule ADD COLUMN cron_expression text CHECK (cron_expression IS NULL OR length(cron_expression) BETWEEN 1 AND 120)`,
+        `ALTER TABLE cms_job_schedule ADD CONSTRAINT cms_job_schedule_recurrence_check CHECK ((every_ms IS NOT NULL AND cron_expression IS NULL) OR (every_ms IS NULL AND cron_expression IS NOT NULL))`,
+      ]
+    }
+    const [publicationTables] = await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_publication_schedule') IS NOT NULL AS schedules`)
+    const publicationStatements = publicationTables?.schedules ? [] : publicationSchedulesSchemaStatements
+    if (!hierarchical.length) return [...split(diff.up), ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT
       to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS settings,
@@ -258,7 +273,7 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
       ? new Set((await db.execute(sql`SELECT model FROM cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
     const roots = hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements)
-    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots, ...jobStatements]
+    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots, ...jobStatements, ...jobUpgradeStatements, ...publicationStatements]
   } finally { await orm.close() }
 }
 

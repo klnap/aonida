@@ -1,0 +1,89 @@
+import { randomUUID } from 'node:crypto'
+import { describe, expect, test } from 'bun:test'
+import { createOrm, databaseOf } from '../src/orm/index.js'
+import { postgresPublicationSchedules } from '../src/publication-schedules.js'
+import { postgresContentReleases } from '../src/content-releases.js'
+import { migrate } from '../src/migrations.js'
+import { playgroundMigrations, withDatabase } from './support.js'
+
+describe('PostgreSQL publication schedules', () => {
+  test('persists content releases with optimistic updates and transaction rollback', async () => {
+    await withDatabase(async (url) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const orm = await createOrm({ url, maxConnections: 4 })
+      const db = databaseOf(orm.em)
+      const releases = postgresContentReleases(query => db.execute(query))
+      const id = randomUUID()
+      try {
+        const entry = { model: 'article', documentId: 'document-1', operation: 'publish' as const, locales: ['pl'], expectedVersion: 4, includeShared: true }
+        const created = await releases.create({ id, name: 'Spring release', status: 'draft', entries: [entry], createdBy: 'editor-1' })
+        expect(created).toMatchObject({ id, name: 'Spring release', status: 'draft', entries: [entry], version: 1 })
+        const updated = await releases.update({ id, expectedVersion: created.version, name: 'Spring launch', status: 'scheduled', scheduledAt: new Date(Date.now() + 60_000).toISOString(), timeZone: 'Europe/Warsaw' })
+        expect(updated).toMatchObject({ name: 'Spring launch', status: 'scheduled', version: 2 })
+        expect(await releases.update({ id, expectedVersion: created.version, status: 'cancelled' })).toBeNull()
+        await expect(db.transaction(async transaction => {
+          const scoped = postgresContentReleases(query => transaction.execute(query))
+          await scoped.update({ id, expectedVersion: updated!.version, status: 'cancelled' })
+          throw new Error('force release transaction rollback')
+        })).rejects.toThrow('force release transaction rollback')
+        expect(await releases.get(id)).toMatchObject({ status: 'scheduled', version: 2 })
+      } finally { await orm.close() }
+    })
+  })
+
+  test('claims a due release once and recovers its active execution by execution identity', async () => {
+    await withDatabase(async (url) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const orm = await createOrm({ url, maxConnections: 4 })
+      const db = databaseOf(orm.em)
+      const releases = postgresContentReleases(query => db.execute(query))
+      const id = randomUUID(), executionId = randomUUID()
+      try {
+        const due = await releases.create({ id, name: 'Due', status: 'scheduled', entries: [{ model: 'article', documentId: 'document-2', operation: 'publish', locales: ['pl'], expectedVersion: 2, includeShared: false }], scheduledAt: new Date(Date.now() - 1000).toISOString(), timeZone: 'Europe/Warsaw', executionId, createdBy: 'editor-1' })
+        const first = await releases.claim({ id, expectedVersion: due.version, executionId })
+        expect(first).toMatchObject({ status: 'executing', executionId, version: 2, history: [{ id: executionId, status: 'running' }] })
+        expect(await releases.claim({ id, expectedVersion: due.version, executionId })).toBeNull()
+        const recovered = await releases.claim({ id, expectedVersion: first!.version, executionId })
+        expect(recovered).toMatchObject({ status: 'executing', executionId, version: 3, history: [{ id: executionId, status: 'running' }] })
+      } finally { await orm.close() }
+    })
+  })
+
+  test('persists frozen scope, filters by document, serializes schedule edits and rejects duplicate claims', async () => {
+    await withDatabase(async (url) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const orm = await createOrm({ url, maxConnections: 4 })
+      const db = databaseOf(orm.em)
+      const schedules = postgresPublicationSchedules(query => db.execute(query))
+      const id = randomUUID()
+      const executionId = randomUUID()
+      try {
+        const startsAt = new Date(Date.now() + 60_000).toISOString()
+        const created = await schedules.create({
+          id, model: 'article', documentId: 'document-1', locales: ['en', 'pl'], action: 'publish', startsAt,
+          endsAt: new Date(Date.now() + 120_000).toISOString(), timeZone: 'Europe/Warsaw', expectedVersion: 4,
+          includeShared: true, contentHash: 'a'.repeat(64), impactTokens: [{ locale: 'en', token: 'en-impact' }, { locale: 'pl', token: 'pl-impact' }],
+          status: 'scheduled', createdBy: 'editor-1', startExecutionId: executionId, generation: 1,
+        })
+        expect(created).toMatchObject({ id, documentId: 'document-1', locales: ['en', 'pl'], expectedVersion: 4, generation: 1 })
+        expect(await schedules.list({ limit: 10, documentId: 'document-1', locale: 'pl' })).toHaveLength(1)
+        expect(await schedules.list({ limit: 10, documentId: 'another-document' })).toHaveLength(0)
+        const editing = await schedules.beginModify({ id, expectedVersion: created.version })
+        expect(editing?.status).toBe('modifying')
+        expect(await schedules.beginModify({ id, expectedVersion: created.version })).toBeNull()
+        const nextExecutionId = randomUUID()
+        const updated = await schedules.update({ id, expectedVersion: editing!.version, status: 'scheduled', generation: 2,
+          startsAt: new Date(Date.now() + 80_000).toISOString(), startExecutionId: nextExecutionId })
+        expect(updated).toMatchObject({ status: 'scheduled', generation: 2 })
+        const claimed = await schedules.claim({ id, phase: 'publish', executionId: nextExecutionId, now: new Date(Date.now() + 100_000).toISOString() })
+        expect(claimed?.status).toBe('publishing')
+        // A recovered invocation can reclaim its own schedule phase after a lease expires.
+        const recovered = await schedules.claim({ id, phase: 'publish', executionId: nextExecutionId, now: new Date(Date.now() + 100_000).toISOString() })
+        expect(recovered).toMatchObject({ status: 'publishing', lastExecutionId: nextExecutionId })
+        const endImpactTokens = [{ locale: 'en', token: 'en-unpublish-impact' }, { locale: 'pl', token: 'pl-unpublish-impact' }]
+        const active = await schedules.update({ id, expectedVersion: recovered!.version, status: 'active', endImpactTokens })
+        expect(active).toMatchObject({ status: 'active', endImpactTokens })
+      } finally { await orm.close() }
+    })
+  })
+})

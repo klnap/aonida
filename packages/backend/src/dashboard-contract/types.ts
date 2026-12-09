@@ -1,6 +1,115 @@
 import type { DashboardI18nResources, LocalizedDashboardText } from '../i18n.js'
 import type { ModelLocalePolicy, ProjectLocalizationState } from '../database/types.js'
 
+export type DashboardJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+export interface DashboardJobAttempt {
+  readonly attempt: number
+  readonly startedAt: string
+  readonly finishedAt?: string
+  readonly status: 'running' | 'succeeded' | 'retrying' | 'failed' | 'cancelled' | 'lease_lost'
+  readonly error?: { readonly code: string; readonly message: string }
+}
+export interface DashboardJobExecution {
+  readonly id: string
+  readonly name: string
+  readonly status: DashboardJobStatus
+  readonly scheduledAt: string
+  readonly startedAt?: string
+  readonly completedAt?: string
+  readonly attempts: number
+  readonly progress?: import('../types.js').JobProgress
+  readonly result?: import('../types.js').JsonValue
+  readonly error?: { readonly code: string; readonly message: string }
+  readonly attemptHistory?: readonly DashboardJobAttempt[]
+}
+export type DashboardJobRecurrence =
+  | { readonly kind: 'interval'; readonly everyMs: number }
+  | { readonly kind: 'calendar'; readonly cron: string }
+export interface DashboardJobSchedule {
+  readonly id: string
+  readonly name: string
+  readonly recurrence: DashboardJobRecurrence
+  readonly everyMs?: number
+  readonly cron?: string
+  readonly timeZone: string
+  readonly overlap: 'allow' | 'skip'
+  readonly active: boolean
+  readonly nextRunAt: string
+  readonly lastRunAt?: string
+}
+export interface DashboardJobScheduleInput {
+  readonly name: string
+  readonly input: unknown
+  readonly everyMs?: number
+  readonly cron?: string
+  readonly timeZone?: string
+  readonly overlap?: 'allow' | 'skip'
+}
+
+export type DashboardPublicationScheduleStatus = 'scheduled' | 'publishing' | 'active' | 'unpublishing' | 'completed' | 'failed' | 'conflict' | 'expired' | 'cancelled' | 'modifying'
+export interface DashboardPublicationSchedule {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly locales: readonly string[]
+  readonly action: 'publish' | 'unpublish'
+  readonly startsAt: string
+  readonly endsAt?: string
+  readonly timeZone: string
+  readonly expectedVersion: number
+  readonly includeShared: boolean
+  readonly status: DashboardPublicationScheduleStatus
+  readonly createdBy: string
+  readonly startExecution?: DashboardJobExecution
+  readonly endExecution?: DashboardJobExecution
+  readonly failure?: { readonly code: string; readonly message: string }
+  readonly result?: import('../types.js').JsonValue
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version: number
+  readonly generation: number
+}
+export interface DashboardPublicationScheduleInput {
+  readonly model: string
+  readonly documentId: string
+  readonly action: 'publish' | 'unpublish'
+  readonly locales: readonly string[]
+  readonly startsAt: string
+  readonly endsAt?: string
+  readonly timeZone: string
+  readonly expectedVersion: number
+  readonly includeShared: boolean
+  readonly impactTokens: readonly { readonly locale?: string; readonly token: string }[]
+}
+
+export type DashboardContentReleaseStatus = 'draft' | 'scheduled' | 'executing' | 'completed' | 'failed' | 'conflict' | 'cancelled' | 'archived'
+export interface DashboardContentReleaseEntry {
+  readonly model: string
+  readonly documentId: string
+  readonly operation: 'publish' | 'unpublish'
+  readonly locales: readonly string[]
+  readonly expectedVersion: number
+  readonly includeShared: boolean
+}
+export interface DashboardContentRelease {
+  readonly id: string
+  readonly name: string
+  readonly description?: string
+  readonly status: DashboardContentReleaseStatus
+  readonly entries: readonly DashboardContentReleaseEntry[]
+  readonly scheduledAt?: string
+  readonly timeZone?: string
+  readonly executionId?: string
+  readonly createdBy: string
+  readonly failure?: { readonly code: string; readonly message: string }
+  readonly result?: import('../types.js').JsonValue
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly execution?: DashboardJobExecution
+  readonly history?: readonly { readonly id: string; readonly status: 'running' | 'succeeded' | 'failed' | 'conflict' | 'cancelled'; readonly startedAt: string; readonly completedAt?: string; readonly error?: { readonly code: string; readonly message: string } }[]
+}
+
 export interface DashboardDisplayText {
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText

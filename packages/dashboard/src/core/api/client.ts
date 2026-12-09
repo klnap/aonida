@@ -3,8 +3,9 @@ import type { TranslationSuggestion } from '@aonida/backend/browser'
 import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
 import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@aonida/backend/browser'
 import type { Permission } from '@aonida/backend/browser'
-import type { JobExecution, JobSchedule, JobStatus } from '@aonida/backend'
-import type { AuthenticationState } from '@aonida/backend/dashboard-contract'
+import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from '@aonida/backend/dashboard-contract'
+import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/backend/dashboard-contract'
+import type { DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
 import type { QueryPlaygroundData, PresetLibrary } from '@aonida/backend/browser'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@aonida/backend/browser'
@@ -235,6 +236,10 @@ export class DashboardClient {
       (value): value is { jobs: readonly JobExecution[] } => isRecord(value) && Array.isArray(value.jobs))
       .then(result => result.jobs)
   }
+  getJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
+    return this.#request(`/management/v1/jobs/${encodeURIComponent(id)}`, signal,
+      (value): value is { job: JobExecution } => isRecord(value) && isRecord(value.job)).then(value => value.job)
+  }
   cancelJob(id: string): Promise<{ changed: boolean; job: JobExecution }> {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {},
       (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isRecord(value.job))
@@ -243,15 +248,79 @@ export class DashboardClient {
     return this.#mutation(`/management/v1/jobs/${encodeURIComponent(id)}/retry`, 'POST', {},
       (value): value is { changed: boolean; job: JobExecution } => isRecord(value) && typeof value.changed === 'boolean' && isRecord(value.job))
   }
+  listPublicationSchedules(input: { model?: string; documentId?: string; limit?: number } = {}, signal?: AbortSignal): Promise<readonly DashboardPublicationSchedule[]> {
+    const query = new URLSearchParams()
+    if (input.model) query.set('model', input.model)
+    if (input.limit) query.set('limit', String(input.limit))
+    if (input.documentId) query.set('documentId', input.documentId)
+    return this.#request(`/management/v1/publication-schedules${query.size ? `?${query}` : ''}`, signal,
+      (value): value is { schedules: readonly DashboardPublicationSchedule[] } => isRecord(value) && Array.isArray(value.schedules) && value.schedules.every(isPublicationSchedule))
+      .then(result => result.schedules)
+  }
+  createPublicationSchedule(model: string, documentId: string, input: Omit<DashboardPublicationScheduleInput, 'model' | 'documentId'>): Promise<DashboardPublicationSchedule> {
+    return this.#mutation(`/management/v1/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(documentId)}/publication-schedules`, 'POST', input,
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+  }
+  updatePublicationSchedule(id: string, input: { expectedVersion: number; startsAt?: string; endsAt?: string | null }): Promise<DashboardPublicationSchedule> {
+    return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+  }
+  cancelPublicationSchedule(id: string, expectedVersion: number): Promise<DashboardPublicationSchedule> {
+    return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/cancel`, 'POST', { expectedVersion },
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+  }
+  retryPublicationSchedule(id: string, expectedVersion: number): Promise<DashboardPublicationSchedule> {
+    return this.#mutation(`/management/v1/publication-schedules/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+  }
+  listContentReleases(input: { limit?: number; status?: string } = {}, signal?: AbortSignal): Promise<readonly DashboardContentRelease[]> {
+    const query = new URLSearchParams()
+    if (input.limit) query.set('limit', String(input.limit))
+    if (input.status) query.set('status', input.status)
+    return this.#request(`/management/v1/content-releases${query.size ? `?${query}` : ''}`, signal,
+      (value): value is { releases: readonly DashboardContentRelease[] } => isRecord(value) && Array.isArray(value.releases) && value.releases.every(isContentRelease)).then(value => value.releases)
+  }
+  createContentRelease(input: { name: string; description?: string; entries: readonly DashboardContentReleaseEntry[] }): Promise<DashboardContentRelease> {
+    return this.#mutation('/management/v1/content-releases', 'POST', input,
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  updateContentRelease(id: string, input: { expectedVersion: number; name: string; description?: string; entries: readonly DashboardContentReleaseEntry[] }): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  reviewContentRelease(id: string, expectedVersion: number): Promise<{ release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } }> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/review`, 'POST', { expectedVersion },
+      (value): value is { release: DashboardContentRelease; review: { ready: boolean; issues: readonly string[] } } => isRecord(value) && isContentRelease(value.release) && isRecord(value.review) && typeof value.review.ready === 'boolean' && Array.isArray(value.review.issues)).then(value => ({ release: value.release, review: { ready: value.review.ready, issues: value.review.issues as string[] } }))
+  }
+  publishContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/publish`, 'POST', { expectedVersion },
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  retryContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/retry`, 'POST', { expectedVersion },
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  scheduleContentRelease(id: string, expectedVersion: number, at: string, timeZone: string, reschedule = false): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/schedule`, reschedule ? 'PUT' : 'POST', { expectedVersion, at, timeZone },
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  cancelContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/cancel`, 'POST', { expectedVersion },
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
+  archiveContentRelease(id: string, expectedVersion: number): Promise<DashboardContentRelease> {
+    return this.#mutation(`/management/v1/content-releases/${encodeURIComponent(id)}/archive`, 'POST', { expectedVersion },
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
+  }
   listSchedules(signal?: AbortSignal): Promise<readonly JobSchedule[]> {
     return this.#request('/management/v1/schedules', signal,
       (value): value is { schedules: readonly JobSchedule[] } => isRecord(value) && Array.isArray(value.schedules)).then(result => result.schedules)
   }
-  createJobSchedule(input: { name: string; input: unknown; everyMs: number; timeZone?: string; overlap?: 'allow' | 'skip' }): Promise<JobSchedule> {
+  createJobSchedule(input: JobScheduleInput): Promise<JobSchedule> {
     return this.#mutation('/management/v1/schedules', 'POST', input,
       (value): value is { schedule: JobSchedule } => isRecord(value) && isRecord(value.schedule)).then(result => result.schedule)
   }
-  updateJobSchedule(id: string, input: { input?: unknown; everyMs?: number; timeZone?: string; overlap?: 'allow' | 'skip' }): Promise<boolean> {
+  updateJobSchedule(id: string, input: { input?: unknown; everyMs?: number; cron?: string; timeZone?: string; overlap?: 'allow' | 'skip' }): Promise<boolean> {
     return this.#mutation(`/management/v1/schedules/${encodeURIComponent(id)}`, 'PUT', input,
       (value): value is { changed: boolean } => isRecord(value) && typeof value.changed === 'boolean').then(result => result.changed)
   }
@@ -853,6 +922,27 @@ function isMediaUsage(value: unknown): value is MediaUsagePage {
 function isMediaDeletion(value: unknown): value is { results: readonly MediaDeleteResult[] } {
   return isRecord(value) && Array.isArray(value.results) && value.results.every(row => isRecord(row) && isString(row.model) &&
     isString(row.id) && ['deleted', 'pending', 'blocked', 'failed'].includes(String(row.status)))
+}
+
+function isPublicationSchedule(value: unknown): value is DashboardPublicationSchedule {
+  return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) &&
+    Array.isArray(value.locales) && value.locales.every(isString) && ['publish', 'unpublish'].includes(String(value.action)) &&
+    isString(value.startsAt) && isString(value.timeZone) && isNumber(value.expectedVersion) && typeof value.includeShared === 'boolean' &&
+    ['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying'].includes(String(value.status)) &&
+    isString(value.createdBy) && isString(value.createdAt) && isString(value.updatedAt) && isNumber(value.version) && isNumber(value.generation) &&
+    (value.endsAt === undefined || isString(value.endsAt)) && (value.failure === undefined || isRecord(value.failure) && isString(value.failure.code) && isString(value.failure.message))
+}
+
+function isContentRelease(value: unknown): value is DashboardContentRelease {
+  return isRecord(value) && isString(value.id) && isString(value.name) &&
+    ['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(String(value.status)) &&
+    Array.isArray(value.entries) && value.entries.every(entry => isRecord(entry) && isString(entry.model) && isString(entry.documentId) &&
+      ['publish','unpublish'].includes(String(entry.operation)) && Array.isArray(entry.locales) && entry.locales.every(isString) &&
+      isNumber(entry.expectedVersion) && typeof entry.includeShared === 'boolean') && isString(value.createdBy) &&
+    isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt) &&
+    (value.scheduledAt === undefined || isString(value.scheduledAt)) &&
+    (value.history === undefined || Array.isArray(value.history) && value.history.every(item => isRecord(item) && isString(item.id) && ['running','succeeded','failed','conflict','cancelled'].includes(String(item.status)) && isString(item.startedAt))) &&
+    (value.failure === undefined || isRecord(value.failure) && isString(value.failure.code) && isString(value.failure.message))
 }
 
 function commentPath(model: string, id: string, input: Readonly<Record<string, string | number>>): string {

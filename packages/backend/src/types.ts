@@ -356,7 +356,11 @@ export interface JobHandlerContext {
 export interface JobDefinition<Input = unknown, Result = JsonValue> {
   readonly name: string
   readonly input: JobInputSchema<Input>
+  /** Optional result parser. Without it, the runtime still enforces JSON serialization and size bounds. */
+  readonly result?: JobInputSchema<Result>
   readonly maxAttempts?: number
+  /** Cooperative handler deadline. A timed-out handler is abandoned by the runner after its signal is aborted. */
+  readonly timeoutMs?: number
   /** Opt a registered handler into administrator supplied schedule inputs. */
   readonly admin?: { readonly input?: boolean }
   /** Recheck a user actor's current authority immediately before execution. */
@@ -400,6 +404,8 @@ export interface OperationHookContext {
   readonly metadata?: Readonly<Record<string, JsonValue>>
   /** Present on before hooks while the operation's database transaction is active. */
   readonly transaction?: import('./database/types.js').DatabaseTransaction
+  /** Transaction-bound durable job registration, available to trusted before hooks. */
+  readonly jobs?: import('./jobs.js').JobTransactionAPI
 }
 export type OperationHook = (context: OperationHookContext) => void | Readonly<Record<string, JsonValue>> | Promise<void | Readonly<Record<string, JsonValue>>>
 export interface OperationHookRegistration {

@@ -128,6 +128,10 @@ To deliver cache invalidations, configure `delivery.outbox` with stable target n
 
 Trusted application modules can register typed background handlers with `defineJob`. Use `bun run aonida jobs:process [limit]` for one bounded PostgreSQL batch or `bun run aonida jobs:worker` for a persistent worker. Serverless deployments should call `runtime.jobs.processBatch()` from a provider-triggered endpoint. See [Jobs and scheduling](docs/jobs.md) for retry, recurrence, cancellation and delivery guarantees.
 
+Future publication, unpublication, and publication windows use the existing publication lifecycle and Native Jobs. See [Publication scheduling](docs/publication-scheduling.md) for review binding, transaction behavior, downtime semantics, and current limits.
+
+Multi-document editorial changes use the native Content Releases workspace and reuse each model's publication operations. See [Content releases](docs/content-releases.md) for version binding, atomicity, authorization, scheduling, and supported reference combinations.
+
 Use a scoped key from **Account → Access tokens** in `AONIDA_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
 
 ```sh

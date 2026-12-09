@@ -1,15 +1,36 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseAdapter, StoredJobExecution } from './database/types.js'
 import { JobError } from './jobs.js'
-import type { JobDefinition, JobExecution, JobProgress, JobsAPI } from './jobs.js'
+import type { JobDefinition, JobExecution, JobProgress, JobRecurrence, JobsAPI } from './jobs.js'
+import type { JobTransactionAPI } from './jobs.js'
 import { parseJobInput } from './jobs.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { Logger } from './logging.js'
+import { CronExpressionParser } from 'cron-parser'
 
 const maxInputBytes = 64 * 1024
 const maxProgressBytes = 8 * 1024
 const maxResultBytes = 32 * 1024
+
+export function createJobTransactionAPI(definitions: readonly JobDefinition[], jobs: Pick<NonNullable<DatabaseAdapter['jobs']>, 'enqueue'> | undefined): JobTransactionAPI | undefined {
+  if (!jobs) return undefined
+  const registry = new Map(definitions.map(definition => [definition.name, definition]))
+  return {
+    async enqueue(name, value, options = {}) {
+      const definition = registry.get(name)
+      if (!definition) throw new OperationError('OPERATION_NOT_FOUND', `Job "${name}" is not registered by this runtime.`)
+      const input = JSON.parse(encodeJson(parseJobInput(definition, value), maxInputBytes, 'Job input')) as JsonValue
+      const scheduled = options.runAt ?? new Date()
+      if (!Number.isFinite(scheduled.getTime())) throw new TypeError('Job scheduled time must be a valid Date.')
+      if (options.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
+      const record = await jobs.enqueue({ id: randomUUID(), name, input, scheduledAt: scheduled.toISOString(), maxAttempts: definition.maxAttempts ?? 3,
+        ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), actorType: 'system' })
+      return { id: record.id, name: record.name, status: record.status, scheduledAt: record.scheduledAt, attempts: record.attempts,
+        ...(record.progress !== undefined ? { progress: record.progress as JobProgress } : {}), ...(record.actorType ? { actor: { type: record.actorType } } : {}) }
+    },
+  }
+}
 
 export function createJobsAPI(definitions: readonly JobDefinition[], database: DatabaseAdapter | undefined, signal: AbortSignal, logger: Logger): JobsAPI {
   const jobs = database?.jobs
@@ -47,8 +68,9 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     if (signal.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules: 0 }
     const limit = options?.limit ?? 10, leaseMs = options?.leaseMs ?? 30_000
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job batch limit must be between 1 and 100.')
+    if (!Number.isInteger(leaseMs) || leaseMs < 3000 || leaseMs > 300_000) throw new RangeError('Job lease must be between 3000 and 300000 milliseconds.')
     const databaseJobs = store()
-    const schedules = await databaseJobs.processSchedules({ now: new Date().toISOString(), limit })
+    const schedules = await databaseJobs.processSchedules({ now: new Date().toISOString(), limit, nextRun: (schedule, now) => nextAfter(schedule.recurrence, schedule.timeZone, schedule.dueAt, now) })
     await databaseJobs.pruneExecutions({ before: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), limit: 100 })
     const owner = randomUUID()
     const claimed = await databaseJobs.claim({ owner, limit, leaseMs })
@@ -73,13 +95,14 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         } catch { /* The lease will expire and another runner will recover this attempt. */ }
       }, Math.min(5000, Math.max(1000, Math.floor(leaseMs / 3))))
       heartbeat.unref?.()
+      let timeout: ReturnType<typeof setTimeout> | undefined
       try {
         const parsedInput = parseJobInput(definition, record.input)
         const actor = record.actorType === 'user' && record.actorId ? { type: 'user' as const, id: record.actorId } : { type: 'system' as const }
         if (actor.type === 'user' && (!definition.authorize || !(await definition.authorize({ input: parsedInput, actor })))) {
           throw new OperationError('INVALID_OPERATION', 'The initiating user is no longer authorized to run this job.')
         }
-        const result = await definition.run({ input: parsedInput, executionId: record.id, attempt: record.attempts,
+        const handlerRun = definition.run({ input: parsedInput, executionId: record.id, attempt: record.attempts,
           signal: controller.signal, idempotencyKey: record.id, actor, async reportProgress(progress) {
             if (controller.signal.aborted) throw controller.signal.reason
             validateProgress(progress)
@@ -91,7 +114,23 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
             }
           },
         })
+        const handlerResult = definition.timeoutMs === undefined ? await handlerRun : await Promise.race([
+          handlerRun,
+          new Promise<never>((_resolve, reject) => {
+            timeout = setTimeout(() => {
+              const error = new JobError('The job exceeded its configured execution time limit.', { code: 'JOB_TIMEOUT', retryable: true })
+              controller.abort(error)
+              reject(error)
+            }, definition.timeoutMs)
+            timeout.unref?.()
+          }),
+        ])
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('Job cancelled.')
+        let result = handlerResult
+        if (definition.result) {
+          try { result = definition.result.parse(handlerResult) }
+          catch { throw new OperationError('JOB_RESULT_VALIDATION_ERROR', 'The handler result did not pass its registered schema.') }
+        }
         const resultJson = JSON.parse(encodeJson(result ?? null, maxResultBytes, 'Job result')) as JsonValue
         if (lost) return 'leaseLost' as const
         return await databaseJobs.complete({ id: record.id, owner, result: resultJson }) ? 'completed' as const : 'leaseLost' as const
@@ -112,7 +151,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         const code = error instanceof JobError ? error.options.code ?? 'JOB_FAILED' : error instanceof OperationError ? error.code : 'JOB_FAILED'
         await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : {}) })
         return 'failed' as const
-      } finally { clearInterval(heartbeat); signal.removeEventListener('abort', abort); options?.signal?.removeEventListener('abort', externalAbort) }
+      } finally { if (timeout) clearTimeout(timeout); clearInterval(heartbeat); signal.removeEventListener('abort', abort); options?.signal?.removeEventListener('abort', externalAbort) }
     })
     for (const promise of executionPromises) activeExecutions.add(promise)
     let outcomes: string[]
@@ -124,7 +163,11 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
   return {
     enqueue: (name, input, options) => enqueue(name, input, undefined, options),
     schedule: (name, input, runAt, options) => enqueue(name, input, runAt, options),
-    async get(id) { const record = await store().get(id); return record ? toExecution(record) : null },
+    async get(id) {
+      const databaseJobs = store()
+      const record = await databaseJobs.get(id)
+      return record ? { ...toExecution(record), attemptHistory: await databaseJobs.attempts(id) } : null
+    },
     async list(options) {
       const limit = options?.limit ?? 50
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job history page limit must be between 1 and 100.')
@@ -134,11 +177,12 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     async retry(id) { const record = await store().retry(id); if (!record) throw new OperationError('INVALID_OPERATION', 'Only failed jobs can be retried.'); return toExecution(record) },
     async createSchedule(input) {
       const { definition, input: payload } = validate(input.name, input.input)
-      if (!Number.isInteger(input.everyMs) || input.everyMs < 1000 || input.everyMs > 31_536_000_000) throw new RangeError('Job schedules must recur every 1 second to 365 days.')
       const timeZone = input.timeZone ?? 'UTC'
-      try { new Intl.DateTimeFormat('en', { timeZone }) } catch { throw new RangeError(`Unknown schedule time zone "${timeZone}".`) }
-      const schedule = await store().createSchedule({ id: randomUUID(), name: definition.name, input: payload, everyMs: input.everyMs, timeZone, overlap: input.overlap ?? 'skip', maxAttempts: definition.maxAttempts ?? 3 })
-      return { ...schedule, active: true as const }
+      validateTimeZone(timeZone)
+      const recurrence = normalizeRecurrence(input)
+      const now = new Date().toISOString()
+      const schedule = await store().createSchedule({ id: randomUUID(), name: definition.name, input: payload, recurrence, timeZone, overlap: input.overlap ?? 'skip', maxAttempts: definition.maxAttempts ?? 3, nextRunAt: nextOccurrence(recurrence, timeZone, now) })
+      return { ...schedule, recurrence, ...(recurrence.kind === 'interval' ? { everyMs: recurrence.everyMs } : { cron: recurrence.cron }), active: true as const }
     },
     setScheduleActive: (id, active) => store().setScheduleActive(id, active),
     async updateSchedule(id, input) {
@@ -146,10 +190,15 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       if (!current) return false
       const definition = registry.get(current.name)
       if (!definition) throw new OperationError('OPERATION_NOT_FOUND', `Scheduled job "${current.name}" is not registered by this runtime.`)
-      if (input.timeZone !== undefined) { try { new Intl.DateTimeFormat('en', { timeZone: input.timeZone }) } catch { throw new RangeError(`Unknown schedule time zone "${input.timeZone}".`) } }
+      const timeZone = input.timeZone ?? current.timeZone
+      if (input.timeZone !== undefined) validateTimeZone(input.timeZone)
       const payload = input.input === undefined ? undefined : validate(current.name, input.input).input
-      return store().updateSchedule(id, { ...(payload === undefined ? {} : { input: payload }), ...(input.everyMs === undefined ? {} : { everyMs: input.everyMs }),
-        ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }), ...(input.overlap === undefined ? {} : { overlap: input.overlap }), ...(input.everyMs === undefined ? {} : { maxAttempts: definition.maxAttempts ?? 3 }) })
+      const recurrence = input.everyMs !== undefined || input.cron !== undefined
+        ? normalizeRecurrence(input)
+        : input.timeZone !== undefined && current.recurrence.kind === 'calendar' ? current.recurrence : undefined
+      const nextRunAt = recurrence ? nextOccurrence(recurrence, timeZone, new Date().toISOString()) : undefined
+      return store().updateSchedule(id, { ...(payload === undefined ? {} : { input: payload }), ...(recurrence && nextRunAt ? { recurrence, nextRunAt } : {}),
+        ...(input.timeZone === undefined ? {} : { timeZone }), ...(input.overlap === undefined ? {} : { overlap: input.overlap }), ...(recurrence ? { maxAttempts: definition.maxAttempts ?? 3 } : {}) })
     },
     cancelSchedule: id => store().cancelSchedule(id),
     listSchedules: () => store().listSchedules(),
@@ -167,6 +216,37 @@ function encodeJson(value: unknown, limit: number, label: string): string {
   try { encoded = JSON.stringify(value) } catch { throw new TypeError(`${label} must be JSON serializable.`) }
   if (encoded === undefined || new TextEncoder().encode(encoded).byteLength > limit) throw new RangeError(`${label} must fit within ${limit} bytes.`)
   return encoded
+}
+
+function validateTimeZone(timeZone: string): void {
+  try { new Intl.DateTimeFormat('en', { timeZone }) }
+  catch { throw new RangeError(`Unknown schedule time zone "${timeZone}".`) }
+}
+
+function normalizeRecurrence(input: { readonly everyMs?: number; readonly cron?: string }): JobRecurrence {
+  if ((input.everyMs === undefined) === (input.cron === undefined)) throw new TypeError('Choose exactly one schedule recurrence: everyMs or cron.')
+  if (input.everyMs !== undefined) {
+    if (!Number.isInteger(input.everyMs) || input.everyMs < 1000 || input.everyMs > 31_536_000_000) throw new RangeError('Job schedules must recur every 1 second to 365 days.')
+    return { kind: 'interval', everyMs: input.everyMs }
+  }
+  const cron = input.cron!.trim()
+  if (!cron || cron.length > 120) throw new RangeError('Calendar recurrence must be a non-empty cron expression of at most 120 characters.')
+  return { kind: 'calendar', cron }
+}
+
+function nextOccurrence(recurrence: JobRecurrence, timeZone: string, after: string): string {
+  if (recurrence.kind === 'interval') return new Date(Date.parse(after) + recurrence.everyMs).toISOString()
+  try { return CronExpressionParser.parse(recurrence.cron, { currentDate: after, tz: timeZone }).next().toDate().toISOString() }
+  catch (error) { throw new RangeError(`Invalid calendar recurrence: ${error instanceof Error ? error.message : 'expression could not be parsed.'}`) }
+}
+
+function nextAfter(recurrence: JobRecurrence, timeZone: string, dueAt: string, now: string): string {
+  if (recurrence.kind === 'interval') {
+    const due = Date.parse(dueAt), observed = Date.parse(now)
+    const ticks = Math.max(1, Math.floor((observed - due) / recurrence.everyMs) + 1)
+    return new Date(due + ticks * recurrence.everyMs).toISOString()
+  }
+  return nextOccurrence(recurrence, timeZone, now)
 }
 
 function validateProgress(value: JobProgress): void {

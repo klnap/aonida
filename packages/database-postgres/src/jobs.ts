@@ -24,6 +24,14 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       const rows = await execute(sql`SELECT * FROM cms_job_execution WHERE id = ${id}::uuid`)
       return rows[0] ? mapExecution(rows[0]) : null
     },
+    async attempts(id) {
+      const rows = await execute(sql`SELECT attempt, started_at, finished_at, status, error_code, error_message
+        FROM cms_job_attempt WHERE execution_id = ${id}::uuid ORDER BY attempt`)
+      return rows.map(row => ({ attempt: Number(row.attempt), startedAt: new Date(String(row.started_at)).toISOString(),
+        ...(row.finished_at ? { finishedAt: new Date(String(row.finished_at)).toISOString() } : {}),
+        status: row.status as import('@aonida/backend/database').StoredJobAttempt['status'],
+        ...(row.error_code ? { error: { code: String(row.error_code), message: String(row.error_message ?? '') } } : {}) }))
+    },
     async list({ limit, before, status }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job history page limit must be between 1 and 100.')
       const rows = await execute(sql`SELECT * FROM cms_job_execution
@@ -117,9 +125,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       })
     },
     async createSchedule(input) {
-      const rows = await execute(sql`INSERT INTO cms_job_schedule (id, job_name, input, every_ms, time_zone, overlap, max_attempts, next_run_at)
-        VALUES (${input.id}::uuid, ${input.name}, ${JSON.stringify(input.input)}::jsonb, ${input.everyMs}, ${input.timeZone}, ${input.overlap}, ${input.maxAttempts},
-          clock_timestamp() + (${input.everyMs} * interval '1 millisecond')) RETURNING next_run_at`)
+      const interval = input.recurrence.kind === 'interval' ? input.recurrence.everyMs : null
+      const cron = input.recurrence.kind === 'calendar' ? input.recurrence.cron : null
+      const rows = await execute(sql`INSERT INTO cms_job_schedule (id, job_name, input, every_ms, cron_expression, time_zone, overlap, max_attempts, next_run_at)
+        VALUES (${input.id}::uuid, ${input.name}, ${JSON.stringify(input.input)}::jsonb, ${interval}, ${cron}, ${input.timeZone}, ${input.overlap}, ${input.maxAttempts}, ${input.nextRunAt}::timestamptz)
+        RETURNING next_run_at`)
       return { id: input.id, nextRunAt: new Date(String(rows[0]!.next_run_at)).toISOString() }
     },
     async setScheduleActive(id, active) {
@@ -127,12 +137,15 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       return rows.length > 0
     },
     async updateSchedule(id, input) {
-      if (input.everyMs !== undefined && (!Number.isInteger(input.everyMs) || input.everyMs < 1000 || input.everyMs > 31_536_000_000)) throw new RangeError('Job schedules must recur every 1 second to 365 days.')
+      const interval = input.recurrence?.kind === 'interval' ? input.recurrence.everyMs : input.recurrence ? null : undefined
+      const cron = input.recurrence?.kind === 'calendar' ? input.recurrence.cron : input.recurrence ? null : undefined
       const rows = await execute(sql`UPDATE cms_job_schedule SET
         input = CASE WHEN ${input.input !== undefined} THEN ${input.input === undefined ? null : JSON.stringify(input.input)}::jsonb ELSE cms_job_schedule.input END,
-        every_ms = COALESCE(${input.everyMs ?? null}, every_ms), time_zone = COALESCE(${input.timeZone ?? null}, time_zone),
+        every_ms = CASE WHEN ${input.recurrence !== undefined} THEN ${interval}::bigint ELSE every_ms END,
+        cron_expression = CASE WHEN ${input.recurrence !== undefined} THEN ${cron}::text ELSE cron_expression END,
+        time_zone = COALESCE(${input.timeZone ?? null}, time_zone),
         overlap = COALESCE(${input.overlap ?? null}, overlap), max_attempts = COALESCE(${input.maxAttempts ?? null}, max_attempts),
-        next_run_at = CASE WHEN ${input.everyMs ?? null}::bigint IS NULL THEN next_run_at ELSE clock_timestamp() + (${input.everyMs ?? 1000} * interval '1 millisecond') END,
+        next_run_at = COALESCE(${input.nextRunAt ?? null}::timestamptz, next_run_at),
         updated_at = clock_timestamp() WHERE id = ${id}::uuid RETURNING id`)
       return rows.length > 0
     },
@@ -141,19 +154,24 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       return rows.length > 0
     },
     async listSchedules() {
-      const rows = await execute(sql`SELECT id, job_name, every_ms, time_zone, overlap, active, next_run_at, last_run_at
+      const rows = await execute(sql`SELECT id, job_name, every_ms, cron_expression, time_zone, overlap, active, next_run_at, last_run_at
         FROM cms_job_schedule ORDER BY next_run_at, id`)
-      return rows.map(row => ({ id: String(row.id), name: String(row.job_name), everyMs: Number(row.every_ms), timeZone: String(row.time_zone),
+      return rows.map(row => ({ id: String(row.id), name: String(row.job_name), recurrence: row.cron_expression
+        ? { kind: 'calendar' as const, cron: String(row.cron_expression) }
+        : { kind: 'interval' as const, everyMs: Number(row.every_ms) }, timeZone: String(row.time_zone),
         overlap: row.overlap as 'allow' | 'skip', active: Boolean(row.active), nextRunAt: new Date(String(row.next_run_at)).toISOString(),
         ...(row.last_run_at ? { lastRunAt: new Date(String(row.last_run_at)).toISOString() } : {}) }))
     },
-    async processSchedules({ now, limit }) {
+    async processSchedules({ now, limit, nextRun }) {
       return transaction(async tx => {
         const schedules = await tx(sql`SELECT * FROM cms_job_schedule WHERE active AND next_run_at <= ${now}::timestamptz
           ORDER BY next_run_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}`)
         let created = 0
         for (const schedule of schedules) {
           const tick = new Date(schedule.next_run_at as string).toISOString()
+          const recurrence = schedule.cron_expression
+            ? { kind: 'calendar' as const, cron: String(schedule.cron_expression) }
+            : { kind: 'interval' as const, everyMs: Number(schedule.every_ms) }
           const overlap = schedule.overlap === 'skip' ? await tx(sql`SELECT 1 FROM cms_job_execution WHERE schedule_id = ${schedule.id}::uuid AND status IN ('queued','running') LIMIT 1`) : []
           if (!overlap.length) {
             await tx(sql`INSERT INTO cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, schedule_id, scheduled_tick)
@@ -162,9 +180,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
               ON CONFLICT (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL DO NOTHING`)
             created++
           }
-          // Skip missed ticks and anchor the next tick to this scheduler observation. Repeated invocations are harmless.
+          // Coalesce missed ticks to one invocation. Interval schedules retain their elapsed-time cadence;
+          // calendar schedules advance to the next wall-clock match in their IANA zone.
           await tx(sql`UPDATE cms_job_schedule SET last_run_at = ${tick}::timestamptz,
-            next_run_at = ${now}::timestamptz + (every_ms * interval '1 millisecond'), updated_at = clock_timestamp() WHERE id = ${schedule.id}::uuid`)
+            next_run_at = ${nextRun({ recurrence, timeZone: String(schedule.time_zone), dueAt: tick }, now)}::timestamptz,
+            updated_at = clock_timestamp() WHERE id = ${schedule.id}::uuid`)
         }
         return created
       })

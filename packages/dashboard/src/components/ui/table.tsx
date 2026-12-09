@@ -4,11 +4,13 @@ import { cn } from "cn"
 type TableAppearance = "table" | "grid"
 const TableAppearanceContext = React.createContext<TableAppearance>("table")
 
-function Table({ className, appearance = "table", ...props }: React.ComponentProps<"table"> & { appearance?: TableAppearance }) {
+function Table({ className, appearance = "table", containerProps, ...props }: React.ComponentProps<"table"> & { appearance?: TableAppearance; containerProps?: React.ComponentProps<"div"> }) {
+  const { className: containerClassName, ...containerAttributes } = containerProps ?? {}
   return (
     <div
+      {...containerAttributes}
       data-slot="table-container"
-      className="relative w-full overflow-x-auto"
+      className={cn("relative w-full overflow-x-auto", containerClassName)}
     >
       <TableAppearanceContext.Provider value={appearance}>
         <table

@@ -5,6 +5,9 @@ import type { Field, Module, Model, PermissionDefinition } from './types.js'
 const labels: Readonly<Record<string, string>> = {
   'schema:read': 'Read schema', 'documents:read': 'Read content', 'documents:write': 'Edit content',
   'documents:delete': 'Delete content', 'publication:publish': 'Publish content', 'publication:unpublish': 'Unpublish content',
+  'publication:schedule': 'Schedule publication', 'publication:schedule-unpublish': 'Schedule unpublication',
+  'publication:schedule-manage': 'Manage publication schedules', 'publication:schedule-manage-any': 'Manage all publication schedules',
+  'publication:schedule-retry': 'Retry failed publication schedules',
   'revisions:read': 'Read revision history', 'revisions:restore': 'Restore revisions', 'references:read': 'Read references',
   'trash:read': 'Read trash', 'trash:write': 'Manage trash', 'media:read': 'Read media', 'media:write': 'Manage media',
   'media:delete': 'Delete media', 'translation:generate': 'Generate translations',

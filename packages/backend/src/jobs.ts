@@ -9,7 +9,10 @@ export function defineJob<Input, Result = import('./types.js').JsonValue>(defini
   if (definition.maxAttempts !== undefined && (!Number.isInteger(definition.maxAttempts) || definition.maxAttempts < 1 || definition.maxAttempts > 10)) {
     throw new RangeError('Job maxAttempts must be between 1 and 10.')
   }
-  if (typeof definition.input?.parse !== 'function' || typeof definition.run !== 'function') {
+  if (definition.timeoutMs !== undefined && (!Number.isInteger(definition.timeoutMs) || definition.timeoutMs < 10 || definition.timeoutMs > 86_400_000)) {
+    throw new RangeError('Job timeoutMs must be between 10 milliseconds and 24 hours.')
+  }
+  if (typeof definition.input?.parse !== 'function' || definition.result !== undefined && typeof definition.result.parse !== 'function' || typeof definition.run !== 'function') {
     throw new TypeError('A job requires an input parser and a trusted run handler.')
   }
   return Object.freeze({ ...definition, maxAttempts: definition.maxAttempts ?? 3 })
@@ -31,6 +34,11 @@ export interface JobEnqueueOptions {
   readonly actor?: { readonly type: 'user' | 'system'; readonly id?: string }
 }
 
+/** Transaction-bound job writes for trusted lifecycle hooks. Enqueue is committed or rolled back with the surrounding operation. */
+export interface JobTransactionAPI {
+  enqueue(name: string, input: unknown, options?: { readonly runAt?: Date; readonly idempotencyKey?: string }): Promise<JobExecution>
+}
+
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface JobExecution {
@@ -45,16 +53,31 @@ export interface JobExecution {
   readonly result?: import('./types.js').JsonValue
   readonly error?: { readonly code: string; readonly message: string }
   readonly actor?: { readonly type: 'user' | 'system'; readonly id?: string }
+  readonly attemptHistory?: readonly JobAttempt[]
+}
+
+export interface JobAttempt {
+  readonly attempt: number
+  readonly startedAt: string
+  readonly finishedAt?: string
+  readonly status: 'running' | 'succeeded' | 'retrying' | 'failed' | 'cancelled' | 'lease_lost'
+  readonly error?: { readonly code: string; readonly message: string }
 }
 
 export interface JobScheduleInput {
   readonly name: string
   readonly input: unknown
-  /** Fixed interval in milliseconds. Ticks are anchored to createdAt in UTC; missed ticks are skipped. */
-  readonly everyMs: number
+  /** Elapsed-time recurrence. Missed intervals coalesce to one invocation and retain the original cadence. */
+  readonly everyMs?: number
+  /** Wall-clock recurrence. Uses cron-parser's timezone-aware calendar iteration. */
+  readonly cron?: string
   readonly timeZone?: string
   readonly overlap?: 'allow' | 'skip'
 }
+
+export type JobRecurrence =
+  | { readonly kind: 'interval'; readonly everyMs: number }
+  | { readonly kind: 'calendar'; readonly cron: string }
 
 export interface JobsAPI {
   enqueue(name: string, input: unknown, options?: JobEnqueueOptions): Promise<JobExecution>
@@ -65,7 +88,7 @@ export interface JobsAPI {
   retry(executionId: string): Promise<JobExecution>
   createSchedule(input: JobScheduleInput): Promise<{ readonly id: string; readonly nextRunAt: string; readonly active: true }>
   setScheduleActive(scheduleId: string, active: boolean): Promise<boolean>
-  updateSchedule(scheduleId: string, input: { readonly input?: unknown; readonly everyMs?: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }): Promise<boolean>
+  updateSchedule(scheduleId: string, input: { readonly input?: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }): Promise<boolean>
   cancelSchedule(scheduleId: string): Promise<boolean>
   listSchedules(): Promise<readonly JobSchedule[]>
   processBatch(options?: { readonly limit?: number; readonly leaseMs?: number; readonly signal?: AbortSignal }): Promise<{ readonly claimed: number; readonly completed: number; readonly failed: number; readonly leaseLost: number; readonly schedules: number }>
@@ -75,7 +98,10 @@ export interface JobsAPI {
 export interface JobSchedule {
   readonly id: string
   readonly name: string
-  readonly everyMs: number
+  readonly recurrence: JobRecurrence
+  /** Present for elapsed-time schedules; retained for existing interval consumers. */
+  readonly everyMs?: number
+  readonly cron?: string
   readonly timeZone: string
   readonly overlap: 'allow' | 'skip'
   readonly active: boolean

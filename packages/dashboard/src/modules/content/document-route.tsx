@@ -3,19 +3,20 @@ import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { isUnavailableResource, modelInPerspective } from '../../core/workspace/workspace-access.js'
 import { usePageActions, WorkspaceMenuActions, WorkspaceMenuItems } from '../../components/workspace-menu-actions.js'
-import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
+import { DashboardMessageError, dashboardErrorMessage, message, messageText } from '../../i18n/errors.js'
 import type { DashboardMessage } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { IntegrityDrawer, RemovalImpactDrawer, integrityFieldKey } from './integrity-drawer.js'
 import type { IntegrityView } from './integrity-drawer.js'
 import type { ImpactResult, IntegrityIssue } from '@aonida/backend/browser'
-import { lazy, Suspense, useContext, useState, useRef, useCallback, useEffect } from 'react'
+import { lazy, Suspense, useContext, useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
 import { icons } from '../../components/icons.js'
 import { Button } from '../../components/ui/button.js'
+import { StatusBadge } from '../../components/status-badge.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -42,10 +43,11 @@ import { posterTarget } from '../../core/api/media-state.js'
 import { DocumentSkeleton } from '../../components/dashboard-states.js'
 import { documentOptions, refreshEditorialFeed, refreshMediaQueries, refreshWorkspaceSearch } from '../../core/api/dashboard-queries.js'
 import type { CollectionNavigation } from '../../core/api/dashboard-queries.js'
-import type { ReactNode } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardRevision } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardPublicationSchedule, DashboardRevision } from '@aonida/backend/dashboard-contract'
 import { allLocaleOption, readLocaleSearch, resolveLocaleScope } from '../../core/workspace/locale-scope.js'
+import { zonedLocalTimeToIso } from '../../core/time/zoned-time.js'
 import { displayValue, formatDate, formatFileSize, humanize, isRecord } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
@@ -131,6 +133,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const [resetKey, setResetKey] = useState(0)
   const [actionError, setActionError] = useState<unknown>()
   const [unpublishImpact, setUnpublishImpact] = useState<ImpactResult>()
+  const [scheduleRequest, setScheduleRequest] = useState<{ action: 'publish' | 'unpublish'; window: boolean; existing?: DashboardPublicationSchedule }>()
   const [fieldHistoryRequest, setFieldHistoryRequest] = useState<FieldHistoryRequest>()
   const flushRef = useRef<(() => Promise<DashboardDocument>) | undefined>(undefined)
   const versionRef = useRef<((version: number, document?: DashboardDocument) => void) | undefined>(undefined)
@@ -150,6 +153,21 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   const workspace = data?.workspace
   const document = data?.document
+  const publicationScheduleQuery = useQuery({
+    queryKey: ['dashboard', 'publication-schedules', model.id, workspace?.id],
+    queryFn: ({ signal }) => dashboardClient.listPublicationSchedules({ model: model.id, documentId: workspace!.id, limit: 100 }, signal),
+    enabled: stage === 'draft' && Boolean(model.publishing && workspace), refetchInterval: 10000,
+  })
+  const visiblePublicationSchedules = publicationScheduleQuery.data?.filter(item => !['cancelled', 'completed', 'expired'].includes(item.status)) ?? []
+  const cancelPublicationSchedule = async (item: NonNullable<typeof publicationScheduleQuery.data>[number]) => {
+    if (!await prompt(t => ({ title: t('publishing.scheduleCancelTitle'), description: t('publishing.scheduleCancelDescription'), confirmText: t('publishing.scheduleCancel'), cancelText: t('common.actions.keep'), variant: 'danger' }))) return
+    try { await dashboardClient.cancelPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch() }
+    catch (reason) { setActionError(reason) }
+  }
+  const retryPublicationSchedule = async (item: NonNullable<typeof publicationScheduleQuery.data>[number]) => {
+    try { await dashboardClient.retryPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch() }
+    catch (reason) { setActionError(reason) }
+  }
   const openWorkingDocument = async (id: string, targetLocale: string | undefined) => {
     const search = { locale: targetLocale, stage: 'draft' as const }
     if (singleton) {
@@ -365,7 +383,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
             if (request.kind === 'edit' && (stage !== 'draft' || bootstrap?.mutationsAllowed !== true)) return
             setRelated(request)
           }} onReview={review} reviewOnly={!allLocales && !document} onUnpublish={unpublish}
-          onCopyMissing={copyMissing} duplicateDraft={duplicateDraft}
+          onCopyMissing={copyMissing} duplicateDraft={duplicateDraft} onSchedule={(action, window) => setScheduleRequest({ action, window })}
           revealField={issue => {
             const key = integrityFieldKey(issue)
             if (!key) return
@@ -407,6 +425,20 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   }
   return <Page>
     {actionError !== undefined && <Text size="small" className="text-destructive" role="alert">{messageText(t, actionError)}</Text>}
+    {visiblePublicationSchedules.length > 0 && <section aria-labelledby="publication-schedules-heading" className="grid gap-3 border-b border-border py-4">
+      <Heading id="publication-schedules-heading" level="h2" className="text-sm">{t('publishing.upcomingSchedules')}</Heading>
+      <ul className="grid gap-2">{visiblePublicationSchedules.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
+        <div className="min-w-0"><div className="flex flex-wrap items-center gap-2 text-sm"><strong>{t(item.action === 'publish' ? 'publishing.schedulePublish' : 'publishing.scheduleUnpublish')}</strong>
+          <StatusBadge>{t(`publishing.scheduleStatus.${item.status}`)}</StatusBadge></div>
+          <p className="mt-1 text-xs text-muted-foreground">{new Date(item.startsAt).toLocaleString(undefined, { timeZone: item.timeZone })} · {item.timeZone} · {item.locales.length ? item.locales.join(', ') : t('publishing.allContent')} · {t('publishing.scheduleReviewedVersion', { version: item.expectedVersion })}</p>
+          {item.endsAt && <p className="mt-1 text-xs text-muted-foreground">{t('publishing.scheduleEndsAt')}: {new Date(item.endsAt).toLocaleString(undefined, { timeZone: item.timeZone })}</p>}
+          {item.failure && <p role="alert" className="mt-1 text-sm text-danger">{item.failure.message}</p>}
+        </div>
+        <div className="flex gap-2">{['scheduled', 'active'].includes(item.status) && <Button size="sm" variant="outline" onClick={() => setScheduleRequest({ action: item.action, window: Boolean(item.endsAt), existing: item })}>{t('publishing.scheduleReschedule')}</Button>}
+          {item.status === 'failed' && <Button size="sm" variant="outline" onClick={() => void retryPublicationSchedule(item)}>{t('publishing.scheduleRetry')}</Button>}
+          {item.status === 'scheduled' && <Button size="sm" variant="outline" onClick={() => void cancelPublicationSchedule(item)}>{t('publishing.scheduleCancel')}</Button>}</div>
+      </li>)}</ul>
+    </section>}
     <RelatedDocuments.Provider value={onCloseGuard ? null : {
       canCreate: canWriteRelated,
       canEdit: (id, documentId) => canWriteRelated(id) && (id !== model.id || documentId !== displayedDocument?.id),
@@ -459,7 +491,97 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
     {unpublishImpact && <RemovalImpactDrawer title={t('editor.document.unpublishBlocked')} impact={unpublishImpact} onClose={() => setUnpublishImpact(undefined)} />}
     {related && bootstrap && <RelatedDocumentOverlay key={JSON.stringify([related.model, related.locale, related.kind === 'create' ? null : related.id])}
       request={related} stage={stage} bootstrap={bootstrap} onClose={() => setRelated(null)} />}
+    {scheduleRequest && workspace && <PublicationScheduleModal model={model.id} documentId={workspace.id} version={workspace.version ?? displayedDocument?.version ?? 0}
+      action={scheduleRequest.action} window={scheduleRequest.window} existing={scheduleRequest.existing} availableLocales={workspace.locales.filter(item => item.values).map(item => item.locale)}
+      publishedLocales={workspace.locales.filter(item => item.published).map(item => item.locale)}
+      currentLocale={locale} includeSharedDefault={Boolean(workspace.hasSharedChanges)} onClose={() => setScheduleRequest(undefined)} />}
   </Page>
+}
+
+function PublicationScheduleModal({ model, documentId, version, action, window, existing, availableLocales, publishedLocales, currentLocale, includeSharedDefault, onClose }: {
+  model: string; documentId: string; version: number; action: 'publish' | 'unpublish'; window: boolean
+  existing?: DashboardPublicationSchedule | undefined
+  availableLocales: readonly string[]; publishedLocales: readonly string[]; currentLocale?: string | undefined; includeSharedDefault: boolean; onClose(): void
+}) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const choices = existing?.locales ?? (action === 'publish' ? availableLocales : publishedLocales)
+  const [timeZone, setTimeZone] = useState(existing?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC')
+  const [windowEnabled, setWindowEnabled] = useState(window)
+  const [selected, setSelected] = useState<readonly string[]>(existing?.locales ?? (currentLocale && choices.includes(currentLocale) ? [currentLocale] : choices.slice(0, 1)))
+  const [when, setWhen] = useState(() => existing ? zonedDateTimeValue(new Date(existing.startsAt), existing.timeZone) : zonedDateTimeValue(new Date(Date.now() + 5 * 60_000), timeZone))
+  const [ends, setEnds] = useState(() => existing?.endsAt ? zonedDateTimeValue(new Date(existing.endsAt), existing.timeZone) : '')
+  const [includeShared, setIncludeShared] = useState(existing?.includeShared ?? includeSharedDefault)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const timeZones = useMemo((): string[] => {
+    const values = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : ['UTC']
+    return [...new Set([timeZone, ...values])].sort((a, b) => a.localeCompare(b))
+  }, [timeZone])
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true); setError(undefined)
+    try {
+      if (choices.length && !selected.length) throw new DashboardMessageError('publishing.scheduleChooseLocale')
+      const startsAt = zonedLocalTimeToIso(when, timeZone)
+      const endsAt = windowEnabled ? zonedLocalTimeToIso(ends, timeZone) : undefined
+      if ((!existing || existing.status === 'scheduled') && Date.parse(startsAt) <= Date.now() || endsAt && Date.parse(endsAt) <= Math.max(Date.now(), Date.parse(startsAt))) throw new DashboardMessageError('publishing.scheduleTimesInvalid')
+      if (existing) {
+        await client.updatePublicationSchedule(existing.id, { expectedVersion: existing.version,
+          ...(existing.status === 'scheduled' ? { startsAt } : {}), ...(endsAt ? { endsAt } : existing.endsAt ? { endsAt: null } : {}) })
+        await queryClient.invalidateQueries({ queryKey: ['dashboard', 'publication-schedules'] })
+        onClose()
+        return
+      }
+      const scopes: readonly (string | undefined)[] = choices.length ? selected : [undefined]
+      const impactTokens = await Promise.all(scopes.map(async (locale, index) => {
+        const impact = await client.previewImpact({ model, id: documentId, operation: action, ...(locale ? { locale } : {}), ...(action === 'publish' ? { includeShared: includeShared && index === 0 } : {}) })
+        if (impact.status === 'blocked' || impact.status === 'unavailable') throw new DashboardMessageError('publishing.scheduleImpactBlocked')
+        return { ...(locale ? { locale } : {}), token: impact.token }
+      }))
+      await client.createPublicationSchedule(model, documentId, {
+        action, locales: scopes.filter((locale): locale is string => locale !== undefined), startsAt, ...(endsAt ? { endsAt } : {}), timeZone,
+        expectedVersion: version, includeShared: action === 'publish' && includeShared, impactTokens,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'publication-schedules'] })
+      onClose()
+    } catch (reason) { setError(dashboardErrorMessage(t, reason)) }
+    finally { setBusy(false) }
+  }
+  const toggleLocale = (locale: string, checked: boolean) => setSelected(current => checked ? [...new Set([...current, locale])] : current.filter(item => item !== locale))
+  return <FocusModal open onOpenChange={open => { if (!open && !busy) onClose() }}>
+    <FocusModal.Content>
+      <FocusModal.Header><FocusModal.Title asChild><Heading level="h2">{t(existing ? 'publishing.scheduleReschedule' : window ? 'publishing.scheduleWindow' : action === 'publish' ? 'publishing.schedulePublish' : 'publishing.scheduleUnpublish')}</Heading></FocusModal.Title></FocusModal.Header>
+      <FocusModal.Body className="min-h-0 px-6 py-4">
+        <form id="publication-schedule-form" onSubmit={event => void submit(event)} className="grid gap-5">
+          <FocusModal.Description className="text-muted-foreground">{t('publishing.scheduleReviewedVersion', { version: existing?.expectedVersion ?? version })}</FocusModal.Description>
+          <p className="text-sm text-muted-foreground">{t('publishing.scheduleTimeNote')}</p>
+          <label className="grid gap-2 text-sm">{t('publishing.scheduleTimeZone')}<Select value={timeZone} disabled={Boolean(existing)} onValueChange={value => { if (value) setTimeZone(value) }}>
+            <Select.Trigger aria-label={t('publishing.scheduleTimeZone')}><Select.Value /></Select.Trigger><Select.Content>{timeZones.map(zone => <Select.Item key={zone} value={zone}>{zone}</Select.Item>)}</Select.Content>
+          </Select></label>
+          <label className="grid gap-2 text-sm">{t('publishing.scheduleStartsAt')}<Input type="datetime-local" required disabled={existing?.status === 'active'} value={when} onChange={event => setWhen(event.target.value)} /></label>
+          {existing && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={windowEnabled} onChange={event => setWindowEnabled(event.target.checked)} />{t('publishing.scheduleWindowEnabled')}</label>}
+          {windowEnabled && <label className="grid gap-2 text-sm">{t('publishing.scheduleEndsAt')}<Input type="datetime-local" required value={ends} onChange={event => setEnds(event.target.value)} /></label>}
+          {choices.length > 0 && <fieldset className="grid gap-2"><legend className="text-sm font-medium">{t('publishing.scheduleLocales')}</legend>{choices.map(locale => <label key={locale} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" disabled={Boolean(existing)} checked={selected.includes(locale)} onChange={event => toggleLocale(locale, event.target.checked)} />{localeName(locale)}
+          </label>)}</fieldset>}
+          {action === 'publish' && <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={Boolean(existing)} checked={includeShared} onChange={event => setIncludeShared(event.target.checked)} />
+            <span>{t('publishing.scheduleShared')}</span></label>}
+          <p className="text-sm text-muted-foreground">{t('publishing.scheduleLocaleSnapshot')}</p>
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        </form>
+      </FocusModal.Body>
+      <FocusModal.Footer><FocusModal.Close asChild><Button type="button" variant="secondary" disabled={busy}>{t('common.actions.cancel')}</Button></FocusModal.Close>
+        <Button type="submit" form="publication-schedule-form" loading={busy}>{t('publishing.scheduleConfirm')}</Button></FocusModal.Footer>
+    </FocusModal.Content>
+  </FocusModal>
+}
+
+function zonedDateTimeValue(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant)
+  const part = (name: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === name)?.value ?? ''
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`
 }
 
 function RelatedDocumentOverlay({ request, stage, bootstrap, onClose }: {
@@ -1077,7 +1199,7 @@ function summarizeRichTextChange(input: unknown, t: TFunction<'dashboard'>): str
 }
 
 function DocumentActions({ model, models, locales, document, savedDocument, locale, client, flush, disabled, workspace, localeMetadata, onReview, onUnpublish,
-  onRefresh, onError, revealField, onRelated, onCopyMissing, duplicateDraft, contextual, reviewOnly, stage, allLocales, writable }: {
+  onRefresh, onError, revealField, onRelated, onCopyMissing, duplicateDraft, onSchedule, contextual, reviewOnly, stage, allLocales, writable }: {
   model: DashboardModel; models: readonly DashboardModel[]; locales: readonly string[]; document: DashboardDocument; locale?: string | undefined; client: DashboardClient; flush: EditorFlushRef
   savedDocument: DashboardDocument | null | undefined
   disabled: boolean; workspace?: LocalizationWorkspace | undefined; localeMetadata?: DashboardBootstrap['localeMetadata']
@@ -1086,6 +1208,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   onRelated?: ((request: RelatedDocumentRequest) => void) | undefined
   onCopyMissing?: (() => void) | undefined
   duplicateDraft?: (() => Promise<void>) | undefined
+  onSchedule(action: 'publish' | 'unpublish', window: boolean): void
   contextual: boolean; reviewOnly: boolean; stage: 'draft' | 'published'; allLocales: boolean; writable: boolean
 }): UI {
   const workspaceActions = useContext(WorkspaceMenuActions)?.actions ?? []
@@ -1266,6 +1389,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const publishedLocales = workspace?.locales.filter(variant => variant.published) ?? []
   const canManageDraft = editable && !reviewOnly
   const canUnpublishLocales = allLocales && publishedLocales.length > 0
+  const canSchedule = canManageDraft && model.publishing && Boolean(workspace)
   const canDiscard = !allLocales && model.publishing
   const canDeleteTranslation = canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
   const canMoveToTrash = canManageDraft && !contextual && !model.singleton && !model.upload
@@ -1316,10 +1440,14 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
           <WorkspaceMenuItems actions={inspectionActions} />
           {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><Icon icon={icons.content.json} />{t('editor.json.open')}</DropdownMenu.Item>}
         </DropdownMenu.Group>
-        {canManageDraft && (canUnpublishLocales || canDiscard) && <>
+        {canManageDraft && (canUnpublishLocales || canDiscard || canSchedule) && <>
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.draftAndPublication')}</DropdownMenu.Label>
+            {canSchedule && <DropdownMenu.Item onSelect={() => onSchedule('publish', false)}><Icon icon={icons.action.publish} />{t('publishing.schedulePublish')}</DropdownMenu.Item>}
+            {canSchedule && <DropdownMenu.Item onSelect={() => onSchedule('publish', true)}><Icon icon={icons.action.publish} />{t('publishing.scheduleWindow')}</DropdownMenu.Item>}
+            {canSchedule && (publishedLocales.length > 0 || document.status === 'published' || document.status === 'modified') &&
+              <DropdownMenu.Item onSelect={() => onSchedule('unpublish', false)}><Icon icon={icons.action.unpublish} />{t('publishing.scheduleUnpublish')}</DropdownMenu.Item>}
             {canUnpublishLocales && <DropdownMenu.SubMenu>
               <DropdownMenu.SubMenuTrigger><Icon icon={icons.action.unpublish} />{t('publishing.unpublish')}</DropdownMenu.SubMenuTrigger>
               <DropdownMenu.SubMenuContent className={`${editorialMenuDensity} max-h-[60vh]`}>

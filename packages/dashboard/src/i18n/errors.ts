@@ -8,6 +8,7 @@ import { en } from './translations/en.js'
 type Key = `errors.${Exclude<keyof typeof en.errors, 'reasons'>}`
 const messages = {
   INTERNAL_ERROR: 'errors.unexpected',
+  JOB_RESULT_VALIDATION_ERROR: 'errors.unexpected',
   SEARCH_DISABLED: 'errors.searchDisabled',
   SEARCH_UNAVAILABLE: 'errors.searchUnavailable',
   SEARCH_INCOMPLETE: 'errors.searchIncomplete',

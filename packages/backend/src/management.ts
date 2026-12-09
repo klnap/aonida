@@ -35,7 +35,9 @@ export const managementCapabilities = [
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
   'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
-  'jobs.list', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
+  'jobs.list', 'jobs.get', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
+  'publicationSchedules.list', 'publicationSchedules.get', 'publicationSchedules.create', 'publicationSchedules.update', 'publicationSchedules.cancel', 'publicationSchedules.retry',
+  'contentReleases.list', 'contentReleases.get', 'contentReleases.create', 'contentReleases.update', 'contentReleases.review', 'contentReleases.publish', 'contentReleases.retry', 'contentReleases.schedule', 'contentReleases.reschedule', 'contentReleases.cancel', 'contentReleases.archive',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -152,7 +154,12 @@ export interface ManagementOutboxStatusResponse { readonly contractVersion: 1; r
 export interface ManagementOutboxFailuresResponse extends OutboxFailurePage { readonly contractVersion: 1 }
 export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; readonly retried: true; readonly eventId: string; readonly target: string }
 export interface ManagementJobsResponse { readonly contractVersion: 1; readonly jobs: readonly JobExecution[] }
+export interface ManagementJobResponse { readonly contractVersion: 1; readonly job: JobExecution }
 export interface ManagementSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly JobSchedule[] }
+export interface ManagementPublicationSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly import('./publication-scheduling.js').PublicationSchedule[] }
+export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import('./publication-scheduling.js').PublicationSchedule }
+export interface ManagementContentReleasesResponse { readonly contractVersion: 1; readonly releases: readonly import('./content-releases.js').ContentRelease[] }
+export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import('./content-releases.js').ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[] } }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -442,9 +449,16 @@ type ManagementInputMap = {
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
   jobAction: Record<string, never>
-  jobScheduleCreate: { readonly name: string; readonly input: unknown; readonly everyMs: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
-  jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
+  jobScheduleCreate: { readonly name: string; readonly input: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
+  jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
   jobScheduleActive: { readonly active: boolean }
+  publicationScheduleCreate: import('./publication-scheduling.js').PublicationScheduleInput
+  publicationScheduleUpdate: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string | null }
+  publicationScheduleAction: { readonly expectedVersion: number }
+  contentReleaseCreate: import('./content-releases.js').ContentReleaseInput
+  contentReleaseUpdate: import('./content-releases.js').ContentReleaseInput & { readonly expectedVersion: number }
+  contentReleaseAction: { readonly expectedVersion: number }
+  contentReleaseSchedule: { readonly expectedVersion: number; readonly at: string; readonly timeZone: string }
   credentialCreate: ManagementCredentialCreateInput
   roleCreate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }
   roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }

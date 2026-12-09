@@ -292,6 +292,8 @@ export interface OperationRecordQuery {
 export interface DatabaseConnectionContext extends DatabaseOperations {}
 
 export interface DatabaseTransaction extends DatabaseConnectionContext {
+  readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue'>
+  readonly contentReleases?: ContentReleaseDatabaseOperations
   readonly outbox?: import('../content/outbox.js').TransactionalOutbox
   savepoint?<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
 }
@@ -314,6 +316,9 @@ export interface DatabaseAdapter {
   }
   /** Durable native job store. It owns job state only; event delivery remains in the transactional Outbox. */
   readonly jobs?: JobsDatabaseOperations
+  /** Durable editorial schedule intent. Job executions remain owned by Jobs. */
+  readonly publicationSchedules?: PublicationScheduleDatabaseOperations
+  readonly contentReleases?: ContentReleaseDatabaseOperations
   /** Bounded, read-only operational probes. */
   readonly operations?: {
     /** Rejects when the database cannot answer a trivial query within its bound. */
@@ -351,9 +356,18 @@ export interface StoredJobExecution {
   readonly actorId?: string
 }
 
+export interface StoredJobAttempt {
+  readonly attempt: number
+  readonly startedAt: string
+  readonly finishedAt?: string
+  readonly status: 'running' | 'succeeded' | 'retrying' | 'failed' | 'cancelled' | 'lease_lost'
+  readonly error?: { readonly code: string; readonly message: string }
+}
+
 export interface JobsDatabaseOperations {
   enqueue(input: { id: string; name: string; input: JsonValue; scheduledAt: string; maxAttempts: number; idempotencyKey?: string; actorType?: 'user' | 'system'; actorId?: string }): Promise<StoredJobExecution>
   get(id: string): Promise<StoredJobExecution | null>
+  attempts(id: string): Promise<readonly StoredJobAttempt[]>
   list(input: { limit: number; before?: string; status?: StoredJobExecution['status'] }): Promise<readonly StoredJobExecution[]>
   requestCancel(id: string): Promise<boolean>
   retry(id: string): Promise<StoredJobExecution | null>
@@ -362,13 +376,15 @@ export interface JobsDatabaseOperations {
   progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
   complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>
   fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string }): Promise<boolean>
-  createSchedule(input: { id: string; name: string; input: JsonValue; everyMs: number; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number }): Promise<{ id: string; nextRunAt: string }>
+  createSchedule(input: { id: string; name: string; input: JsonValue; recurrence: import('../jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number; nextRunAt: string }): Promise<{ id: string; nextRunAt: string }>
   setScheduleActive(id: string, active: boolean): Promise<boolean>
-  updateSchedule(id: string, input: { input?: JsonValue; everyMs?: number; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number }): Promise<boolean>
+  updateSchedule(id: string, input: { input?: JsonValue; recurrence?: import('../jobs.js').JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>
   cancelSchedule(id: string): Promise<boolean>
-  listSchedules(): Promise<readonly { id: string; name: string; everyMs: number; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
-  processSchedules(input: { now: string; limit: number }): Promise<number>
+  listSchedules(): Promise<readonly { id: string; name: string; recurrence: import('../jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
+  processSchedules(input: { now: string; limit: number; nextRun(schedule: { recurrence: import('../jobs.js').JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
   pruneExecutions(input: { before: string; limit: number }): Promise<number>
+}
+
 export interface AccessRoleRecord {
   readonly id: string
   readonly name: string
@@ -377,6 +393,91 @@ export interface AccessRoleRecord {
   readonly version: number
   readonly createdAt: string
   readonly updatedAt: string
+}
+
+export type PublicationScheduleStatus = 'scheduled' | 'publishing' | 'active' | 'unpublishing' | 'completed' | 'failed' | 'conflict' | 'expired' | 'cancelled' | 'modifying'
+export interface StoredPublicationSchedule {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly locales: readonly string[]
+  readonly action: 'publish' | 'unpublish'
+  readonly startsAt: string
+  readonly endsAt?: string
+  readonly timeZone: string
+  readonly expectedVersion: number
+  readonly includeShared: boolean
+  readonly contentHash: string
+  readonly publishedHash?: string
+  readonly impactTokens: readonly { readonly locale?: string; readonly token: string }[]
+  /** Publication impact reviewed after the window starts, frozen for its later unpublication phase. */
+  readonly endImpactTokens?: readonly { readonly locale?: string; readonly token: string }[]
+  readonly status: PublicationScheduleStatus
+  readonly createdBy: string
+  readonly startExecutionId?: string
+  readonly endExecutionId?: string
+  readonly lastExecutionId?: string
+  readonly lastPhase?: 'publish' | 'unpublish'
+  readonly failure?: { readonly code: string; readonly message: string }
+  readonly result?: JsonValue
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version: number
+  /** Changes only when schedule intent is rescheduled; execution status changes do not stale sibling phase jobs. */
+  readonly generation: number
+}
+export interface PublicationScheduleDatabaseOperations {
+  create(input: Omit<StoredPublicationSchedule, 'createdAt' | 'updatedAt' | 'version' | 'lastPhase'>): Promise<StoredPublicationSchedule>
+  get(id: string): Promise<StoredPublicationSchedule | null>
+  list(input: { readonly limit: number; readonly before?: string; readonly status?: PublicationScheduleStatus; readonly model?: string; readonly documentId?: string; readonly locale?: string; readonly createdBy?: string }): Promise<readonly StoredPublicationSchedule[]>
+  claim(input: { readonly id: string; readonly phase: 'publish' | 'unpublish'; readonly executionId: string; readonly now: string }): Promise<StoredPublicationSchedule | null>
+  update(input: { readonly id: string; readonly expectedVersion: number; readonly status: PublicationScheduleStatus; readonly startsAt?: string; readonly endsAt?: string | null; readonly startExecutionId?: string | null; readonly endExecutionId?: string | null; readonly generation?: number; readonly publishedHash?: string | null; readonly endImpactTokens?: readonly { readonly locale?: string; readonly token: string }[] | null; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredPublicationSchedule | null>
+  cancel(input: { readonly id: string; readonly expectedVersion: number }): Promise<StoredPublicationSchedule | null>
+  beginModify(input: { readonly id: string; readonly expectedVersion: number }): Promise<StoredPublicationSchedule | null>
+  prune(input: { readonly before: string; readonly limit: number }): Promise<number>
+}
+
+export type ContentReleaseStatus = 'draft' | 'scheduled' | 'executing' | 'completed' | 'failed' | 'conflict' | 'cancelled' | 'archived'
+export interface StoredContentReleaseEntry {
+  readonly model: string
+  readonly documentId: string
+  readonly operation: 'publish' | 'unpublish'
+  /** Frozen locale codes; empty means the model is not localized. */
+  readonly locales: readonly string[]
+  readonly expectedVersion: number
+  readonly includeShared: boolean
+  readonly revisionIds?: readonly string[]
+}
+export interface StoredContentRelease {
+  readonly id: string
+  readonly name: string
+  readonly description?: string
+  readonly status: ContentReleaseStatus
+  readonly entries: readonly StoredContentReleaseEntry[]
+  readonly scheduledAt?: string
+  readonly timeZone?: string
+  readonly executionId?: string
+  readonly history?: readonly ContentReleaseExecutionRecord[]
+  readonly createdBy: string
+  readonly failure?: { readonly code: string; readonly message: string }
+  readonly result?: JsonValue
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version: number
+}
+export interface ContentReleaseExecutionRecord {
+  readonly id: string
+  readonly status: 'running' | 'succeeded' | 'failed' | 'conflict' | 'cancelled'
+  readonly startedAt: string
+  readonly completedAt?: string
+  readonly error?: { readonly code: string; readonly message: string }
+}
+export interface ContentReleaseDatabaseOperations {
+  create(input: Omit<StoredContentRelease, 'createdAt' | 'updatedAt' | 'version'>): Promise<StoredContentRelease>
+  get(id: string): Promise<StoredContentRelease | null>
+  list(input: { readonly limit: number; readonly before?: string; readonly status?: ContentReleaseStatus; readonly createdBy?: string }): Promise<readonly StoredContentRelease[]>
+  update(input: { readonly id: string; readonly expectedVersion: number; readonly name?: string; readonly description?: string | null; readonly entries?: readonly StoredContentReleaseEntry[]; readonly status?: ContentReleaseStatus; readonly scheduledAt?: string | null; readonly timeZone?: string | null; readonly executionId?: string | null; readonly history?: readonly ContentReleaseExecutionRecord[]; readonly failure?: { readonly code: string; readonly message: string } | null; readonly result?: JsonValue | null }): Promise<StoredContentRelease | null>
+  claim(input: { readonly id: string; readonly expectedVersion: number; readonly executionId: string }): Promise<StoredContentRelease | null>
 }
 
 export interface AccessRoleMember {
