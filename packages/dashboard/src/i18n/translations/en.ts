@@ -1001,7 +1001,7 @@ export const en = {
       undoPaste: 'Undo pasted value',
       redoPaste: 'Redo pasted value',
       viewHistory: 'Field history',
-      useDefault: 'Use schema default',
+      useDefault: 'Reset to default',
       schemaDefault: 'Schema default',
       publishedValue: 'Published value',
       workingValue: 'Working value',

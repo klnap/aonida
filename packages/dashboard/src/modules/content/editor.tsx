@@ -1763,11 +1763,9 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
 }) {
   const { t } = useTranslation('dashboard')
   const name = `shared.${path}`
-  const { control, setValue } = useFormContext<FieldValues>()
-  const value = useWatch({ control, name })
+  const { control } = useFormContext<FieldValues>()
   const unavailable = useUnavailableCondition(conditions, 'shared', anchor)
   const { admin: _admin, ...controlField } = field
-  const hasDefault = (value === undefined || value === null) && field.defaultValue !== undefined
   const Surface = contained ? Container : 'div'
   if (unavailable) return <Text size="xsmall" className="py-2 text-muted-foreground" data-translation-visible="true">
     {field.label ?? humanize(field.name)} · {unavailable.description ?? conditionExplanation(unavailable.condition, t)}
@@ -1778,7 +1776,6 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
       comments={comments} actionOptions={{
         label: field.label ?? humanize(field.name),
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, false, undefined, field.path.split('.')) : undefined,
-        onUseDefault: hasDefault && !disabled ? () => setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true }) : undefined,
       }} />
   </Surface>
 }
@@ -1925,8 +1922,6 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
         label: `${label} — ${language}`, triggerRef: reviewTrigger,
         onHistory: onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(path, field.localized, variant.locale, field.path.split('.')) : undefined,
         onReview: !readOnly && !disabled && reviewState?.baseline ? () => setReview(true) : undefined,
-        onUseDefault: !readOnly && !disabled && !hasValue && field.defaultValue !== undefined
-          ? () => form.setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true }) : undefined,
         copyFromLocales,
         translateFromLocales,
       }} onFieldHistory={onFieldHistory ? (fieldPath, localized, _locale, identity) => onFieldHistory(fieldPath, localized, variant.locale, identity) : undefined} />}
@@ -2096,6 +2091,10 @@ function cloneFieldDefault(field: DashboardField, input: unknown): unknown {
   const data = { [field.name]: value }
   visitStructureRows([{ ...field, path: field.name }], data, row => { row.id = `new:${crypto.randomUUID()}` })
   return value
+}
+
+function supportsDefaultReset(type: DashboardField['type']): boolean {
+  return type === 'text' || type === 'textarea' || type === 'number' || type === 'date' || type === 'datetime' || type === 'checkbox' || type === 'select'
 }
 
 export function CreateDocumentForm(props: {
@@ -2492,6 +2491,8 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     ...actionOptions,
     label: focusLabel,
     triggerRef: actionOptions?.triggerRef ?? focusOpener,
+    onUseDefault: actionOptions?.onUseDefault ?? (!disabled && field.defaultValue !== undefined && supportsDefaultReset(field.type)
+      ? () => setValue(name, cloneFieldDefault(field, field.defaultValue), { shouldDirty: true, shouldValidate: true }) : undefined),
     onCopyLink: copyFieldLink,
     onFocus: canFocus ? () => requestAnimationFrame(() => {
       if (!mounted.current) return
