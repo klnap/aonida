@@ -230,10 +230,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const modelPermission = `model.${permissionSegment(model.id)}:read`
     const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
     if (!modelGrant.allowed) return modelGrant
-    const fieldReads = runtime.permissions.forModel(model.id)
-      .filter(permission => permission.resource.startsWith(`field.${permissionSegment(model.id)}.`) && permission.action === 'read')
-      .map(permission => permission.id)
-    return authorizeHumanPermissions(principal, fieldReads)
+    const readable = roleReadableFields(model.id, model.fields, principal.permissions)
+    if (model.fields.length > 0 && readable.length === 0) {
+      return { allowed: false, reason: 'The user has no readable field grants for this model.' }
+    }
+    return { allowed: true }
   }
   // Authorization gate. Everything under /api/admin requires a trusted principal: a signed-in administrator, or a machine
   // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
@@ -963,11 +964,33 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const where = params.has('where') ? parseWhereParameter(params.get('where')!) : undefined
       const sort = params.get('sort')?.split(',')
       if (sort && (sort.length > 8 || sort.some(field => !field || field.length > 128))) throw new OperationError('QUERY_VALIDATION_ERROR', 'sort must contain at most eight schema field names.')
+      const readPrincipal = principals.getStore()
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const roleReadFields = rolePrincipal
+        ? roleReadableFields(model.id, runtime.schema.models.find(candidate => candidate.id === model.id)!.fields, rolePrincipal.permissions)
+        : undefined
+      if (roleReadFields) {
+        const readable = new Set(roleReadFields)
+        const requested = selectedFields ?? roleReadFields
+        if (requested.some(field => !readable.has(field))) return errorResponse(context, 403, 'FORBIDDEN', 'The user cannot read one or more requested fields.')
+        const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+        if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, compiledModel.fields, path, rolePrincipal!.permissions))) {
+          return errorResponse(context, 403, 'FORBIDDEN', 'The query filters on a field the user cannot read.')
+        }
+        if (sort?.some(value => {
+          const path = value.startsWith('-') ? value.slice(1) : value
+          return path !== 'id' && path !== 'createdAt' && path !== 'updatedAt' && !isRoleQueryablePath(model.id, compiledModel.fields, path, rolePrincipal!.permissions)
+        })) return errorResponse(context, 403, 'FORBIDDEN', 'The query sorts on a field the user cannot read.')
+      }
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), ...(where ? { where } : {}),
         stage, sort: sort ?? ['-updatedAt'], page, limit })
-      const items: readonly ManagementDocumentListItem[] = selectedFields ? result.docs.map(document => {
+      const projectionFields = selectedFields ?? roleReadFields
+      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+      const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
+        projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), rolePrincipal!.permissions) as ManagementDocumentListItem
+      ) : selectedFields ? result.docs.map(document => {
         const projection = Object.create(null) as Record<string, JsonValue>
         projection.id = document.id
         projection.createdAt = document.createdAt
@@ -976,7 +999,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         if (document.localeId !== undefined) projection.localeId = document.localeId
         if (document.version !== undefined) projection.version = document.version
         if (document.status !== undefined) projection.status = document.status
-        for (const field of selectedFields) {
+        for (const field of selectedFields!) {
           const value = document[field]
           if (value !== undefined) projection[field] = value
         }
@@ -996,7 +1019,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
-      const response: ManagementDocumentResponse = { contractVersion: 1, document }
+      const readPrincipal = principals.getStore()
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const roleReadFields = rolePrincipal
+        ? roleReadableFields(model.id, runtime.schema.models.find(candidate => candidate.id === model.id)!.fields, rolePrincipal.permissions)
+        : undefined
+      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+      const response: ManagementDocumentResponse = { contractVersion: 1, document: roleReadFields
+        ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadFields.includes(field.name)), rolePrincipal!.permissions) as typeof document
+        : document }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -3052,6 +3083,116 @@ function isRoleSupportedField(field: CompiledField): boolean {
   if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
   if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
   return false
+}
+
+function roleReadableFields(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): string[] {
+  return fields.filter(field => hasAnyRoleRead(modelId, field, grants)).map(field => field.name)
+}
+
+function roleReadPermission(modelId: string, path: string, grants: readonly string[], blockId?: string): boolean {
+  const fieldPath = blockId ? `${blockId}.${path}` : path
+  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`
+  return grants.includes(permission)
+}
+
+function hasAnyRoleRead(modelId: string, field: CompiledField, grants: readonly string[], path = field.name, blockId?: string): boolean {
+  if (!roleReadPermission(modelId, path, grants, blockId)) return false
+  if (field.type === 'group' || field.type === 'array') {
+    return (field.fields ?? []).some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, blockId))
+  }
+  if (field.type === 'blocks') {
+    return (field.blocks ?? []).some(block => block.fields.some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, block.id)))
+  }
+  return true
+}
+
+function isRoleQueryablePath(modelId: string, fields: readonly CompiledField[], path: string, grants: readonly string[]): boolean {
+  const segments = path.split('.')
+  let candidates = fields
+  let prefix = ''
+  for (const [index, segment] of segments.entries()) {
+    const field = candidates.find(candidate => candidate.name === segment)
+    if (!field) return false
+    prefix = prefix ? `${prefix}.${segment}` : segment
+    if (!roleReadPermission(modelId, prefix, grants)) return false
+    if (index === segments.length - 1) return roleScalarTypes.has(field.type)
+    if (field.type !== 'group') return false
+    candidates = field.fields ?? []
+  }
+  return false
+}
+
+function* whereFieldNames(where: Where): Generator<string> {
+  for (const [key, value] of Object.entries(where)) {
+    if ((key === 'and' || key === 'or') && Array.isArray(value)) {
+      for (const child of value) if (isRecord(child)) yield* whereFieldNames(child as Where)
+    } else yield key
+  }
+}
+
+function projectRoleDocument<T extends Readonly<Record<string, JsonValue>>>(modelId: string, document: T, fields: readonly CompiledField[], grants: readonly string[]): T {
+  const projection = Object.create(null) as Record<string, JsonValue>
+  for (const key of ['id', 'createdAt', 'updatedAt', 'locale', 'localeId', 'version', 'status']) {
+    const value = document[key]
+    if (value !== undefined) projection[key] = value
+  }
+  for (const field of fields) {
+    const value = document[field.name]
+    if (value === undefined) continue
+    const projected = projectRoleField(field, value, grants, field.name, undefined, modelId)
+    if (projected !== undefined) projection[field.name] = projected
+  }
+  return projection as T
+}
+
+function projectRoleField(field: CompiledField, value: unknown, grants: readonly string[], path: string, blockId: string | undefined, modelId: string): JsonValue | undefined {
+  if (!roleReadPermission(modelId, path, grants, blockId)) return undefined
+  if (field.type === 'group') {
+    if (!isRecord(value)) return undefined
+    const nested = Object.create(null) as Record<string, JsonValue>
+    for (const child of field.fields ?? []) {
+      const childValue = value[child.name]
+      if (childValue === undefined) continue
+      const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
+      if (projected !== undefined) nested[child.name] = projected
+    }
+    return Object.keys(nested).length ? nested : undefined
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) return undefined
+    return value.flatMap(item => {
+      if (!isRecord(item)) return []
+      const row = Object.create(null) as Record<string, JsonValue>
+      if (typeof item.id === 'string') row.id = item.id
+      for (const child of field.fields ?? []) {
+        const childValue = item[child.name]
+        if (childValue === undefined) continue
+        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
+        if (projected !== undefined) row[child.name] = projected
+      }
+      return Object.keys(row).length ? [row] : []
+    })
+  }
+  if (field.type === 'blocks') {
+    if (!Array.isArray(value)) return undefined
+    return value.flatMap(item => {
+      if (!isRecord(item) || typeof item.type !== 'string') return []
+      const block = field.blocks?.find(candidate => candidate.id === item.type)
+      if (!block) return []
+      const instance = Object.create(null) as Record<string, JsonValue>
+      if (typeof item.id === 'string') instance.id = item.id
+      instance.type = item.type
+      let included = false
+      for (const child of block.fields) {
+        const childValue = item[child.name]
+        if (childValue === undefined) continue
+        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, block.id, modelId)
+        if (projected !== undefined) { instance[child.name] = projected; included = true }
+      }
+      return included ? [instance] : []
+    })
+  }
+  return value as JsonValue
 }
 
 function authorizeRoleFieldWrite(modelId: string, field: CompiledField, value: unknown, grants: readonly string[], path = field.name, blockId?: string): boolean {
