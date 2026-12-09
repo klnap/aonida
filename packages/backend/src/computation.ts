@@ -245,6 +245,8 @@ function invalid(message: string): never { fail('INVALID_FIELD', message) }
 export interface ComputationReferenceResolver {
   /** Resolve one authorized target field under the same locale and publication perspective as the source. */
   read(input: { readonly relation: CompiledField; readonly reference: JsonValue; readonly field: string; readonly locale?: string; readonly stage: 'draft' | 'published' }): Promise<JsonValue | null>
+  /** Check target-record visibility when a relationship aggregate counts records without reading a field. */
+  visible?(input: { readonly relation: CompiledField; readonly reference: JsonValue; readonly locale?: string; readonly stage: 'draft' | 'published' }): Promise<boolean>
 }
 
 export interface ComputationContext {
@@ -419,7 +421,13 @@ async function evaluate(
         }
         if (relation?.type === 'relationship' && relation.hasMany) {
           if (!Array.isArray(value) || value.length > COMPUTATION_LIMITS.collectionItems) throw new RangeError('Computed relationship aggregate limit exceeded.')
-          if (expression.operation === 'count' && !expression.field) return value.length
+          if (expression.operation === 'count' && !expression.field) {
+            if (!context.resolver?.visible) return 0
+            const visible = await Promise.all(value.map(reference => isJson(reference)
+              ? context.resolver!.visible!({ relation, reference, ...(relation.localized && context.locale ? { locale: context.locale } : {}), stage: context.stage })
+              : false))
+            return visible.filter(Boolean).length
+          }
           const values = await Promise.all(value.map(reference => isJson(reference) ? lookup(relation, reference, expression.field!) : Promise.resolve(null)))
           return aggregate(expression.operation, values, context, sourceType)
         }

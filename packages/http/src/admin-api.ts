@@ -8,7 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -142,7 +142,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if (!principal) throw new Error('An authenticated principal is required.')
     return principal.type === 'user' ? {
       roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator,
-    } : { roles: [], permissions: [], owner: false }
+    } : {
+      roles: [],
+      permissions: allSecretFieldPermissions(runtime.schema.models, principal),
+      owner: false,
+      models: principal.access.models,
+      locales: principal.access.locales,
+    }
   } }
   const recordCapabilities = async (model: string, id: string, locale: string | undefined, stage: 'draft' | 'published', trashed = false) => {
     const compiled = runtime.schema.models.find(candidate => candidate.id === model)
@@ -306,7 +312,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       ? translationFieldPermissions(runtime, matched.operation.id, matched.params.model, body)
       : undefined
     const grantedFieldPermissions = rule.fieldAccess && principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && matched.params.model
-      ? secretFieldPermissions(matched.params.model, runtime.schema.models.find(model => model.id === matched.params.model)?.fields ?? [], principal.access.fields.find(grant => grant.model === matched.params.model)?.fields ?? [])
+      ? secretFieldPermissions(matched.params.model, runtime.schema.models.find(model => model.id === matched.params.model)?.fields ?? [], principal.access.fields.find(grant => grant.model === matched.params.model)?.fields ?? [], runtime.schema.models, principal.access.fields, principal.access.models)
       : undefined
     const decision = authorizeAccess(principal, rule, {
       ...(matched.params.model ? { model: matched.params.model } : {}),
@@ -325,7 +331,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const modelId = url.searchParams.get('model')
       const model = modelId && runtime.schema.models.find(candidate => candidate.id === modelId)
       if (!model || model.upload || model.singleton || !roleHasEveryFieldGrant(model.id, model.fields,
-        secretFieldPermissions(model.id, model.fields, principal.access.fields.find(grant => grant.model === model.id)?.fields ?? []), 'read')) {
+        secretFieldPermissions(model.id, model.fields, principal.access.fields.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, principal.access.fields, principal.access.models), 'read')) {
         return { allowed: false, reason: 'Secret Key Trash reads require one model and read grants for every field.' }
       }
       return { allowed: true }
@@ -335,26 +341,26 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!modelIds.length || modelIds.some(id => {
         const model = runtime.schema.models.find(candidate => candidate.id === id)
         return !model?.upload || !roleHasEveryFieldGrant(model.id, model.fields,
-          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read')
+          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read')
       })) return { allowed: false, reason: 'Secret Key Media reads require explicit upload models and read grants for every asset field.' }
       return { allowed: true }
     }
     if (operation === 'getMediaUsage') {
       const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
-        secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read'))
+        secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read'))
       return allReadable ? { allowed: true } : { allowed: false, reason: 'Media usage reads require read grants for every field in every model.' }
     }
     if (!matched.params.model) {
       if (operation === 'listDocumentDependencies' || operation === 'previewDocumentImpact') {
         const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
-          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read'))
+          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read'))
         return allReadable ? { allowed: true } : { allowed: false, reason: 'This cross-model operation requires read grants for every field in every model.' }
       }
       return decision
     }
     const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
     if (!model) return { allowed: false, reason: 'The credential model no longer exists.' }
-    const grants = secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [])
+    const grants = secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models)
     if (operation === 'listDocuments') {
       const readable = new Set(roleReadableFields(model.id, model.fields, grants))
       const requested = url.searchParams.get('fields')?.split(',') ?? [...readable]
@@ -2230,7 +2236,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const readPrincipal = principals.getStore()
       const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel)
+      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
       const roleReadFields = fieldPermissions
         ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
         : undefined
@@ -2288,7 +2294,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const readPrincipal = principals.getStore()
       const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel)
+      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
       const roleReadFields = fieldPermissions
         ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
         : undefined
@@ -2312,7 +2318,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
       const principal = principals.getStore()
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const fieldPermissions = principalFieldPermissions(principal, model.id, compiledModel)
+      const fieldPermissions = principalFieldPermissions(principal, model.id, compiledModel, runtime.schema.models)
       const projected = fieldPermissions
         ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadableFields(model.id, [field], fieldPermissions).includes(field.name)), fieldPermissions) as typeof document
         : document
@@ -2651,7 +2657,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = input.locale ?? (context.req.query('locale') === undefined ? undefined : canonicalLocaleCode(context.req.query('locale')))
       const authorization = transferAuthorization(runtime, dashboardContext, principals.getStore(), model.id, locale, input.stage ?? 'draft', 'export')
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const grants = principalFieldPermissions(principals.getStore(), model.id, compiled)
+      const grants = principalFieldPermissions(principals.getStore(), model.id, compiled, runtime.schema.models)
       if (grants) {
         const queryPaths = [...(input.scope === 'filtered' && input.where ? whereFieldNames(input.where) : []),
           ...(input.sort ?? []).map(path => path.replace(/^-/, ''))]
@@ -4912,13 +4918,17 @@ function permissionSegment(value: string): string {
   return segment
 }
 
-function principalFieldPermissions(principal: TrustedPrincipal | undefined, modelId: string, model: CompiledModel): readonly string[] | undefined {
+function principalFieldPermissions(principal: TrustedPrincipal | undefined, modelId: string, model: CompiledModel,
+  schemaModels?: readonly CompiledModel[]): readonly string[] | undefined {
   if (principal?.type === 'user' && !principal.administrator) return principal.permissions
   if (principal?.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return undefined
-  return secretFieldPermissions(modelId, model.fields, principal.access.fields.find(grant => grant.model === modelId)?.fields ?? [])
+  return secretFieldPermissions(modelId, model.fields, principal.access.fields.find(grant => grant.model === modelId)?.fields ?? [],
+    schemaModels, principal.access.fields, principal.access.models)
 }
 
-export function secretFieldPermissions(modelId: string, fields: readonly CompiledField[], grants: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[]): string[] {
+export function secretFieldPermissions(modelId: string, fields: readonly CompiledField[], grants: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[],
+  schemaModels?: readonly CompiledModel[], allGrants?: readonly { readonly model: string; readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[] }[],
+  modelScope?: '*' | readonly string[]): string[] {
   const byPath = new Map(grants.map(grant => [grant.path, grant]))
   const permissions: string[] = []
   const visit = (items: readonly CompiledField[], parent = '', blockId?: string) => {
@@ -4926,7 +4936,10 @@ export function secretFieldPermissions(modelId: string, fields: readonly Compile
       const path = parent ? `${parent}.${field.name}` : field.name
       const grant = byPath.get(field.path)
       const fieldPath = blockId ? `${blockId}.${path}` : path
-      if (grant?.read && canReadLocalComputation(fields, field, dependency => dependency.split('.').every((_segment, index, parts) => byPath.get(parts.slice(0, index + 1).join('.'))?.read === true))) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
+      const dependenciesReadable = schemaModels && allGrants && modelScope
+        ? canReadKeyComputation(modelId, field, schemaModels, allGrants, modelScope)
+        : canReadLocalComputation(fields, field, dependency => dependency.split('.').every((_segment, index, parts) => byPath.get(parts.slice(0, index + 1).join('.'))?.read === true))
+      if (grant?.read && dependenciesReadable) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
       if (grant?.write) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`)
       visit(field.fields ?? [], path, blockId)
       for (const block of field.blocks ?? []) visit(block.fields, path, block.id)
@@ -4936,13 +4949,70 @@ export function secretFieldPermissions(modelId: string, fields: readonly Compile
   return permissions
 }
 
-function allSecretFieldPermissions(models: readonly CompiledModel[], principal: Extract<TrustedPrincipal, { type: 'machine' }>): string[] {
+function canReadKeyComputation(modelId: string, field: CompiledField, models: readonly CompiledModel[],
+  grants: readonly { readonly model: string; readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[] }[],
+  modelScope: '*' | readonly string[]): boolean {
+  const modelMap = new Map(models.map(model => [model.id, model]))
+  const inScope = (id: string) => modelScope === '*' || modelScope.includes(id)
+  const hasRead = (id: string, path: string) => {
+    const grantMap = new Map((grants.find(item => item.model === id)?.fields ?? []).map(item => [item.path, item.read]))
+    return path.split('.').every((_segment, index, parts) => grantMap.get(parts.slice(0, index + 1).join('.')) === true)
+  }
+  const fieldAt = (model: CompiledModel, path: string): CompiledField | undefined => {
+    let candidates = model.fields
+    let result: CompiledField | undefined
+    for (const part of path.split('.')) {
+      result = candidates.find(item => item.name === part)
+      if (!result) return undefined
+      candidates = result.fields ?? []
+    }
+    return result
+  }
+  const visitField = (model: CompiledModel, dependency: CompiledField, visiting: Set<string>): boolean => {
+    const identity = `${model.id}.${dependency.path}`
+    if (visiting.has(identity)) return true
+    if (dependency.type !== 'computed' && dependency.type !== 'generated') return hasRead(model.id, dependency.path)
+    if (!dependency.expression || !hasRead(model.id, dependency.path)) return false
+    visiting.add(identity)
+    const readable = visitExpression(model, dependency.expression as unknown as Record<string, unknown>, visiting)
+    visiting.delete(identity)
+    return readable
+  }
+  const visitExpression = (owner: CompiledModel, expression: Record<string, unknown>, visiting: Set<string>): boolean => {
+    const operation = expression.op
+    if (operation === 'literal') return true
+    if (operation === 'field') {
+      const path = expression.path
+      const dependency = typeof path === 'string' ? fieldAt(owner, path) : undefined
+      return Boolean(dependency && visitField(owner, dependency, visiting))
+    }
+    if (operation === 'lookup' || operation === 'aggregate') {
+      const relationPath = expression.relation
+      const relation = typeof relationPath === 'string' ? fieldAt(owner, relationPath) : undefined
+      if (!relation || relation.type !== 'relationship' || !hasRead(owner.id, relation.path)) return false
+      const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
+      if (!target || !inScope(target.id)) return false
+      if (operation === 'lookup' || expression.field !== undefined) {
+        const targetField = typeof expression.field === 'string' ? fieldAt(target, expression.field) : undefined
+        if (!targetField || !visitField(target, targetField, visiting)) return false
+      }
+      return true
+    }
+    const children = Object.values(expression).flatMap(value =>
+      Array.isArray(value) ? value.filter(isRecord) : isRecord(value) && typeof value.op === 'string' ? [value] : [])
+    return children.every(child => visitExpression(owner, child, visiting))
+  }
+  const source = modelMap.get(modelId)
+  return Boolean(source && visitField(source, field, new Set()))
+}
+
+function allSecretFieldPermissions(models: readonly CompiledModel[], principal: { readonly access: MachineAccess }): string[] {
   const permissions: string[] = [...principal.access.permissions]
   for (const model of models) {
     if (principal.access.models !== '*' && !principal.access.models.includes(model.id)) continue
     permissions.push(`model.${permissionSegment(model.id)}:read`)
     const grant = principal.access.fields?.find(item => item.model === model.id)
-    permissions.push(...secretFieldPermissions(model.id, model.fields, grant?.fields ?? []))
+    permissions.push(...secretFieldPermissions(model.id, model.fields, grant?.fields ?? [], models, principal.access.fields, principal.access.models))
   }
   return permissions
 }

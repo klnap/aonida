@@ -21,6 +21,7 @@ import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localiza
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
 import type { EmailService } from '../email.js'
 import { evaluateComputedFields, expressionFieldPaths } from '../computation.js'
+import { fieldPermissionId } from '../permissions.js'
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
 import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, UpdateInput, Where } from './types.js'
 
@@ -81,26 +82,102 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const compute = async (model: CompiledModel, source: Readonly<Record<string, JsonValue>>, locale: string | undefined,
     stage: 'draft' | 'published', connection: DatabaseOperations, include: 'virtual' | 'generated' | 'all' = 'all', onlyPaths?: readonly string[], context?: OperationContext): Promise<Record<string, JsonValue>> =>
-    evaluateComputedFields({ model, models: modelMap, ...(locale ? { locale } : {}), stage, resolver: { read: async ({ relation, reference, field, locale: targetLocale }): Promise<JsonValue | null> => {
-      const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
-      const targetField = target && fieldAtPath(target.fields, field)
-      // Relationship expressions may only reveal fields already granted to the public content surface.
-      if (!target?.contentPublic || !relation.content?.public || !targetField?.content?.public || target.upload || typeof reference !== 'string') return null
-      const localizedTarget = targetField.localized
-      const result: StoredDocumentResult | null = localizedTarget
-        ? targetLocale ? await connection.getDocumentWithLocale({ model: target.id, id: reference, locale: targetLocale, stage }) : null
-        : await connection.getDocument({ model: target.id, id: reference, stage }).then(document => document ? { document } : null)
-      if (!result || localizedTarget && !result.localeDocument) return null
-      const document = composeDocument(target, result)
-      try { requireRecordAccess(target, 'read', context, document, undefined, targetLocale, stage) }
-      catch (error) {
-        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return null
-        throw error
-      }
-      const data = contentData(target, document)
-      const computed: Record<string, JsonValue> = await compute(target, data, targetLocale, stage, connection, 'virtual', [field], context)
-      return getPath(computed, field.split('.')) ?? null
+    evaluateComputedFields({ model, models: modelMap, ...(locale ? { locale } : {}), stage, resolver: {
+      visible: async ({ relation, reference, locale: targetLocale }): Promise<boolean> => {
+        const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
+        if (!target || target.upload || typeof reference !== 'string' ||
+          !canReadComputedDependency(model, relation, context) || !canReadComputedModel(target, context) ||
+          !canReadComputedLocale(target, targetLocale, context)) return false
+        const result = target.localization !== 'none'
+          ? targetLocale ? await connection.getDocumentWithLocale({ model: target.id, id: reference, locale: targetLocale, stage }) : null
+          : await connection.getDocument({ model: target.id, id: reference, stage }).then(document => document ? { document } : null)
+        if (!result || target.localization !== 'none' && !('localeDocument' in result && result.localeDocument)) return false
+        try {
+          requireRecordAccess(target, 'read', context, composeDocument(target, result), undefined, targetLocale, stage)
+          return true
+        } catch (error) {
+          if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
+          throw error
+        }
+      },
+      read: async ({ relation, reference, field, locale: targetLocale }): Promise<JsonValue | null> => {
+        const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
+        const targetField = target && fieldAtPath(target.fields, field)
+        // The public Content API has its own narrower, public-only computation plan.
+        // Local API dependencies must still pass the caller's current model and field grants.
+        if (!target || !targetField || target.upload || typeof reference !== 'string' ||
+          !canReadComputedDependency(model, relation, context) || !canReadComputedDependency(target, targetField, context) ||
+          !canReadComputedLocale(target, targetLocale, context)) return null
+        const result: StoredDocumentResult | null = target.localization !== 'none'
+          ? targetLocale ? await connection.getDocumentWithLocale({ model: target.id, id: reference, locale: targetLocale, stage }) : null
+          : await connection.getDocument({ model: target.id, id: reference, stage }).then(document => document ? { document } : null)
+        if (!result || target.localization !== 'none' && !result.localeDocument) return null
+        const document = composeDocument(target, result)
+        try { requireRecordAccess(target, 'read', context, document, undefined, targetLocale, stage) }
+        catch (error) {
+          if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return null
+          throw error
+        }
+        const data = contentData(target, document)
+        const computed: Record<string, JsonValue> = await compute(target, data, targetLocale, stage, connection, 'virtual', [field], context)
+        return getPath(computed, field.split('.')) ?? null
     } } }, source, include, onlyPaths)
+
+  const canReadComputedModel = (model: CompiledModel, context?: OperationContext): boolean => {
+    const authorization = context?.authorization
+    if (!authorization || authorization.owner) return true
+    return (authorization.models === undefined || authorization.models === '*' || authorization.models.includes(model.id)) &&
+      authorization.permissions.includes(`model.${permissionSegment(model.id)}:read`)
+  }
+
+  const canReadComputedLocale = (model: CompiledModel, locale: string | undefined, context?: OperationContext): boolean => {
+    if (model.localization === 'none') return true
+    const locales = context?.authorization?.locales
+    return locales === undefined || locales === '*' || locale !== undefined && locales.includes(locale)
+  }
+
+  const canReadComputedDependency = (model: CompiledModel, field: CompiledField, context?: OperationContext): boolean => {
+    const authorization = context?.authorization
+    if (!authorization || authorization.owner) return true
+    const permissions = new Set(authorization.permissions)
+    const canReadPath = (owner: CompiledModel, path: string) => {
+      const parts = path.split('.')
+      return parts.every((_part, index) => permissions.has(fieldPermissionId(owner.id, parts.slice(0, index + 1).join('.'), 'read')))
+    }
+    const visitField = (owner: CompiledModel, candidate: CompiledField, visiting: Set<string>): boolean => {
+      const identity = `${owner.id}.${candidate.path}`
+      if (visiting.has(identity)) return true
+      if (!canReadComputedModel(owner, context) || !canReadPath(owner, candidate.path)) return false
+      if (candidate.type !== 'computed' && candidate.type !== 'generated') return true
+      if (!candidate.expression) return false
+      visiting.add(identity)
+      const result = visitExpression(owner, candidate.expression as unknown as Record<string, unknown>, visiting)
+      visiting.delete(identity)
+      return result
+    }
+    const visitExpression = (owner: CompiledModel, expression: Record<string, unknown>, visiting: Set<string>): boolean => {
+      if (expression.op === 'literal') return true
+      if (expression.op === 'field') {
+        const dependency = typeof expression.path === 'string' ? fieldAtPath(owner.fields, expression.path) : undefined
+        return Boolean(dependency && visitField(owner, dependency, visiting))
+      }
+      if (expression.op === 'lookup' || expression.op === 'aggregate') {
+        const relation = typeof expression.relation === 'string' ? fieldAtPath(owner.fields, expression.relation) : undefined
+        if (!relation || relation.type !== 'relationship' || !canReadPath(owner, relation.path)) return false
+        const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
+        if (!target || !canReadComputedModel(target, context)) return false
+        if (expression.op === 'lookup' || expression.field !== undefined) {
+          const targetField = typeof expression.field === 'string' ? fieldAtPath(target.fields, expression.field) : undefined
+          if (!targetField || !visitField(target, targetField, visiting)) return false
+        }
+        return true
+      }
+      const children = Object.values(expression).flatMap(value =>
+        Array.isArray(value) ? value.filter(isRecord) : isRecord(value) && typeof value.op === 'string' ? [value] : [])
+      return children.every(child => visitExpression(owner, child, visiting))
+    }
+    return visitField(model, field, new Set())
+  }
 
   const decorateComputed = async (model: CompiledModel, document: LocalDocument, connection: DatabaseOperations, stage: 'draft' | 'published' = 'draft', context?: OperationContext): Promise<LocalDocument> => {
     if (!model.fields.some(containsComputation)) return document
@@ -2468,6 +2545,12 @@ function isLocalDocument(value: unknown): value is LocalDocument { return typeof
 function integrityPage(value = 1): number {
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000) throw new OperationError('QUERY_VALIDATION_ERROR', 'Integrity page must be between 1 and 1000.')
   return value
+}
+
+function permissionSegment(value: string): string {
+  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+  return segment
 }
 
 function uniqueIssues<T extends import('../errors.js').FieldIssue>(issues: readonly T[]): T[] {

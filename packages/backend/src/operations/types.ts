@@ -23,7 +23,13 @@ export interface OperationContext {
   readonly source?: 'studio' | 'local-api' | 'system'
   readonly actor?: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
   /** Server-derived identity attributes used only by native record access rules. */
-  readonly authorization?: { readonly roles: readonly string[]; readonly permissions: readonly string[]; readonly owner: boolean }
+  readonly authorization?: {
+    readonly roles: readonly string[]
+    readonly permissions: readonly string[]
+    readonly owner: boolean
+    readonly models?: '*' | readonly string[]
+    readonly locales?: '*' | readonly string[]
+  }
 }
 
 export type LifecycleStatus = 'draft' | 'published' | 'modified' | 'missing'

@@ -58,3 +58,25 @@ test('a Secret Key cannot read a computed or generated value without its nested 
   expect(secretFieldPermissions('articles', fields, [...grants, { path: 'profile.privateNote', read: true, write: false }]))
     .toContain('field.articles.stored:read')
 })
+
+test('a Secret Key can read a cross-model computed value only with target model and field scope', () => {
+  const categories = { id: 'categories', fields: [field('label', 'label', 'text')] }
+  const articleFields = [
+    field('category', 'category', 'relationship', { relationTo: 'categories' }),
+    field('categoryLabel', 'categoryLabel', 'computed', { expression: { op: 'lookup', relation: 'category', field: 'label' } }),
+  ]
+  const sourceGrants = [
+    { path: 'category', read: true, write: false },
+    { path: 'categoryLabel', read: true, write: false },
+  ]
+  const models = [{ id: 'articles', fields: articleFields }, categories] as never
+  const allGrants = [
+    { model: 'articles', fields: sourceGrants },
+    { model: 'categories', fields: [{ path: 'label', read: true, write: false }] },
+  ]
+
+  expect(secretFieldPermissions('articles', articleFields, sourceGrants, models, allGrants, ['articles']))
+    .not.toContain('field.articles.categoryLabel:read')
+  expect(secretFieldPermissions('articles', articleFields, sourceGrants, models, allGrants, ['articles', 'categories']))
+    .toContain('field.articles.categorylabel:read')
+})

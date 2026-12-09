@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { createRuntime } from '@aonida/backend'
+import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
 import { postgresAccessControl } from '../src/access-control.js'
 import { createAuthentication } from '../src/authentication.js'
@@ -6,6 +8,40 @@ import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from './support.js'
 
 describe('native access-control persistence', () => {
+  test('computed relationship values require current related-record and field grants', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async (url, sql) => {
+        await migrate({ url, folder: migrations.folder })
+        await sql.unsafe('ALTER TABLE public.categories ADD COLUMN code text')
+        const runtime = await createRuntime({ models: [
+          { id: 'categories', localization: 'none', access: { read: { code: { eq: 'visible-secret' } } }, fields: [
+            { name: 'code', type: 'text' },
+          ] },
+          { id: 'articles', localization: 'none', fields: [
+            { name: 'category', type: 'relationship', relationTo: 'categories' },
+            { name: 'categoryCode', type: 'computed', resultType: 'string', expression: { op: 'lookup', relation: 'category', field: 'code' } },
+          ] },
+        ], database: postgres({ url, maxConnections: 4 }) })
+        try {
+          const visible = await runtime.api.create({ model: 'categories', data: { code: 'visible-secret' } })
+          const hidden = await runtime.api.create({ model: 'categories', data: { code: 'hidden-secret' } })
+          const article = await runtime.api.create({ model: 'articles', data: { category: visible.id } })
+          const sourceGrants = ['model.articles:read', 'field.articles.category:read', 'field.articles.categoryCode:read', 'model.categories:read']
+          const context = (permissions: string[], models: '*' | readonly string[] = '*') =>
+            ({ authorization: { owner: false, roles: ['editor'], permissions, models } })
+
+          expect((await runtime.api.findById({ model: 'articles', id: article.id, context: context(sourceGrants) }))?.categoryCode).toBeNull()
+          expect((await runtime.api.findById({ model: 'articles', id: article.id, context: context([...sourceGrants, 'field.categories.code:read'], ['articles']) }))?.categoryCode).toBeNull()
+          expect((await runtime.api.findById({ model: 'articles', id: article.id, context: context([...sourceGrants, 'field.categories.code:read']) }))?.categoryCode).toBe('visible-secret')
+
+          const hiddenArticle = await runtime.api.create({ model: 'articles', data: { category: hidden.id } })
+          expect((await runtime.api.findById({ model: 'articles', id: hiddenArticle.id, context: context([...sourceGrants, 'field.categories.code:read']) }))?.categoryCode).toBeNull()
+        } finally { await runtime.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
+
   test('fresh first-administrator provisioning creates an active protected Owner identity', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {
