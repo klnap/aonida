@@ -585,6 +585,7 @@ export const en = {
       reorder: 'Reorder columns',
       moveUp: 'Move {{column}} up',
       moveDown: 'Move {{column}} down',
+      resize: 'Resize {{column}} column',
       restoreDefaults: 'Restore default columns',
     },
     perspectives: {

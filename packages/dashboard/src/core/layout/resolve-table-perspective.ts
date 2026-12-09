@@ -6,6 +6,8 @@ export interface TablePerspectiveColumnCapability {
   readonly defaultVisible: boolean
   readonly defaultWidth: number
   readonly sortable: boolean
+  readonly minWidth?: number
+  readonly maxWidth?: number
 }
 
 export interface TablePerspectiveDefaults {
@@ -16,6 +18,12 @@ export interface ResolvedTablePerspective {
   readonly columns: { readonly order: string[]; readonly visibility: Record<string, boolean>; readonly widths: Record<string, number> }
   readonly filters: Record<string, unknown>
   readonly sorting: { readonly id: string; readonly desc: boolean }
+}
+
+export function clampTableColumnWidth(width: number, min = 32, max = 1200): number {
+  const lower = Number.isFinite(min) ? Math.min(1200, Math.max(32, min)) : 32
+  const upper = Number.isFinite(max) ? Math.max(lower, Math.min(1200, max)) : 1200
+  return Number.isFinite(width) ? Math.min(upper, Math.max(lower, width)) : lower
 }
 
 /** A personal default wins on a new table mount; the last active view is the fallback. */
@@ -39,8 +47,10 @@ export function resolveTablePerspective(
   const widths = Object.fromEntries(columns.map(column => {
     const savedWidth = saved.columns.widths[column.id]
     const fallback = defaults.columns.widths[column.id] ?? column.defaultWidth
-    const defaultWidth = Number.isFinite(fallback) ? Math.min(1200, Math.max(32, fallback)) : 150
-    return [column.id, typeof savedWidth === 'number' && Number.isFinite(savedWidth) && savedWidth >= 32 && savedWidth <= 1200 ? savedWidth : defaultWidth]
+    const min = column.minWidth ?? 32
+    const max = column.maxWidth ?? 1200
+    const defaultWidth = Number.isFinite(fallback) ? clampTableColumnWidth(fallback, min, max) : clampTableColumnWidth(150, min, max)
+    return [column.id, typeof savedWidth === 'number' && Number.isFinite(savedWidth) && savedWidth >= min && savedWidth <= max ? savedWidth : defaultWidth]
   }))
   const sorting = !saved.sorting.id ? { id: '', desc: false }
     : columns.some(column => column.id === saved.sorting.id && column.sortable) ? saved.sorting

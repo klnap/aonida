@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { TablePerspective } from '@aonida/backend/dashboard-contract'
-import { resolveInitialTablePerspective, resolveTablePerspective } from './resolve-table-perspective.js'
+import { clampTableColumnWidth, resolveInitialTablePerspective, resolveTablePerspective } from './resolve-table-perspective.js'
 import type { TablePerspectiveColumnCapability } from './resolve-table-perspective.js'
 
 const columns: TablePerspectiveColumnCapability[] = [
@@ -14,6 +14,12 @@ const defaults: Pick<TablePerspective, 'columns' | 'sorting'> = {
 }
 
 describe('resolveTablePerspective', () => {
+  test('bounds interactive widths to the configured minimum and maximum', () => {
+    expect(clampTableColumnWidth(20)).toBe(32)
+    expect(clampTableColumnWidth(1300)).toBe(1200)
+    expect(clampTableColumnWidth(90, 80, 100)).toBe(90)
+  })
+
   test('uses the personal default before the last active view when opening a table', () => {
     const active = { id: 'active', name: 'Active', columns: defaults.columns, filters: {}, sorting: defaults.sorting }
     const personalDefault = { ...active, id: 'default', name: 'Default' }
@@ -48,5 +54,9 @@ describe('resolveTablePerspective', () => {
     [{ id: 'title', required: true, defaultVisible: true, defaultWidth: 140, sortable: true }], () => true)
     expect(result.columns.widths.title).toBe(32)
     expect(result.columns.visibility.title).toBe(true)
+    const narrow = resolveTablePerspective({
+      columns: { order: ['status'], visibility: { status: true }, widths: { status: 50 } }, filters: {}, sorting: { id: '', desc: false },
+    }, defaults, [{ id: 'status', required: false, defaultVisible: false, defaultWidth: 160, minWidth: 100, maxWidth: 400, sortable: true }], () => true)
+    expect(narrow.columns.widths.status).toBe(160)
   })
 })
