@@ -42,6 +42,7 @@ export function stableFieldPath(data: unknown, path: string): string {
 /** Arrays and blocks own their locale-specific structure, including stable row identities. */
 export function localizedFields(fields: readonly CompiledField[], reviewable = false): readonly CompiledField[] {
   return fields.flatMap(field => {
+    if (field.type === 'computed' || field.type === 'generated') return []
     if (reviewable && (!field.trackChanges || field.type !== 'group' && !canReview(field))) return []
     if (field.type === 'group') return localizedFields(field.fields ?? [], reviewable)
     return field.localized ? [field] : []
@@ -94,6 +95,7 @@ export function localizationReadiness(fields: readonly CompiledField[], data: Re
   let complete = 0
   const visit = (definitions: readonly CompiledField[], values: Readonly<Record<string, JsonValue>>, prefix: string, parentActive: boolean): void => {
     for (const field of definitions) {
+      if (field.type === 'computed' || field.type === 'generated') continue
       const path = prefix ? `${prefix}.${field.name}` : field.name
       const value = values[field.name]
       const condition = field.admin?.condition

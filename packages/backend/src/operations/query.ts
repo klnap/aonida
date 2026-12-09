@@ -88,7 +88,7 @@ function resolveQueryableField(model: CompiledModel, path: string): QueryableFie
   if (path === 'createdAt' || path === 'updatedAt') return { path: undefined, type: 'system', dataType: 'datetime', localized: false }
   const field = findField(model.fields, path)
   if (!field) throw queryError(`unknown field "${path}" on model "${model.id}"`)
-  if (field.type === 'group' || field.type === 'array' || field.type === 'blocks' || field.dataType === 'json' || field.dataType === 'richText' || (field.type === 'relationship' && field.hasMany)) {
+  if (field.type === 'computed' || field.type === 'group' || field.type === 'array' || field.type === 'blocks' || field.dataType === 'json' || field.dataType === 'richText' || (field.type === 'relationship' && field.hasMany)) {
     throw queryError(`field "${model.id}.${path}" cannot be queried at this stage`)
   }
   return field

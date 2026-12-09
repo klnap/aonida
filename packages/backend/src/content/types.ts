@@ -95,6 +95,8 @@ export interface ContentProjectionField {
   readonly blocks?: Readonly<Record<string, ContentProjection>>
   /** Rich Text-specific response extension. Content remains included in either case. */
   readonly toc?: true
+  /** Internal source value used only to evaluate a public virtual field. */
+  readonly computedSourcePath?: string
 }
 export interface ContentPlannedQuery {
   readonly key?: string

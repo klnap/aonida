@@ -9,6 +9,7 @@ export interface PublicQueryField {
   name: string
   type: string
   dataType: string
+  resultType?: string
   /** Field locale ownership is part of the public response contract. */
   localized: boolean
   /** Required according to the consumer schema; optional fields may serialize as null. */

@@ -22,6 +22,7 @@ export interface SplitDocumentData {
 interface ValidationOptions {
   readonly complete: boolean
   readonly defaults: boolean
+  readonly allowGenerated?: boolean
   readonly richText?: RichTextFeatureRegistry | undefined
   readonly normalizeRichTextIds?: boolean | undefined
   readonly normalizeRichTextAnchors?: boolean | undefined
@@ -59,6 +60,11 @@ export function assertInputScope(fields: readonly CompiledField[], input: unknow
 function projectFields(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>, scope: 'document' | 'localized', options: ValidationOptions, path: string): Record<string, JsonValue> {
   const output: Record<string, JsonValue> = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated' && !options.allowGenerated) {
+      if (Object.hasOwn(input, field.name)) throw invalid(`${path}.${field.name}`, 'computed values are read-only', { reason: 'invalid' })
+      continue
+    }
+    if (field.type === 'generated' && !Object.hasOwn(input, field.name)) continue
     const condition = field.admin?.condition
     const active = scope !== 'localized' || !options.conditionRoot || !condition || matchesCondition(conditionValue(condition, input, options.conditionRoot), condition)
     const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }

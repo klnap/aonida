@@ -2231,6 +2231,8 @@ function projectField(field: CompiledField): DashboardField {
     path: field.path,
     type: field.type,
     dataType: field.dataType,
+    ...(field.resultType ? { resultType: field.resultType } : {}),
+    ...(field.expression ? { expression: field.expression } : {}),
     ...(field.rendererModule ? { rendererModule: field.rendererModule } : {}),
     localized: field.localized,
     required: field.required,

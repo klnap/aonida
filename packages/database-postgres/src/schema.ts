@@ -118,6 +118,7 @@ function addFieldColumns(field: CompiledField, kind: 'document' | 'localized', p
     for (const child of field.fields ?? []) addFieldColumns(child, kind, path, columns, names, modelId, defaults)
     return
   }
+  if (field.type === 'computed') return
   if (field.localized !== (kind === 'localized')) return
   if (field.type === 'array' || field.type === 'blocks') assertUniformLocalization(field, field.localized, modelId)
   if (field.type === 'relationship' && field.hasMany) return

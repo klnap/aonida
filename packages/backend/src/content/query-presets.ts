@@ -29,7 +29,7 @@ export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, local
   const exposed = new Set(schema.models.filter(model => model.contentPublic).map(model => model.id))
   const fields = (items: readonly CompiledField[], inList = false): PublicQueryField[] => items.flatMap(field => {
     if (!isPublicContentProjectionField(schema, field)) return []
-    return [{ name: field.name, type: field.type, dataType: field.dataType, localized: field.localized, required: field.required,
+    return [{ name: field.name, type: field.type, dataType: field.dataType, ...(field.resultType ? { resultType: field.resultType } : {}), localized: field.localized, required: field.required,
       nullable: !(field.type === 'relationship' && field.hasMany || field.type === 'group' && !inList),
       filterable: isPublicContentFilterField(schema, field),
       filter: (filterableScalarTypes.has(field.type) || field.type === 'relationship' && !field.hasMany)

@@ -2066,6 +2066,7 @@ function writeAt(root: EditorData, path: string, value: EditorData): void {
 function scopePatch(fields: readonly DashboardField[], before: EditorData, after: EditorData, localized?: boolean): EditorData {
   const patch: EditorData = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') continue
     const previous = before[field.name]
     const next = after[field.name]
     if (field.type === 'group') {
@@ -2082,6 +2083,7 @@ function scopePatch(fields: readonly DashboardField[], before: EditorData, after
 function localizedDocumentValues(fields: readonly DashboardField[], shared: EditorData, localized: EditorData): EditorData {
   const result: EditorData = {}
   for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') continue
     if (field.type === 'group') {
       const value = localizedDocumentValues(field.fields ?? [],
         isRecord(shared[field.name]) ? shared[field.name] as EditorData : {},
@@ -2665,6 +2667,11 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     {content}
     {!inlineControl && <FieldMetadata field={field} />}
   </FieldLayout>
+  if (field.type === 'computed' || field.type === 'generated') return renderInFocus(layout(
+    <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} readOnly disabled
+      value={input.value == null ? '' : typeof input.value === 'string' || typeof input.value === 'number' || typeof input.value === 'boolean'
+        ? String(input.value) : JSON.stringify(input.value)} placeholder={placeholder} /> } />,
+  ))
   if (field.type === 'checkbox' && !CustomEditor) return renderInFocus(layout(
     <Controller control={control} name={name} render={({ field: input }) =>
       <Switch {...a11y} data-editorial-control ref={input.ref} disabled={disabled} checked={input.value === true}
@@ -3516,7 +3523,21 @@ function visitStructureRows(fields: readonly DashboardField[], data: EditorData,
 function persistedStructureData(fields: readonly DashboardField[], input: EditorData): EditorData {
   const data = structuredClone(input)
   visitStructureRows(fields, data, row => { if (isTemporaryRowId(row.id)) delete row.id })
+  stripDerivedFields(fields, data)
   return data
+}
+
+function stripDerivedFields(fields: readonly DashboardField[], data: EditorData): void {
+  for (const field of fields) {
+    if (field.type === 'computed' || field.type === 'generated') { delete data[field.name]; continue }
+    const value = data[field.name]
+    if (field.type === 'group' && isRecord(value)) stripDerivedFields(field.fields ?? [], value)
+    else if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(value)) for (const row of value) {
+      if (!isRecord(row)) continue
+      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === row.type)?.fields : field.fields
+      if (children) stripDerivedFields(children, row)
+    }
+  }
 }
 
 function withTemporaryStructureIds(field: DashboardField, value: unknown): unknown {

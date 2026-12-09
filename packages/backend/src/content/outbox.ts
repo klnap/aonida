@@ -75,13 +75,13 @@ export async function snapshotPublicContent(db: DatabaseTransaction, schema: Com
     const resource = model.singleton ? { singleton: model.id } : { operation: 'findById' as const, collection: model.id, id: id! }
     const query = createContentQueryPlan(schema, { ...resource, ...(locale ? { locale } : {}) }, {}).queries[0]!
     const value = (await session.query(query)).rows[0]?.value ?? null
-    projection.collect(query, value)
+    await projection.collect(query, value)
     acquired.push({ locale, query, value })
   }
   await projection.load(checkDeadline)
   checkDeadline()
   for (const { locale, query, value } of acquired) {
-    values.set(locale, projection.render(query, value))
+    values.set(locale, await projection.render(query, value))
     checkDeadline()
   }
   return values

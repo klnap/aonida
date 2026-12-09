@@ -194,6 +194,8 @@ export interface ManagementFieldSchema {
   readonly path: string
   readonly type: string
   readonly dataType: LogicalDataType
+  readonly resultType?: import('./types.js').ComputationResultType
+  readonly expression?: import('./types.js').ComputationExpression
   readonly label?: ManagementText
   readonly description?: ManagementText
   readonly placeholder?: LocalizedDashboardText
@@ -707,6 +709,8 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     path: field.path,
     type: field.type,
     dataType: field.dataType,
+    ...(field.resultType ? { resultType: field.resultType } : {}),
+    ...(field.expression ? { expression: field.expression } : {}),
     ...(field.label === undefined ? {} : { label: field.label }),
     ...(field.description === undefined ? {} : { description: field.description }),
     ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),

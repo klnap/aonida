@@ -8,6 +8,7 @@ import type { Config, JsonValue, RichTextFeatureDefinition } from '../types.js'
 import type { ContentAssetRecord, ContentQuery, ContentReadSession } from './database.js'
 import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
 import type { ContentProjection } from './types.js'
+import { evaluateComputedFields } from '../computation.js'
 
 type View = Pick<ContentQuery, 'locale' | 'draft'>
 type JsonObject = { readonly [name: string]: JsonValue }
@@ -156,27 +157,39 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
     return result
   }
 
-  function project(value: JsonValue, plan: ContentProjection | undefined, view: View, collecting: boolean): JsonValue {
+  async function project(value: JsonValue, plan: ContentProjection | undefined, view: View, collecting: boolean, model: CompiledModel): Promise<JsonValue> {
     if (value === null) return null
     if (!record(value)) throw new Error('Invalid projected content record')
     const output: Record<string, JsonValue> = {}
+    const source: Record<string, JsonValue> = {}
+    for (const item of plan?.fields ?? []) if (item.computedSourcePath) {
+      const dependency = value[item.name] ?? null
+      if (containsContentLimit(dependency)) throw new ContentError(422, 'QUERY_LIMIT', 'A computed field dependency exceeds its projection budget.')
+      source[item.computedSourcePath] = dependency
+    }
+    const computedFields = (plan?.fields ?? []).flatMap(item => item.field?.type === 'computed' ? [item.field] : [])
+    const computed = !collecting && computedFields.length
+      ? await evaluateComputedFields({ model, ...(view.locale ? { locale: view.locale } : {}), stage: view.draft ? 'draft' : 'published' }, source, 'virtual', computedFields.map(field => field.path))
+      : undefined
     for (const item of plan?.fields ?? []) {
       const field = item.field
+      if (item.computedSourcePath) continue
       const entry = value[item.name] ?? null
-      if (item.mode === 'identity') output[item.name] = entry
+      if (field?.type === 'computed') output[item.name] = computed ? getPath(computed, field.path) ?? null : null
+      else if (item.mode === 'identity') output[item.name] = entry
       else if (item.hierarchyOperation === 'path') output[item.name] = entry
       else if (item.mode === 'relation' || item.mode === 'hierarchy' || field?.type === 'array' || field?.type === 'blocks' || field?.type === 'group') {
         if (record(entry) && entry.$contentLimit === true) throw new ContentError(422, 'QUERY_LIMIT', 'A nested field exceeds its result budget.')
-        const nestedRecord = (child: JsonValue) => {
+        const nestedRecord = async (child: JsonValue) => {
           const type = field?.type === 'blocks' && record(child) && typeof child.type === 'string' ? child.type : undefined
-          const projected = project(child, type ? item.blocks?.[type] : item.projection, view, collecting)
+          const projected = await project(child, type ? item.blocks?.[type] : item.projection, view, collecting, item.target ?? model)
           return type && record(projected) ? { type, ...projected } : projected
         }
         if (collecting && (item.mode === 'relation' || item.mode === 'hierarchy')) {
           expanded += Array.isArray(entry) ? entry.length : entry === null ? 0 : 1
           if (expanded > CONTENT_QUERY_LIMITS.relationExpansions) throw new ContentError(422, 'QUERY_LIMIT', 'Relationship expansion exceeds the request budget.', { limit: CONTENT_QUERY_LIMITS.relationExpansions })
         }
-        output[item.name] = Array.isArray(entry) ? entry.map(nestedRecord) : nestedRecord(entry)
+        output[item.name] = Array.isArray(entry) ? await Promise.all(entry.map(nestedRecord)) : await nestedRecord(entry)
       } else if (field?.type === 'assetUsage') output[item.name] = publicUsage(entry, field.relationTo, item.media ?? mediaFields, collecting)
       else if (field?.type === 'richText') {
         if (record(entry) && entry.$contentLimit === true) throw new ContentError(422, 'QUERY_LIMIT', 'Rich text exceeds the field size limit.', { limit: CONTENT_QUERY_LIMITS.richTextBytes })
@@ -191,6 +204,9 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
         }
       }
       else if (field?.type === 'link') output[item.name] = typeof entry === 'string' ? link(entry, view, collecting) : null
+      else if ((field?.type === 'money' || (field?.type === 'generated' || field?.type === 'computed') && field.resultType === 'money') &&
+        (entry === null || record(entry) && Object.keys(entry).every(key => key === 'amount' || key === 'currency') &&
+          typeof entry.amount === 'string' && /^[+-]?\d+(?:\.\d+)?$/.test(entry.amount) && typeof entry.currency === 'string' && /^[A-Z]{3}$/.test(entry.currency))) output[item.name] = entry
       else if (entry === null || typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean') output[item.name] = entry
       else throw new Error('Unsupported public content value')
     }
@@ -198,7 +214,7 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
   }
 
   return {
-    collect(query: ContentQuery, value: JsonValue) { project(value, query.projection, query, true) },
+    async collect(query: ContentQuery, value: JsonValue) { await project(value, query.projection, query, true, query.model) },
     async load(check: () => void) {
       const references = [...links.values(), ...media.values()].reduce((total, group) => total + group.ids.size, 0)
       if (references > 1000 || links.size + media.size > 64) throw new ContentError(422, 'QUERY_LIMIT', 'The public reference budget was exceeded.', { limit: 1000 })
@@ -211,8 +227,21 @@ export function createPublicProjection(schema: CompiledSchema, session: ContentR
         for (const asset of await session.assets(group.model, [...group.ids])) assets.set(referenceKey(model, asset.id), asset)
       }
     },
-    render(query: ContentQuery, value: JsonValue): JsonValue { return project(value, query.projection, query, false) },
+    render(query: ContentQuery, value: JsonValue): Promise<JsonValue> { return project(value, query.projection, query, false, query.model) },
   }
+}
+
+function getPath(source: Readonly<Record<string, JsonValue>>, path: string): JsonValue | undefined {
+  let value: JsonValue | undefined = source
+  for (const part of path.split('.')) value = record(value) ? value[part] : undefined
+  return value
+}
+
+function containsContentLimit(value: JsonValue, depth = 0): boolean {
+  if (depth > 64) return true
+  if (Array.isArray(value)) return value.some(item => containsContentLimit(item, depth + 1))
+  if (!record(value)) return false
+  return value.$contentLimit === true || Object.values(value).some(item => containsContentLimit(item, depth + 1))
 }
 
 function record(value: JsonValue | undefined): value is JsonObject {

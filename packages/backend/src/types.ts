@@ -299,6 +299,28 @@ export interface ExternalReferenceField extends FieldBase<'externalReference'> {
   readonly allowedHosts?: readonly string[]
 }
 
+export type ComputationResultType = 'string' | 'number' | 'bigInteger' | 'decimal' | 'boolean' | 'date' | 'datetime' | 'money' | 'json'
+export type ComputationExpression =
+  | { readonly op: 'field'; readonly path: string }
+  | { readonly op: 'literal'; readonly value: string | number | boolean | null; readonly valueType: Exclude<ComputationResultType, 'json' | 'money'> }
+  | { readonly op: 'concat' | 'coalesce'; readonly values: readonly ComputationExpression[] }
+  | { readonly op: 'add' | 'subtract' | 'multiply' | 'divide'; readonly left: ComputationExpression; readonly right: ComputationExpression }
+  | { readonly op: 'equal' | 'notEqual' | 'lessThan' | 'lessThanOrEqual' | 'greaterThan' | 'greaterThanOrEqual'; readonly left: ComputationExpression; readonly right: ComputationExpression }
+  | { readonly op: 'and' | 'or'; readonly values: readonly ComputationExpression[] }
+  | { readonly op: 'not'; readonly value: ComputationExpression }
+  | { readonly op: 'if'; readonly condition: ComputationExpression; readonly then: ComputationExpression; readonly else: ComputationExpression }
+  | { readonly op: 'lookup'; readonly relation: string; readonly field: string }
+  | { readonly op: 'aggregate'; readonly relation: string; readonly field?: string; readonly operation: 'count' | 'sum' | 'average' | 'min' | 'max' }
+
+/** A declarative expression; interpreted by the bounded Operations Engine, never evaluated as code. */
+export interface ComputedField extends FieldBase<'computed' | 'generated'> {
+  readonly resultType: ComputationResultType
+  readonly expression: ComputationExpression
+  readonly precision?: number
+  readonly scale?: number
+  readonly roundingMode?: ExactRoundingMode
+}
+
 export interface CustomField extends FieldBase {
   readonly type: string
   readonly min?: number
@@ -340,6 +362,8 @@ export interface CustomField extends FieldBase {
   readonly filter?: RelationshipFilter
   readonly variants?: UnionField['variants']
   readonly allowedHosts?: ExternalReferenceField['allowedHosts']
+  readonly resultType?: ComputationResultType
+  readonly expression?: ComputationExpression
 }
 
 export type Field =
@@ -399,6 +423,7 @@ export type Field =
   | PolymorphicRelationshipField
   | UnionField
   | ExternalReferenceField
+  | ComputedField
   | CustomField
 
 export interface BaseModel {

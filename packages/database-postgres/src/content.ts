@@ -183,6 +183,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     if (item.mode === 'hierarchy') return hierarchyProjection(entry, item, view)
     const { field } = item
     if (!field) throw new Error('Public projection field unavailable')
+    if (field.type === 'computed') return nullJson
     if (item.mode === 'relation') {
       if (!item.target) return field.hasMany ? emptyArray : nullJson
       const target = scope(item.target)

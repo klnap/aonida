@@ -27,7 +27,7 @@ export function canFilterCollectionField(field: DashboardField): boolean {
 }
 
 export function canSortCollectionField(field: DashboardField): boolean {
-  return !field.admin?.condition && !['json', 'richText'].includes(field.dataType) && !['group', 'blocks', 'array'].includes(field.type) &&
+  return !field.admin?.condition && field.type !== 'computed' && !['json', 'richText'].includes(field.dataType) && !['group', 'blocks', 'array'].includes(field.type) &&
     !(field.type === 'relationship' && field.hasMany)
 }
 

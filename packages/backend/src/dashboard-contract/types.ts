@@ -15,6 +15,8 @@ export interface DashboardField {
   readonly path: string
   readonly type: string
   readonly dataType: string
+  readonly resultType?: import('../types.js').ComputationResultType
+  readonly expression?: import('../types.js').ComputationExpression
   readonly rendererModule?: string
   readonly localized: boolean
   readonly required: boolean

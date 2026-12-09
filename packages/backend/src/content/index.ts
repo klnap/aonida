@@ -130,23 +130,23 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               for (const { value } of result.rows.slice(0, limit)) {
                 acquiredBytes += Buffer.byteLength(JSON.stringify(value))
                 if (acquiredBytes > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
-                projection.collect(query, value)
+                await projection.collect(query, value)
               }
               acquired.push({ query, result, ...(binding ? { binding } : {}) })
             } catch (error) { throw errorAt(query, error) }
           }
           await projection.load(check)
-          const payload = acquired.map(({ query, result, binding }) => {
+          const payload = await Promise.all(acquired.map(async ({ query, result, binding }) => {
             try {
               check()
               if (query.operation === 'count') {
                 if (result.total === undefined) throw new Error('Content count missing')
                 return result.total
               }
-              if (query.operation !== 'find') return result.rows[0] ? projection.render(query, result.rows[0].value) : null
+              if (query.operation !== 'find') return result.rows[0] ? await projection.render(query, result.rows[0].value) : null
               const limit = query.pagination?.limit ?? 20
               const selected = result.rows.slice(0, limit)
-              const items = selected.map(row => projection.render(query, row.value))
+              const items = await Promise.all(selected.map(row => projection.render(query, row.value)))
               const hasNextPage = result.rows.length > limit
               if (query.pagination?.mode === 'cursor') {
                 const nextCursor = hasNextPage && selected.length ? encodeCursor(secret!, binding!, selected.at(-1)!.keys) : null
@@ -159,7 +159,7 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
               return { items, pageInfo: { mode: 'page', page, limit, hasNextPage, hasPreviousPage: page > 1,
                 ...(result.total === undefined ? {} : { total: result.total, totalPages: Math.ceil(result.total / limit) }) } }
             } catch (error) { throw errorAt(query, error) }
-          })
+          }))
           const response = (plan.composite ? Object.fromEntries(acquired.map(({ query }, index) => [query.key!, payload[index]])) : payload[0]) as JsonValue
           if (Buffer.byteLength(JSON.stringify(response)) > CONTENT_QUERY_LIMITS.responseBytes) throw responseLimit()
           check()

@@ -9,6 +9,7 @@ import type { CompiledModelSearch } from './search.js'
 import type { ArrayField, Block, BlocksField, Config, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
 import type { FieldRegistry, ModelRegistry } from './registry.js'
 import { canonicalLocaleCode, prepareContentLocale } from './localization.js'
+import { validateComputationGraph } from './computation.js'
 
 export interface CompiledField {
   readonly name: string
@@ -68,6 +69,8 @@ export interface CompiledField {
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
   readonly filter?: import('./types.js').RelationshipFilter
+  readonly expression?: import('./types.js').ComputationExpression
+  readonly resultType?: import('./types.js').ComputationResultType
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -212,6 +215,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     }
   }
   for (const model of compiledModels) validateFieldDefaults(model.fields, model.id)
+  validateComputationGraph(compiledModels)
   for (const model of compiledModels) if (model.path) {
     const slug = model.fields.find(field => field.name === 'slug' && field.dataType === 'string' && !field.hasMany)
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
@@ -301,6 +305,9 @@ function compileField(
   if (mode === 'none' && localized) fail('INVALID_LOCALIZATION', `Field "${modelId}.${path}" cannot be localized when model localization is "none".`)
   const definition = fieldTypes.get(field.type)
   if (!definition) fail('UNKNOWN_FIELD_TYPE', `Unknown field type "${field.type}" at "${modelId}.${path}".`)
+  const dataType: LogicalDataType = field.type === 'computed' || field.type === 'generated'
+    ? field.resultType === 'money' ? 'json' : field.resultType ?? 'json'
+    : definition.dataType
   let children: CompiledField[] | undefined
   let compiledBlocks: CompiledBlock[] | undefined
   if (isGroupField(field) || isArrayField(field)) {
@@ -330,7 +337,7 @@ function compileField(
     name: field.name,
     path,
     type: field.type === 'userReference' ? 'relationship' : field.type,
-    dataType: definition.dataType,
+    dataType,
     ...(definition.searchText ? { searchText: true } : {}),
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
     ...(rendererModule ? { rendererModule } : {}),
@@ -396,6 +403,7 @@ function compileField(
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),
     ...(field.type === 'externalReference' && 'allowedHosts' in field && field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
+    ...(field.type === 'computed' || field.type === 'generated' ? { resultType: field.resultType, expression: structuredClone(field.expression) } : {}),
     ...('editor' in field && field.editor?.features ? { richTextFeatures: [...field.editor.features] } : {}),
     ...('editor' in field && field.editor?.exclude ? { excludedRichTextFeatures: [...field.editor.exclude] } : {}),
     ...(children ? { fields: children } : {}),
