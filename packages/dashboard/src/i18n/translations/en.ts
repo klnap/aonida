@@ -1473,6 +1473,16 @@ export const en = {
       keys_other: '{{count, number}} keys',
       items_one: '{{count, number}} item',
       items_other: '{{count, number}} items',
+      editor: {
+        toolbar: 'JSON editor',
+        actions: 'JSON editing actions',
+        format: 'Format JSON',
+        minify: 'Minify JSON',
+        wrap: 'Wrap lines',
+        expand: 'Expand JSON editor',
+        loading: 'Loading JSON editor…',
+        invalidLocation: 'Invalid JSON at line {{line, number}}, column {{column, number}}.',
+      },
     },
   },
 
