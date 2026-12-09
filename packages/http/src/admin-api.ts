@@ -14,7 +14,7 @@ import { Hono } from 'hono'
 import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
 import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
 import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
-import { layoutScopePattern, parseLayoutPreference, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
+import { isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/backend/database'
@@ -128,7 +128,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
       const layoutPreference = path.startsWith('/api/admin/layouts/')
-      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
+      const tablePerspective = path.startsWith('/api/admin/perspectives/')
+      if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !tablePerspective && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
@@ -336,7 +337,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   // A personal layout belongs to the signed-in administrator; the project default is shared and uses a revision check.
   const layoutScope = (context: { req: { param(name: string): string } }): string => {
     const scope = context.req.param('scope')
-    if (!layoutScopePattern.test(scope) || scope.length > 120) throw new OperationError('INVALID_OPERATION', 'Invalid layout scope.')
+    if (!layoutScopePattern.test(scope) || scope.length > 120 || scope.startsWith('grid.')) throw new OperationError('INVALID_OPERATION', 'Invalid layout scope.')
     return scope
   }
   const layoutBody = async (request: Request): Promise<{ preference: LayoutPreference; expectedRevision: number | null }> => {
@@ -383,6 +384,30 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const expected = Number(context.req.query('expectedRevision'))
       if (!Number.isSafeInteger(expected) || expected < 1) throw new OperationError('INVALID_OPERATION', 'expectedRevision is required.')
       return await authentication.layouts.deleteProject(scope, expected) === 'conflict' ? layoutConflict(context) : context.json({ contractVersion: 1, removed: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  // Personal DataGrid preferences are isolated by the authenticated human principal and stable table identity.
+  app.use('/api/admin/perspectives/*', async (context, next) => { context.header('Cache-Control', 'private, no-store'); await next() })
+  app.get('/api/admin/perspectives/:scope', async context => {
+    try {
+      const user = humanIssuer()
+      const scope = context.req.param('scope')
+      if (!isTableIdentity(scope)) throw new OperationError('INVALID_OPERATION', 'Invalid table identity.')
+      return context.json({ contractVersion: 1, perspectives: await authentication.layouts.getTable(scope, user) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/perspectives/:scope', async context => {
+    try {
+      const user = humanIssuer(), scope = context.req.param('scope')
+      if (!isTableIdentity(scope)) throw new OperationError('INVALID_OPERATION', 'Invalid table identity.')
+      const input = await readObjectBody(context.req.raw)
+      const perspectives = parseTablePerspectives(input.perspectives)
+      const expectedRevision = input.expectedRevision
+      if (!perspectives || Buffer.byteLength(JSON.stringify(perspectives)) > 15000 || expectedRevision !== null && !(Number.isSafeInteger(expectedRevision) && (expectedRevision as number) > 0)) throw new OperationError('INVALID_OPERATION', 'Invalid or oversized table perspectives.')
+      const saved = await authentication.layouts.saveTable(scope, user, perspectives, expectedRevision as number | null)
+      return saved === 'conflict' ? errorResponse(context, 409, 'CONCURRENCY_CONFLICT', 'Personal perspectives changed in another session. Reload them before saving.')
+        : context.json({ contractVersion: 1, saved })
     } catch (error) { return handleError(context, error) }
   })
 

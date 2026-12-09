@@ -28,8 +28,6 @@ import type { CollectionNavigation, SearchState } from '../../core/api/dashboard
 import { CollectionOperations, collectionEditable } from './collection-editing.js'
 import { canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionSortFields, isCollectionFilterValue, readNumericCollectionFilter, replaceableText, supportsTrash } from '@aonida/backend/dashboard-contract'
 import type { CollectionChange, CollectionChangeRecord } from '@aonida/backend/dashboard-contract'
-import { legacySavedViewKey, SavedViews } from './saved-views.js'
-import { useWorkspacePreferences } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import { DocumentStatus, getDocumentTitle, PageHeading } from './editorial-components.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
@@ -55,10 +53,7 @@ type UI = ReactNode
 const collectionToolbarLayout = {
   id: 'content.collection.toolbar',
   zones: [{ id: 'main' }],
-  entries: [
-    { id: 'views', zone: 'main', required: true },
-    { id: 'columns', zone: 'main', required: true },
-  ],
+  entries: [{ id: 'perspectives', zone: 'main', required: true }],
 } as const
 
 export function translationFilter(value: unknown): TranslationFilter | undefined {
@@ -110,7 +105,6 @@ export function CollectionRoute(): UI {
   if (!modelInPerspective(model, stage)) return <NotFound title={t('errors.publishingDisabled')} detail={t('errors.readOnly')} />
   const writable = stage === 'draft' && model.publishing && bootstrap.data?.mutationsAllowed === true
   const setSearch = (patch: Partial<SearchState>) => void navigate({ search: (old: SearchState) => ({ ...old, ...patch, page: patch.page ?? 1 }) })
-  const savedViewKey = actor ? legacySavedViewKey(dashboardClient.recoveryEndpoint, actor, model.id) : undefined
   const selectionKey = JSON.stringify([storageScope, id, selection, locale, stage, search.q ?? '', translation, listSearch.publication,
     Object.entries(search.filters ?? {}).sort(([a], [b]) => a.localeCompare(b))])
   const refresh = (ids: readonly string[]) => {
@@ -167,9 +161,9 @@ export function CollectionRoute(): UI {
         query={search.q ?? ''} filters={search.filters ?? {}} refreshing={query.isPlaceholderData} updating={query.isFetching} listError={listError} staleRows={!query.data}
         searchState={{ ...listSearch, translation }} navigation={collectionNavigation} locales={model.effectiveLocales ?? bootstrap.data?.locales ?? []}
         localeMetadata={bootstrap.data?.localeMetadata} resolveMatching={resolveMatching}
-        refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
+        refresh={refresh} openDocument={openDocument}
         workspaceIdentity={bootstrap.data?.workspaceIdentity} actorIdentity={bootstrap.data?.recoveryIdentity}
-        selectedView={search.savedView ?? ''} createAction={createAction} creating={creating}
+        createAction={createAction} creating={creating}
         createChild={createChild}
         onPage={page => setSearch({ page })} onSearch={q => setSearch({ q: q || undefined })}
         onSort={sort => setSearch({ sort })} onQueryChange={setSearch} />}
@@ -217,71 +211,11 @@ function TranslationCell({ document }: { document: DashboardDocument }) { return
 function PublicationCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.status(document) }
 function OrderCell({ document }: { document: DashboardDocument }) { return useContext(CollectionCells)?.order(document) }
 
-function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrder, onRestoreDefaults }: {
-  columns: readonly { readonly id: string; readonly label: string; readonly hideable: boolean }[]
-  visibility: Readonly<Record<string, boolean>>
-  order: readonly string[]
-  onVisibility(id: string, visible: boolean): void
-  onOrder(order: readonly string[]): void
-  onRestoreDefaults(): void
-}) {
-  const { t } = useTranslation('dashboard')
-  const move = (id: string, offset: -1 | 1) => {
-    const current = [...order]
-    const index = current.indexOf(id)
-    const destination = index + offset
-    if (index < 0 || destination < 0 || destination >= current.length) return
-    ;[current[index], current[destination]] = [current[destination]!, current[index]!]
-    onOrder(current)
-  }
-  return <DropdownMenu>
-    <Tooltip content={t('collections.columns.configure')}>
-      <DropdownMenu.Trigger asChild>
-        <IconButton type="button" size="icon-sm" variant="ghost" aria-label={t('collections.columns.configure')}>
-          <icons.action.configure aria-hidden="true" />
-        </IconButton>
-      </DropdownMenu.Trigger>
-    </Tooltip>
-    <DropdownMenu.Content align="end" className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
-      <DropdownMenu.Group>
-        <DropdownMenu.Label className="px-2 py-1 text-muted-foreground">{t('collections.columns.show')}</DropdownMenu.Label>
-        {columns.map(column => <DropdownMenu.CheckboxItem key={column.id} checked={visibility[column.id] !== false}
-          disabled={!column.hideable} onCheckedChange={checked => onVisibility(column.id, checked === true)}>
-          <span className="max-w-56 truncate">{column.label}</span>
-        </DropdownMenu.CheckboxItem>)}
-      </DropdownMenu.Group>
-      <DropdownMenu.Separator />
-      <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger>{t('collections.columns.reorder')}</DropdownMenu.SubMenuTrigger>
-        <DropdownMenu.SubMenuContent className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
-          {order.map((id, index) => {
-            const column = columns.find(item => item.id === id)
-            if (!column) return null
-            return <DropdownMenu.SubMenu key={id}>
-              <DropdownMenu.SubMenuTrigger><span className="max-w-48 truncate">{column.label}</span></DropdownMenu.SubMenuTrigger>
-              <DropdownMenu.SubMenuContent className="p-1.5 [&_[role^=menuitem]]:min-h-9">
-                <DropdownMenu.Item disabled={index === 0} onSelect={() => move(id, -1)}>
-                  <icons.control.up className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveUp', { column: column.label })}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={index === order.length - 1} onSelect={() => move(id, 1)}>
-                  <icons.control.down className="me-2 shrink-0" aria-hidden="true" />{t('collections.columns.moveDown', { column: column.label })}
-                </DropdownMenu.Item>
-              </DropdownMenu.SubMenuContent>
-            </DropdownMenu.SubMenu>
-          })}
-        </DropdownMenu.SubMenuContent>
-      </DropdownMenu.SubMenu>
-      <DropdownMenu.Separator />
-      <DropdownMenu.Item onSelect={onRestoreDefaults}>{t('collections.columns.restoreDefaults')}</DropdownMenu.Item>
-    </DropdownMenu.Content>
-  </DropdownMenu>
-}
-
-function CollectionTable({ allLocales, model, locale, stage, writable, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating,
+function CollectionTable({ allLocales, model, locale, stage, writable, result, page, sort, query, filters, refreshing, updating, listError, staleRows, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
   model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
-  refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; storageScope?: string | undefined; savedViewKey?: string | undefined; selectedView: string; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
+  refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
   createChild(id: string): void
   onPage(page: number): void; onSearch(query: string): void; onSort(sort: string): void
   selectionKey: string; persistSelection: boolean; searchState: SearchState; navigation: CollectionNavigation; locales: readonly string[]
@@ -290,7 +224,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
 }): UI {
   const { t, i18n } = useTranslation('dashboard')
   const collectionLayout = useDashboardLayout(collectionToolbarLayout, workspaceIdentity, actorIdentity,
-  entry => t(entry.id === 'views' ? 'collections.views.title' : 'collections.columns.configure'))
+  entry => t(entry.id === 'views' ? 'collections.views.title' : entry.id === 'columns' ? 'collections.columns.configure' : 'collections.perspectives.title'))
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const [hierarchyView, setHierarchyView] = useState(false)
@@ -418,19 +352,16 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     visibility.updatedAt = true
     return visibility
   }, [allLocales, configuredColumns, fields, model.admin?.columns, model.localization, model.publishing, titleField])
-  const preferences = useWorkspacePreferences(storageScope)
-  const storedColumns = preferences.collectionColumnPreference(model.id, columnIds, defaultColumnVisibility)
-  const [columnOverride, setColumnOverride] = useState<typeof storedColumns>()
-  const columnPreference = columnOverride ?? storedColumns
+  const [columnOverride, setColumnOverride] = useState<{ readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }>()
+  const columnPreference = columnOverride ?? { visibility: defaultColumnVisibility, order: columnIds }
   const orderedColumnIds = [...new Set([...columnPreference.order.filter(id => columnIds.includes(id)), ...columnIds])]
   const tableColumnOrder = [...(writable ? ['select'] : []), ...orderedColumnIds.filter(id => id !== 'updatedAt'),
     ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])]
-  const updateColumnPreference = (next: typeof storedColumns) => {
+  const updateColumnPreference = (next: { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }) => {
     const visibility = { ...defaultColumnVisibility, ...next.visibility, [titleField]: true }
     const order = [...new Set([...next.order.filter(id => columnIds.includes(id)), ...columnIds])]
     const normalized = { visibility, order }
     setColumnOverride(normalized)
-    preferences.setCollectionColumnPreference(model.id, normalized)
   }
   const rowData = useMemo(() => [...result.docs], [result.docs])
   const cells = {
@@ -483,6 +414,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     const titleLabel = titleConfig?.label ?? (model.titleField ? title?.label ?? humanize(titleField) : t('collections.table.document'))
     const width = (value: 'compact' | 'standard' | 'wide' | undefined) => value === 'compact' ? 96 : value === 'wide' ? 288 : 160
     const primary = helper.accessor(titleField, { header: titleLabel, size: width(titleConfig?.width), minSize: width(titleConfig?.width),
+      enableHiding: false,
       enableSorting: !title || canSortCollectionField(title),
       cell: ({ row }) => <CollectionCell document={row.original} field={title} title thumbnail={titleConfig?.thumbnail} />,
     })
@@ -591,6 +523,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
       shortcut: action.commandBarShortcut, action: command(action.run) }]
   })
   const instance = useDataTable<DashboardDocument>({
+    perspectives: { id: `content.collection.${model.id}` },
     commands: selectionCommands,
     autoResetPageIndex: false,
     ...(writable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
@@ -653,41 +586,13 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     pagination: { state: { pageIndex: (staleRows ? result.page : page) - 1, pageSize: result.limit },
       onPaginationChange: next => { if (sheet.commit()) onPage(next.pageIndex + 1) } },
   })
-  const savedViews = storageScope ? <SavedViews key={JSON.stringify([storageScope, model.id])} storageScope={storageScope} modelId={model.id}
-    fields={model.fields} columns={columnIds} publicationAvailable={model.publishing && stage === 'draft'}
-    translationAvailable={model.localization !== 'none'} publicationTranslationAvailable={model.publishing} selected={selectedView}
-    legacyKey={savedViewKey} value={{ ...searchState, columnVisibility: columnPreference.visibility, columnOrder: columnPreference.order }}
-    onApply={(view, savedView) => {
-      if (view.columnVisibility || view.columnOrder) {
-        updateColumnPreference({ visibility: { ...defaultColumnVisibility, ...view.columnVisibility, [titleField]: true },
-          order: [...(view.columnOrder ?? columnPreference.order)] })
-      } else if (!savedView) updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })
-      onQueryChange({ q: view.q, filters: view.filters, sort: view.sort, translation: view.translation,
-        publication: model.publishing ? view.publication : undefined, savedView })
-    }} /> : null
-  const columnLabels = [
-    { id: titleField, label: configuredColumns.get(titleField)?.label ?? (model.titleField
-      ? model.fields.find(field => field.name === titleField)?.label ?? humanize(titleField) : t('collections.table.document')), hideable: false },
-    ...fields.map(field => ({ id: field.name, label: configuredColumns.get(field.name)?.label ?? field.label ?? humanize(field.name), hideable: true })),
-    ...(model.localization !== 'none' ? [{ id: 'translations', label: t('collections.table.translations'), hideable: true }] : []),
-    ...(model.publishing && !allLocales ? [{ id: 'publication-status', label: t('collections.table.status'), hideable: true }] : []),
-    { id: 'updatedAt', label: t('collections.table.updated'), hideable: true },
-  ]
-  const columnMenu = <CollectionColumnsMenu columns={columnLabels} visibility={columnPreference.visibility} order={orderedColumnIds}
-    onVisibility={(id, visible) => instance.setColumnVisibility({ ...columnPreference.visibility, [id]: visible, [titleField]: true })}
-    onOrder={order => instance.setColumnOrder([...(writable ? ['select'] : []), ...order.filter(id => id !== 'updatedAt'),
-      ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])])}
-    onRestoreDefaults={() => updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })} />
   const hierarchyControls = model.hierarchy && <div className="flex items-center gap-1">
     <Button type="button" size="sm" variant={hierarchyView ? 'outline' : 'ghost'} onClick={() => setHierarchyView(false)}>{t('hierarchy.table')}</Button>
     <Button type="button" size="sm" variant={hierarchyView ? 'outline' : 'ghost'} onClick={() => setHierarchyView(true)} disabled={allLocales && hierarchyQuery.data?.mode === 'per-locale'}>{t('hierarchy.tree')}</Button>
     {stage === 'draft' && <Button type="button" size="sm" variant="secondary" onClick={() => setOrganizing(true)} disabled={!hierarchyQuery.data || Boolean(allLocales && hierarchyQuery.data.mode === 'per-locale')}>{t('hierarchy.organizeAction')}</Button>}
     <Button type="button" size="sm" variant="ghost" onClick={() => setHierarchySettings(true)} disabled={!hierarchyQuery.data}>{t('hierarchy.settings.title')}</Button>
   </div>
-  const toolbarControls = new Map<string, ReactNode>([
-    ['views', <span key="views">{savedViews}</span>],
-    ['columns', <span key="columns">{columnMenu}</span>],
-  ])
+  const toolbarControls = new Map<string, ReactNode>([['perspectives', <DataTable.Perspectives key="perspectives" />]])
   const orderedToolbarControls = collectionLayout.resolved.zones.main?.map(entry => toolbarControls.get(entry.id))
   const visibleSorts = new Set(instance.getAllColumns().filter(column => column.getIsVisible() && column.getCanSort()).map(column => column.id))
   const otherSorts = [
@@ -755,7 +660,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     <DataTable instance={instance} className="min-w-0">
       <CollectionLayout
         heading={<PageHeading title={model.labels?.plural ?? model.label} subtitle={model.description} titleActions={titleActions} actions={createAction} />}
-        toolbar={(model.titleField || filterable.length > 0 || columnMenu || updating || hierarchyControls) && <CollectionToolbar instance={instance} views={<div className="flex flex-wrap items-center justify-end gap-2">
+        toolbar={<CollectionToolbar instance={instance} views={<div className="flex flex-wrap items-center justify-end gap-2">
           {hierarchyControls}{collectionLayout.editor}{orderedToolbarControls}
         </div>}
           searchPlaceholder={model.titleField ? t('collections.table.searchDocuments') : undefined} refreshing={updating && !editing} />}
