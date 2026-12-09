@@ -53,9 +53,12 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const [issuePage, setIssuePage] = useState(0)
   const controller = useRef<AbortController | null>(null)
   const requestGeneration = useRef(0)
+  const requestKind = useRef<'inspect' | 'validate' | 'import' | undefined>(undefined)
   const lastRefreshedJob = useRef<string | undefined>(undefined)
   const transferLocale = props.allLocales ? undefined : props.locale
   const eligible = useMemo(() => flattenFields(props.model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly), [props.model.fields])
+  const eligibleRef = useRef(eligible)
+  eligibleRef.current = eligible
   const config = useMemo(() => ({ mode: importMode, ...(worksheet ? { worksheet } : {}), mapping, ...(matchField ? { matchField } : {}), ...(idColumn ? { idColumn } : {}), ...(localeColumn ? { localeColumn } : {}), emptyCell }), [importMode, worksheet, mapping, matchField, idColumn, localeColumn, emptyCell])
 
   const remember = (id?: string) => {
@@ -69,9 +72,13 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
     props.onImported()
   }, [job.data, props.mode, props.onImported])
 
-  const clearFileState = () => { requestGeneration.current++; controller.current?.abort(); setInspection(undefined); setWorksheet(''); setMapping([]); setIdColumn(''); setLocaleColumn(''); setEmptyCell('omit'); setValidation(undefined); setResult(undefined); setStep('upload'); setError(undefined) }
-  useEffect(() => { if (!props.open) { controller.current?.abort(); return }; if (props.mode === 'export') setFields(eligible.map(field => field.path)); return () => controller.current?.abort() }, [props.open, props.mode, eligible])
-  useEffect(() => { requestGeneration.current++; controller.current?.abort(); setValidation(undefined); setResult(undefined); if (step === 'validation' || step === 'confirm') setStep('mapping') }, [config])
+  const clearFileState = () => { requestGeneration.current++; requestKind.current = undefined; controller.current?.abort(); setInspection(undefined); setWorksheet(''); setMapping([]); setIdColumn(''); setLocaleColumn(''); setEmptyCell('omit'); setValidation(undefined); setResult(undefined); setStep('upload'); setError(undefined) }
+  useEffect(() => { if (!props.open) { controller.current?.abort(); return }; if (props.mode === 'export') setFields(eligibleRef.current.map(field => field.path)); return () => controller.current?.abort() }, [props.open, props.mode])
+  useEffect(() => {
+    if (requestKind.current === 'inspect') return
+    requestGeneration.current++; controller.current?.abort(); setValidation(undefined); setResult(undefined)
+    if (step === 'validation' || step === 'confirm') setStep('mapping')
+  }, [config])
   const visibleIssues = useMemo(() => {
     const matches = (validation?.issues ?? []).filter(issue => `${issue.item} ${issue.path ?? ''} ${issue.code} ${issue.message}`.toLocaleLowerCase().includes(issueQuery.trim().toLocaleLowerCase()))
     return { total: matches.length, items: matches.slice(issuePage * 50, issuePage * 50 + 50) }
@@ -80,6 +87,7 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const inspectFile = async (next: File) => {
     setFile(next); clearFileState(); setBusy(true)
     const request = new AbortController(); controller.current = request; const generation = ++requestGeneration.current
+    requestKind.current = 'inspect'
     try {
       const inspected = await props.client.inspectContentTransfer(props.model.id, next, transferLocale, request.signal)
       if (request.signal.aborted || generation !== requestGeneration.current) return
@@ -102,6 +110,7 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const validate = async () => {
     if (!file) return
     setBusy(true); setError(undefined); const request = new AbortController(); controller.current = request
+    requestKind.current = 'validate'
     const generation = ++requestGeneration.current
     try { const validated = await props.client.validateContentTransfer(props.model.id, file, config, transferLocale, request.signal); if (!request.signal.aborted && generation === requestGeneration.current) { setValidation(validated); setStep('validation') } }
     catch (cause) { if (!request.signal.aborted) setError(dashboardErrorMessage(t, cause)) }
@@ -111,6 +120,7 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const execute = async () => {
     if (!file || !validation || validation.invalid > 0) return
     setBusy(true); setError(undefined); const request = new AbortController(); controller.current = request
+    requestKind.current = 'import'
     const generation = ++requestGeneration.current
     try {
       if (background) {

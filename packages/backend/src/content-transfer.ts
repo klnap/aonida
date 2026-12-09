@@ -435,21 +435,22 @@ function assertTransferShape(model: CompiledModel, item: ContentTransferDocument
   if (model.localization === 'document' && item.shared) throw new TypeError('Document-localized models store every field inside a locale; shared values are unsupported.')
 }
 
-function assertWritableFields(fields: CompiledModel['fields'], values: Readonly<Record<string, JsonValue>>, prefix = ''): void {
+function assertWritableFields(fields: CompiledModel['fields'], values: Readonly<Record<string, JsonValue>>, prefix = '', structuralKeys: readonly string[] = []): void {
   for (const [name, value] of Object.entries(values)) {
     const field = fields.find(candidate => candidate.name === name)
     const path = prefix ? `${prefix}.${name}` : name
+    if (!field && structuralKeys.includes(name)) continue
     if (!field) throw new TypeError(`Unknown content field "${path}".`)
     if (field.type === 'computed' || field.type === 'generated' || field.readOnly) throw new TypeError(`Field "${path}" is read-only and cannot be imported.`)
     if (field.type === 'group' && isRecord(value)) assertWritableFields(field.fields ?? [], value as Record<string, JsonValue>, path)
     else if (field.type === 'array' && Array.isArray(value) && field.fields?.length) for (const [index, row] of value.entries()) {
-      if (isRecord(row)) assertWritableFields(field.fields, row as Record<string, JsonValue>, `${path}[${index}]`)
+      if (isRecord(row)) assertWritableFields(field.fields, row as Record<string, JsonValue>, `${path}[${index}]`, ['id'])
     }
     else if (field.type === 'blocks' && Array.isArray(value)) for (const [index, block] of value.entries()) {
       if (!isRecord(block)) continue
       const blockId = typeof block.blockType === 'string' ? block.blockType : typeof block.type === 'string' ? block.type : undefined
       const definition = field.blocks?.find(candidate => candidate.id === blockId)
-      if (definition) assertWritableFields(definition.fields, block as Record<string, JsonValue>, `${path}[${index}]`)
+      if (definition) assertWritableFields(definition.fields, block as Record<string, JsonValue>, `${path}[${index}]`, ['id', 'type'])
     }
   }
 }
@@ -1078,7 +1079,7 @@ export function exportContentTransfer(model: CompiledModel, documents: readonly 
   }
   return { format: 'aonida-content', version: 1, documents: [...grouped].map(([id, entry]) => model.localization === 'none'
     ? { model: model.id, id, state: options.state ?? 'draft', data: entry.locales[''] ?? {} }
-    : { model: model.id, id, state: options.state ?? 'draft', shared: entry.shared, ...(Object.keys(entry.locales).length ? { locales: entry.locales } : {}) }) }
+    : { model: model.id, id, state: options.state ?? 'draft', ...(model.localization === 'field' ? { shared: entry.shared } : {}), ...(Object.keys(entry.locales).length ? { locales: entry.locales } : {}) }) }
 }
 
 function matchValue(model: CompiledModel, item: ContentTransferDocument, data: Readonly<Record<string, JsonValue>>, path: string): JsonValue {

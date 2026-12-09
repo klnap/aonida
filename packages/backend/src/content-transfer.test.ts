@@ -93,7 +93,7 @@ describe('content transfer formats', () => {
       { id: 'doc_123', locale: 'fr', title: 'Bonjour', computedTitle: 'Bonjour!' },
     ] as never
     const exported = exportContentTransfer(model, documents)
-    expect(exported.documents).toEqual([{ model: 'article', id: 'doc_123', state: 'draft', shared: {}, locales: { en: { title: 'Hello' }, fr: { title: 'Bonjour' } } }])
+    expect(exported.documents).toEqual([{ model: 'article', id: 'doc_123', state: 'draft', locales: { en: { title: 'Hello' }, fr: { title: 'Bonjour' } } }])
   })
 
   test('field-localized export keeps shared values separate from each locale', () => {
@@ -107,6 +107,31 @@ describe('content transfer formats', () => {
       { id, locale: 'fr', siteName: 'Aonida', headline: 'Bonjour' },
     ] as never)
     expect(exported.documents).toEqual([{ model: 'article', id, state: 'draft', shared: { siteName: 'Aonida' }, locales: { en: { headline: 'Hello' }, fr: { headline: 'Bonjour' } } }])
+  })
+
+  test('imports persisted array and block identities as structural metadata', async () => {
+    const itemId = `itm_${'1'.repeat(26)}`, blockId = `blk_${'2'.repeat(26)}`, documentId = `doc_${'3'.repeat(26)}`
+    const model = { id: 'article', localization: 'none', fields: [
+      { name: 'links', path: 'links', type: 'array', dataType: 'array', fields: [{ name: 'label', path: 'links.label', type: 'text', dataType: 'string' }] },
+      { name: 'layout', path: 'layout', type: 'blocks', dataType: 'blocks', blocks: [{ id: 'copy', fields: [{ name: 'label', path: 'layout.label', type: 'text', dataType: 'string' }] }] },
+    ] }
+    const file = { format: 'aonida-content', version: 1, documents: [{ model: 'article', id: documentId, data: {
+      links: [{ id: itemId, label: 'Editorial source' }], layout: [{ id: blockId, type: 'copy', label: 'A stable block' }],
+    } }] } as const
+    let created: Readonly<Record<string, unknown>> | undefined
+    const api = {
+      findById: async () => null,
+      transaction: async (run: (tx: { create(input: { data: Readonly<Record<string, unknown>> }): Promise<{ id: string }> }) => Promise<unknown>) => run({
+        create: async input => { created = input.data; return { id: documentId } },
+      }),
+    }
+    const result = await executeContentImport(api as never, { models: [model] } as never, file, {
+      mode: 'create', authorization: { assertModel() {}, assertDocument() {}, assertFields() {} },
+    })
+    expect(result.created).toBe(1)
+    expect(result.failed).toBe(0)
+    expect(created?.links).toEqual([{ id: itemId, label: 'Editorial source' }])
+    expect(created?.layout).toEqual([{ id: blockId, type: 'copy', label: 'A stable block' }])
   })
 
   test('selected export batches IDs and preserves requested order without including unrelated documents', async () => {
