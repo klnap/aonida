@@ -131,17 +131,21 @@ function NotificationRow({ item, definition, onReadState }: { item: Notification
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [openFailed, setOpenFailed] = useState(false)
-  const target = commentTarget(item)
+  const target = notificationTarget(item)
   const message = definition ? t(definition.messageKey, { ...item.data, defaultValue: t('notifications.messages.generic') }) : t('notifications.messages.generic')
   const open = async () => {
     if (!target) return
     setOpenFailed(false)
     try {
-      if (!item.readAt) {
-        await client.updateNotificationReadState({ action: 'read', ids: [item.id] })
+      const { item: current } = await client.notification(item.id)
+      const destination = notificationTarget(current)
+      if (!destination) throw new Error('Notification destination is unavailable.')
+      if (!current.readAt) {
+        const { changed } = await client.updateNotificationReadState({ action: 'read', ids: [item.id] })
+        if (!changed) throw new Error('Notification is unavailable.')
         await queryClient.invalidateQueries({ queryKey: notificationQueryRoot })
       }
-      const url = new URL(target.href, window.location.origin)
+      const url = new URL(destination.href, window.location.origin)
       await navigate({ href: url.pathname + url.search + url.hash })
     } catch { setOpenFailed(true) }
   }
@@ -160,15 +164,16 @@ function NotificationRow({ item, definition, onReadState }: { item: Notification
   </li>
 }
 
-function commentTarget(item: NotificationRecord): { href: string } | undefined {
+function notificationTarget(item: NotificationRecord): { href: string } | undefined {
   const resource = item.resource
-  if (!resource || resource.kind !== 'document.comment' || typeof resource.model !== 'string' || typeof resource.id !== 'string' ||
-      typeof resource.threadId !== 'string' || typeof resource.commentId !== 'string' ||
+  if (!resource || (resource.kind !== 'document' && resource.kind !== 'document.comment') || typeof resource.model !== 'string' || typeof resource.id !== 'string' ||
       (resource.stage !== 'draft' && resource.stage !== 'published')) return undefined
   const search = new URLSearchParams({ stage: resource.stage })
   if (typeof resource.locale === 'string') search.set('locale', resource.locale)
   const url = new URL(dashboardDocumentPath(resource.model, resource.id), window.location.origin)
   url.search = search.toString()
+  if (resource.kind === 'document') return { href: url.pathname + url.search }
+  if (typeof resource.threadId !== 'string' || typeof resource.commentId !== 'string') return undefined
   const link = new URLSearchParams({ comment: `${resource.threadId}:${resource.commentId}` })
   if (resource.anchor && resource.anchor.scope !== 'document') link.set('anchor', JSON.stringify(resource.anchor))
   url.hash = link.toString()

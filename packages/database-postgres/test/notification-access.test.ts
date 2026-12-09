@@ -1,0 +1,113 @@
+import { expect, test } from 'bun:test'
+import { createRuntime, defineNotification } from '@aonida/backend'
+import type { NotificationPage, NotificationResource } from '@aonida/backend'
+import { createAdminAPI } from '../../http/src/admin-api.js'
+import type { AdminAuthentication } from '../src/authentication.js'
+import { postgres } from '../src/index.js'
+import { migrate } from '../src/migrations.js'
+import { playgroundMigrations, withDatabase } from './support.js'
+
+test('notification routes apply current document, locale, comment and team grants before reading or mutating', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    for (const id of ['inbox-owner', 'inbox-user', 'inbox-peer']) {
+      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
+      await sql`INSERT INTO cms_users (user_id) VALUES (${id})`
+    }
+    await sql`INSERT INTO cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
+    const runtime = await createRuntime({
+      models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
+        { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
+      ], access: { read: ({ locale }) => locale === 'en' && { identifier: { eq: 'shown' } } } }],
+      modules: [{ id: 'fixture', notifications: [defineNotification({
+        name: 'fixture.notice', category: 'fixture.notice', channels: ['inApp'], messageKey: 'fixture.notice',
+        validate: (value): value is Record<string, never> => Boolean(value && typeof value === 'object' && !Object.keys(value).length),
+      })] }],
+      database: postgres({ url, maxConnections: 2 }),
+    })
+    const authentication = {
+      principal: async () => ({ status: 'forbidden' }),
+      sessionIdentity: async (request: Request) => {
+        const id = request.headers.get('x-fixture-user') ?? 'inbox-user'
+        return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
+      },
+    } as AdminAuthentication
+    const app = createAdminAPI(runtime, { authentication, comments: (_request, principal) => ({
+      actor: { id: principal.id, name: principal.name }, allows: () => true, mentionable: async () => [],
+    }) })
+    const request = (path = '', body?: object, user = 'inbox-user') => app.request(`http://localhost/api/admin/notifications${path}`, {
+      headers: { host: 'localhost', 'x-fixture-user': user, ...(body ? { origin: 'http://localhost', 'content-type': 'application/json' } : {}) },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    })
+    const page = async (query = ''): Promise<NotificationPage> => {
+      const response = await request(query)
+      expect(response.status).toBe(200)
+      return await response.json() as NotificationPage
+    }
+    const actorId = 'inbox-owner'
+    const ownerContext = { actor: { type: 'user' as const, id: 'user:inbox-owner' }, authorization: { owner: true, roles: [], permissions: [] } }
+    try {
+      const role = await runtime.accessManagement.createRole({ name: 'Inbox reader', permissions: [
+        'documents:read', 'model.categories:read', 'field.categories.name:read',
+      ], actorId })
+      const team = await runtime.accessManagement.createTeam({ name: 'Inbox team' })
+      await runtime.accessManagement.changeTeamRoles({ teamId: team.id, addRoleIds: [role.id], removeRoleIds: [], actorId })
+      await runtime.accessManagement.changeTeamMembers({ teamId: team.id, addUserIds: ['inbox-user'], removeUserIds: [], actorId })
+      const shown = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Shown', identifier: 'shown' } })
+      const hidden = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Hidden', identifier: 'hidden' } })
+      await runtime.api.createLocale({ model: 'categories', id: shown.id, locale: 'pl', data: { name: 'Polish' }, expectedVersion: shown.version, context: ownerContext })
+      const doc = { kind: 'document', model: 'categories', id: shown.id, locale: 'en', stage: 'draft' } as const
+      const anchor = { scope: 'localized', locale: 'en', path: ['name'] } as const
+      const threadId = crypto.randomUUID(), commentId = crypto.randomUUID()
+      await runtime.database!.transaction(async database => {
+        await database.comments!.create({ model: doc.model, id: doc.id, threadId, anchor, root: {
+          id: commentId, author: { id: 'user:inbox-owner', name: 'Owner' }, content: [{ type: 'text', text: 'Comment' }],
+          createdAt: new Date().toISOString(), editedAt: null, version: 1,
+        } })
+      })
+      const comment = { ...doc, kind: 'document.comment', threadId, commentId, anchor } as const
+      const send = async (idempotencyKey: string, resource?: NotificationResource) => runtime.notifications.send({
+        type: 'fixture.notice', recipients: ['user:inbox-user', 'user:inbox-peer'], data: {}, idempotencyKey,
+        ...(resource ? { resource } : {}),
+      })
+      await send('document', doc)
+      await send('comment', comment)
+      await send('hidden', { ...doc, id: hidden.id })
+      await send('locale', { ...doc, locale: 'pl' })
+      await send('missing-comment', { ...comment, commentId: crypto.randomUUID() })
+      await send('unlinked')
+      await sql`UPDATE cms_notifications SET created_at = CASE WHEN resource IS NULL
+        THEN '2026-12-09 19:00:00.000500+00'::timestamptz ELSE '2026-12-09 19:00:00.000400+00'::timestamptz END`
+      const one = await page('?limit=1&category=fixture.notice')
+      expect(one).toMatchObject({ unreadCount: 3, items: [{ resource: null }] })
+      const two = await page(`?limit=1&type=fixture.notice&cursor=${encodeURIComponent(one.nextCursor!)}`)
+      const three = await page(`?limit=1&cursor=${encodeURIComponent(two.nextCursor!)}`)
+      expect([two.items[0]?.resource?.kind, three.items[0]?.resource?.kind].sort()).toEqual(['document', 'document.comment'])
+      expect(three.nextCursor).toBeNull()
+      const current = await page()
+      const accessible = current.items.find(item => item.resource?.kind === 'document.comment')!
+      expect((await request(`/${accessible.id}`)).status).toBe(200)
+      expect((await request(`/${accessible.id}`, undefined, 'inbox-peer')).status).toBe(404)
+      const unavailable = await sql`SELECT id FROM cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
+      expect(await (await request('/read-state', { action: 'read', ids: [unavailable[0]!.id] })).json()).toEqual({ changed: 0 })
+
+      const reduced = await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: role.version,
+        permissions: ['documents:read', 'model.categories:read'], actorId })
+      expect((await page()).unreadCount).toBe(2)
+      expect((await request(`/${accessible.id}`)).status).toBe(404)
+      await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: reduced.version,
+        permissions: role.permissions, actorId })
+
+      await runtime.accessManagement.changeTeamMembers({ teamId: team.id, addUserIds: [], removeUserIds: ['inbox-user'], actorId })
+      expect((await page()).unreadCount).toBe(1)
+      expect((await request(`/${accessible.id}`)).status).toBe(404)
+      expect(await (await request('/read-state', { action: 'allRead' })).json()).toEqual({ changed: 1 })
+      await runtime.accessManagement.changeTeamMembers({ teamId: team.id, addUserIds: ['inbox-user'], removeUserIds: [], actorId })
+      expect((await page('?unread=true')).unreadCount).toBe(2)
+      expect(await (await request('/read-state', { action: 'allRead' })).json()).toEqual({ changed: 2 })
+      expect((await page('?unread=true')).items).toEqual([])
+      await sql`UPDATE cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
+      expect((await request()).status).toBe(403)
+    } finally { await runtime.close() }
+  })
+}, 25_000)

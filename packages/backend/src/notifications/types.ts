@@ -76,7 +76,9 @@ export interface NotificationTypeInfo {
 
 export interface NotificationQuery {
   readonly recipientId: string
-  readonly resourceFreeOnly?: boolean
+  readonly id?: string
+  /** Exact resource identities authorized by the trusted application. Omission is for trusted storage callers. */
+  readonly visibleResources?: readonly NotificationResource[]
   readonly category?: string
   readonly type?: string
   readonly unread?: boolean

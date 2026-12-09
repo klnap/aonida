@@ -507,7 +507,7 @@ export function DocumentEditor(props: {
   const [commentContext, setCommentContext] = useState<CommentTarget | null>(null)
   const commentOpener = useRef<HTMLElement | null>(null)
   const commentStage = props.readOnly ? 'published' : 'draft'
-  const commentIdentity = { model: props.model.id, documentId: props.document.id, stage: commentStage } as const
+  const commentIdentity = { model: props.model.id, documentId: props.document.id, stage: commentStage, locale: props.locale } as const
   useEffect(() => {
     if (!props.commentsEnabled || props.onCloseGuard) return
     const message = parseCommentLink(hash)
@@ -517,9 +517,9 @@ export function DocumentEditor(props: {
     } else setCommentContext(context => context?.message ? null : context)
   }, [hash, props.document.id, props.commentsEnabled, props.onCloseGuard])
   const commentCounts = useQuery({
-    queryKey: [...commentQueryKey(commentIdentity), 'counts'],
+    queryKey: [...commentQueryKey(commentIdentity), 'counts', commentIdentity.locale],
     enabled: Boolean(props.commentsEnabled),
-    queryFn: ({ signal }) => props.client.commentCounts(commentIdentity.model, commentIdentity.documentId, commentStage, signal),
+    queryFn: ({ signal }) => props.client.commentCounts(commentIdentity.model, commentIdentity.documentId, commentStage, signal, commentIdentity.locale),
   })
   const openThreadCount = commentCounts.data?.total ?? 0
   const openComments = (target: CommentTarget, opener: HTMLElement | null) => {

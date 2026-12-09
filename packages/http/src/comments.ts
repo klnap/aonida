@@ -1,5 +1,5 @@
-import { OperationError, commentAnchorKey, effectiveModelLocales, resolveDashboardText } from '@aonida/backend'
-import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel } from '@aonida/backend'
+import { OperationError, authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, fieldPermissionId, resolveDashboardText } from '@aonida/backend'
+import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel, HumanPrincipal, OperationContext } from '@aonida/backend'
 import type { DatabaseTransaction, DocumentReference } from '@aonida/backend/database'
 
 type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
@@ -10,7 +10,7 @@ export interface CommentAccess {
   mentionable(subject: Subject, anchor: CommentAnchor, query?: string): Promise<readonly CommentIdentity[]>
 }
 
-const documentAnchor = { scope: 'document' } as const
+export const documentAnchor = { scope: 'document' } as const
 const fieldLabel = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, char => char.toUpperCase())
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
@@ -22,6 +22,32 @@ const invalid = (message: string, errorReason?: import('@aonida/backend').Operat
 const denied = (): never => { throw new OperationError('COMMENT_ACCESS_DENIED', 'You do not have access to these comments.') }
 const missing = (): never => { throw new OperationError('OPERATION_NOT_FOUND', 'The document or discussion is unavailable.') }
 const conflict = (): never => { throw new OperationError('CONCURRENCY_CONFLICT', 'This discussion changed. Review the latest version and try again.') }
+
+export function canReadCommentAnchor(principal: HumanPrincipal, model: CompiledModel, anchor: CommentAnchor): boolean {
+  if (anchor.scope === 'document') return true
+  let fields = model.fields
+  let path = ''
+  let blockId: string | undefined
+  for (let index = 0; index < anchor.path.length; index++) {
+    const name = anchor.path[index]!
+    const field = fields.find(candidate => candidate.name === name)
+    if (!field) return false
+    path = path ? `${path}.${name}` : name
+    if (!authorizeHumanPermissions(principal, [fieldPermissionId(model.id, path, 'read', blockId)]).allowed) return false
+    if (index === anchor.path.length - 1) return field.localized === (anchor.scope === 'localized')
+    if (field.type === 'group') fields = field.fields ?? []
+    else {
+      const token = rowId.exec(anchor.path[++index] ?? '')
+      if (!token || index === anchor.path.length - 1) return false
+      if (field.type === 'array' && token[1]?.startsWith('itm_') && !token[2]) fields = field.fields ?? []
+      else if (field.type === 'blocks' && token[1]?.startsWith('blk_') && token[2]) {
+        blockId = token[2]
+        fields = field.blocks?.find(block => block.id === blockId)?.fields ?? []
+      } else return false
+    }
+  }
+  return false
+}
 
 function readAnchor(value: unknown, model: CompiledModel, locales: readonly string[]): CommentAnchor {
   const item = record(value)
@@ -101,7 +127,8 @@ async function parseContent(value: unknown, people: () => Promise<readonly Comme
   return result
 }
 
-export function discussion(runtime: Runtime, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams, body?: Record<string, unknown>) {
+export function discussion(runtime: Runtime, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams,
+  operationContext: OperationContext, body?: Record<string, unknown>) {
   if (!access?.actor.id || !access.actor.name) return denied()
   const model = runtime.schema.models.find(model => model.id === subject.model)
   const database = runtime.database
@@ -120,7 +147,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       idempotencyKey: `${entry.id}:${type}`,
     }, { transaction: tx })
   }
-  return database.transaction(async (db: DatabaseTransaction) => {
+  return runtime.api.transaction(async (api, db) => {
     const store = db.comments
     const localizationStore = db.localization
     if (action === 'write' && model.localization !== 'none' && localizationStore) {
@@ -151,9 +178,27 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       // Working placeholders can discuss top-level fields before a locale is created.
       return { ...found, valid: found.valid && (subject.stage === 'draft' || data !== undefined) }
     }
-    const authorize = async (anchor: CommentAnchor) => {
-      if (!await access.allows(subject, action, anchor)) return denied()
+    const readableByLocale = new Map<string | undefined, Promise<boolean>>()
+    const allows = async (intent: Action, anchor: CommentAnchor) => {
+      if (!await access.allows(subject, intent, anchor)) return false
+      const locale = anchor.scope === 'localized' ? anchor.locale : query.get('locale') ?? localization?.defaultLocale
+      if (model.localization !== 'none' && (!locale || !locales.includes(locale))) return false
+      const key = model.localization !== 'none' ? locale ?? undefined : undefined
+      let readable = readableByLocale.get(key)
+      if (!readable) {
+        readable = api.assertRecordAccess({ ...subject, operation: 'read', ...(key ? { locale: key, allowMissingLocale: true } : {}), context: operationContext })
+          .then(() => true, error => {
+            if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
+            throw error
+          })
+        readableByLocale.set(key, readable)
+      }
+      return readable
     }
+    const authorize = async (anchor: CommentAnchor) => {
+      if (!await allows(action, anchor)) return denied()
+    }
+    await authorize(documentAnchor)
     const readThread = async (id: unknown, lock = false) => {
       if (typeof id !== 'string' || !idPattern.test(id)) return missing()
       const thread = await store.get({ ...subject, threadId: id, lock })
@@ -165,7 +210,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       ({ items: items.slice(0, limit), next: items.length > limit ? offset + limit : null })
     const threadView = async (item: CommentThread) => {
       const field = await fieldView(item.anchor)
-      const writable = subject.stage === 'draft' && await access.allows(subject, 'write', item.anchor)
+      const writable = subject.stage === 'draft' && await allows('write', item.anchor)
       return { ...item, label: field.label, unavailable: !field.valid, writable }
     }
 
@@ -176,7 +221,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       if (view === 'mentions') {
         const anchor = parseQueryAnchor(query, model, locales) ?? documentAnchor
         if (subject.stage === 'published') return denied()
-        if (!await access.allows(subject, 'write', documentAnchor) || !await access.allows(subject, 'write', anchor)) return denied()
+        if (!await allows('write', documentAnchor) || !await allows('write', anchor)) return denied()
         if (!(await fieldView(anchor)).valid &&
           !(await store.anchors(subject)).some(item => commentAnchorKey(item.anchor) === commentAnchorKey(anchor))) return missing()
         const term = (query.get('q') ?? '').trim().toLowerCase().slice(0, 100)
@@ -199,18 +244,18 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
           thread: detail,
           access: {
             actorId: access.actor.id,
-            writable: subject.stage === 'draft' && await access.allows(subject, 'write', documentAnchor) &&
-              await access.allows(subject, 'write', item.anchor),
+            writable: subject.stage === 'draft' && await allows('write', documentAnchor) &&
+              await allows('write', item.anchor),
           },
         }
       }
       if (view !== 'threads' && view !== 'counts') return invalid('Unknown comments view.')
       const anchors = (await Promise.all((await store.anchors(subject)).map(async item =>
-        await access.allows(subject, 'read', item.anchor) ? item : undefined))).filter(item => item !== undefined)
+        await allows('read', item.anchor) ? item : undefined))).filter(item => item !== undefined)
       if (view === 'counts') return {
         total: anchors.reduce((sum, item) => sum + item.open, 0),
         fields: Object.fromEntries(anchors.map(item => [commentAnchorKey(item.anchor), item.open])),
-        writable: subject.stage === 'draft' && await access.allows(subject, 'write', documentAnchor),
+        writable: subject.stage === 'draft' && await allows('write', documentAnchor),
         actorId: access.actor.id,
       }
       const anchor = parseQueryAnchor(query, model, locales)
@@ -225,8 +270,8 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
         ...paged(offset, 20, await Promise.all(items.map(threadView))),
         access: {
           actorId: access.actor.id,
-          writable: subject.stage === 'draft' && await access.allows(subject, 'write', documentAnchor) &&
-            (!anchor || await access.allows(subject, 'write', anchor)),
+          writable: subject.stage === 'draft' && await allows('write', documentAnchor) &&
+            (!anchor || await allows('write', anchor)),
         },
       }
     }

@@ -350,8 +350,15 @@ export interface DatabaseConnectionContext extends DatabaseOperations {
 export interface NotificationStorage {
   create(input: import('../notifications/types.js').StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
   list(input: import('../notifications/types.js').NotificationQuery): Promise<import('../notifications/types.js').NotificationPage>
-  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly resourceFreeOnly?: boolean }): Promise<number>
-  markAllRead(recipientId: string, resourceFreeOnly?: boolean): Promise<number>
+  linkedResources(input: {
+    readonly recipientId: string
+    readonly after?: import('../notifications/types.js').NotificationResource
+    readonly ids?: readonly string[]
+    readonly unread?: boolean
+    readonly limit: number
+  }): Promise<readonly import('../notifications/types.js').NotificationResource[]>
+  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly visibleResources?: readonly import('../notifications/types.js').NotificationResource[] }): Promise<number>
+  markAllRead(recipientId: string, visibleResources?: readonly import('../notifications/types.js').NotificationResource[]): Promise<number>
   preferences(recipientId: string): Promise<readonly import('../notifications/types.js').NotificationPreference[]>
   savePreferences(recipientId: string, preferences: readonly import('../notifications/types.js').NotificationPreference[]): Promise<void>
   prune(cutoff: string, limit: number): Promise<number>

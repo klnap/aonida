@@ -62,6 +62,15 @@ export function postgresComments(db: Executor): CommentStorage {
         where ${identity(input)} and t.id = ${input.threadId} ${input.lock ? sql`for update of t` : sql``}`))[0]
       return row ? thread(row) : null
     },
+    async findTargets(input) {
+      if (!input.length) return []
+      const result = await rows(db, sql`select t.model, t.document_id, t.anchor, t.id as thread_id, c.id as comment_id
+        from jsonb_to_recordset(${JSON.stringify(input)}::jsonb) as target("threadId" text, "commentId" text)
+        join editorial_comment_threads t on t.id = target."threadId"
+        join editorial_comments c on c.thread_id = t.id and c.id = target."commentId"`)
+      return result.map(row => ({ model: String(row.model), id: String(row.document_id), anchor: row.anchor as CommentAnchor,
+        threadId: String(row.thread_id), commentId: String(row.comment_id) }))
+    },
     async create(input) {
       await db.execute(sql`insert into editorial_comment_threads (id, model, document_id, anchor_key, anchor, created_at)
         values (${input.threadId}, ${input.model}, ${input.id}, ${commentAnchorKey(input.anchor)}, ${JSON.stringify(input.anchor)}::jsonb, ${input.root.createdAt})`)

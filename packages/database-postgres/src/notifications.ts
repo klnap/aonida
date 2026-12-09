@@ -1,6 +1,6 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import type { NotificationPage, NotificationRecord, StoredNotificationInput } from '@aonida/backend/notifications'
+import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput } from '@aonida/backend/notifications'
 import type { NotificationStorage } from '@aonida/backend/database'
 
 type Row = Record<string, unknown>
@@ -15,6 +15,11 @@ const decodeCursor = (cursor: string | undefined) => {
   } catch { return undefined }
 }
 const encodeCursor = (date: string, id: string) => Buffer.from(`${date}|${id}`).toString('base64url')
+const activeRecipient = (recipientId: string) => sql`recipient_id = ${recipientId}
+  and exists (select 1 from cms_users where user_id = ${recipientId} and status = 'active')`
+const visible = (resources: readonly NotificationResource[] | undefined) => resources === undefined ? sql`true`
+  : resources.length ? sql`(resource is null or resource in (select value from jsonb_array_elements(${JSON.stringify(resources)}::jsonb)))`
+    : sql`resource is null`
 
 function notification(row: Row): NotificationRecord {
   return {
@@ -46,43 +51,52 @@ export function postgresNotifications(db: Executor): NotificationStorage {
       const limit = Math.max(1, Math.min(50, Math.trunc(input.limit ?? 20)))
       const cursor = decodeCursor(input.cursor)
       if (input.cursor && !cursor) throw new TypeError('Invalid notification cursor.')
-      const clauses: SQL[] = [sql`recipient_id = ${input.recipientId}`]
-      const visibleResource = input.resourceFreeOnly ? sql` and resource is null` : sql``
-      if (input.resourceFreeOnly) clauses.push(sql`resource is null`)
+      const base = sql`${activeRecipient(input.recipientId)} and ${visible(input.visibleResources)}`
+      const clauses: SQL[] = [base]
+      if (input.id) clauses.push(sql`id = ${input.id}::uuid`)
       if (input.category) clauses.push(sql`category = ${input.category}`)
       if (input.type) clauses.push(sql`type = ${input.type}`)
       if (input.unread) clauses.push(sql`read_at is null`)
       if (cursor) clauses.push(sql`(created_at, id) < (${cursor.date}::timestamptz, ${cursor.id}::uuid)`)
       const [result, count] = await Promise.all([
-        rows(db, sql`select id, type, category, data, actor_id, resource, group_key, created_at, read_at
+        rows(db, sql`select id, type, category, data, actor_id, resource, group_key, created_at, created_at::text as cursor_time, read_at
           from cms_notifications where ${sql.join(clauses, sql` and `)}
           order by created_at desc, id desc limit ${limit + 1}`),
-        rows(db, sql`select count(*)::int as count from cms_notifications where recipient_id = ${input.recipientId} and read_at is null${visibleResource}`),
+        rows(db, sql`select count(*)::int as count from cms_notifications where ${base} and read_at is null`),
       ])
       const page = result.slice(0, limit).map(notification)
       const last = page.at(-1)
-      return { items: page, nextCursor: result.length > limit && last ? encodeCursor(last.createdAt, last.id) : null, unreadCount: Number(count[0]?.count ?? 0) }
+      return { items: page, nextCursor: result.length > limit && last ? encodeCursor(String(result[limit - 1]?.cursor_time), last.id) : null, unreadCount: Number(count[0]?.count ?? 0) }
+    },
+    async linkedResources(input) {
+      const clauses = [activeRecipient(input.recipientId), sql`resource is not null`]
+      if (input.after) clauses.push(sql`resource > ${JSON.stringify(input.after)}::jsonb`)
+      if (input.ids) clauses.push(sql`id = any(${input.ids}::uuid[])`)
+      if (input.unread) clauses.push(sql`read_at is null`)
+      const result = await rows(db, sql`select distinct resource from cms_notifications
+        where ${sql.join(clauses, sql` and `)} order by resource limit ${Math.max(1, Math.min(100, input.limit))}`)
+      return result.map(row => row.resource as NotificationResource)
     },
     async setRead(input) {
       if (!input.ids.length) return 0
-      const visibleResource = input.resourceFreeOnly ? sql` and resource is null` : sql``
-      const result = await rows(db, input.read
-        ? sql`update cms_notifications set read_at = coalesce(read_at, now()) where recipient_id = ${input.recipientId} and id = any(${input.ids}::uuid[])${visibleResource} returning id`
-        : sql`update cms_notifications set read_at = null where recipient_id = ${input.recipientId} and id = any(${input.ids}::uuid[])${visibleResource} returning id`)
+      const timestamp = input.read ? sql`coalesce(read_at, now())` : sql`null`
+      const result = await rows(db, sql`update cms_notifications set read_at = ${timestamp}
+        where ${activeRecipient(input.recipientId)} and id = any(${input.ids}::uuid[]) and ${visible(input.visibleResources)} returning id`)
       return result.length
     },
-    async markAllRead(recipientId, resourceFreeOnly) {
-      const visibleResource = resourceFreeOnly ? sql` and resource is null` : sql``
+    async markAllRead(recipientId, visibleResources) {
       const result = await rows(db, sql`with changed as (
-        update cms_notifications set read_at = now() where recipient_id = ${recipientId} and read_at is null${visibleResource} returning 1
+        update cms_notifications set read_at = now() where ${activeRecipient(recipientId)} and read_at is null and ${visible(visibleResources)} returning 1
       ) select count(*)::int as count from changed`)
       return Number(result[0]?.count ?? 0)
     },
     async preferences(recipientId) {
-      const result = await rows(db, sql`select category, channel, enabled from cms_notification_preferences where recipient_id = ${recipientId} order by category, channel`)
+      const result = await rows(db, sql`select category, channel, enabled from cms_notification_preferences where ${activeRecipient(recipientId)} order by category, channel`)
       return result.map(row => ({ category: String(row.category), channel: row.channel as 'inApp' | 'email', enabled: row.enabled === true }))
     },
     async savePreferences(recipientId, preferences) {
+      const eligible = await rows(db, sql`select user_id from cms_users where user_id = ${recipientId} and status = 'active' for share`)
+      if (!eligible.length) return
       await db.execute(sql`delete from cms_notification_preferences where recipient_id = ${recipientId}`)
       for (const preference of preferences) await db.execute(sql`insert into cms_notification_preferences (recipient_id, category, channel, enabled)
         values (${recipientId}, ${preference.category}, ${preference.channel}, ${preference.enabled})`)

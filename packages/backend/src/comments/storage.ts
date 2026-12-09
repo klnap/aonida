@@ -14,6 +14,10 @@ export interface CommentStorage {
   anchors(input: DocumentReference): Promise<readonly { anchor: CommentAnchor; open: number }[]>
   list(input: CommentThreadQuery): Promise<readonly CommentThread[]>
   get(input: DocumentReference & { threadId: string; lock?: boolean }): Promise<CommentThread | null>
+  /** Resolve comment destinations in bulk without retrieving message bodies. */
+  findTargets(input: readonly { readonly threadId: string; readonly commentId: string }[]): Promise<readonly (DocumentReference & {
+    readonly threadId: string; readonly commentId: string; readonly anchor: CommentAnchor
+  })[]>
   create(input: DocumentReference & { threadId: string; anchor: CommentAnchor; root: CommentEntry }): Promise<void>
   replies(threadId: string, offset: number, limit: number, around?: string): Promise<{
     readonly items: readonly CommentEntry[]

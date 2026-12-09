@@ -44,13 +44,13 @@ await cms.notifications.send({
 })
 ```
 
-This is an in-process server API, not an HTTP send endpoint. Recipients use trusted IAM user identities. PostgreSQL stores the underlying Better Auth user ID and has a foreign key to the active administrator grant. A send made inside an existing `DatabaseTransaction` can pass `{ transaction }` as the second argument; comment mutations do so, making comment and notification creation atomic. A repeated recipient and idempotency key is ignored.
+This is an in-process server API, not an HTTP send endpoint. Recipients use trusted IAM user identities. PostgreSQL stores the underlying Better Auth user ID and references the native IAM user. A send made inside an existing `DatabaseTransaction` can pass `{ transaction }` as the second argument; comment mutations do so, making comment and notification creation atomic. A repeated recipient and idempotency key is ignored.
 
 ## Inbox and preferences
 
-The Dashboard bell shows a bounded unread count and recent records; `/dashboard/inbox` provides category and unread filters, cursor pagination, read-state controls and contextual links. The Account page contains notification preferences. Every read or update is scoped by the authenticated user identity in both HTTP and SQL. Context links use stable document and comment identities and the ordinary document route rechecks access when opened. Notification previews contain generic type messages and do not include document titles, comment text or snapshots.
+The Dashboard bell shows the unread count and recent records. The Inbox provides category and unread filters, cursor pagination, read-state controls and contextual links. The Account page contains notification preferences. The server checks the current recipient, model, stage and locale grants before exposing document-linked entries. Comment notifications additionally verify the stored comment destination, its anchor field and the configured discussion policy. The Dashboard revalidates the notification when opening its destination, which enforces its own access rules. Notification previews use generic type messages.
 
-PostgreSQL pages use `(created_at, id)` keyset cursors and recipient/category indexes. Unread count is a separate indexed count query. Notifications and preferences cascade when the recipient loses the native administrator grant. The storage API exposes a bounded prune operation with a default 90-day retention period; a scheduled caller should invoke it in batches.
+PostgreSQL pages use `(created_at, id)` keyset cursors and recipient/category indexes. The page, unread count and read-state mutations apply the same authorized resource set before selecting or changing rows. The server resolves distinct resource identities in bounded batches. Inactive recipients lose inbox access while their native identity and history are retained. The storage API exposes a bounded prune operation with a default 90-day retention period; a scheduled caller should invoke it in batches.
 
 ## Local PostgreSQL acceptance
 
@@ -58,7 +58,7 @@ The adapter suite uses isolated databases in the labeled Playground PostgreSQL c
 
 `EXPLAIN (ANALYZE, BUFFERS)` for the 10,000-row category page selected `ix_cms_notifications_recipient_category_page` with an index-only scan and measured 0.164 ms execution time. The 10,000-row history stays paginated in 50-row API responses. In the authenticated headless browser journey, a 20-row Inbox response was 10.4 KB; count responses were 668 bytes; the first visible row appeared 0.96 seconds after Inbox navigation began; and one unread-count request occurred during a 31-second observation window, consistent with the 30-second refresh interval. The render timing includes route and request startup, so it is a workflow measurement rather than an isolated React render benchmark. Inbox pagination retains and renders one 20-record page at a time; the browser traversed all 45 fixture records and returned to the prior page.
 
-Notification recipients use the active native user directory, and the database rechecks that status when each notification is inserted. Mention and reply recipients follow comment mention and thread-participant semantics and exclude the actor. The current HTTP inbox applies a conservative resource-free filter for non-owner principals and whenever any model has a read condition. It does not yet resolve each linked document, locale, field or comment through the native visibility contracts; linked notifications in those cases are withheld rather than presented as resource-aware authorization. The browser acceptance used one authenticated Owner, so it verified self-mention/self-reply exclusion and ordinary comment links, not cross-user delivery.
+The focused PostgreSQL route fixture verifies recipient isolation, record and locale restrictions, permission changes to comment fields, effective team membership changes, cursor precision and authorized read-state updates.
 
 ## Current delivery boundary
 

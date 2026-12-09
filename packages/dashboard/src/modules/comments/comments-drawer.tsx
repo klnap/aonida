@@ -54,7 +54,7 @@ function isCommentAnchor(value: unknown): value is CommentAnchor {
 }
 export const documentCommentTarget: CommentTarget = { anchor: { scope: 'document' } }
 type InlineTarget = { kind: 'reply' | 'edit'; thread: CommentThreadView; entry: CommentEntry }
-type Identity = { client: DashboardClient; model: string; documentId: string; stage: 'draft' | 'published' }
+type Identity = { client: DashboardClient; model: string; documentId: string; stage: 'draft' | 'published'; locale?: string | undefined }
 const unauthorized = (error: unknown) => error instanceof DashboardRequestError && (error.status === 401 || error.status === 403)
 const inaccessible = (error: unknown) => unauthorized(error) || error instanceof DashboardRequestError && error.status === 404
 const commentExcerpt = (entry: CommentEntry) => {
@@ -66,7 +66,7 @@ export function commentQueryKey({ model, documentId, stage }: Omit<Identity, 'cl
   return ['dashboard', 'comments', model, documentId, stage] as const
 }
 
-export function CommentsDrawer({ client, model, documentId, stage, context, metadata, fields, onContextChange, opener, allowWrite = true, onRevealField, canRevealField, linkBase }: Identity & {
+export function CommentsDrawer({ client, model, documentId, stage, locale, context, metadata, fields, onContextChange, opener, allowWrite = true, onRevealField, canRevealField, linkBase }: Identity & {
   context: CommentTarget | null
   fields: readonly DashboardField[]
   metadata?: DashboardBootstrap['localeMetadata']
@@ -78,7 +78,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
   linkBase?: (() => URL) | undefined
 }) {
   const { t } = useTranslation('dashboard')
-  const identity = { client, model, documentId, stage }
+  const identity = { client, model, documentId, stage, locale }
   const key = commentQueryKey(identity)
   const prompt = useDashboardPrompt()
   const queryClient = useQueryClient()
@@ -102,9 +102,9 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
   const queryAnchor = fieldContext ? anchor : undefined
   const anchorKey = anchor ? commentAnchorKey(anchor) : null
   const query = useInfiniteQuery({
-    queryKey: [...key, 'threads', anchorKey, scope, status],
+    queryKey: [...key, 'threads', locale, anchorKey, scope, status],
     enabled: Boolean(context), initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => client.commentThreads(model, documentId, { stage, scope, status, anchor: queryAnchor, offset: pageParam }, signal),
+    queryFn: ({ pageParam, signal }) => client.commentThreads(model, documentId, { stage, ...(locale ? { locale } : {}), scope, status, anchor: queryAnchor, offset: pageParam }, signal),
     getNextPageParam: page => page.next ?? undefined,
     getPreviousPageParam: (_page, _pages, offset) => offset > 0 ? Math.max(0, offset - 20) : undefined,
     maxPages: 5,
@@ -121,9 +121,9 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
   const activeThreadId = target?.thread.id ?? requestedMessage?.threadId
   const activeThread = threads.find(thread => thread.id === activeThreadId)
   const detail = useQuery({
-    queryKey: [...key, 'thread', activeThreadId],
+    queryKey: [...key, 'thread', activeThreadId, locale],
     enabled: Boolean(context && activeThreadId && !activeThread && !inaccessible(query.error)),
-    queryFn: ({ signal }) => client.commentThread(model, documentId, stage, activeThreadId!, signal),
+    queryFn: ({ signal }) => client.commentThread(model, documentId, stage, activeThreadId!, signal, locale),
   })
   const access = query.data?.pages[0]?.access
   const actorId = access?.actorId ?? ''
@@ -237,7 +237,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
     report(undefined)
     setFeedback(undefined)
     try {
-      const result = await client.changeComment(model, documentId, stage, mutation)
+      const result = await client.changeComment(model, documentId, stage, mutation, locale)
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'comments', model, documentId] })
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'notifications'] })
       after?.(result)
@@ -427,13 +427,13 @@ function CommentDiscussion({ identity, thread, actorId, writable, busy, metadata
   const replyId = useId()
   const queryClient = useQueryClient()
   const article = useRef<HTMLElement>(null)
-  const { client, model, documentId, stage } = identity
+  const { client, model, documentId, stage, locale } = identity
   const replies = useInfiniteQuery({
-    queryKey: [...commentQueryKey(identity), 'replies', thread.id, around],
+    queryKey: [...commentQueryKey(identity), 'replies', thread.id, around, locale],
     enabled: expanded && (thread.replies > 0 || Boolean(around)),
     initialPageParam: null as number | null,
     queryFn: ({ pageParam, signal }) =>
-      client.commentReplies(model, documentId, stage, thread.id, pageParam ?? 0, signal, pageParam === null ? around : undefined),
+      client.commentReplies(model, documentId, stage, thread.id, pageParam ?? 0, signal, pageParam === null ? around : undefined, locale),
     getNextPageParam: page => page.next ?? undefined,
     getPreviousPageParam: page => page.previous ?? undefined,
     maxPages: 4,
@@ -635,7 +635,7 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
   writable: boolean
 }) {
   const { t } = useTranslation('dashboard')
-  const { client, model, documentId, stage } = identity
+  const { client, model, documentId, stage, locale } = identity
   const suggestionsId = useId()
   const errorId = useId()
   const contextId = useId()
@@ -656,9 +656,9 @@ function CommentComposer({ identity, anchor, mode, value, onChange, canSubmit, e
   const signature = mention && `${mention.start}:${mention.query}`
   const visible = signature !== undefined && signature !== dismissed && !busy && writable
   const suggestions = useQuery({
-    queryKey: [...commentQueryKey(identity), 'mentions', commentAnchorKey(anchor), token],
+    queryKey: [...commentQueryKey(identity), 'mentions', commentAnchorKey(anchor), token, locale],
     enabled: visible,
-    queryFn: ({ signal }) => client.mentionSuggestions(model, documentId, stage, anchor, token ?? '', signal),
+    queryFn: ({ signal }) => client.mentionSuggestions(model, documentId, stage, anchor, token ?? '', signal, locale),
   })
   const people = suggestions.data ?? []
   const active = Math.min(selected, Math.max(0, people.length - 1))

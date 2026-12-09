@@ -62,7 +62,7 @@ describe('persistent notifications', () => {
         await expect(runtime.notifications.send(event)).resolves.toEqual({ created: 1, duplicates: 0, skipped: 0 })
         await sql`INSERT INTO public.cms_users (user_id) VALUES ('user-b')`
         await expect(runtime.notifications.send({ ...event, recipients: ['user:user-b'] })).resolves.toEqual({ created: 1, duplicates: 0, skipped: 0 })
-        expect(await runtime.database!.documents.notifications!.list({ recipientId: 'user-b', resourceFreeOnly: true })).toEqual({ items: [], nextCursor: null, unreadCount: 0 })
+        expect(await runtime.database!.documents.notifications!.list({ recipientId: 'user-b', visibleResources: [] })).toEqual({ items: [], nextCursor: null, unreadCount: 0 })
         await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'user-b'`
         await expect(runtime.notifications.send({ ...event, recipients: ['user:user-b'], idempotencyKey: 'inactive' })).resolves.toEqual({ created: 0, duplicates: 0, skipped: 1 })
         await sql`DELETE FROM public.cms_notifications WHERE recipient_id = 'user-b'`

@@ -32,7 +32,7 @@ import type { PublishAllResult } from '@aonida/backend/browser'
 import { fieldValidationReasons, operationErrorReasons } from '@aonida/backend/browser'
 
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@aonida/backend/browser'
-import type { NotificationPage, NotificationPreference, NotificationTypeInfo } from '@aonida/backend/browser'
+import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/backend/browser'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -114,39 +114,39 @@ export class DashboardClient {
       (value.createdPresetId === undefined || isString(value.createdPresetId)))
   }
 
-  commentCounts(model: string, id: string, stage: string, signal?: AbortSignal): Promise<CommentCounts> {
-    return this.#request(commentPath(model, id, { stage, view: 'counts' }), signal, (value): value is CommentCounts =>
+  commentCounts(model: string, id: string, stage: string, signal?: AbortSignal, locale?: string): Promise<CommentCounts> {
+    return this.#request(commentPath(model, id, { stage, view: 'counts', ...(locale ? { locale } : {}) }), signal, (value): value is CommentCounts =>
       isRecord(value) && isNumber(value.total) && isRecord(value.fields) && Object.values(value.fields).every(isNumber) &&
       typeof value.writable === 'boolean' && isString(value.actorId))
   }
 
-  commentThreads(model: string, id: string, options: { stage: string; scope: CommentScope; status: CommentStatus; anchor?: CommentAnchor | undefined; offset: number }, signal?: AbortSignal): Promise<CommentThreadPage> {
+  commentThreads(model: string, id: string, options: { stage: string; locale?: string; scope: CommentScope; status: CommentStatus; anchor?: CommentAnchor | undefined; offset: number }, signal?: AbortSignal): Promise<CommentThreadPage> {
     const { anchor, ...params } = options
     return this.#request(commentPath(model, id, { ...params, ...(anchor ? { anchor: JSON.stringify(anchor) } : {}) }), signal,
       (value): value is CommentThreadPage => isRecord(value) && isCommentPage(value) && value.items.every(isCommentThreadView) && isRecord(value.access) &&
         isString(value.access.actorId) && typeof value.access.writable === 'boolean')
   }
 
-  commentThread(model: string, id: string, stage: string, thread: string, signal?: AbortSignal): Promise<CommentThreadResult> {
-    return this.#request(commentPath(model, id, { stage, view: 'thread', thread }), signal,
+  commentThread(model: string, id: string, stage: string, thread: string, signal?: AbortSignal, locale?: string): Promise<CommentThreadResult> {
+    return this.#request(commentPath(model, id, { stage, view: 'thread', thread, ...(locale ? { locale } : {}) }), signal,
       (value): value is CommentThreadResult => isRecord(value) && isCommentThreadView(value.thread) &&
         isRecord(value.access) && isString(value.access.actorId) && typeof value.access.writable === 'boolean')
   }
 
-  commentReplies(model: string, id: string, stage: string, thread: string, offset: number, signal?: AbortSignal, around?: string): Promise<CommentPage<CommentEntry>> {
-    return this.#request(commentPath(model, id, { stage, view: 'replies', thread, offset, ...(around ? { around } : {}) }), signal,
+  commentReplies(model: string, id: string, stage: string, thread: string, offset: number, signal?: AbortSignal, around?: string, locale?: string): Promise<CommentPage<CommentEntry>> {
+    return this.#request(commentPath(model, id, { stage, view: 'replies', thread, offset, ...(around ? { around } : {}), ...(locale ? { locale } : {}) }), signal,
       (value): value is CommentPage<CommentEntry> => isCommentPage(value) && value.items.every(isCommentEntry) &&
         (value.previous === undefined || value.previous === null || isNumber(value.previous)))
   }
 
-  mentionSuggestions(model: string, id: string, stage: string, anchor: CommentAnchor, q: string, signal?: AbortSignal): Promise<readonly CommentIdentity[]> {
-    return this.#request(commentPath(model, id, { stage, view: 'mentions', anchor: JSON.stringify(anchor), q }), signal,
+  mentionSuggestions(model: string, id: string, stage: string, anchor: CommentAnchor, q: string, signal?: AbortSignal, locale?: string): Promise<readonly CommentIdentity[]> {
+    return this.#request(commentPath(model, id, { stage, view: 'mentions', anchor: JSON.stringify(anchor), q, ...(locale ? { locale } : {}) }), signal,
       (value): value is { people: readonly CommentIdentity[] } =>
         isRecord(value) && Array.isArray(value.people) && value.people.every(isCommentIdentity)).then(result => result.people)
   }
 
-  changeComment(model: string, id: string, stage: string, mutation: CommentMutation): Promise<CommentMutationResult> {
-    return this.#mutation(commentPath(model, id, { stage }), 'POST', mutation,
+  changeComment(model: string, id: string, stage: string, mutation: CommentMutation, locale?: string): Promise<CommentMutationResult> {
+    return this.#mutation(commentPath(model, id, { stage, ...(locale ? { locale } : {}) }), 'POST', mutation,
       (value): value is { ok: true } & CommentMutationResult => isRecord(value) && value.ok === true &&
         (value.threadId === undefined || isString(value.threadId)) && (value.commentId === undefined || isString(value.commentId)) )
   }
@@ -164,6 +164,11 @@ export class DashboardClient {
   notificationTypes(signal?: AbortSignal): Promise<{ types: readonly NotificationTypeInfo[]; categories: readonly string[] }> {
     return this.#request('/notifications/types', signal, (value): value is { types: readonly NotificationTypeInfo[]; categories: readonly string[] } =>
       isRecord(value) && Array.isArray(value.types) && value.types.every(isNotificationTypeInfo) && Array.isArray(value.categories) && value.categories.every(isString))
+  }
+
+  notification(id: string): Promise<{ item: NotificationRecord }> {
+    return this.#request(`/notifications/${encodeURIComponent(id)}`, undefined,
+      (value): value is { item: NotificationRecord } => isRecord(value) && isNotificationRecord(value.item))
   }
 
   updateNotificationReadState(input: { action: 'read' | 'unread'; ids: readonly string[] } | { action: 'allRead' }): Promise<{ changed: number }> {

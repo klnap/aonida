@@ -90,10 +90,8 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       allowLocalEditorialFeed: dashboard?.developerTools?.editorialFeed ?? true,
       allowLocalSearch: dashboard?.developerTools?.search ?? false,
       allowQueryPlayground: dashboard?.developerTools?.queryPlayground ?? true,
-      comments: async request => {
-        const resolved = await auth.humanPrincipal(request)
-        if (resolved.status !== 'ok') return undefined
-        const actor = { id: resolved.principal.id, name: resolved.principal.name }
+      comments: async (_request, principal) => {
+        const actor = { id: principal.id, name: principal.name }
         return {
           actor,
           allows: (_subject, action) => action === 'read' || allowWrites,

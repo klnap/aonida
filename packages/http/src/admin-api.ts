@@ -25,8 +25,9 @@ import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/backend/data
 
 import { collectionChanges } from './collection-changes.js'
 import { groupCalendarProjectionRequests } from './editorial-calendar-projection.js'
-import { discussion } from './comments.js'
+import { canReadCommentAnchor, discussion } from './comments.js'
 import type { CommentAccess } from './comments.js'
+import { canReadNotificationModel, visibleNotificationResources } from './notification-access.js'
 
 class PayloadTooLargeError extends Error {}
 
@@ -87,7 +88,7 @@ async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Prom
   }
 }
 
-export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
+export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request, principal: HumanPrincipal) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
   let activeTransfers = 0
   const maxConcurrentTransfers = 2
@@ -783,10 +784,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const trusted = trustedRequests.get(context.req.raw)
     let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
-    const ownNotifications = context.req.method === 'GET' && ['/api/admin/notifications', '/api/admin/notifications/types', '/api/admin/notification-preferences'].includes(requestUrl.pathname) ||
+    const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
       context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
+    const commentRequest = /^(GET|POST)$/.test(context.req.method) && /^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/comments$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
       (personalTablePreference || ownNotifications || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
@@ -840,7 +842,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || ownNotifications ? { allowed: true as const } : await authorizeRoleManagement(roleContext, rolePrincipal)
+          const decision = personalTablePreference || ownNotifications || commentRequest ? { allowed: true as const } : await authorizeRoleManagement(roleContext, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
         }
@@ -932,7 +934,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const administrator = principal.administrator
     const queryPlaygroundScope = administrator ? await installation : undefined
-    const comments = administrator && runtime.database?.documents.comments && await options.comments?.(context.req.raw)
+    const comments = principal?.type === 'user' && runtime.database?.documents.comments && await options.comments?.(context.req.raw, principal)
     for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
@@ -2963,9 +2965,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const stage = resolveStage(model, context.req.query('stage'))
+      const principal = principals.getStore()
+      const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
+      const access = principal?.type === 'user' && compiled && canReadNotificationModel(principal, compiled, stage)
+        ? await options.comments?.(context.req.raw, principal) : undefined
+      if (!access || principal?.type !== 'user' || access.actor.id !== principal.id || !compiled) {
+        return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
+      }
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
-      return context.json(await discussion(runtime, await options.comments?.(context.req.raw), { model: model.id, id: context.req.param('id'), stage },
-        new URL(context.req.url).searchParams, body))
+      const scoped: CommentAccess = { ...access, allows(subject, action, anchor) {
+        if (!canReadCommentAnchor(principal, compiled, anchor)) return false
+        if (action === 'write' && !authorizeHumanPermissions(principal, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed) return false
+        return access.allows(subject, action, anchor)
+      } }
+      return context.json(await discussion(runtime, scoped, { model: model.id, id: context.req.param('id'), stage },
+        new URL(context.req.url).searchParams, dashboardContext, body))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2974,9 +2988,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id)
       ? principal.id.slice('user:'.length) : undefined
   }
-  const resourceFreeNotifications = () => {
+  const withNotificationAccess = async <T>(request: Request, recipientId: string,
+    selection: { ids?: readonly string[]; unread?: boolean },
+    run: (store: NonNullable<import('@aonida/backend/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/backend').NotificationResource[]) => Promise<T>) => {
     const principal = principals.getStore()
-    return principal?.type !== 'user' || !principal.administrator || runtime.schema.models.some(model => model.access?.read !== undefined)
+    if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Notifications require a signed-in user.')
+    const commentAccess = await options.comments?.(request, principal)
+    return runtime.api.transaction(async (api, database) => {
+      const store = database.notifications
+      if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Notifications are not supported by this database adapter.')
+      const project = await database.localization?.read()
+      const visible = await visibleNotificationResources({ ...selection, database, api, principal, recipientId, context: dashboardContext,
+        models: new Map(runtime.schema.models.map(model => [model.id, model])), project, comments: commentAccess })
+      return run(store, visible)
+    })
   }
   app.get('/api/admin/notifications/types', context => {
     context.header('Cache-Control', 'private, no-store')
@@ -3002,7 +3027,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const rawLimit = query.get('limit')
       const limit = rawLimit === null ? 20 : parseInteger(rawLimit, 50, 'limit')
       if (limit < 1) throw new OperationError('QUERY_VALIDATION_ERROR', 'Page size must be between 1 and 50.')
-      return context.json(await store.list({ recipientId, resourceFreeOnly: resourceFreeNotifications(), ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}), ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit }))
+      const page = await withNotificationAccess(context.req.raw, recipientId, unreadValue === 'true' ? { unread: true } : {},
+        (store, visibleResources) => store.list({ recipientId, visibleResources, ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}), ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit }))
+      return context.json(page)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/notifications/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const recipientId = notificationRecipient()
+      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const id = context.req.param('id')
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
+      const { items: [item] } = await withNotificationAccess(context.req.raw, recipientId, { ids: [id] },
+        (store, visibleResources) => store.list({ recipientId, id, visibleResources, limit: 1 }))
+      return item ? context.json({ item }) : errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/notifications/read-state', async context => {
@@ -3013,12 +3052,19 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const store = runtime.database?.documents.notifications
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
       const body = await readObjectBody(context.req.raw)
-      if (body.action === 'allRead' && Object.keys(body).length === 1) return context.json({ changed: await store.markAllRead(recipientId, resourceFreeNotifications()) })
+      if (body.action === 'allRead' && Object.keys(body).length === 1) {
+        const changed = await withNotificationAccess(context.req.raw, recipientId, { unread: true },
+          (store, visibleResources) => store.markAllRead(recipientId, visibleResources))
+        return context.json({ changed })
+      }
       if ((body.action !== 'read' && body.action !== 'unread') || !Array.isArray(body.ids) || body.ids.length > 100 ||
           !body.ids.every(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) || Object.keys(body).some(key => !['action', 'ids'].includes(key))) {
         throw new OperationError('INVALID_OPERATION', 'Invalid notification read-state update.')
       }
-      return context.json({ changed: await store.setRead({ recipientId, resourceFreeOnly: resourceFreeNotifications(), ids: [...new Set(body.ids as string[])], read: body.action === 'read' }) })
+      const ids = [...new Set(body.ids as string[])]
+      const changed = await withNotificationAccess(context.req.raw, recipientId, { ids },
+        (store, visibleResources) => store.setRead({ recipientId, visibleResources, ids, read: body.action === 'read' }))
+      return context.json({ changed })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/notification-preferences', async context => {
