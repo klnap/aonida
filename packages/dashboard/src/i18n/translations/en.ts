@@ -416,7 +416,7 @@ export const en = {
     emptyTitle: 'You are all caught up',
     emptyDescription: 'New updates will appear here.',
     emptyUnread: 'There are no unread notifications.',
-    resourceUnavailable: 'This discussion is no longer available to you.',
+    resourceUnavailable: 'This notification has no available destination.',
     createdAt: '{{date}}',
     preferencesTitle: 'Notifications',
     preferencesDescription: 'Choose which optional updates you receive and where they are delivered.',
