@@ -47,6 +47,9 @@ import { mediaQueryKey } from '../../core/api/media-state.js'
 import { isDashboardMessage, message } from '../../i18n/errors.js'
 import type { DashboardMessage } from '../../i18n/errors.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { countRichTextCharacters, countRichTextWords, findRichTextMatches, refreshRichTextSearch, replaceRichTextMatch, richTextSearchExtension } from './rich-text-search.js'
+import { Input } from '../../components/ui/input.js'
+import { clipboardTextNodes } from './rich-text-markdown.js'
 
 const emptyDocument: JSONContent = { type: 'doc', content: [{ type: 'paragraph' }] }
 type Command = { id: string; icon: DashboardActionIcon; title(): string; group(): string; keywords: readonly string[]; run(editor: Editor): void }
@@ -77,6 +80,13 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
   const loadFeatures = useRichTextFeatureLoader()
   const [loadedFeatures, setLoadedFeatures] = useState<readonly RichTextFeatureDefinition[]>()
   const [featureLoadError, setFeatureLoadError] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findTerm, setFindTerm] = useState('')
+  const [replaceTerm, setReplaceTerm] = useState('')
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  const [activeMatch, setActiveMatch] = useState(0)
+  const searchRef = useRef({ query: '', caseSensitive: false, active: 0 })
+  searchRef.current = { query: findTerm, caseSensitive, active: activeMatch }
   const features = loadedFeatures ?? providedFeatures
   const requestedCustom = (field.richTextFeatures ?? []).filter(feature => feature !== 'table' && feature !== 'taskList' && feature !== 'media')
   const missingFeature = requestedCustom.find(feature => !features.some(definition => definition.name === feature))
@@ -132,6 +142,7 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       })
     }),
     createSlashExtension(commands, i18n, setSlashMenu),
+    richTextSearchExtension(() => searchRef.current, () => setFindOpen(true)),
   ], [extensions, commands, client, i18n])
   const editor = useEditor({
     extensions: editorExtensions,
@@ -237,16 +248,60 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
 
   const state = useEditorState({ editor, selector: ({ editor: current }) => {
     if (!current?.isInitialized || current.isDestroyed) return null
-    const text = current.getText()
     return {
       bold: current.isActive('bold'), italic: current.isActive('italic'), underline: current.isActive('underline'),
       strike: current.isActive('strike'), code: current.isActive('code'), bullet: current.isActive('bulletList'),
       ordered: current.isActive('orderedList'), task: current.isActive('taskList'), table: current.isActive('table'),
       canUndo: current.can().undo(), canRedo: current.can().redo(), block: selectedBlockPosition(current),
-      words: countWords(text), characters: text.length,
       style: [1, 2, 3].find(level => current.isActive('heading', { level })) ?? (current.isActive('blockquote') ? 'quote' : 'paragraph'),
     }
   } })
+  const [statistics, setStatistics] = useState({ words: 0, characters: 0 })
+  useEffect(() => {
+    if (!editorReady || !editor || editor.isDestroyed) return
+    const update = () => {
+      const text = editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', ' ')
+      setStatistics({ words: countRichTextWords(text, i18n.language), characters: countRichTextCharacters(text, i18n.language) })
+    }
+    update()
+    const onTransaction = ({ transaction }: { transaction: { docChanged: boolean } }) => { if (transaction.docChanged) update() }
+    editor.on('transaction', onTransaction)
+    return () => { editor.off('transaction', onTransaction) }
+  }, [editor, editorReady, i18n.language])
+  const matches = editor ? findRichTextMatches(editor.state.doc, findTerm, caseSensitive) : []
+  useEffect(() => {
+    if (matches.length && activeMatch >= matches.length) setActiveMatch(matches.length - 1)
+  }, [matches.length, activeMatch])
+  const updateSearch = (term: string, sensitive = caseSensitive, active = 0) => {
+    setFindTerm(term)
+    setCaseSensitive(sensitive)
+    setActiveMatch(active)
+    searchRef.current = { query: term, caseSensitive: sensitive, active }
+    if (editor && !editor.isDestroyed) refreshRichTextSearch(editor)
+  }
+  const navigateMatch = (direction: -1 | 1) => {
+    if (!matches.length || !editor || editor.isDestroyed) return
+    const next = (activeMatch + direction + matches.length) % matches.length
+    setActiveMatch(next)
+    searchRef.current = { query: findTerm, caseSensitive, active: next }
+    refreshRichTextSearch(editor)
+    const match = matches[next]!
+    editor.commands.setTextSelection(match)
+    editor.view.dom.querySelector<HTMLElement>(`[data-search-match="${next}"]`)?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
+  const replaceActive = () => {
+    const match = matches[activeMatch]
+    if (!match || !editor?.isEditable) return
+    replaceRichTextMatch(editor, match, replaceTerm)
+    setActiveMatch(Math.min(activeMatch, Math.max(matches.length - 2, 0)))
+  }
+  const replaceAll = () => {
+    if (!editor?.isEditable || !matches.length) return
+    const tr = editor.state.tr
+    for (const match of [...matches].reverse()) tr.insertText(replaceTerm, match.from, match.to)
+    editor.view.dispatch(tr)
+    editor.commands.setTextSelection(Math.min(editor.state.doc.content.size, matches[0]!.from + replaceTerm.length))
+  }
   const [contentSurface, setContentSurface] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [toolbarWidth, setToolbarWidth] = useState(0)
@@ -492,9 +547,11 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
       focused ? 'py-6' : 'px-4 py-5 md:px-6',
       !focused && !disabled && 'min-h-70 ps-10 md:ps-10',
     )}>
-      <EditorContent editor={editor} className={focused
-        ? 'has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4 [&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal'
-        : undefined} />
+      <EditorContent editor={editor} className={clx(
+        'has-[:focus-visible]:outline has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-offset-4',
+        '[&_.rich-text-search-match]:rounded-sm [&_.rich-text-search-match]:bg-warning-surface [&_.rich-text-search-match-active]:bg-warning [&_.rich-text-search-match-active]:text-foreground',
+        focused && '[&_.tableWrapper]:max-w-full [&_.tableWrapper]:overflow-x-auto [&_.tableWrapper_table]:table-auto [&_pre]:max-w-full [&_pre]:whitespace-pre [&_pre]:wrap-normal',
+      )} />
       {!disabled && <RichTextBlockMenu editor={editor} surface={contentSurface} selected={state?.block} />}
     </div>
     {slashMenu && createPortal(slashMenu.items.length === 0
@@ -513,49 +570,56 @@ export function RichTextFieldEditor({ field, disabled, name, client, locale, dir
     <footer className={clx('flex min-h-9 items-center gap-2 border-t border-border px-2 text-xs text-muted-foreground',
       focused && 'sticky bottom-0 bg-background')}>
       <EditorContentsMenu editor={editor} />
+      <Popover open={findOpen} onOpenChange={open => {
+        setFindOpen(open)
+        if (!open) {
+          updateSearch('', caseSensitive, 0)
+          if (!disabled) requestAnimationFrame(focusEditor)
+        } else requestAnimationFrame(() => document.getElementById(`rich-text-find-${field.path}`)?.focus())
+      }}>
+        <Tooltip content={<EditorActionHint action={{ label: t('editor.richText.findReplace'), shortcut: 'Mod+F', run: () => undefined }} />}>
+          <Popover.Trigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t('editor.richText.findReplace')}><icons.navigation.search aria-hidden="true" /></Button></Popover.Trigger>
+        </Tooltip>
+        <Popover.Content className="w-[min(420px,calc(100vw-32px))] p-3" align="start" onCloseAutoFocus={event => {
+          event.preventDefault()
+          if (!disabled) requestAnimationFrame(focusEditor)
+        }}>
+          <div className="grid gap-2">
+            <div className="flex gap-2">
+              <Input id={`rich-text-find-${field.path}`} value={findTerm} placeholder={t('editor.richText.find')} aria-label={t('editor.richText.find')}
+                onChange={event => updateSearch(event.currentTarget.value)} onKeyDown={event => {
+                  if (event.key === 'Enter') { event.preventDefault(); navigateMatch(event.shiftKey ? -1 : 1) }
+                  if (event.key === 'Escape') { event.preventDefault(); setFindOpen(false) }
+                }} />
+              <span className="min-w-16 self-center text-end text-xs tabular-nums" role="status" aria-live="polite"
+                aria-label={matches.length ? t('editor.richText.matchPosition', { current: Math.min(activeMatch + 1, matches.length), total: matches.length }) : t('editor.richText.noMatches')}>
+                {matches.length ? `${Math.min(activeMatch + 1, matches.length)} / ${matches.length}` : '0 / 0'}
+              </span>
+            </div>
+            <div className="flex gap-1">
+              <Button type="button" size="sm" variant={caseSensitive ? 'secondary' : 'ghost'} aria-pressed={caseSensitive} onClick={() => updateSearch(findTerm, !caseSensitive)}>{t('editor.richText.matchCase')}</Button>
+              <span className="ms-auto" />
+              <Button type="button" size="icon-sm" variant="ghost" aria-label={t('editor.richText.previousMatch')} disabled={!matches.length} onClick={() => navigateMatch(-1)}><icons.control.up aria-hidden="true" /></Button>
+              <Button type="button" size="icon-sm" variant="ghost" aria-label={t('editor.richText.nextMatch')} disabled={!matches.length} onClick={() => navigateMatch(1)}><icons.control.down aria-hidden="true" /></Button>
+            </div>
+            {editor.isEditable && <div className="flex gap-2 border-t border-border pt-2">
+              <Input value={replaceTerm} placeholder={t('editor.richText.replaceWith')} aria-label={t('editor.richText.replaceWith')} onChange={event => setReplaceTerm(event.currentTarget.value)} />
+              <Button type="button" size="sm" variant="secondary" disabled={!matches.length} onClick={replaceActive}>{t('editor.richText.replace')}</Button>
+              <Button type="button" size="sm" variant="secondary" disabled={!matches.length} onClick={replaceAll}>{t('editor.richText.replaceAll')}</Button>
+            </div>}
+          </div>
+        </Popover.Content>
+      </Popover>
       <span className="ms-auto text-end tabular-nums">{t('editor.richText.wordsAndCharacters', {
-        words: t('editor.richText.words', { count: state?.words ?? 0 }),
-        characters: t('editor.fields.characters', { count: state?.characters ?? 0 }),
+        words: t('editor.richText.words', { count: statistics.words }),
+        characters: t('editor.fields.characters', { count: statistics.characters }),
       })}</span>
     </footer>
   </section>
   return presentEditor(editorSurface, !disabled)
 }
 
-function clipboardTextNodes(editor: Editor, text: string, mode: 'markdown' | 'table', tableShapeError: DashboardMessage): JSONContent[] {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n')
-  const paragraph = (value: string): JSONContent => ({ type: 'paragraph', ...(value ? { content: [{ type: 'text', text: value }] } : {}) })
-  if (mode === 'table') {
-    const rows = lines.map(line => line.split('\t'))
-    const width = rows[0]?.length ?? 0
-    if (!editor.schema.nodes.table || width < 2 || width > 20 || rows.length > 100 || rows.some(row => row.length !== width)) {
-      throw tableShapeError
-    }
-    return [{ type: 'table', content: rows.map((row, index) => ({ type: 'tableRow', content: row.map(value =>
-      ({ type: index === 0 ? 'tableHeader' : 'tableCell', content: [paragraph(value)] })) })) }]
-  }
-  const nodes: JSONContent[] = []
-  for (const line of lines) {
-    const heading = /^(#{1,3}) +(.*)$/.exec(line)
-    const quote = /^> +(.*)$/.exec(line)
-    const bullet = /^[-*+] +(.*)$/.exec(line)
-    const numbered = /^([1-9]\d{0,3})\. +(.*)$/.exec(line)
-    if (heading && editor.schema.nodes.heading) {
-      nodes.push({ ...paragraph(heading[2]!), type: 'heading', attrs: { level: heading[1]!.length } })
-    } else if (quote && editor.schema.nodes.blockquote) {
-      nodes.push({ type: 'blockquote', content: [paragraph(quote[1]!)] })
-    } else if ((bullet && editor.schema.nodes.bulletList) || (numbered && editor.schema.nodes.orderedList)) {
-      const type = bullet ? 'bulletList' : 'orderedList'
-      const item = { type: 'listItem', content: [paragraph(bullet ? bullet[1]! : numbered![2]!)] }
-      const previous = nodes.at(-1)
-      if (previous?.type === type) previous.content!.push(item)
-      else nodes.push({ type, content: [item], ...(numbered && !bullet ? { attrs: { start: Number(numbered[1]) } } : {}) })
-    } else nodes.push(paragraph(line))
-  }
-  return nodes
-}
-
-type EditorShortcut = 'Mod+B' | 'Mod+I' | 'Mod+U' | 'Mod+Z' | 'Mod+Shift+Z'
+type EditorShortcut = 'Mod+B' | 'Mod+I' | 'Mod+U' | 'Mod+Z' | 'Mod+Shift+Z' | 'Mod+F'
 type EditorAction = { label: string; icon?: ReactNode; destructive?: boolean; disabled?: boolean; shortcut?: EditorShortcut; run(): void }
 type ToggleAction = EditorAction & { id: string; active: boolean | undefined }
 type CommitAction = (run?: () => void) => void
@@ -680,8 +744,6 @@ function createSlashExtension(commands: readonly Command[], language: import('i1
   })
 }
 
-function countWords(value: string): number { return value.trim() ? value.trim().split(/\s+/u).length : 0 }
-
 function EditorContentsMenu({ editor }: { readonly editor: Editor }) {
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<readonly TableOfContentsItem[]>([])
@@ -701,8 +763,15 @@ function EditorContentsMenu({ editor }: { readonly editor: Editor }) {
     if (editor.isDestroyed) return false
     const heading = editor.view.dom.querySelector<HTMLElement>(`[data-heading-anchor="${CSS.escape(id)}"]`)
     if (!heading) return false
-    heading.focus({ preventScroll: true })
+    let position: number | undefined
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === 'heading' && node.attrs.anchor === id) { position = at + 1; return false }
+      return position === undefined
+    })
+    if (position === undefined) return false
+    editor.commands.setTextSelection(position)
+    editor.commands.focus()
     heading.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-    return document.activeElement === heading
+    return editor.isFocused
   }} />
 }
