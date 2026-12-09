@@ -31,6 +31,13 @@ export function ContentReleasesSettings() {
   const releases = useQuery({ queryKey: releaseKey, queryFn: ({ signal }) => client.listContentReleases({ limit: 50 }, signal), refetchInterval: 5000 })
   const models = (bootstrap.data?.models ?? []).filter(model => model.publishing && !model.upload)
   const [selected, setSelected] = useState<DashboardContentRelease>()
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('releaseId')
+    if (!id) return
+    const controller = new AbortController()
+    void client.getContentRelease(id, controller.signal).then(setSelected, () => undefined)
+    return () => controller.abort()
+  }, [client])
   const [editingId, setEditingId] = useState<string>()
   const [editingVersion, setEditingVersion] = useState<number>()
   const [name, setName] = useState('')
@@ -86,6 +93,7 @@ export function ContentReleasesSettings() {
         : await client.createContentRelease(payload)
       setName(''); setDescription(''); setSelections([{ model: models[0]?.id ?? '', ids: [], operation: 'publish' }]); setSelected(created); setEditingId(undefined); setEditingVersion(undefined); setReviewedEntries(new Map()); setBaselineLocales([]); setChanges([]); setReviewed(false)
       await queryClient.invalidateQueries({ queryKey: releaseKey })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
     } catch (cause) { setError(cause) }
     finally { setBusy(undefined) }
   }
@@ -133,6 +141,7 @@ export function ContentReleasesSettings() {
       } else if (action === 'cancel') setSelected(await client.cancelContentRelease(release.id, release.version))
       else setSelected(await client.archiveContentRelease(release.id, release.version))
       await queryClient.invalidateQueries({ queryKey: releaseKey })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
     } catch (cause) { setError(cause) }
     finally { setBusy(undefined) }
   }

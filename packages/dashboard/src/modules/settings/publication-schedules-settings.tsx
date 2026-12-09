@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
@@ -21,6 +21,13 @@ export function PublicationSchedulesSettings() {
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
   const [selected, setSelected] = useState<DashboardPublicationSchedule>()
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('scheduleId')
+    if (!id) return
+    const controller = new AbortController()
+    void client.getPublicationSchedule(id, controller.signal).then(setSelected, () => undefined)
+    return () => controller.abort()
+  }, [client])
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState<string>()
   const query = useQuery({ queryKey: publicationSchedulesQueryKey, queryFn: ({ signal }) => client.listPublicationSchedules({ limit: 100 }, signal), refetchInterval: 10000 })
@@ -34,6 +41,7 @@ export function PublicationSchedulesSettings() {
     try {
       if (action === 'cancel') await client.cancelPublicationSchedule(schedule.id, schedule.version)
       else await client.retryPublicationSchedule(schedule.id, schedule.version)
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
       await queryClient.invalidateQueries({ queryKey: publicationSchedulesQueryKey })
     } catch (reason) { setError(dashboardErrorMessage(t, reason)) }
     finally { setBusy(undefined) }

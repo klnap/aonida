@@ -27,7 +27,7 @@ export function SchedulingSettings() {
   async function save() {
     setSaving(true); setError(undefined)
     try { await client.updateSchedulingSettings(current); setValue(undefined); await Promise.all([cache.invalidateQueries({ queryKey: settingsKey }), cache.invalidateQueries({ queryKey: bootstrapKey })]) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('settings.scheduling.saveFailed')) }
+    catch { setError(t('settings.scheduling.saveFailed')) }
     finally { setSaving(false) }
   }
   return <Page><Page.Header title={t('settings.scheduling.title')} subtitle={t('settings.scheduling.description')} /><Page.Body>
@@ -37,7 +37,7 @@ export function SchedulingSettings() {
         <label className="grid gap-1 text-sm">{t('settings.scheduling.timeZone')}<Input list="scheduling-time-zones" value={current} placeholder={t('settings.scheduling.unset')} onChange={event => setValue(event.target.value)} aria-describedby="scheduling-timezone-help" /></label>
         <datalist id="scheduling-time-zones">{zones.map(zone => <option key={zone} value={zone} label={label(zone)} />)}</datalist>
         <p id="scheduling-timezone-help" className="text-xs text-muted-foreground">{t('settings.scheduling.timeZoneHelp')}</p>
-        <Button className="justify-self-start" disabled={!current || current === (query.data?.defaultTimeZone ?? '') || saving} loading={saving} onClick={() => void save()}>{t('common.save')}</Button>
+        <Button className="justify-self-start" disabled={!current || current === (query.data?.defaultTimeZone ?? '') || saving} loading={saving} onClick={() => void save()}>{t('common.actions.save')}</Button>
       </div>}
     </Section.Body></Section>
     <Section><Section.Header><div><h2 className="font-medium text-foreground">{t('settings.scheduling.missedRuns')}</h2></div></Section.Header><Section.Body><p className="text-sm text-muted-foreground">{t('settings.scheduling.missedRunsHelp')}</p></Section.Body></Section>

@@ -5,7 +5,7 @@ import type { ManagementApplicationListResponse, ManagementApplicationRegisterIn
 import type { Permission } from '@aonida/backend/browser'
 import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from '@aonida/backend/dashboard-contract'
 import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/backend/dashboard-contract'
-import type { DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
+import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
 import type { QueryPlaygroundData, PresetLibrary } from '@aonida/backend/browser'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@aonida/backend/browser'
@@ -78,6 +78,12 @@ export class DashboardClient {
   getSchedulingSettings(signal?: AbortSignal): Promise<{ defaultTimeZone: string | null }> {
     return this.#request('/management/v1/scheduling-settings', signal,
       (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
+  }
+  listEditorialCalendar(input: { from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
+    const query = new URLSearchParams({ from: input.from, to: input.to })
+    for (const key of ['model', 'locale', 'type', 'status'] as const) if (input[key]) query.set(key, String(input[key]))
+    return this.#request(`/management/v1/editorial-calendar?${query}`, signal,
+      (value): value is { events: readonly DashboardCalendarEvent[] } => isRecord(value) && Array.isArray(value.events) && value.events.every(isCalendarEvent))
   }
   updateSchedulingSettings(defaultTimeZone: string): Promise<{ defaultTimeZone: string | null }> {
     return this.#mutation('/management/v1/scheduling-settings', 'PUT', { defaultTimeZone },
@@ -268,6 +274,10 @@ export class DashboardClient {
       (value): value is { schedules: readonly DashboardPublicationSchedule[] } => isRecord(value) && Array.isArray(value.schedules) && value.schedules.every(isPublicationSchedule))
       .then(result => result.schedules)
   }
+  getPublicationSchedule(id: string, signal?: AbortSignal): Promise<DashboardPublicationSchedule> {
+    return this.#request(`/management/v1/publication-schedules/${encodeURIComponent(id)}`, signal,
+      (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
+  }
   createPublicationSchedule(model: string, documentId: string, input: Omit<DashboardPublicationScheduleInput, 'model' | 'documentId'>): Promise<DashboardPublicationSchedule> {
     return this.#mutation(`/management/v1/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(documentId)}/publication-schedules`, 'POST', input,
       (value): value is { schedule: DashboardPublicationSchedule } => isRecord(value) && isPublicationSchedule(value.schedule)).then(value => value.schedule)
@@ -290,6 +300,10 @@ export class DashboardClient {
     if (input.status) query.set('status', input.status)
     return this.#request(`/management/v1/content-releases${query.size ? `?${query}` : ''}`, signal,
       (value): value is { releases: readonly DashboardContentRelease[] } => isRecord(value) && Array.isArray(value.releases) && value.releases.every(isContentRelease)).then(value => value.releases)
+  }
+  getContentRelease(id: string, signal?: AbortSignal): Promise<DashboardContentRelease> {
+    return this.#request(`/management/v1/content-releases/${encodeURIComponent(id)}`, signal,
+      (value): value is { release: DashboardContentRelease } => isRecord(value) && isContentRelease(value.release)).then(value => value.release)
   }
   createContentRelease(input: { name: string; description?: string; entries: readonly DashboardContentReleaseEntry[] }): Promise<DashboardContentRelease> {
     return this.#mutation('/management/v1/content-releases', 'POST', input,
@@ -1155,6 +1169,16 @@ function isContentRelease(value: unknown): value is DashboardContentRelease {
     (value.scheduledAt === undefined || isString(value.scheduledAt)) &&
     (value.history === undefined || Array.isArray(value.history) && value.history.every(item => isRecord(item) && isString(item.id) && ['running','succeeded','failed','conflict','cancelled'].includes(String(item.status)) && isString(item.startedAt))) &&
     (value.failure === undefined || isRecord(value.failure) && isString(value.failure.code) && isString(value.failure.message))
+}
+
+function isCalendarEvent(value: unknown): value is DashboardCalendarEvent {
+  return isRecord(value) && isString(value.id) && ['publish', 'unpublish', 'release'].includes(String(value.type)) &&
+    isString(value.title) && isString(value.at) && isString(value.timeZone) && isString(value.status) &&
+    Array.isArray(value.models) && value.models.every(isString) && Array.isArray(value.locales) && value.locales.every(isString) &&
+    (value.model === undefined || isString(value.model)) && (value.documentId === undefined || isString(value.documentId)) &&
+    (value.documentTitle === undefined || isString(value.documentTitle)) && (value.scheduleId === undefined || isString(value.scheduleId)) &&
+    (value.releaseId === undefined || isString(value.releaseId)) && (value.version === undefined || isNumber(value.version)) &&
+    (value.boundary === undefined || value.boundary === 'start' || value.boundary === 'end')
 }
 
 function commentPath(model: string, id: string, input: Readonly<Record<string, string | number>>): string {

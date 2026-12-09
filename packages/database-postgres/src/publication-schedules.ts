@@ -33,6 +33,14 @@ export function postgresPublicationSchedules(execute: Execute): PublicationSched
         ORDER BY starts_at DESC, id LIMIT ${limit}`)
       return rows.map(map)
     },
+    async listRange({ from, to, limit }) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Publication calendar range limit must be between 1 and 1000.')
+      const rows = await execute(sql`SELECT * FROM cms_publication_schedule
+        WHERE (starts_at >= ${from}::timestamptz AND starts_at < ${to}::timestamptz)
+          OR (ends_at >= ${from}::timestamptz AND ends_at < ${to}::timestamptz)
+        ORDER BY CASE WHEN starts_at >= ${from}::timestamptz AND starts_at < ${to}::timestamptz THEN starts_at ELSE ends_at END, id LIMIT ${limit}`)
+      return rows.map(map)
+    },
     async claim({ id, phase, executionId, now }) {
       if (phase === 'publish') {
         await execute(sql`UPDATE cms_publication_schedule SET status = 'expired', failure_code = 'WINDOW_ELAPSED',

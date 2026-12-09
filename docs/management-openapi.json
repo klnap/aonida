@@ -16,6 +16,129 @@
     }
   ],
   "paths": {
+    "/api/admin/management/v1/editorial-calendar": {
+      "get": {
+        "operationId": "listEditorialCalendar",
+        "summary": "Read authorized editorial schedule projections for a bounded date range.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "editorial-calendar"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "publish",
+                "unpublish",
+                "release"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "scheduled",
+                "publishing",
+                "active",
+                "unpublishing",
+                "completed",
+                "failed",
+                "conflict",
+                "expired",
+                "cancelled",
+                "modifying",
+                "draft",
+                "executing",
+                "archived"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorialCalendarResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
     "/api/admin/management/v1/scheduling-settings": {
       "get": {
         "operationId": "getSchedulingSettings",
@@ -8973,6 +9096,96 @@
         "required": [
           "contractVersion",
           "defaultTimeZone"
+        ],
+        "additionalProperties": false
+      },
+      "EditorialCalendarResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "publish",
+                    "unpublish",
+                    "release"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "timeZone": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "scheduleId": {
+                  "type": "string"
+                },
+                "releaseId": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "documentId": {
+                  "type": "string"
+                },
+                "documentTitle": {
+                  "type": "string"
+                },
+                "boundary": {
+                  "enum": [
+                    "start",
+                    "end"
+                  ]
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "type",
+                "title",
+                "at",
+                "timeZone",
+                "status",
+                "models",
+                "locales"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "events"
         ],
         "additionalProperties": false
       },

@@ -20,6 +20,9 @@ describe('PostgreSQL publication schedules', () => {
         expect(created).toMatchObject({ id, name: 'Spring release', status: 'draft', entries: [entry], version: 1 })
         const updated = await releases.update({ id, expectedVersion: created.version, name: 'Spring launch', status: 'scheduled', scheduledAt: new Date(Date.now() + 60_000).toISOString(), timeZone: 'Europe/Warsaw' })
         expect(updated).toMatchObject({ name: 'Spring launch', status: 'scheduled', version: 2 })
+        const scheduledAt = updated!.scheduledAt!
+        expect((await releases.listScheduledRange({ from: scheduledAt, to: new Date(Date.parse(scheduledAt) + 1).toISOString(), limit: 10 })).map(release => release.id)).toContain(id)
+        expect(await releases.listScheduledRange({ from: new Date(Date.parse(scheduledAt) + 1).toISOString(), to: new Date(Date.parse(scheduledAt) + 2).toISOString(), limit: 10 })).toHaveLength(0)
         expect(await releases.update({ id, expectedVersion: created.version, status: 'cancelled' })).toBeNull()
         await expect(db.transaction(async transaction => {
           const scoped = postgresContentReleases(query => transaction.execute(query))
@@ -75,6 +78,16 @@ describe('PostgreSQL publication schedules', () => {
         const updated = await schedules.update({ id, expectedVersion: editing!.version, status: 'scheduled', generation: 2,
           startsAt: new Date(Date.now() + 80_000).toISOString(), startExecutionId: nextExecutionId })
         expect(updated).toMatchObject({ status: 'scheduled', generation: 2 })
+        const from = new Date(Date.now() + 70_000).toISOString(), to = new Date(Date.now() + 100_000).toISOString()
+        expect((await schedules.listRange({ from, to, limit: 10 })).map(schedule => schedule.id)).toContain(id)
+        expect((await schedules.listRange({ from: new Date(Date.now() + 110_000).toISOString(), to: new Date(Date.now() + 130_000).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
+        expect(await schedules.listRange({ from: to, to: new Date(Date.now() + 110_000).toISOString(), limit: 10 })).toHaveLength(0)
+        const rescheduledAt = updated!.startsAt, windowEndsAt = updated!.endsAt!
+        expect((await schedules.listRange({ from: new Date(Date.parse(rescheduledAt) - 1).toISOString(), to: rescheduledAt, limit: 10 })).map(schedule => schedule.id)).not.toContain(id)
+        expect((await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(rescheduledAt) + 1).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
+        const spanning = await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(windowEndsAt) + 1).toISOString(), limit: 10 })
+        expect(spanning.filter(schedule => schedule.id === id)).toHaveLength(1)
+        expect((await schedules.listRange({ from: windowEndsAt, to: new Date(Date.parse(windowEndsAt) + 1).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
         const claimed = await schedules.claim({ id, phase: 'publish', executionId: nextExecutionId, now: new Date(Date.now() + 100_000).toISOString() })
         expect(claimed?.status).toBe('publishing')
         // A recovered invocation can reclaim its own schedule phase after a lease expires.
@@ -83,6 +96,9 @@ describe('PostgreSQL publication schedules', () => {
         const endImpactTokens = [{ locale: 'en', token: 'en-unpublish-impact' }, { locale: 'pl', token: 'pl-unpublish-impact' }]
         const active = await schedules.update({ id, expectedVersion: recovered!.version, status: 'active', endImpactTokens })
         expect(active).toMatchObject({ status: 'active', endImpactTokens })
+        const cancelled = await schedules.update({ id, expectedVersion: active!.version, status: 'cancelled' })
+        expect(cancelled).toMatchObject({ status: 'cancelled' })
+        expect((await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(rescheduledAt) + 1).toISOString(), limit: 10 })).find(schedule => schedule.id === id)?.status).toBe('cancelled')
       } finally { await orm.close() }
     })
   })

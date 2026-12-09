@@ -28,6 +28,13 @@ export function postgresContentReleases(execute: Execute): ContentReleaseDatabas
         ORDER BY updated_at DESC, id LIMIT ${limit}`)
       return rows.map(map)
     },
+    async listScheduledRange({ from, to, limit }) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Content release calendar range limit must be between 1 and 1000.')
+      const rows = await execute(sql`SELECT * FROM cms_content_release
+        WHERE scheduled_at >= ${from}::timestamptz AND scheduled_at < ${to}::timestamptz
+        ORDER BY scheduled_at, id LIMIT ${limit}`)
+      return rows.map(map)
+    },
     async update(input) {
       const rows = await execute(sql`UPDATE cms_content_release SET
         name = COALESCE(${input.name ?? null}, name),
