@@ -1,5 +1,7 @@
 import { fail } from './errors.js'
-import { permissions } from './authorization.js'
+import { authorizeAccess, permissions } from './authorization.js'
+import type { AccessContext, AccessRule } from './authorization.js'
+import type { TrustedPrincipal } from './principal.js'
 import type { Field, Module, Model, PermissionDefinition } from './types.js'
 
 const labels: Readonly<Record<string, string>> = {
@@ -12,10 +14,13 @@ const labels: Readonly<Record<string, string>> = {
   'trash:read': 'Read trash', 'trash:write': 'Manage trash', 'media:read': 'Read media', 'media:write': 'Manage media',
   'media:delete': 'Delete media', 'translation:generate': 'Generate translations',
   'configuration:read': 'Read configuration', 'configuration:write': 'Manage configuration',
+  'content:read': 'Read Content API', 'content:draft': 'Read Content API drafts',
+  'scheduling-settings:read': 'Read scheduling defaults', 'scheduling-settings:write': 'Manage scheduling defaults',
+  'teams:read': 'Read teams', 'teams:write': 'Manage teams',
 }
 const groups: Readonly<Record<string, string>> = {
   schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
-  trash: 'content', media: 'media', translation: 'content', configuration: 'system',
+  trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access', content: 'content', 'scheduling-settings': 'system',
 }
 
 /** Metadata for the existing stable Core permission identities. */
@@ -30,9 +35,11 @@ export const corePermissions: readonly PermissionDefinition[] = permissions.map(
  */
 export class PermissionRegistry {
   readonly #byId: ReadonlyMap<string, PermissionDefinition>
+  readonly #ownerById: ReadonlyMap<string, string>
 
   constructor(modules: readonly Module[] = [], models: readonly Model[] = []) {
     const entries = new Map<string, PermissionDefinition>()
+    const owners = new Map<string, string>()
     for (const definition of corePermissions) entries.set(definition.id, definition)
     for (const model of models) {
       addGenerated(entries, modelPermission(model.id, 'read', 'Read'), 'core')
@@ -49,8 +56,11 @@ export class PermissionRegistry {
       validatePermission(definition, module.id)
       if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" from module "${module.id}" is already registered.`)
       entries.set(definition.id, { ...definition })
+      owners.set(definition.id, module.id)
     }
     this.#byId = entries
+    for (const id of entries.keys()) if (!owners.has(id)) owners.set(id, 'core')
+    this.#ownerById = owners
   }
 
   has(id: string): boolean { return this.#byId.has(id) }
@@ -58,10 +68,34 @@ export class PermissionRegistry {
     const definition = this.#byId.get(id)
     return definition ? { ...definition } : undefined
   }
+  ownerOf(id: string): string | undefined { return this.#ownerById.get(id) }
   all(): readonly PermissionDefinition[] { return [...this.#byId.values()].map(definition => ({ ...definition })) }
   forResource(resource: string): readonly PermissionDefinition[] {
     return this.all().filter(definition => definition.resource === resource)
   }
+  /** Model action permissions and every nested field permission generated for that model. */
+  forModel(modelId: string): readonly PermissionDefinition[] {
+    const segment = resourceSegment(modelId)
+    const modelResource = `model.${segment}`
+    const fieldPrefix = `field.${segment}.`
+    return this.all().filter(definition => definition.resource === modelResource || definition.resource.startsWith(fieldPrefix))
+  }
+}
+
+/** Enforce that a module operation uses a permission registered by that same module.
+ * Core permissions remain available through authorizeAccess for operations that compose module and Core grants.
+ */
+export function authorizeModuleAccess(
+  principal: TrustedPrincipal,
+  registry: PermissionRegistry,
+  moduleId: string,
+  rule: AccessRule,
+  context: AccessContext,
+) {
+  if (rule.permission !== 'human' && registry.ownerOf(rule.permission) !== moduleId) {
+    return { allowed: false as const, reason: 'The operation permission is not registered by this module.' }
+  }
+  return authorizeAccess(principal, rule, context)
 }
 
 function validatePermission(definition: PermissionDefinition, moduleId: string): void {

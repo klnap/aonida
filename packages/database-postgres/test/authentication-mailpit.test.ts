@@ -1,0 +1,101 @@
+import { describe, expect, test } from 'bun:test'
+import { SQL } from 'bun'
+import { createEmailService } from '@aonida/backend'
+import { createAuthentication } from '../src/authentication.js'
+import { migrate } from '../src/migrations.js'
+import { migrationFolder, withDatabase } from './support.js'
+import { smtpAdapter } from '../../email-smtp/src/index.js'
+
+const smtpHost = process.env.MAILPIT_SMTP_HOST
+const smtpPort = Number(process.env.MAILPIT_SMTP_PORT ?? 1025)
+const mailpitApi = process.env.MAILPIT_API_URL
+const origin = 'http://127.0.0.1:4178'
+
+describe('Better Auth delivery against Mailpit', () => {
+  test('signs in with delivered OTP and completes delivered password recovery', async () => {
+    if (!smtpHost || !mailpitApi) return
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async url => {
+        await migrate({ url, folder: migrations.folder })
+        const auth = createAuthentication({
+          databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false, logger: () => {},
+          email: createEmailService(smtpAdapter({ host: smtpHost, port: smtpPort, requireTLS: false, from: 'aonida@example.test' })),
+          emailOtp: true,
+        })
+        const email = `mailpit-${crypto.randomUUID()}@example.test`
+        const originalPassword = 'Original Mailpit Password 2026!'
+        const updatedPassword = 'Updated Mailpit Password 2026!'
+        const headers = { origin, 'content-type': 'application/json' }
+        try {
+          await auth.provisionFirstAdministrator({ name: 'Mailpit Acceptance', email, password: originalPassword })
+          const sent = await auth.handle(new Request(`${origin}/api/auth/email-otp/send-verification-otp`, {
+            method: 'POST', headers, body: JSON.stringify({ email, type: 'sign-in' }),
+          }), '127.0.0.1')
+          expect(sent.status).toBe(200)
+          const otpMessage = await waitForMessage(email, 'Your sign-in code')
+          const otp = /\b\d{6}\b/.exec(otpMessage.Text ?? '')?.[0]
+          expect(otp).toBeTruthy()
+          expect(otpMessage.HTML).toContain(otp!)
+
+          const signedIn = await auth.handle(new Request(`${origin}/api/auth/sign-in/email-otp`, {
+            method: 'POST', headers, body: JSON.stringify({ email, otp }),
+          }), '127.0.0.1')
+          expect(signedIn.status).toBe(200)
+          const resetRequested = await auth.handle(new Request(`${origin}/api/auth/request-password-reset`, {
+            method: 'POST', headers, body: JSON.stringify({ email }),
+          }), '127.0.0.1')
+          expect(resetRequested.status).toBe(200)
+          const recoveryMessage = await waitForMessage(email, 'Reset your password')
+          const href = /href="([^\"]*\/dashboard\/reset-password[^\"]*)"/.exec(recoveryMessage.HTML ?? '')?.[1]?.replaceAll('&amp;', '&')
+          expect(href).toBeTruthy()
+          const token = new URL(href!).searchParams.get('token')
+          expect(token).toBeTruthy()
+
+          const reset = await auth.handle(new Request(`${origin}/api/auth/reset-password`, {
+            method: 'POST', headers, body: JSON.stringify({ token, newPassword: updatedPassword }),
+          }), '127.0.0.1')
+          expect(reset.status).toBe(200)
+          const sessions = await withSessionCount(url, email)
+          expect(sessions).toBe(0)
+
+          const oldPassword = await auth.handle(new Request(`${origin}/api/auth/sign-in/email`, {
+            method: 'POST', headers, body: JSON.stringify({ email, password: originalPassword }),
+          }), '127.0.0.1')
+          expect(oldPassword.status).not.toBe(200)
+          const newPassword = await auth.handle(new Request(`${origin}/api/auth/sign-in/email`, {
+            method: 'POST', headers, body: JSON.stringify({ email, password: updatedPassword }),
+          }), '127.0.0.1')
+          expect(newPassword.status).toBe(200)
+        } finally { await auth.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 60_000)
+})
+
+async function waitForMessage(to: string, subject: string): Promise<{ HTML?: string; Text?: string }> {
+  const api = new URL(mailpitApi!)
+  const messagesUrl = new URL('/api/v1/messages', api)
+  messagesUrl.searchParams.set('limit', '100')
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const response = await fetch(messagesUrl)
+    if (response.ok) {
+      const listing = await response.json() as { messages?: { ID: string; Subject: string; To: { Address: string }[] }[] }
+      const message = listing.messages?.find(item => item.Subject === subject && item.To.some(recipient => recipient.Address.toLowerCase() === to.toLowerCase()))
+      if (message) {
+        const detail = await fetch(new URL(`/api/v1/message/${encodeURIComponent(message.ID)}`, api))
+        if (detail.ok) return await detail.json() as { HTML?: string; Text?: string }
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  throw new Error(`Mailpit did not retain the expected ${subject} message.`)
+}
+
+async function withSessionCount(databaseUrl: string, email: string): Promise<number> {
+  const db = new SQL(databaseUrl, { max: 1 })
+  try {
+    const [row] = await db`SELECT count(*)::int AS count FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE lower(u.email) = ${email}`
+    return Number(row?.count ?? 0)
+  } finally { await db.close() }
+}

@@ -7,7 +7,7 @@ type Action = 'read' | 'write'
 export interface CommentAccess {
   readonly actor: CommentIdentity
   allows(subject: Subject, action: Action, anchor: CommentAnchor): boolean | Promise<boolean>
-  mentionable(subject: Subject, anchor: CommentAnchor): Promise<readonly CommentIdentity[]>
+  mentionable(subject: Subject, anchor: CommentAnchor, query?: string): Promise<readonly CommentIdentity[]>
 }
 
 const documentAnchor = { scope: 'document' } as const
@@ -169,7 +169,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
         if (!(await fieldView(anchor)).valid &&
           !(await store.anchors(subject)).some(item => commentAnchorKey(item.anchor) === commentAnchorKey(anchor))) return missing()
         const term = (query.get('q') ?? '').trim().toLowerCase().slice(0, 100)
-        return { people: (await access.mentionable(subject, anchor)).filter(person => person.name.toLowerCase().includes(term)).slice(0, 10) }
+        return { people: (await access.mentionable(subject, anchor, term)).filter(person => person.name.toLowerCase().includes(term)).slice(0, 10) }
       }
       if (view === 'replies') {
         const thread = await readThread(query.get('thread'))

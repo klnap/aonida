@@ -67,19 +67,22 @@ export function MediaWorkspace(props: Props) {
   const { client, bootstrap, mode, allowedModels, allowedKinds, state, onStateChange, selection, onSelectionChange } = props
   const library = mode === 'library'
   const registry = useContext(WorkspaceMenuActions)
-  const writable = bootstrap.mutationsAllowed === true
   const multiple = mode !== 'single'
   const maxSelection = props.maxSelection ?? Infinity
   const models = bootstrap.models.filter(model => model.upload && (!allowedModels || allowedModels.includes(model.id)))
+  const canDeleteAsset = (asset: MediaIdentity) => bootstrap.mutationsAllowed === true &&
+    bootstrap.models.find(model => model.id === asset.model)?.access?.mediaDelete !== false
   const expressionCollection = state.filterExpression?.every(condition => !condition.join)
     ? state.filterExpression.find(condition => condition.field === 'collection' && condition.operator === 'eq')?.value : undefined
   const collection = models.find(model => model.id === (state.collection ?? expressionCollection))?.id
-  const uploadModels = models.filter(model => !allowedKinds || model.upload!.mimeTypes.some(mime => {
+  const uploadModels = models.filter(model => model.access?.mediaUpload !== false && (!allowedKinds || model.upload!.mimeTypes.some(mime => {
     if (mime === '*/*') return true
     const major = mime.split('/')[0]
     const kind = major === 'image' || major === 'video' || major === 'audio' ? major : 'file'
     return allowedKinds.includes(kind)
-  }))
+  })))
+  const canUpload = bootstrap.mutationsAllowed === true && uploadModels.length > 0
+  const canDeleteAny = bootstrap.mutationsAllowed === true && models.some(model => model.access?.mediaDelete !== false)
   const [uploadOpen, setUploadOpen] = useState(Boolean(props.droppedFiles?.length))
   const [nestedModal, setNestedModal] = useState(false)
   const [inspection, setInspection] = useState<{ asset: MediaCatalogEntry; placement: 'drawer' | 'panel' }>()
@@ -155,14 +158,14 @@ export function MediaWorkspace(props: Props) {
   const inspectorOwnsKeyboard = uploadOpen || nestedModal || inspectorPlacement === 'drawer'
   const [deleteSelection, clearSelection] = usePageActions([
     { id: 'media-delete-selection', label: 'media.delete', icon: icons.action.delete, destructive: true, commandBarShortcut: 'D', requires: 'write',
-      enabled: library && writable && rowsCurrent && selection.size > 0 && !pendingDeletion.length && !deleting && !inspectorOwnsKeyboard,
+      enabled: library && bootstrap.mutationsAllowed === true && [...selection.values()].every(canDeleteAsset) && rowsCurrent && selection.size > 0 && !pendingDeletion.length && !deleting && !inspectorOwnsKeyboard,
       run: () => setPendingDeletion([...selection.values()]) },
     { id: 'media-clear-selection', label: 'media.clearSelection', icon: icons.action.remove, commandBarShortcut: 'Escape',
       enabled: library && selection.size > 0 && !pendingDeletion.length && !deleting && !inspectorOwnsKeyboard,
       run: () => onSelectionChange(new Map()) },
   ], library)
   async function remove() {
-    if (!library || !writable || !rowsCurrent || deletionInFlight.current || pendingDeletion.length === 0) return
+    if (!library || bootstrap.mutationsAllowed !== true || pendingDeletion.some(asset => !canDeleteAsset(asset)) || !rowsCurrent || deletionInFlight.current || pendingDeletion.length === 0) return
     deletionInFlight.current = true
     setDeleting(true)
     setMutationError(undefined)
@@ -213,7 +216,8 @@ export function MediaWorkspace(props: Props) {
   const hasFilters = expression.length > 0
   const instance = useMediaTable({
     docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, definitions, expression,
-    onDelete: writable ? asset => setPendingDeletion([asset]) : undefined,
+    canDelete: canDeleteAsset,
+    onDelete: asset => { if (canDeleteAsset(asset)) setPendingDeletion([asset]) },
     onSort: sort => update('sort', sort),
     onSearch: value => update('q', value.trim() || undefined),
     onFilters: (_next, filterExpression) => {
@@ -244,7 +248,7 @@ export function MediaWorkspace(props: Props) {
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-background px-2 py-1 text-xs text-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[visible=true]:opacity-100" data-visible={!asset.file || asset.kind === 'audio' || asset.kind === 'file'}>
         <span className="block truncate">{asset.filename}</span>
       </div>
-      {library && rowsCurrent && <div className="absolute end-1 top-1 rounded-sm bg-background"><MediaRowActions asset={asset} activate={activate} onDelete={writable ? () => setPendingDeletion([asset]) : undefined} /></div>}
+      {library && rowsCurrent && <div className="absolute end-1 top-1 rounded-sm bg-background"><MediaRowActions asset={asset} activate={activate} onDelete={canDeleteAsset(asset) ? () => setPendingDeletion([asset]) : undefined} /></div>}
     </article>
   }
   const assetsContent = <div className="min-w-0">
@@ -283,7 +287,7 @@ export function MediaWorkspace(props: Props) {
       </div>
   const inspector = activeResolved && inspectorPlacement && <MediaInspector key={mediaKey(activeResolved)} asset={activeResolved} client={client} bootstrap={bootstrap} placement={inspectorPlacement}
         onClose={() => setInspection(undefined)} registerModal={open => { setNestedModal(open); props.onNestedModal?.(open) }}
-        showRecord={library} onDelete={library && writable ? () => setPendingDeletion([activeResolved]) : undefined} />
+        showRecord={library} onDelete={library && canDeleteAsset(activeResolved) ? () => setPendingDeletion([activeResolved]) : undefined} />
   const toolbar = <CollectionToolbar searchLabel={t('media.search')} tableMode={table}
     views={<>
       {!table && <Select size="small" value={state.sort ?? '-createdAt'}
@@ -297,7 +301,7 @@ export function MediaWorkspace(props: Props) {
         <IconButton type="button" size="icon-sm" variant={state.view === 'grid' ? 'default' : 'ghost'} aria-label={t('media.gridView')} aria-pressed={state.view === 'grid'} onClick={() => update('view', 'grid')}><Icon icon={icons.control.gridView} /></IconButton>
         <IconButton type="button" size="icon-sm" variant={table ? 'default' : 'ghost'} aria-label={t('media.listView')} aria-pressed={table} onClick={() => update('view', 'list')}><Icon icon={icons.control.listView} /></IconButton>
       </div>
-      <MediaUploadAction client={client} models={uploadModels} enabled={writable}
+      <MediaUploadAction client={client} models={uploadModels} enabled={canUpload}
         collection={uploadModels.some(model => model.id === collection) ? collection : undefined}
         kinds={allowedKinds} droppedFiles={props.droppedFiles} onOpenChange={setUploadOpen}
         onAssetUploaded={props.onAssetUploaded} onBusyChange={props.onUploadBusy} />
@@ -336,7 +340,7 @@ export function MediaWorkspace(props: Props) {
     {inspector}
     <SelectionCommandBar open={library && !!selection.size && !pendingDeletion.length && !registry?.paletteOpen && !inspectorOwnsKeyboard}
       selectedLabel={outside ? t('media.selectedOffPage', { count: selection.size, offPage: outside }) : t('media.selected', { count: selection.size })}
-      commands={(writable ? [deleteSelection!, clearSelection!] : [clearSelection!]).map(command => ({
+      commands={(canDeleteAny ? [deleteSelection!, clearSelection!] : [clearSelection!]).map(command => ({
         label: command.label, icon: command.icon, destructive: command.destructive, shortcut: command.commandBarShortcut, disabled: command.disabled, action: command.run,
       }))} />
     {mode === 'multiple' && !!selection.size && <p role="status">{outside ? t('media.selectedOffPage', { count: selection.size, offPage: outside }) : t('media.selected', { count: selection.size })}{' '}
@@ -377,7 +381,7 @@ function MediaRowActions({ asset, activate, onDelete }: { asset: MediaCatalogEnt
   </DropdownMenu>
 }
 
-function useMediaTable({ docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, onDelete, onSort, onSearch, definitions, expression, onFilters }: {
+function useMediaTable({ docs, client, models, state, selection, activate, toggle, selectable, library, rowsCurrent, canDelete, onDelete, onSort, onSearch, definitions, expression, onFilters }: {
   docs: readonly MediaCatalogEntry[]
   client: DashboardClient
   models: DashboardBootstrap['models']
@@ -388,6 +392,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
   selectable(asset: MediaCatalogEntry): boolean
   library: boolean
   rowsCurrent: boolean
+  canDelete(asset: MediaIdentity): boolean
   onDelete?: ((asset: MediaCatalogEntry) => void) | undefined
   onSort(sort: MediaViewState['sort']): void
   onSearch(value: string): void
@@ -409,7 +414,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),
     helper.accessor(row => row.file?.size, { id: 'size', header: t('media.size'), enableSorting: true, cell: ({ getValue }) => <span className="block text-end tabular-nums">{getValue() === undefined ? t('common.actions.blank') : formatFileSize(getValue()!, i18n.language)}</span> }),
     helper.accessor('createdAt', { header: t('media.created'), enableSorting: true, cell: ({ getValue }) => new Intl.DateTimeFormat(i18n.language).format(new Date(getValue())) }),
-    ...(library ? [helper.display({ id: 'actions', header: '', size: 52, cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete ? () => onDelete(row.original) : undefined} /> })] : []),
+    ...(library ? [helper.display({ id: 'actions', header: '', size: 52, cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete && canDelete(row.original) ? () => onDelete(row.original) : undefined} /> })] : []),
   ]
   const sort = state.sort ?? '-createdAt'
   return useDataTable({

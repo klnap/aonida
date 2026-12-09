@@ -45,6 +45,38 @@ export default defineConfig({
 
 Model definitions use the exported native `Collection` / `Singleton` contracts. Modules are registered explicitly in `modules`; they can provide models, field types, model extensions and lifecycle hooks. See `starters/default/src/models/` for the starter examples. Application-owned migrations live in `migrations/orm/`. The framework records its initial schema in the same migration history.
 
+## Transactional email
+
+The runtime exposes one provider-independent Email Service. Without an adapter it uses a safe console sink that logs only recipient and subject and reports that it did not deliver the message. Password recovery and email OTP are enabled only when the configured adapter declares delivery capability.
+
+Install the optional SMTP adapter only when SMTP is needed:
+
+```sh
+bun add @aonida/email-smtp
+```
+
+```ts
+import { defineConfig } from '@aonida/cms'
+import { smtpAdapter } from '@aonida/email-smtp'
+
+export default defineConfig({
+  database: { url: process.env.DATABASE_URL! },
+  models: [],
+  email: smtpAdapter({
+    host: process.env.SMTP_HOST!,
+    port: Number(process.env.SMTP_PORT ?? 587),
+    secure: process.env.SMTP_SECURE === '1',
+    requireTLS: process.env.SMTP_REQUIRE_TLS !== '0',
+    auth: { user: process.env.SMTP_USER!, pass: process.env.SMTP_PASSWORD! },
+    from: { name: 'Example CMS', address: process.env.SMTP_FROM! },
+  }),
+})
+```
+
+SMTP credentials stay in server configuration. Port 465 uses implicit TLS by default; other ports require STARTTLS unless `requireTLS: false` is explicitly configured. For local delivery, point the adapter to Mailpit, for example `host: '127.0.0.1', port: 1025, requireTLS: false`, then inspect messages in its web UI. The adapter reports SMTP acceptance, not delivery to a recipient's inbox.
+
+Trusted server runtime code and server modules can send a message with raw HTML/plain text or a React element: `await cms.email.send({ to, subject, html, text })` or `await cms.email.send({ to, subject, react: <MyEmail /> })`. React elements are rendered to HTML and plain text on the server before the provider-neutral message reaches an adapter. Messages require a sender (per-message or `email.from`) and at least one body. The API also supports CC, BCC, reply-to, and bounded in-memory attachments. `cms.email.sendTemplate()` renders the built-in invitation, email OTP, recovery, and set-password messages; `email.brandName`, `logoUrl`, `defaultLocale`, `resolveLocale`, `translations`, and kind-specific React component `templates` configure branding, localization, and overrides. Email delivery is direct and synchronous; it does not depend on the job system. Keep email components and `cms.email` in server-only modules.
+
 Use `bun run aonida migration:create <name>` to generate a reviewed migration, `bun run aonida migrate` to apply it and `bun run aonida migration:status` to inspect migration state. `bun run aonida types:generate [output-file]` generates Content API types from the configured models.
 
 ## Dashboard and application extensions
@@ -134,7 +166,7 @@ Multi-document editorial changes use the native Content Releases workspace and r
 
 The native Content Calendar projects publication schedules, window boundaries and scheduled Content Releases into month, week and agenda views. It does not own scheduling state. See [Content Calendar](docs/content-calendar.md) for range queries, timezone behavior and authorization integration requirements.
 
-Use a scoped key from **Account → Access tokens** in `AONIDA_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
+Use a scoped Secret Key from **Account → API Keys** in `AONIDA_API_KEY` for Management and local MCP commands. Publishable Keys are public identifiers for Content API clients. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
 
 ```sh
 bun run aonida management --help
@@ -162,7 +194,7 @@ const client = createClient<ContentSchema>({ url: 'http://127.0.0.1:4173', local
 const articles = await client.find({ collection: 'articles', select: { title: true } })
 ```
 
-Public reads use the published representation and honor explicit grants on models and fields. Pagination and Content API errors use the same contract in the SDK and the HTTP API.
+Public reads use the published representation and honor explicit grants on models and fields. Pagination and Content API errors use the same contract in the SDK and the HTTP API. The Content API accepts anonymous reads by default for compatibility; set `contentAPI.anonymous: false` to require an API key. Anonymous access never overrides a supplied invalid key. Publishable Keys (`pk_`) narrow explicitly public model, field, operation, query-capability and locale grants. Secret Keys (`sk_`) are confidential machine principals for Management API operations and authorized integrations. Both are stored in the existing Better Auth API-key table, disclose their full value once, and retain independent expiry, revocation and rotation.
 
 ## Maintainer workspace
 

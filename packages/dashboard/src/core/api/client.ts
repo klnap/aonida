@@ -1,7 +1,7 @@
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import type { TranslationSuggestion } from '@aonida/backend/browser'
 import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
-import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@aonida/backend/browser'
+import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/backend/browser'
 import type { Permission } from '@aonida/backend/browser'
 import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from '@aonida/backend/dashboard-contract'
 import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/backend/dashboard-contract'
@@ -16,7 +16,7 @@ import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdent
 import type { MediaRendition } from '@aonida/backend/media'
 import type { MediaRecipe } from '@aonida/backend/media'
 import type { UploadTransfer } from '@aonida/backend/browser'
-import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardField, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
 import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/browser'
 import type { ModelLocalePolicy } from '@aonida/backend/browser'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/backend/browser'
@@ -210,9 +210,23 @@ export class DashboardClient {
 
   /** With `oauthQuery` (the signed query of a pending connection request) sign-in resumes that request; the result then carries the next URL. */
   signIn(email: string, password: string, oauthQuery?: string): Promise<unknown> { return this.#auth('/sign-in/email', 'POST', { email, password, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) }) }
+  sendSignInCode(email: string): Promise<unknown> { return this.#auth('/email-otp/send-verification-otp', 'POST', { email, type: 'sign-in' }) }
+  signInWithCode(email: string, otp: string): Promise<unknown> { return this.#auth('/sign-in/email-otp', 'POST', { email, otp }) }
   signOut(): Promise<unknown> { return this.#auth('/sign-out', 'POST', {}) }
   requestPasswordReset(email: string): Promise<unknown> { return this.#auth('/request-password-reset', 'POST', { email }) }
   resetPassword(token: string, newPassword: string): Promise<unknown> { return this.#auth('/reset-password', 'POST', { token, newPassword }) }
+  async acceptInvitation(input: { token: string; firstName: string; lastName: string; password: string }): Promise<void> {
+    let response: Response
+    try {
+      response = await this.fetcher(`${this.#baseUrl.replace(/\/admin$/, '')}/invitations/accept`, {
+        method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(input),
+      })
+    } catch { throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => undefined)
+      throw new DashboardRequestError(response.status, isRecord(payload) && isString(payload.code) ? payload.code : 'HTTP_ERROR', isRecord(payload) && isString(payload.message) ? payload.message : `HTTP ${response.status}`)
+    }
+  }
   changePassword(currentPassword: string, newPassword: string): Promise<unknown> { return this.#auth('/change-password', 'POST', { currentPassword, newPassword, revokeOtherSessions: true }) }
   async listSessions(): Promise<readonly AccountSession[]> {
     const [sessions, current] = await Promise.all([this.#auth<unknown>('/list-sessions', 'GET'), this.#auth<unknown>('/get-session', 'GET')])
@@ -225,6 +239,144 @@ export class DashboardClient {
   revokeSession(token: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token }) }
   revokeOtherSessions(): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', {}) }
 
+  getOwnProfile(signal?: AbortSignal): Promise<AccountProfile> {
+    return this.#request('/management/v1/account/profile', signal, (value): value is { contractVersion: 1; profile: AccountProfile } =>
+      isRecord(value) && value.contractVersion === 1 && isAccountProfile(value.profile)).then(result => result.profile)
+  }
+  updateOwnProfile(input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccountProfile> {
+    return this.#mutation('/management/v1/account/profile', 'PUT', input,
+      (value): value is { contractVersion: 1; profile: AccountProfile } => isRecord(value) && value.contractVersion === 1 && isAccountProfile(value.profile)).then(result => result.profile)
+  }
+
+  listAccessUsers(input: { query?: string; status?: 'active' | 'inactive'; roleId?: string; roleAssignment?: 'direct' | 'effective'; teamId?: string; withoutTeams?: boolean; page: number; limit: number }, signal?: AbortSignal): Promise<AccessUserList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    if (input.status) params.set('status', input.status)
+    if (input.roleId) params.set('roleId', input.roleId)
+    if (input.roleAssignment) params.set('roleAssignment', input.roleAssignment)
+    if (input.teamId) params.set('teamId', input.teamId)
+    if (input.withoutTeams) params.set('withoutTeams', 'true')
+    return this.#request(`/management/v1/access/users?${params}`, signal, isAccessUserList)
+  }
+  listAccessRoles(signal?: AbortSignal): Promise<readonly AccessRole[]> {
+    return this.#request('/management/v1/access/roles', signal, (value): value is { contractVersion: 1; roles: readonly AccessRole[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
+  }
+  listAccessTeams(input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/teams?${params}`, signal, isAccessTeamList)
+  }
+  createAccessTeam(input: { name: string; description: string }): Promise<AccessTeam> {
+    return this.#mutation('/management/v1/access/teams', 'POST', input,
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+  }
+  updateAccessTeam(id: string, input: { name: string; description: string; expectedVersion: number }): Promise<AccessTeam> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+  }
+  deleteAccessTeam(id: string): Promise<void> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id).then(() => {})
+  }
+  listAccessTeamMembers(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamMemberList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/teams/${encodeURIComponent(id)}/members?${params}`, signal, isAccessTeamMemberList)
+  }
+  listAccessTeamCandidates(input: { query?: string; limit?: number } = {}, signal?: AbortSignal): Promise<readonly AccessTeamMember[]> {
+    const params = new URLSearchParams({ limit: String(input.limit ?? 50) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/team-users?${params}`, signal, (value): value is { contractVersion: 1; users: readonly AccessTeamMember[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessTeamMember)).then(result => result.users)
+  }
+  changeAccessTeamMembers(id: string, input: { addUserIds: readonly string[]; removeUserIds: readonly string[] }): Promise<void> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}/members`, 'PUT', input,
+      (value): value is { contractVersion: 1; teamId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.teamId === id && value.updated === true).then(() => {})
+  }
+  listAccessTeamRoles(id: string, signal?: AbortSignal): Promise<readonly AccessRole[]> {
+    return this.#request(`/management/v1/access/teams/${encodeURIComponent(id)}/roles`, signal, (value): value is { contractVersion: 1; teamId: string; roles: readonly AccessRole[] } =>
+      isRecord(value) && value.contractVersion === 1 && value.teamId === id && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
+  }
+  listAssignableTeamRoles(signal?: AbortSignal): Promise<readonly AccessRole[]> {
+    return this.#request('/management/v1/access/team-role-options', signal, (value): value is { contractVersion: 1; roles: readonly AccessRole[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
+  }
+  changeAccessTeamRoles(id: string, input: { addRoleIds: readonly string[]; removeRoleIds: readonly string[] }): Promise<void> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}/roles`, 'PUT', input,
+      (value): value is { contractVersion: 1; teamId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.teamId === id && value.updated === true).then(() => {})
+  }
+  listAccessRoleTeams(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/roles/${encodeURIComponent(id)}/teams?${params}`, signal, isAccessTeamList)
+  }
+  listAccessUserTeams(userId: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/teams?${params}`, signal, isAccessTeamList)
+  }
+  changeAccessUserTeams(userId: string, input: { addTeamIds: readonly string[]; removeTeamIds: readonly string[] }): Promise<void> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/teams`, 'PUT', input,
+      (value): value is { contractVersion: 1; userId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.userId === userId && value.updated === true).then(() => {})
+  }
+  listAccessPermissions(signal?: AbortSignal): Promise<readonly AccessPermission[]> {
+    return this.#request('/management/v1/access/permissions', signal, (value): value is { contractVersion: 1; permissions: readonly AccessPermission[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.permissions) && value.permissions.every(isAccessPermission)).then(result => result.permissions)
+  }
+  createAccessRole(input: { name: string; description: string; permissions: readonly string[] }): Promise<AccessRole> {
+    return this.#mutation('/management/v1/access/roles', 'POST', input,
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+  }
+  updateAccessRole(id: string, input: { name: string; description: string; permissions: readonly string[]; expectedVersion: number }): Promise<AccessRole> {
+    return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; role: AccessRole } => isRecord(value) && value.contractVersion === 1 && isAccessRole(value.role)).then(result => result.role)
+  }
+  deleteAccessRole(id: string): Promise<unknown> {
+    return this.#mutation(`/management/v1/access/roles/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
+  }
+  replaceUserRoles(userId: string, roleIds: readonly string[]): Promise<unknown> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/roles`, 'PUT', { roleIds },
+      (value): value is { contractVersion: 1; userId: string } => isRecord(value) && value.contractVersion === 1 && value.userId === userId)
+  }
+  changeUsersDirectRoles(input: { userIds: readonly string[]; addRoleIds: readonly string[]; removeRoleIds: readonly string[] }): Promise<void> {
+    return this.#mutation('/management/v1/access/users/roles/bulk', 'PUT', input,
+      (value): value is { contractVersion: 1; updated: true } => isRecord(value) && value.contractVersion === 1 && value.updated === true).then(() => undefined)
+  }
+  changeUserMemberships(input: { add: readonly { userId: string; teamId: string }[]; remove: readonly { userId: string; teamId: string }[] }): Promise<void> {
+    return this.#mutation('/management/v1/access/memberships/bulk', 'PUT', input,
+      (value): value is { contractVersion: 1; updated: true } => isRecord(value) && value.contractVersion === 1 && value.updated === true).then(() => undefined)
+  }
+  setUserStatus(userId: string, expectedVersion: number, status: 'active' | 'inactive'): Promise<AccessUser> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/status`, 'PUT', { expectedVersion, status },
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+  }
+  updateAccessUser(userId: string, input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccessUser> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; user: AccessUser } => isRecord(value) && value.contractVersion === 1 && isAccessUser(value.user)).then(result => result.user)
+  }
+  listAccessInvitations(status: AccessInvitation['status'] = 'pending', signal?: AbortSignal): Promise<AccessInvitationList> {
+    const params = new URLSearchParams({ status, page: '1', limit: '100' })
+    return this.#request(`/management/v1/access/invitations?${params}`, signal, isAccessInvitationList)
+  }
+  createAccessInvitation(input: { email: string; roleIds?: readonly string[]; teamIds?: readonly string[]; expiresInDays: number }): Promise<AccessInvitation> {
+    return this.#mutation('/management/v1/access/invitations', 'POST', input,
+      (value): value is { contractVersion: 1; invitation: AccessInvitation } => isRecord(value) && value.contractVersion === 1 && isAccessInvitation(value.invitation)).then(result => result.invitation)
+  }
+  revokeAccessInvitation(id: string): Promise<void> {
+    return this.#mutation(`/management/v1/access/invitations/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; id: string; revoked: true } => isRecord(value) && value.contractVersion === 1 && value.id === id && value.revoked === true).then(() => undefined)
+  }
+  listAccessUserSessions(userId: string, signal?: AbortSignal): Promise<readonly AccessUserSession[]> {
+    return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/sessions`, signal,
+      (value): value is { contractVersion: 1; sessions: readonly AccessUserSession[] } => isRecord(value) && value.contractVersion === 1 && Array.isArray(value.sessions) && value.sessions.every(isAccessUserSession)).then(result => result.sessions)
+  }
+  revokeAccessUserSession(userId: string, sessionId: string): Promise<boolean> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionId)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; userId: string; sessionId: string; revoked: boolean } => isRecord(value) && value.contractVersion === 1 && value.userId === userId && value.sessionId === sessionId && typeof value.revoked === 'boolean').then(result => result.revoked)
+  }
+
   listCredentials(): Promise<readonly ManagementCredential[]> {
     return this.#request('/management/v1/credentials', undefined, (value): value is ManagementCredentialListResponse => isRecord(value) && Array.isArray(value.credentials)).then(result => result.credentials)
   }
@@ -233,6 +385,12 @@ export class DashboardClient {
   }
   revokeCredential(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/revoke`, 'POST', {}, (value): value is { revoked: true } => isRecord(value) && value.revoked === true)
+  }
+  updateCredential(id: string, input: ManagementCredentialUpdateInput): Promise<ManagementCredentialUpdateResponse> {
+    return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}`, 'PATCH', input, (value): value is ManagementCredentialUpdateResponse => isRecord(value) && isRecord(value.credential))
+  }
+  rotateCredential(id: string): Promise<ManagementCredentialRotateResponse> {
+    return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/rotate`, 'POST', {}, (value): value is ManagementCredentialRotateResponse => isRecord(value) && isRecord(value.credential) && isString(value.secret))
   }
 
   listApplications(): Promise<ManagementApplicationListResponse> {
@@ -879,6 +1037,65 @@ export class DashboardClient {
   }
 }
 
+interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccessTeam { id: string; name: string; description: string; memberCount: number; version: number; createdAt: string; updatedAt: string }
+interface AccessTeamMember { userId: string; name: string; email: string; status: 'active' | 'inactive' }
+interface AccessTeamList { contractVersion: 1; teams: readonly AccessTeam[]; total: number; page: number; limit: number }
+interface AccessTeamMemberList { contractVersion: 1; members: readonly AccessTeamMember[]; total: number; page: number; limit: number }
+interface AccessUserRoleAssignment { role: AccessRole; direct: boolean; teams: readonly { id: string; name: string }[] }
+interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; teamMemberships: readonly {id:string;name:string}[]; effectiveRoleAssignments: readonly AccessUserRoleAssignment[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccountProfile { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; version: number }
+interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
+interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; teamIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string | null; acceptedAt: string | null }
+interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
+interface AccessUserSession { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
+function isAccessUserSession(value: unknown): value is AccessUserSession {
+  return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.expiresAt) && (value.ipAddress === null || isString(value.ipAddress)) && (value.userAgent === null || isString(value.userAgent))
+}
+function isAccessInvitation(value: unknown): value is AccessInvitation {
+  return isRecord(value) && isString(value.id) && isString(value.email) && Array.isArray(value.roleIds) && value.roleIds.every(isString) && Array.isArray(value.teamIds) && value.teamIds.every(isString) &&
+    ['pending', 'accepted', 'expired', 'revoked'].includes(String(value.status)) && isString(value.expiresAt) && isString(value.createdAt) && (value.createdBy === null || isString(value.createdBy)) && (value.acceptedAt === null || isString(value.acceptedAt))
+}
+function isAccessInvitationList(value: unknown): value is AccessInvitationList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.invitations) && value.invitations.every(isAccessInvitation) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
+interface AccessPermission { id: string; resource: string; action: string; label: string | Record<string, string>; group: string; protected?: boolean }
+function isAccessPermission(value: unknown): value is AccessPermission {
+  return isRecord(value) && isString(value.id) && isString(value.resource) && isString(value.action) &&
+    (isString(value.label) || isRecord(value.label) && Object.values(value.label).every(isString)) && isString(value.group) && (value.protected === undefined || typeof value.protected === 'boolean')
+}
+function isAccessRole(value: unknown): value is AccessRole {
+  return isRecord(value) && isString(value.id) && isString(value.name) && isString(value.description) && Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessTeam(value: unknown): value is AccessTeam {
+  return isRecord(value) && isString(value.id) && isString(value.name) && isString(value.description) && isNumber(value.memberCount) &&
+    isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessTeamMember(value: unknown): value is AccessTeamMember {
+  return isRecord(value) && isString(value.userId) && isString(value.name) && isString(value.email) && (value.status === 'active' || value.status === 'inactive')
+}
+function isAccessTeamList(value: unknown): value is AccessTeamList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.teams) && value.teams.every(isAccessTeam) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
+function isAccessTeamMemberList(value: unknown): value is AccessTeamMemberList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.members) && value.members.every(isAccessTeamMember) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
+function isAccessUser(value: unknown): value is AccessUser {
+  return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&
+    isRecord(value.profile) && (value.status === 'active' || value.status === 'inactive') && typeof value.owner === 'boolean' && Array.isArray(value.roles) && value.roles.every(isAccessRole) &&
+    Array.isArray(value.teamMemberships) && value.teamMemberships.every((team: unknown) => isRecord(team) && isString(team.id) && isString(team.name)) &&
+    Array.isArray(value.effectiveRoleAssignments) && value.effectiveRoleAssignments.every((assignment: unknown) => isRecord(assignment) && isAccessRole(assignment.role) && typeof assignment.direct === 'boolean' && Array.isArray(assignment.teams) && assignment.teams.every((team: unknown) => isRecord(team) && isString(team.id) && isString(team.name))) &&
+    Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccountProfile(value: unknown): value is AccountProfile {
+  return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) &&
+    isString(value.firstName) && isString(value.lastName) && isRecord(value.profile) && Number.isSafeInteger(value.version) && Number(value.version) > 0
+}
+function isAccessUserList(value: unknown): value is AccessUserList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&
+    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
+
 function isErrorBody(value: unknown): value is DashboardErrorBody {
   if (typeof value !== 'object' || value === null || !('error' in value)) return false
   const error = value.error
@@ -937,7 +1154,9 @@ function isNumber(value: unknown): value is number { return typeof value === 'nu
 function optionalNumber(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isNumber(value[key])) }
 function optionalString(value: Record<string, unknown>, keys: readonly string[]): boolean { return keys.every(key => value[key] === undefined || isString(value[key])) }
 function isTranslation(value: unknown): value is { readonly locale: string; readonly localeId: string } { return isRecord(value) && isString(value.locale) && isString(value.localeId) }
-function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) }
+function isDocument(value: unknown): boolean { return isRecord(value) && isString(value.id) && isString(value.createdAt) && isString(value.updatedAt) &&
+  (value.recordCapabilities === undefined || isRecordCapabilities(value.recordCapabilities)) }
+function isRecordCapabilities(value: unknown): boolean { return isRecord(value) && ['update', 'delete', 'restore', 'publish', 'unpublish'].every(key => typeof value[key] === 'boolean') }
 function isMediaMetadata(value: unknown): value is DashboardMediaMetadata { return isRecord(value) && isString(value.contentType) && isString(value.filename) && isNumber(value.size) && isString(value.createdAt) && ['image', 'video', 'audio', 'file'].includes(String(value.kind)) && optionalNumber(value, ['width', 'height', 'duration', 'orientation', 'rotation', 'trackCount']) && optionalString(value, ['format', 'videoCodec', 'audioCodec']) }
 function isMediaRendition(value: unknown): value is MediaRendition {
   return isRecord(value) && isString(value.model) && isString(value.id) && isString(value.renditionId) &&
@@ -1052,7 +1271,8 @@ function isCheckpointResponse(value: unknown): value is CheckpointResponse {
 
 function isAuthenticationEnvelope(value: unknown): value is { authentication: AuthenticationState; projectInitialized: boolean; setupAvailable: boolean } {
   return isRecord(value) && !('models' in value) && isRecord(value.authentication) && isString(value.authentication.status) &&
-    typeof value.authentication.recovery === 'boolean' && typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
+    typeof value.authentication.recovery === 'boolean' && typeof value.authentication.emailOtp === 'boolean' &&
+    typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean'
 }
 
 function isBootstrap(value: unknown): value is DashboardBootstrap {

@@ -3,16 +3,17 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardModel } from '@aonida/backend/dashboard-contract'
 
 export function modelInPerspective(model: DashboardModel, stage: 'draft' | 'published'): boolean {
-  return stage === 'draft' || model.publishing
+  return model.access?.read !== false && (stage === 'draft' || model.publishing && model.access?.published !== false)
 }
 
 export function workspaceAccess(models: readonly DashboardModel[], stage: 'draft' | 'published') {
   const available = models.filter(model => modelInPerspective(model, stage))
+  const roleScoped = available.some(model => model.access !== undefined)
   return {
     models: available,
     media: available.some(model => model.upload),
-    health: available.some(model => !model.upload),
-    trash: stage === 'draft' && available.some(supportsTrash),
+    health: !roleScoped && available.some(model => !model.upload),
+    trash: stage === 'draft' && available.some(model => model.access ? model.access.trash : supportsTrash(model)),
   }
 }
 

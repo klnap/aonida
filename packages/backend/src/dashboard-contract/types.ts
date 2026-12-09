@@ -149,6 +149,7 @@ export interface DashboardField {
   readonly localized: boolean
   readonly required: boolean
   readonly trackChanges?: boolean
+  readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean
   readonly defaultValue?: import('../types.js').JsonValue
   readonly label?: string
@@ -193,6 +194,7 @@ export interface DashboardModel {
   readonly localePolicy?: ModelLocalePolicy
   readonly effectiveLocales?: readonly string[]
   readonly publishing: boolean
+  readonly contentPublic?: boolean
   readonly description?: string
   readonly labels?: { readonly singular: string; readonly plural: string }
   readonly upload?: { readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }
@@ -203,6 +205,8 @@ export interface DashboardModel {
   readonly orderable?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
   readonly inverseRelations?: readonly { readonly name: string; readonly model: string; readonly field: string }[]
+  /** Server-derived human capabilities. Omitted for the protected Owner and legacy browser fixtures. */
+  readonly access?: { readonly read: boolean; readonly create: boolean; readonly update: boolean; readonly trash: boolean; readonly publication: boolean; readonly unpublish?: boolean; readonly discard?: boolean; readonly published: boolean; readonly revisions: boolean; readonly revisionRestore?: boolean; readonly mediaUpload?: boolean; readonly mediaDelete?: boolean; readonly mediaUsage?: boolean }
 }
 
 export interface HierarchyPlacement {
@@ -226,6 +230,10 @@ export interface HierarchySnapshot {
 export interface DashboardBootstrap {
   readonly dashboardI18n?: DashboardI18nResources
   readonly authentication?: AuthenticationState
+  /** True only when the authenticated human has the protected Owner grant. */
+  readonly administrator?: boolean
+  /** Current native grants for this human, used only to present permission-gated Dashboard destinations. */
+  readonly permissions?: readonly string[]
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
   readonly serverMediaProcessing?: boolean
@@ -262,6 +270,16 @@ export interface DashboardDocument {
   readonly publishedAt?: string
   readonly hasLocalizedChanges?: boolean
   readonly hasSharedChanges?: boolean
+  /** Server-evaluated record-level actions for this exact document and request context. */
+  readonly recordCapabilities?: DashboardRecordCapabilities
+}
+
+export interface DashboardRecordCapabilities {
+  readonly update: boolean
+  readonly delete: boolean
+  readonly restore: boolean
+  readonly publish: boolean
+  readonly unpublish: boolean
 }
 
 export interface DashboardFindResult {
@@ -378,6 +396,8 @@ export interface AuthenticationState {
   readonly status: 'authenticated' | 'signed-out' | 'setup-required' | 'forbidden' | 'unavailable'
   /** Password recovery by email is configured. Without it no recovery controls are shown. */
   readonly recovery: boolean
+  /** Sign-in email codes are configured with a delivering adapter. */
+  readonly emailOtp: boolean
   readonly minPasswordLength: number
   readonly account?: { readonly name: string; readonly email: string }
 }

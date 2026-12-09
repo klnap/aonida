@@ -75,6 +75,9 @@ import { useDashboardProductivity } from '../core/workspace/dashboard-productivi
 import type { WorkspaceDestination, WorkspaceNavigationEntry } from '../core/workspace/dashboard-productivity.js'
 import { workspacePreferenceScope } from '../core/workspace/workspace-preferences.js'
 import { AccountSettings } from '../modules/account/account-settings.js'
+import { AccessManagement } from '../modules/access/access-management.js'
+import { AccessTokens } from '../modules/account/access-tokens.js'
+import { TeamsManagement } from '../modules/access/teams-management.js'
 import { AuthenticationFlow } from '../modules/authentication/authentication-screens.js'
 import { OAuthConsent } from '../modules/authentication/oauth-consent.js'
 import { LocalesSettings } from '../modules/localization/locales-settings.js'
@@ -262,6 +265,9 @@ const noExtensions: readonly DashboardExtension[] = []
 const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const noPages: readonly DashboardPage[] = []
 const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', icon: dashboardIcons.navigation.account, component: AccountSettings }
+const accessPage: DashboardPage = { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement, settings: { group: 'access', order: 10 } }
+const teamsPage: DashboardPage = { id: 'access-teams', path: '/settings/access/teams', label: 'Teams', labelKey: 'settings.teams.title', icon: dashboardIcons.navigation.account, component: TeamsManagement, settings: { group: 'access', order: 20 } }
+const apiKeysPage: DashboardPage = { id: 'access-api-keys', path: '/settings/access/api-keys', label: 'API Keys', labelKey: 'account.tokens.title', icon: dashboardIcons.navigation.tokens, component: AccessTokens, settings: { group: 'access', order: 30 } }
 const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
   icon: dashboardIcons.localization.language, component: LocalesSettings, settings: { group: 'general' },

@@ -12,6 +12,7 @@ export type IntegrityOperation = 'publish' | 'publish-all' | 'unpublish' | 'tras
 export interface ImpactInput extends IntegrityTarget {
   readonly operation: IntegrityOperation
   readonly includeShared?: boolean
+  readonly context?: OperationContext
 }
 export interface IntegrityIssue extends FieldIssue {
   readonly severity: 'blocking' | 'warning'
@@ -42,6 +43,7 @@ export interface TrashEntry {
   readonly trashedAt: string
   readonly actorId?: string
   readonly version?: number
+  readonly recordCapabilities?: { readonly update: boolean; readonly delete: boolean; readonly restore: boolean; readonly publish: boolean; readonly unpublish: boolean }
 }
 
 export interface RestoreTrashInput extends IntegrityTarget {

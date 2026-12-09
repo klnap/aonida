@@ -9,7 +9,7 @@ compatibility: Needs a running aonida application and either its local aonida MC
 
 aonida. is a code-first headless CMS. Content models are defined in code; you manage **content** and **runtime configuration** (locales, locale policies) through the Management API, exposed as MCP tools (`aonida mcp`) and the `aonida` CLI. Never use the database, the browser UI or direct HTTP.
 
-This skill operates a configured aonida application, including the reference Playground. Invoke the project-local CLI with `bun run aonida ...`; local MCP targets the loopback Management API. The Management API requires a signed-in administrator or a scoped machine credential (`AONIDA_API_KEY`, issued under Account > Access tokens). Your credential decides what you may do: 401 means it is missing, invalid, expired or revoked, 403 means it lacks that permission, model or locale. Report either to the user; never look for a way around it, and never ask to be given a broader one than the task needs.
+This skill operates a configured aonida application, including the reference Playground. Invoke the project-local CLI with `bun run aonida ...`; local MCP targets the loopback Management API. The Management API requires a signed-in administrator or a scoped Secret Key (`AONIDA_API_KEY`, issued under Account > API Keys). The key decides what you may do: 401 means it is missing, invalid, expired or revoked, 403 means it lacks that permission, model, field or locale. Report either to the user; never look for a way around it, and never ask to be given a broader one than the task needs.
 
 ## Remote MCP
 

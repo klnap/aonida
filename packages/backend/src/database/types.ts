@@ -159,7 +159,7 @@ export interface StoredTrashEntry extends DocumentReference {
 export interface DatabaseContentIntegrity {
   lock(input: DocumentReference, exclusive: boolean): Promise<void>
   pageIds(input: { readonly model: string; readonly after?: string; readonly limit: number; readonly includeTrash?: boolean }): Promise<readonly string[]>
-  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
+  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
   markTrash(input: StoredTrashEntry): Promise<void>
   clearTrash(input: DocumentReference): Promise<void>
   readTrashed(input: DocumentReference): Promise<LifecycleDocumentSnapshot | null>
@@ -180,6 +180,8 @@ export interface DatabaseOperations {
   readonly integrity?: DatabaseContentIntegrity
   createDocument(input: { readonly model: string; readonly id: string; readonly data: DocumentData }): Promise<DocumentReference>
   getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
+  /** Lock the logical record for policy-checked mutations in the active transaction. */
+  lockDocument?(input: DocumentReference): Promise<void>
   updateDocument(input: DocumentReference & { readonly data: DocumentData }): Promise<StoredDocument>
   createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
   getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
@@ -539,12 +541,109 @@ export interface AccessRoleMember {
   readonly email: string
 }
 
+export interface AccessTeamRecord {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly memberCount: number
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AccessTeamMember {
+  readonly userId: string
+  readonly name: string
+  readonly email: string
+  readonly status: 'active' | 'inactive'
+}
+
+export interface AccessTeamReference { readonly id: string; readonly name: string }
+export interface AccessUserTeamAssignment { readonly userId: string; readonly teamId: string }
+export interface AccessUserRoleAssignment {
+  readonly role: AccessRoleRecord
+  readonly direct: boolean
+  readonly teams: readonly AccessTeamReference[]
+}
+
+export interface AccessTeamListQuery {
+  readonly query?: string
+  readonly page: number
+  readonly limit: number
+}
+
+export interface AccessTeamMemberListQuery extends AccessTeamListQuery { readonly teamId: string }
+export interface AccessUserTeamListQuery extends AccessTeamListQuery { readonly userId: string }
+export interface AccessRoleTeamListQuery extends AccessTeamListQuery { readonly roleId: string }
+
+export interface AccessTeamListResult { readonly teams: readonly AccessTeamRecord[]; readonly total: number }
+export interface AccessTeamMemberListResult { readonly members: readonly AccessTeamMember[]; readonly total: number }
+export interface AccessTeamRoleChangeInput {
+  readonly teamId: string
+  readonly addRoleIds: readonly string[]
+  readonly removeRoleIds: readonly string[]
+  readonly actorId: string
+  readonly registeredPermissionIds: readonly string[]
+  readonly protectedPermissionIds: readonly string[]
+}
+export type AccessTeamRoleChangeResult = 'updated' | 'team-not-found' | 'role-not-found' | 'forbidden'
+
+export type AccessTeamMembershipResult = 'updated' | 'team-not-found' | 'user-not-found'
+
 export interface AccessUserState {
   readonly userId: string
   readonly status: 'active' | 'inactive'
   readonly owner: boolean
   readonly roles: readonly AccessRoleRecord[]
+  /** All team memberships, including teams that do not provide roles. */
+  readonly teamMemberships: readonly AccessTeamReference[]
+  /** Unique effective role identities with their direct and team assignment sources. */
+  readonly effectiveRoleAssignments: readonly AccessUserRoleAssignment[]
 }
+
+export interface AccessUserRecord extends AccessUserState {
+  readonly email: string
+  readonly name: string
+  readonly firstName: string
+  readonly lastName: string
+  readonly profile: Readonly<Record<string, JsonValue>>
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AccessUserListQuery {
+  readonly query?: string
+  readonly status?: 'active' | 'inactive'
+  readonly roleId?: string
+  readonly roleAssignment?: 'direct' | 'effective'
+  readonly teamId?: string
+  readonly withoutTeams?: boolean
+  readonly page: number
+  readonly limit: number
+}
+
+export interface AccessUserListResult {
+  readonly users: readonly AccessUserRecord[]
+  readonly total: number
+}
+
+/** Least-privilege identity data for server-side mentions and notification delivery. */
+export interface ActiveAccessUser { readonly id: string; readonly name: string; readonly email: string }
+
+export type AccessInvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked'
+export interface AccessInvitationRecord {
+  readonly id: string
+  readonly email: string
+  readonly status: AccessInvitationStatus
+  readonly roleIds: readonly string[]
+  readonly teamIds: readonly string[]
+  readonly expiresAt: string
+  readonly createdAt: string
+  readonly createdBy: string | null
+  readonly acceptedAt: string | null
+}
+export interface AccessInvitationList { readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }
 
 /** Database-neutral RBAC storage. These methods never resolve authentication credentials or sessions. */
 export interface AccessControlDatabaseOperations {
@@ -555,7 +654,32 @@ export interface AccessControlDatabaseOperations {
   deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
   getUserAuthorization(userId: string): Promise<AccessUserState | null>
-  replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found'>
+  getUserProfile(userId: string): Promise<AccessUserRecord | null>
+  listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
+  listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>
+  listInvitations(query: { readonly page: number; readonly limit: number; readonly status?: AccessInvitationStatus }): Promise<AccessInvitationList>
+  createInvitation(input: { readonly id: string; readonly email: string; readonly roleIds: readonly string[]; readonly teamIds: readonly string[]; readonly tokenDigest: Uint8Array; readonly expiresAt: string; readonly actorId: string }): Promise<AccessInvitationRecord | 'user-exists' | 'role-not-found' | 'team-not-found'>
+  inspectInvitation(tokenDigest: Uint8Array): Promise<AccessInvitationRecord | null>
+  revokeInvitation(id: string): Promise<'revoked' | 'not-found' | 'not-pending'>
+  acceptInvitation(input: { readonly tokenDigest: Uint8Array; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord | 'invalid' | 'role-not-found' | 'team-not-found' | 'already-accepted'>
+  updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner'>
+  updateOwnUserProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }): Promise<AccessUserRecord | 'conflict' | 'not-found'>
+  setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
+  replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
+  changeUserRoleAssignments(input: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'user-not-found' | 'role-not-found' | 'protected-owner'>
+  changeUserMemberships(input: { readonly add: readonly AccessUserTeamAssignment[]; readonly remove: readonly AccessUserTeamAssignment[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<'updated' | 'team-not-found' | 'user-not-found' | 'forbidden'>
+  listTeams(query: AccessTeamListQuery): Promise<AccessTeamListResult>
+  createTeam(input: { readonly id: string; readonly name: string; readonly description: string }): Promise<AccessTeamRecord>
+  updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description: string }): Promise<AccessTeamRecord | 'conflict' | 'not-found'>
+  deleteTeam(id: string): Promise<'deleted' | 'not-found' | 'pending-invitation'>
+  listTeamMembers(query: AccessTeamMemberListQuery): Promise<AccessTeamMemberListResult>
+  listTeamCandidates(input: { readonly query?: string; readonly limit: number }): Promise<readonly AccessTeamMember[]>
+  listTeamRoles(teamId: string): Promise<readonly AccessRoleRecord[] | null>
+  listRoleTeams(query: AccessRoleTeamListQuery): Promise<AccessTeamListResult | 'role-not-found'>
+  changeTeamRoles(input: AccessTeamRoleChangeInput): Promise<AccessTeamRoleChangeResult>
+  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<AccessTeamMembershipResult | 'forbidden'>
+  listUserTeams(query: AccessUserTeamListQuery): Promise<AccessTeamListResult | 'user-not-found'>
+  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<AccessTeamMembershipResult | 'forbidden'>
 }
 
 export interface MigrationStatus {
@@ -645,8 +769,8 @@ export interface MediaRenditionRecord extends DocumentReference {
 
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
-  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number }): Promise<import('../media/catalog.js').MediaCatalogPage>
-  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number }): Promise<import('../media/catalog.js').MediaUsagePage>
+  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<import('../media/catalog.js').MediaCatalogPage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<import('../media/catalog.js').MediaUsagePage>
   invalidateIndex(): Promise<void>
   lockIndex(): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>
@@ -665,6 +789,6 @@ export interface DatabaseMediaOperations {
   listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
   listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
   removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
-  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; limit: number; offset: number }): Promise<readonly string[]>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
   listAssets(): Promise<readonly DocumentReference[]>
 }

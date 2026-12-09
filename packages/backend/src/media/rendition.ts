@@ -1,5 +1,6 @@
 import type { MediaFileDetails, MediaIdentity } from './catalog.js'
 import type { MediaRecipe } from './recipe.js'
+import type { OperationContext } from '../operations/types.js'
 
 /** Public metadata for an immutable, derived binary owned by a logical asset. */
 export interface MediaRendition extends MediaIdentity {
@@ -14,4 +15,5 @@ export interface MediaRenditionInput extends MediaIdentity {
   readonly recipe: MediaRecipe
   readonly filename?: string
   readonly body: ReadableStream<Uint8Array>
+  readonly context?: OperationContext
 }

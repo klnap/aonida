@@ -5,17 +5,18 @@ import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
+import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@aonida/backend'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@aonida/backend'
+import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/backend'
 
 /**
  * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,
  * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
  * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
- * host and an optional mail sender. Nothing here is imported by the Core, the public Content API or browser bundles.
+ * host and the shared native Email Service. Nothing here is imported by the Core, the public Content API or browser bundles.
  *
  * Persistence: Better Auth's `pg` pool is separate from the CMS adapter's postgres-js client, because Better
  * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
@@ -32,8 +33,12 @@ export interface AuthenticationOptions {
   /** Path where the Dashboard is served, used to build password-reset links. */
   readonly dashboardPath?: string
   readonly sessionDays?: number
-  /** Developer-supplied delivery. Without it password recovery is unavailable and its routes answer 404. */
-  readonly sendRecoveryEmail?: (message: { readonly to: string; readonly name: string; readonly resetUrl: string }) => Promise<void>
+  /** Shared native Email Service. Password recovery is disabled when the configured adapter does not deliver. */
+  readonly email?: EmailService
+  /** Defaults to enabled when email delivery is configured, matching the Access Suite recovery default. */
+  readonly passwordRecovery?: boolean
+  /** Optional email-code sign-in, disabled by default as in Access Suite. */
+  readonly emailOtp?: boolean
   /** Header that a trusted reverse proxy sets to the client address. Without it the socket address is used. */
   readonly trustedProxyHeader?: string
   readonly logger: Logger
@@ -94,13 +99,19 @@ export type PrincipalResult =
   | { readonly status: 'rate-limited' }
 
 export type HumanPrincipalResult = Exclude<PrincipalResult, { status: 'ok' }> | { readonly status: 'ok'; readonly principal: HumanPrincipal; readonly setCookies: readonly string[] }
+export type SessionIdentityResult =
+  | { readonly status: 'ok'; readonly user: { readonly id: string; readonly name: string; readonly email: string }; readonly setCookies: readonly string[] }
+  | { readonly status: 'unauthenticated' | 'forbidden' | 'unavailable' }
 
 export interface CredentialInput {
+  readonly kind?: 'secret' | 'publishable'
   readonly name: string
-  readonly expiresInDays: number
+  readonly expiresInDays: number | null
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly PublishableModelGrant[]
+  readonly fieldGrants?: readonly SecretFieldGrant[]
 }
 
 export interface Provisioning { readonly name: string; readonly email: string; readonly password: string }
@@ -114,6 +125,7 @@ const keyPattern = /^[\x21-\x7e]{16,256}$/
 const provisioningLock = 94071332
 /** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
+const otpRoutes = new Set(['POST /email-otp/send-verification-otp', 'POST /sign-in/email-otp'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
 const remoteRoutes = new Set(['GET /oauth2/authorize', 'POST /oauth2/token', 'POST /oauth2/revoke', 'GET /jwks'])
 const disabledPaths = ['/token', '/sign-jwt', '/verify-jwt', '/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
@@ -138,6 +150,46 @@ function parseScope(value: unknown): '*' | string[] {
   if (value === '*') return '*'
   return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
 }
+function parseContentGrants(raw: unknown): PublishableModelGrant[] {
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  if (!Array.isArray(value)) return []
+  const operations = new Set(['find', 'findOne', 'findById', 'singleton', 'count'])
+  return value.flatMap(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const grant = item as Record<string, unknown>
+    const locales = parseScope(grant.locales)
+    if (typeof grant.model !== 'string' || (grant.locales !== '*' && !Array.isArray(grant.locales)) || !Array.isArray(grant.operations) || !grant.operations.length ||
+        grant.operations.some(op => typeof op !== 'string' || !operations.has(op)) || !Array.isArray(grant.fields)) return []
+    const fields = grant.fields.flatMap(field => field && typeof field === 'object' && !Array.isArray(field) && typeof (field as Record<string, unknown>).path === 'string' &&
+      ['read', 'filter', 'sort', 'search'].every(key => typeof (field as Record<string, unknown>)[key] === 'boolean') ? [field as PublishableModelGrant['fields'][number]] : [])
+    if (fields.length !== grant.fields.length) return []
+    return [{ model: grant.model, locales, operations: grant.operations as PublishableModelGrant['operations'], fields }]
+  })
+}
+function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
+  if (raw === undefined) return undefined
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  if (!Array.isArray(value)) return []
+  const models = new Set<string>()
+  const result: SecretFieldGrant[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const grant = item as Record<string, unknown>
+    if (typeof grant.model !== 'string' || !grant.model || models.has(grant.model) || !Array.isArray(grant.fields)) return []
+    models.add(grant.model)
+    const paths = new Set<string>()
+    const fields = []
+    for (const field of grant.fields) {
+      if (!field || typeof field !== 'object' || Array.isArray(field)) return []
+      const entry = field as Record<string, unknown>
+      if (typeof entry.path !== 'string' || !entry.path || paths.has(entry.path) || typeof entry.read !== 'boolean' || typeof entry.write !== 'boolean') return []
+      paths.add(entry.path)
+      fields.push({ path: entry.path, read: entry.read, write: entry.write })
+    }
+    result.push({ model: grant.model, fields })
+  }
+  return result
+}
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
 export function createAuthentication(options: AuthenticationOptions) {
@@ -154,7 +206,8 @@ export function createAuthentication(options: AuthenticationOptions) {
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
   const pool = new Pool({ connectionString: options.databaseUrl, max: 3, options: '-c search_path=auth' })
   const dashboardPath = options.dashboardPath ?? '/dashboard'
-  const recoveryEnabled = options.sendRecoveryEmail !== undefined
+  const recoveryEnabled = options.email?.deliveryAvailable === true && options.passwordRecovery !== false
+  const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
   const shared = {
     appName: 'aonida.',
     baseURL: base.origin,
@@ -181,24 +234,53 @@ export function createAuthentication(options: AuthenticationOptions) {
       minPasswordLength,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 3600,
-      ...(options.sendRecoveryEmail ? {
-        // Not awaited, so response timing does not reveal whether the account exists. The link is built here from
-        // the token and the fixed base URL; the caller-supplied redirect is never used, and the token is never logged.
-        sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }) => {
+      ...(recoveryEnabled ? {
+        // Better Auth keeps the HTTP response generic for unknown accounts. Delivery is awaited by its background
+        // callback runner; failures are reported without logging the address, URL, or recovery token.
+        sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }, _request?: Request) => {
           const resetUrl = `${base.origin}${dashboardPath}/reset-password?token=${encodeURIComponent(token)}`
-          void options.sendRecoveryEmail!({ to: user.email, name: user.name, resetUrl }).catch(() => options.logger({ level: 'error', component: 'authentication', event: 'recovery-email.failed', code: 'RECOVERY_EMAIL_FAILED' }))
+          try {
+            const result = await options.email!.sendTemplate({ kind: 'password-recovery', to: user.email, data: { name: user.name, url: resetUrl } })
+            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
+          } catch {
+            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`reset-password:${token}`]) }
+            catch { options.logger({ level: 'error', component: 'authentication', event: 'recovery-token.invalidated.failed', code: 'RECOVERY_TOKEN_INVALIDATION_FAILED' }) }
+            options.logger({ level: 'error', component: 'authentication', event: 'recovery-email.failed', code: 'RECOVERY_EMAIL_FAILED' })
+            throw new Error('Password recovery email could not be sent.')
+          }
         },
       } : {}),
     },
     // API keys: hashed at rest, finite expiry, named, per-key rate limit, and never a session. The plugin's own HTTP
     // routes are disabled and not on the allow-list; keys are issued only by createCredential below.
-    plugins: [apiKey({
+    plugins: [
+      ...(otpEnabled ? [emailOTP({
+        disableSignUp: true,
+        expiresIn: 300,
+        allowedAttempts: 3,
+        storeOTP: 'hashed',
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type !== 'sign-in') throw new Error('This email OTP operation is not enabled.')
+          try {
+            const result = await options.email!.sendTemplate({ kind: 'email-otp', to: email, data: { otp, expiresInMinutes: 5 } })
+            if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
+          } catch {
+            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`sign-in-otp-${email}`]) }
+            catch { options.logger({ level: 'error', component: 'authentication', event: 'otp.invalidated.failed', code: 'OTP_INVALIDATION_FAILED' }) }
+            options.logger({ level: 'error', component: 'authentication', event: 'otp-email.failed', code: 'OTP_EMAIL_FAILED' })
+            throw new Error('Sign-in code email could not be sent.')
+          }
+        },
+      })] : []),
+      apiKey({
       enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
       defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
       apiKeyHeaders: apiKeyHeader,
-      keyExpiration: { defaultExpiresIn: 30 * 86_400, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
+      // Creation and Dashboard edits enforce whole-day choices. Keep Better Auth's internal minimum at one second so
+      // rotation can preserve the original expiry when a key has less than one day remaining.
+      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1 / 86_400, maxExpiresIn: 365 },
       rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
-    }), ...remotePlugins(remote, dashboardPath, pool)],
+      }), ...remotePlugins(remote, dashboardPath, pool)],
     rateLimit: {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
@@ -216,6 +298,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
   const principals = new WeakMap<Request, Promise<PrincipalResult>>()
   const humans = new WeakMap<Request, Promise<HumanPrincipalResult>>()
+  const identities = new WeakMap<Request, Promise<SessionIdentityResult>>()
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
   const sessionCookie = /(?:^|;\s*)(?:__Secure-)?tbd\.session_token=/
 
@@ -224,12 +307,29 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const granted = await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [session.user.id])
+      const granted = await pool.query(`SELECT 1 FROM public.cms_administrators a
+        JOIN public.cms_users u ON u.user_id = a.user_id
+        WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true } }
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true, permissions: [] } }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return { status: 'unavailable' }
+    }
+  }
+
+  /** Authenticated active identity for operation-scoped Management API authorization; it carries no authority. */
+  async function resolveSessionIdentity(request: Request): Promise<SessionIdentityResult> {
+    try {
+      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
+      const session = result.response
+      if (!session) return { status: 'unauthenticated' }
+      const active = await pool.query(`SELECT 1 FROM public.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
+      if (!active.rowCount) return { status: 'forbidden' }
+      return { status: 'ok', user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
+    } catch (error) {
+      options.logger({ level: 'error', component: 'authentication', event: 'identity.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
     }
   }
@@ -246,9 +346,12 @@ export function createAuthentication(options: AuthenticationOptions) {
       const issuer = result.key.referenceId
       if (!issuer || !(await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
-      const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { models?: unknown; locales?: unknown }
-      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales) }
-      const principal: MachinePrincipal = { type: 'machine', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
+      const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
+      const fieldGrants = parseSecretFieldGrants(scope.fieldGrants)
+      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
+        ...(scope.kind === 'publishable' ? { content: parseContentGrants(scope.contentGrants) } : {}),
+        ...(fieldGrants !== undefined ? { fields: fieldGrants } : {}) }
+      const principal: MachinePrincipal = { type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
       return { status: 'ok', setCookies: [], principal }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'credential.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
@@ -270,9 +373,76 @@ export function createAuthentication(options: AuthenticationOptions) {
   }
 
   const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, administrator: async userId => Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount) }) : undefined
+  async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
+    const client = await pool.connect()
+    let releaseError: Error | undefined
+    let locked = false
+    try {
+      const result = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtextextended($1, 17291)) AS locked', [id])
+      locked = result.rows[0]?.locked === true
+      if (!locked) return 'busy'
+      return await operation()
+    } finally {
+      if (locked) {
+        try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 17291))', [id]) }
+        catch (error) { releaseError = error instanceof Error ? error : new Error('Failed to release credential mutation lock.') }
+      }
+      client.release(releaseError)
+    }
+  }
   return {
     recoveryEnabled,
+    otpEnabled,
     minPasswordLength,
+    /** Resolves a client address from the socket unless an explicitly trusted proxy header is configured. */
+    resolveClientAddress(request: Request, socketAddress: string | undefined): string | undefined {
+      return clientAddress(request, socketAddress)
+    },
+    /** Invite-token-gated account establishment; the ordinary sign-up HTTP route remains disabled. */
+    async establishInvitedAccount(input: { readonly email: string; readonly firstName: string; readonly lastName: string; readonly password: string }): Promise<string> {
+      const email = input.email.trim().toLowerCase()
+      const firstName = input.firstName.trim()
+      const lastName = input.lastName.trim()
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !firstName || firstName.length > 120 || !lastName || lastName.length > 120 || input.password.length < minPasswordLength || input.password.length > 128) {
+        throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
+      }
+      const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+      if (existing.rows[0]?.id) return String(existing.rows[0].id)
+      try {
+        const created = await provisioningAuth.api.signUpEmail({ body: { name: `${firstName} ${lastName}`, email, password: input.password } })
+        return created.user.id
+      } catch {
+        // A concurrent valid invitation acceptance may have created the same identity.
+        const raced = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
+        if (raced.rows[0]?.id) return String(raced.rows[0].id)
+        options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
+        throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
+      }
+    },
+    /** Removes every persisted Better Auth session for an account whose access was administratively revoked. */
+    async revokeUserSessions(userId: string): Promise<void> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+    },
+    /** Bounded administrative session inventory. Session bearer tokens never leave the authentication package. */
+    async listUserSessions(userId: string): Promise<readonly { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }[]> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      return sessions.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 100).map(session => ({
+        id: session.id, createdAt: session.createdAt.toISOString(), expiresAt: session.expiresAt.toISOString(),
+        ipAddress: session.ipAddress ?? null, userAgent: session.userAgent ?? null,
+      }))
+    },
+    /** Revokes one session by its non-secret row ID; the token is resolved and consumed server-side. */
+    async revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
+      const context = await auth.$context
+      const sessions = await context.internalAdapter.listSessions(userId)
+      const target = sessions.find(session => session.id === sessionId)
+      if (!target) return false
+      await context.internalAdapter.deleteSessions([target.token])
+      return true
+    },
     /** Personal and project-default Dashboard layouts. Humans only; the Admin API authorizes every call. */
     layouts: createLayoutPreferences(pool),
     /** Present only when Remote MCP is enabled. */
@@ -289,11 +459,17 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
       return pending
     },
+    /** Resolves an active signed-in user for routes that apply a live role policy themselves. */
+    sessionIdentity(request: Request): Promise<SessionIdentityResult> {
+      let pending = identities.get(request)
+      if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveSessionIdentity(request); identities.set(request, pending) }
+      return pending
+    },
     /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
-      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
+      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
         return Response.json({ error: { code: 'NOT_FOUND', message: 'This authentication route is not available.' } }, { status: 404 })
       }
       const headers = new Headers(request.headers)
@@ -349,13 +525,11 @@ export function createAuthentication(options: AuthenticationOptions) {
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM public.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
-        // The IAM migration backfills users that already exist. On a fresh installation this account is created later,
-        // so provisioning must create its active CMS identity alongside the protected Owner grant.
         await client.query('BEGIN')
         try {
-          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
-            VALUES ($1, $2, '') ON CONFLICT (user_id) DO UPDATE SET status = 'active', updated_at = clock_timestamp()`, [created.user.id, name])
           await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
+            VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [created.user.id, name.trim().slice(0, 120)])
           await client.query('COMMIT')
         } catch (error) {
           await client.query('ROLLBACK')
@@ -374,17 +548,26 @@ export function createAuthentication(options: AuthenticationOptions) {
      * acts only as itself. The complete secret is returned here once; only its hash is stored.
      */
     async createCredential(issuerUserId: string, input: CredentialInput): Promise<{ readonly id: string; readonly secret: string }> {
+      const kind = input.kind ?? 'secret'
       const name = input.name.trim()
       if (!name || name.length > 32) throw new RangeError('Name the credential with 1 to 32 characters.')
-      if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365) throw new RangeError('A credential expires in 1 to 365 days.')
+      if (input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('A credential expires in 1 to 365 days, or never.')
       if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+      if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
       const scope = (value: '*' | readonly string[]) => value === '*' || (Array.isArray(value) && value.length > 0 && value.length <= 100)
       if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
-      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey')
-      if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many credentials. Revoke and delete old ones first.')
+      if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
+      if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
+      if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
+      if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
+      if (kind === 'secret' && input.fieldGrants === undefined) throw new RangeError('Secret Keys require an explicit field permission matrix.')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
+      if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-      const created = await auth.api.createApiKey({ body: { name, expiresIn: input.expiresInDays * 86_400, permissions: grants, metadata: { models: input.models, locales: input.locales }, userId: issuerUserId } })
+      const created = await auth.api.createApiKey({ body: { name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
+        prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: grants,
+        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId } })
       options.logger({ level: 'info', component: 'authentication', event: 'credential.created', credentialId: created.id })
       return { id: created.id, secret: created.key }
     },
@@ -395,25 +578,84 @@ export function createAuthentication(options: AuthenticationOptions) {
         FROM apikey k LEFT JOIN "user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
       const now = Date.now()
       return rows.map((row): ManagementCredential => {
-        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { models?: unknown; locales?: unknown } | undefined
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
         const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : null
         return {
-          id: String(row.id), name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
+          id: String(row.id), kind: metadata?.kind === 'publishable' ? 'publishable' : 'secret', name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
           status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
           createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
           issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
           permissions: parsePermissions(row.permissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
+          ...(metadata?.kind === 'publishable' ? { contentGrants: parseContentGrants(metadata.contentGrants) } : {}),
+          ...(metadata?.kind !== 'publishable' && parseSecretFieldGrants(metadata?.fieldGrants) !== undefined ? { fieldGrants: parseSecretFieldGrants(metadata?.fieldGrants)! } : {}),
         }
       })
     },
     /** Disables a credential. Verification fails from the next request; work already authorized is not cancelled. */
-    async revokeCredential(id: string): Promise<boolean> {
-      const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
-      const owner = found.rows[0]?.referenceId as string | undefined
-      if (!owner) return false
-      await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
-      options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
-      return true
+    async revokeCredential(id: string): Promise<boolean | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const found = await pool.query('SELECT "referenceId" FROM apikey WHERE id = $1', [id])
+        const owner = found.rows[0]?.referenceId as string | undefined
+        if (!owner) return false
+        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
+        options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
+        return true
+      })
+    },
+    async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const { rows } = await pool.query('SELECT "referenceId", metadata, enabled, "expiresAt" FROM apikey WHERE id = $1', [id])
+        const row = rows[0]
+        const owner = row?.referenceId as string | undefined
+        if (!owner) return false
+        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
+        if (row.enabled === false || expiresAt && expiresAt.getTime() <= Date.now()) return false
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown } | undefined
+        const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+        const name = input.name.trim()
+        if (!name || name.length > 32 || input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('Use a name and a valid expiry from 1 to 365 days, or never.')
+        if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+        if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
+        if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
+        if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
+        if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
+        if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
+        const scope = (value: '*' | readonly string[]) => value === '*' || Array.isArray(value) && value.length > 0 && value.length <= 100
+        if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
+        const grants: Record<string, string[]> = {}
+        for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
+        await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
+          permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
+            ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
+        return true
+      })
+    },
+    async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined | 'busy'> {
+      return withCredentialMutationLock(id, async () => {
+        const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+        const row = rows[0]
+        if (!row?.referenceId) return undefined
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
+        const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
+        if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
+        const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
+        if (expirySeconds !== null && expirySeconds < 1) return undefined
+        const grants = parsePermissions(row.permissions)
+        const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+        const replacementPermissions: Record<string, string[]> = {}
+        for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
+        const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
+          ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
+          metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
+        const created = { id: replacement.id, secret: replacement.key }
+        const updated = await pool.query('UPDATE apikey SET enabled = false WHERE id = $1 AND enabled = true', [id])
+        if (updated.rowCount !== 1) {
+          await auth.api.updateApiKey({ body: { keyId: created.id, userId: String(row.referenceId), enabled: false } })
+          throw new Error('The previous key could not be revoked; the new key was revoked as well.')
+        }
+        options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
+        return created
+      })
     },
     /** Trusted-operator password reset: authority is shell access to the database and server secret. Revokes all sessions. */
     async operatorResetPassword(email: string, password: string): Promise<void> {
@@ -431,7 +673,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator'>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

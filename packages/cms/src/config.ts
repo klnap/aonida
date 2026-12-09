@@ -29,7 +29,10 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
     readonly secret?: string
-    readonly sendRecoveryEmail?: (message: { readonly to: string; readonly name: string; readonly resetUrl: string }) => Promise<void>
+    /** Defaults to enabled when a delivering email adapter is configured. */
+    readonly passwordRecovery?: boolean
+    /** Optional Better Auth email-code sign-in; disabled by default. */
+    readonly emailOtp?: boolean
     readonly trustedProxyHeader?: string
   }
   readonly remoteMcp?: {

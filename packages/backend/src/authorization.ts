@@ -1,4 +1,4 @@
-import type { TrustedPrincipal } from './principal.js'
+import type { HumanPrincipal, TrustedPrincipal } from './principal.js'
 
 /**
  * Native, deny-by-default capabilities for machine credentials. Humans are authorized by the explicit administrator
@@ -10,9 +10,29 @@ export const permissions = [
   'publication:publish', 'publication:unpublish', 'publication:schedule', 'publication:schedule-unpublish',
   'publication:schedule-manage', 'publication:schedule-manage-any', 'publication:schedule-retry', 'revisions:read', 'revisions:restore',
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
-  'translation:generate', 'configuration:read', 'configuration:write', 'scheduling-settings:read', 'scheduling-settings:write',
+  'translation:generate', 'configuration:read', 'configuration:write', 'content:read', 'content:draft',
+  'teams:read', 'teams:write', 'scheduling-settings:read', 'scheduling-settings:write',
 ] as const
 export type Permission = typeof permissions[number]
+
+export type PublishableOperation = 'find' | 'findOne' | 'findById' | 'singleton' | 'count'
+export interface PublishableFieldGrant {
+  readonly path: string
+  readonly read: boolean
+  readonly filter: boolean
+  readonly sort: boolean
+  readonly search: boolean
+}
+export interface PublishableModelGrant {
+  readonly model: string
+  readonly locales: '*' | readonly string[]
+  readonly operations: readonly PublishableOperation[]
+  readonly fields: readonly PublishableFieldGrant[]
+}
+export interface SecretFieldGrant {
+  readonly model: string
+  readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[]
+}
 
 export function isPermission(value: unknown): value is Permission {
   return typeof value === 'string' && (permissions as readonly string[]).includes(value)
@@ -23,12 +43,17 @@ export interface MachineAccess {
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly content?: readonly PublishableModelGrant[]
+  /** Optional for compatibility with credentials issued before field scoping was available. */
+  readonly fields?: readonly SecretFieldGrant[]
 }
 
 /** What an operation needs. Every Management operation declares one; an operation without a rule is denied to machines. */
 export interface AccessRule {
   /** `human` operations (credentials, provisioning, operations, bulk changes, registry mutations) never accept a machine or delegated client. */
   readonly permission: Permission | 'human'
+  /** Requires a signed-in user principal in addition to the declared registered permission. */
+  readonly humanOnly?: true
   /** The request names one model in its path. */
   readonly model?: true
   /** Where the single locale comes from. A locale-restricted credential must name a permitted one explicitly. */
@@ -43,6 +68,8 @@ export interface AccessRule {
   readonly shared?: true
   /** A catalog query naming upload collections in `models`. */
   readonly mediaModels?: true
+  /** Draft perspective is separately granted; absent stage has the Management API's draft default. */
+  readonly draft?: true
 }
 
 export interface AccessContext {
@@ -52,6 +79,7 @@ export interface AccessContext {
   readonly models?: readonly string[]
   readonly scope?: string
   readonly includeShared?: boolean
+  readonly stage?: string
 }
 
 export type AccessDecision = { readonly allowed: true } | { readonly allowed: false; readonly reason: string }
@@ -59,11 +87,20 @@ export type AccessDecision = { readonly allowed: true } | { readonly allowed: fa
 const deny = (reason: string): AccessDecision => ({ allowed: false, reason })
 
 export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | undefined, context: AccessContext): AccessDecision {
-  if (principal.type === 'user') return { allowed: true }
+  if (principal.type === 'user') {
+    if (principal.administrator) return { allowed: true }
+    if (!rule || rule.permission === 'human') return deny('This operation is available to the protected Owner only.')
+    if (!principal.permissions.includes(rule.permission)) return deny(`The user lacks the ${rule.permission} permission.`)
+    return { allowed: true }
+  }
   if (!rule) return deny('This operation is not available to credentials.')
   if (rule.permission === 'human') return deny('This operation is available to signed-in administrators only.')
   const { access } = principal
   if (!access.permissions.includes(rule.permission)) return deny(`The credential lacks the ${rule.permission} permission.`)
+  if (rule.draft && context.stage !== 'published' && !access.permissions.includes('content:draft') &&
+    !(principal.type === 'machine' && principal.kind === 'secret' && access.fields === undefined)) {
+    return deny('The credential lacks the content:draft permission for the working perspective.')
+  }
   const allowsModel = (model: string) => access.models === '*' || access.models.includes(model)
   const allowsLocale = (locale: string) => access.locales === '*' || access.locales.includes(locale)
   if (rule.allModels && access.models !== '*') return deny('This operation spans models and needs a credential with all models.')
@@ -76,4 +113,13 @@ export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | 
   if (rule.locales && access.locales !== '*' && !(context.locales?.length === 2 && context.locales.every(allowsLocale))) return deny('Both locales must be included in the credential.')
   if (rule.shared && access.locales !== '*' && (context.scope !== 'localized' || context.includeShared === true)) return deny('A locale-restricted credential may only write the localized scope, because Shared fields belong to every locale.')
   return { allowed: true }
+}
+
+/** A server-derived human role grant check for dynamic model, field and module permission IDs. */
+export function authorizeHumanPermissions(principal: HumanPrincipal, required: readonly string[], any = false): AccessDecision {
+  if (principal.administrator) return { allowed: true }
+  if (!required.length || required.some(id => typeof id !== 'string' || !id)) return deny('This operation has no registered permission requirement.')
+  const granted = new Set(principal.permissions)
+  const allowed = any ? required.some(permission => granted.has(permission)) : required.every(permission => granted.has(permission))
+  return allowed ? { allowed: true } : deny('The user lacks one or more required permissions.')
 }

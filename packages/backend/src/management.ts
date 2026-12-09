@@ -1,6 +1,7 @@
 import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
+import type { DashboardField } from './dashboard-contract/types.js'
 import type { ContentLocaleInput } from './localization.js'
 import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from './operations/types.js'
 import type { RevisionDocument, RevisionFindResult } from './operations/types.js'
@@ -34,7 +35,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
-  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
+  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.update', 'credentials.revoke', 'credentials.rotate', 'applications.list', 'applications.register', 'applications.remove',
   'jobs.list', 'jobs.get', 'jobs.cancel', 'jobs.retry', 'schedules.list', 'schedules.create', 'schedules.update', 'schedules.activate', 'schedules.cancel',
   'publicationSchedules.list', 'publicationSchedules.get', 'publicationSchedules.create', 'publicationSchedules.update', 'publicationSchedules.cancel', 'publicationSchedules.retry',
   'editorialCalendar.list',
@@ -80,6 +81,69 @@ export interface ManagementAccessRoleMembersResponse { readonly contractVersion:
 export interface ManagementAccessPermissionListResponse { readonly contractVersion: 1; readonly permissions: readonly import('./types.js').PermissionDefinition[] }
 export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1; readonly userId: string; readonly roles: readonly ManagementAccessRole[]; readonly permissions: readonly string[] }
 
+export interface ManagementAccessRole {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly permissions: readonly string[]
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessUser {
+  readonly userId: string
+  readonly email: string
+  readonly name: string
+  readonly firstName: string
+  readonly lastName: string
+  readonly profile: Readonly<Record<string, JsonValue>>
+  readonly status: 'active' | 'inactive'
+  readonly owner: boolean
+  readonly roles: readonly ManagementAccessRole[]
+  readonly teamMemberships: readonly ManagementAccessTeamReference[]
+  readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]
+  readonly permissions: readonly string[]
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessTeamReference { readonly id: string; readonly name: string }
+export interface ManagementAccessUserRoleAssignment {
+  readonly role: ManagementAccessRole
+  readonly direct: boolean
+  readonly teams: readonly ManagementAccessTeamReference[]
+}
+export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeam {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly memberCount: number
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessTeamMember { readonly userId: string; readonly name: string; readonly email: string; readonly status: 'active' | 'inactive' }
+export interface ManagementAccessTeamListResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeamResponse { readonly contractVersion: 1; readonly team: ManagementAccessTeam }
+export interface ManagementAccessTeamDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
+export interface ManagementAccessTeamMembersResponse { readonly contractVersion: 1; readonly members: readonly ManagementAccessTeamMember[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeamCandidatesResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessTeamMember[] }
+export interface ManagementAccessTeamMembersChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
+export interface ManagementAccessTeamRolesResponse { readonly contractVersion: 1; readonly teamId: string; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessAssignableTeamRolesResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessTeamRolesChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
+export interface ManagementAccessRoleTeamsResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessUserTeamsChangeResponse { readonly contractVersion: 1; readonly userId: string; readonly updated: true }
+export interface ManagementAccessBulkChangeResponse { readonly contractVersion: 1; readonly updated: true }
+export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
+export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }
+export interface ManagementAccessRoleDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
+export interface ManagementAccessRoleMembersResponse { readonly contractVersion: 1; readonly members: readonly { readonly id: string; readonly name: string; readonly email: string }[] }
+export interface ManagementAccessPermissionListResponse { readonly contractVersion: 1; readonly permissions: readonly import('./types.js').PermissionDefinition[] }
+export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1; readonly userId: string; readonly roles: readonly ManagementAccessRole[]; readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]; readonly permissions: readonly string[] }
+
 /** Bounded operational evidence. See RuntimeDiagnostics for what each state does and does not prove. */
 export interface ManagementDiagnosticsResponse {
   readonly contractVersion: 1
@@ -94,16 +158,21 @@ export interface ManagementDiagnosticsResponse {
 }
 
 export interface ManagementCredentialCreateInput {
+  readonly kind?: 'secret' | 'publishable'
   readonly name: string
-  readonly expiresInDays: number
+  readonly expiresInDays: number | null
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
 }
+export type ManagementCredentialUpdateInput = Omit<ManagementCredentialCreateInput, 'kind'>
 
 /** Safe metadata only: the secret and its hash are never part of it. */
 export interface ManagementCredential {
   readonly id: string
+  readonly kind: 'secret' | 'publishable'
   readonly name: string
   /** The first characters of the secret, for recognition. */
   readonly prefix: string | null
@@ -116,10 +185,14 @@ export interface ManagementCredential {
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
 }
 export interface ManagementCredentialListResponse { readonly contractVersion: 1; readonly credentials: readonly ManagementCredential[] }
 export interface ManagementCredentialCreateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; /** The complete secret, returned only now. */ readonly secret: string }
 export interface ManagementCredentialRevokeResponse { readonly contractVersion: 1; readonly revoked: true; readonly id: string }
+export interface ManagementCredentialRotateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; readonly secret: string }
+export interface ManagementCredentialUpdateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential }
 
 export interface ManagementApplicationRegisterInput {
   readonly name: string
@@ -469,9 +542,22 @@ type ManagementInputMap = {
   contentReleaseAction: { readonly expectedVersion: number }
   contentReleaseSchedule: { readonly expectedVersion: number; readonly at: string; readonly timeZone: string }
   credentialCreate: ManagementCredentialCreateInput
+  credentialUpdate: ManagementCredentialUpdateInput
   roleCreate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }
   roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }
   roleAssignments: { readonly roleIds: readonly string[] }
+  userUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
+  accountProfileUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
+  userStatus: { readonly expectedVersion: number; readonly status: 'active' | 'inactive' }
+  teamCreate: { readonly name: string; readonly description?: string }
+  teamUpdate: { readonly name: string; readonly description: string; readonly expectedVersion: number }
+  teamMembershipChange: { readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }
+  teamRoleChange: { readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }
+  userTeamMembershipChange: { readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }
+  bulkUserRoleChange: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }
+  bulkUserMembershipChange: { readonly add: readonly { readonly userId: string; readonly teamId: string }[]; readonly remove: readonly { readonly userId: string; readonly teamId: string }[] }
+  invitationCreate: { readonly email: string; readonly roleIds?: readonly string[]; readonly teamIds?: readonly string[]; readonly expiresInDays: number }
+  invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput

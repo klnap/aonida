@@ -6,8 +6,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
-import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, HumanPrincipal, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -84,6 +84,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   const originPolicy = options.origin ? new URL(options.origin) : undefined
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const acceptHost = (host: string) => originPolicy ? host.toLowerCase() === originPolicy.host.toLowerCase() : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host)
+  const allowInvitationAttempt = attemptLimiter(10, 60_000)
   app.use('/api/admin/*', async (context, next) => {
     const requestId = crypto.randomUUID()
     context.header('X-Request-Id', requestId)
@@ -99,7 +100,91 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const principal = principals.getStore()
     if (!principal) throw new Error('An authenticated principal is required.')
     return principalActor(principal)
+  }, get authorization() {
+    const principal = principals.getStore()
+    if (!principal) throw new Error('An authenticated principal is required.')
+    return principal.type === 'user' ? {
+      roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator,
+    } : { roles: [], permissions: [], owner: false }
   } }
+  const recordCapabilities = async (model: string, id: string, locale: string | undefined, stage: 'draft' | 'published', trashed = false) => {
+    const compiled = runtime.schema.models.find(candidate => candidate.id === model)
+    const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
+      if (trashed && operation !== 'restore') return false
+      if ((operation === 'publish' || operation === 'unpublish') && !compiled?.publishing) return false
+      if (compiled?.access?.[operation] === undefined) return true
+      try {
+        await runtime.api.assertRecordAccess({ operation, model, id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+        return true
+      } catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
+        throw error
+      }
+    }
+    const [update, remove, restore, publish, unpublish] = await Promise.all([
+      can('update'), can('delete'), can('restore'), can('publish'), can('unpublish'),
+    ])
+    return { update, delete: remove, restore, publish, unpublish }
+  }
+  const validateContentKeyGrants = async (kind: 'secret' | 'publishable', input: { models: '*' | readonly string[]; locales: '*' | readonly string[]; contentGrants?: readonly import('@aonida/backend').PublishableModelGrant[]; fieldGrants?: readonly import('@aonida/backend').SecretFieldGrant[] }, requireSecretFields = false) => {
+    if (kind === 'secret') {
+      if (input.contentGrants !== undefined) throw new OperationError('INVALID_OPERATION', 'Field grants are configured separately for Secret Keys.')
+      if (input.fieldGrants === undefined) {
+        if (requireSecretFields) throw new OperationError('INVALID_OPERATION', 'Secret Keys require an explicit field permission matrix.')
+        return
+      }
+      const seenModels = new Set<string>()
+      for (const grant of input.fieldGrants) {
+        const model = runtime.schema.models.find(candidate => candidate.id === grant.model)
+        if (!model || seenModels.has(grant.model) || input.models !== '*' && !input.models.includes(grant.model)) {
+          throw new OperationError('INVALID_OPERATION', `Model "${grant.model}" is not in this Secret Key's model scope.`)
+        }
+        seenModels.add(grant.model)
+        const available = new Set(secretFieldPaths(model.fields))
+        const seenPaths = new Set<string>()
+        for (const field of grant.fields) {
+          if (!available.has(field.path) || seenPaths.has(field.path)) throw new OperationError('INVALID_OPERATION', `Field "${field.path}" is not a unique field in model "${model.id}".`)
+          seenPaths.add(field.path)
+        }
+      }
+      return
+    }
+    if (input.fieldGrants !== undefined) throw new OperationError('INVALID_OPERATION', 'Field grants are configured separately for Secret Keys.')
+    if (!input.contentGrants?.length) throw new OperationError('INVALID_OPERATION', 'Choose at least one explicitly public model grant.')
+    const project = await runtime.project.get()
+    const seenModels = new Set<string>()
+    for (const grant of input.contentGrants) {
+      const model = runtime.schema.models.find(candidate => candidate.id === grant.model)
+      if (!model?.contentPublic || seenModels.has(grant.model) || input.models !== '*' && !input.models.includes(grant.model)) {
+        throw new OperationError('INVALID_OPERATION', `Model "${grant.model}" is not in this Publishable Key's public model allowlist.`)
+      }
+      seenModels.add(grant.model)
+      if (model.singleton ? grant.operations.some(operation => operation !== 'singleton') : grant.operations.includes('singleton')) {
+        throw new OperationError('INVALID_OPERATION', `The operation grant for "${model.id}" does not match its collection or singleton type.`)
+      }
+      const effective = effectiveModelLocales(model, project)
+      if (grant.locales !== '*' && grant.locales.some(locale => !effective.includes(locale) || input.locales !== '*' && !input.locales.includes(locale))) {
+        throw new OperationError('INVALID_OPERATION', `A locale grant for "${model.id}" is outside the configured locale scope.`)
+      }
+      const paths = new Set<string>()
+      const available = new Map<string, CompiledField>()
+      const visit = (fields: readonly CompiledField[]) => { for (const field of fields) { available.set(field.path, field); visit(field.fields ?? []); for (const block of field.blocks ?? []) visit(block.fields) } }
+      visit(model.fields)
+      for (const fieldGrant of grant.fields) {
+        const field = available.get(fieldGrant.path)
+        if (!field?.content?.public || paths.has(fieldGrant.path) || fieldGrant.filter && !field.content.filter?.length || fieldGrant.sort && field.content.sort !== true || fieldGrant.search && field.content.search !== true) {
+          throw new OperationError('INVALID_OPERATION', `Field "${fieldGrant.path}" is not explicitly public with the requested query capabilities.`)
+        }
+        paths.add(fieldGrant.path)
+      }
+    }
+  }
+
+  function secretFieldPaths(fields: readonly CompiledField[]): string[] {
+    return fields.flatMap(field => {
+      return [field.path, ...secretFieldPaths(field.fields ?? []), ...(field.blocks ?? []).flatMap(block => secretFieldPaths(block.fields))]
+    })
+  }
 
   const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
     Boolean(runtime.database?.documents.integrity?.permanentDeletion)
@@ -168,8 +253,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     // Dashboard routes, setup and anything unclassified stay with signed-in administrators.
     if (!matched) return { allowed: false, reason: 'This route is available to signed-in administrators only.' }
     const rule = matched.operation.access
+    if (rule.humanOnly) return { allowed: false, reason: 'This operation requires a signed-in user.' }
     let body: Record<string, unknown> = {}
-    if (rule.locale === 'body' || rule.locales || rule.shared) {
+    if (rule.locale === 'body' || rule.locales || rule.shared || principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && ['POST', 'PUT', 'PATCH'].includes(context.req.method)) {
       const length = Number(context.req.raw.headers.get('content-length') ?? 0)
       if (length <= 1_048_576) {
         try { const parsed: unknown = JSON.parse(await context.req.raw.clone().text()); if (isRecord(parsed)) body = parsed } catch { /* the handler answers invalid JSON */ }
@@ -177,12 +263,447 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const locale = rule.locale === 'query' ? canonicalLocale(url.searchParams.get('locale')) : rule.locale === 'path' ? canonicalLocale(matched.params.locale) : rule.locale === 'body' ? canonicalLocale(body.locale) : undefined
     const locales = rule.locales ? [canonicalLocale(body.sourceLocale), canonicalLocale(body.targetLocale)].filter((value): value is string => value !== undefined) : undefined
-    return authorizeAccess(principal, rule, {
+    const decision = authorizeAccess(principal, rule, {
       ...(matched.params.model ? { model: matched.params.model } : {}),
       ...(locale ? { locale } : {}), ...(locales ? { locales } : {}),
+      ...(url.searchParams.get('stage') ? { stage: url.searchParams.get('stage')! } : {}),
       ...(rule.mediaModels ? { models: (url.searchParams.get('models') ?? '').split(',').filter(Boolean) } : {}),
       ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
     })
+    if (!decision.allowed || principal.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return decision
+    const fieldGrants = principal.access.fields
+    const operation = matched.operation.id
+    if (operation === 'listTrash') {
+      const modelId = url.searchParams.get('model')
+      const model = modelId && runtime.schema.models.find(candidate => candidate.id === modelId)
+      if (!model || model.upload || model.singleton || !roleHasEveryFieldGrant(model.id, model.fields,
+        secretFieldPermissions(model.id, model.fields, principal.access.fields.find(grant => grant.model === model.id)?.fields ?? []), 'read')) {
+        return { allowed: false, reason: 'Secret Key Trash reads require one model and read grants for every field.' }
+      }
+      return { allowed: true }
+    }
+    if (operation === 'listMedia') {
+      const modelIds = (url.searchParams.get('models') ?? '').split(',').filter(Boolean)
+      if (!modelIds.length || modelIds.some(id => {
+        const model = runtime.schema.models.find(candidate => candidate.id === id)
+        return !model?.upload || !roleHasEveryFieldGrant(model.id, model.fields,
+          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read')
+      })) return { allowed: false, reason: 'Secret Key Media reads require explicit upload models and read grants for every asset field.' }
+      return { allowed: true }
+    }
+    if (operation === 'getMediaUsage') {
+      const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
+        secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read'))
+      return allReadable ? { allowed: true } : { allowed: false, reason: 'Media usage reads require read grants for every field in every model.' }
+    }
+    if (!matched.params.model) {
+      if (operation === 'listDocumentDependencies' || operation === 'previewDocumentImpact') {
+        const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
+          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? []), 'read'))
+        return allReadable ? { allowed: true } : { allowed: false, reason: 'This cross-model operation requires read grants for every field in every model.' }
+      }
+      return decision
+    }
+    const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
+    if (!model) return { allowed: false, reason: 'The credential model no longer exists.' }
+    const grants = secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [])
+    if (operation === 'listDocuments') {
+      const readable = new Set(roleReadableFields(model.id, model.fields, grants))
+      const requested = url.searchParams.get('fields')?.split(',') ?? [...readable]
+      if (requested.some(field => !readable.has(field))) return { allowed: false, reason: 'The Secret Key cannot read one or more requested fields.' }
+      let where: Where | undefined
+      try { where = url.searchParams.has('where') ? parseWhereParameter(url.searchParams.get('where')!) : undefined }
+      catch { return { allowed: false, reason: 'The Secret Key query filter is invalid.' } }
+      if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, model.fields, path, grants))) return { allowed: false, reason: 'The Secret Key cannot filter by one or more fields.' }
+      const sort = url.searchParams.get('sort')?.split(',') ?? []
+      if (sort.some(value => { const path = value.startsWith('-') ? value.slice(1) : value; return !['id', 'createdAt', 'updatedAt'].includes(path) && !isRoleQueryablePath(model.id, model.fields, path, grants) })) {
+        return { allowed: false, reason: 'The Secret Key cannot sort by one or more fields.' }
+      }
+      if (containsReadableRelationship(model.id, model.fields, grants) && !roleCanReadRelationshipTargets(model.fields, runtime.schema.models, allSecretFieldPermissions(runtime.schema.models, principal))) {
+        return { allowed: false, reason: 'Relationship projections require read grants on every target model and field.' }
+      }
+      return { allowed: true }
+    }
+    if (operation === 'getDocument' || operation === 'getSingleton') {
+      if (containsReadableRelationship(model.id, model.fields, grants) && !roleCanReadRelationshipTargets(model.fields, runtime.schema.models, allSecretFieldPermissions(runtime.schema.models, principal))) {
+        return { allowed: false, reason: 'Relationship projections require read grants on every target model and field.' }
+      }
+      return { allowed: true }
+    }
+    if (operation === 'createDocument' || operation === 'updateDocument' || operation === 'saveSingleton') {
+      if (!isRecord(body.data)) return { allowed: false, reason: 'A Secret Key content write requires a data object.' }
+      const localizedScope = body.scope === 'localized' ? true : body.scope === 'shared' ? false : undefined
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
+          !authorizeRoleFieldWrite(model.id, field, value, grants, field.name, undefined, localizedScope)) {
+          return { allowed: false, reason: `The Secret Key cannot write the ${key} field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
+    if (operation === 'updateMediaMetadata') {
+      if (!isRecord(body.data)) return { allowed: false, reason: 'A Secret Key media update requires a data object.' }
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        if (!field || !authorizeRoleFieldWrite(model.id, field, value, grants)) return { allowed: false, reason: `The Secret Key cannot write the ${key} asset field or one of its nested fields.` }
+      }
+      return { allowed: true }
+    }
+    if (operation === 'uploadMediaFile' || operation === 'createMediaRendition' || operation === 'downloadMediaFile' || operation === 'deleteMedia') return { allowed: true }
+    if (operation === 'publishDocument' || operation === 'publishAllDocumentLocales') {
+      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+        ? { allowed: true }
+        : { allowed: false, reason: 'Publishing requires read and write grants for every model field.' }
+    }
+    if (operation === 'unpublishDocument') return { allowed: true }
+    if (operation === 'getDocumentLocalization' || operation === 'getDocumentQuality' || operation === 'getDocumentLifecycle' || operation === 'getDocumentRevision' || operation === 'listDocumentRevisions') {
+      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
+        ? { allowed: true }
+        : { allowed: false, reason: 'This operation returns model-wide content and requires read grants for every field.' }
+    }
+    if (rule.permission === 'documents:delete' || rule.permission === 'trash:write' || rule.permission === 'revisions:restore') {
+      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+        ? { allowed: true }
+        : { allowed: false, reason: 'This operation may replace or restore model content and requires write grants for every field.' }
+    }
+    if (rule.permission === 'documents:read' || rule.permission === 'revisions:read' || rule.permission === 'references:read' || rule.permission === 'media:read') {
+      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
+        ? { allowed: true }
+        : { allowed: false, reason: 'This operation may expose model content and requires read grants for every field.' }
+    }
+    return { allowed: false, reason: 'This Management operation is not available with a field-restricted Secret Key.' }
+  }
+  /**
+   * Role users are admitted only to explicitly classified, safe Management operations. Until the rest of the operation
+   * surface has field, locale, relationship and module visibility policies, it stays Owner-only.
+   */
+  async function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): Promise<AccessDecision> {
+    const url = new URL(context.req.raw.url)
+    if (context.req.method === 'POST' && url.pathname === '/api/admin/media/delete') {
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !Array.isArray(body.assets) || body.assets.length < 1 || body.assets.length > 100) {
+        return { allowed: false, reason: 'Media deletion requires 1 to 100 explicit asset identities.' }
+      }
+      const grant = authorizeHumanPermissions(principal, ['media:delete'])
+      if (!grant.allowed) return grant
+      for (const asset of body.assets) {
+        if (!isRecord(asset) || typeof asset.model !== 'string' || typeof asset.id !== 'string') {
+          return { allowed: false, reason: 'Every media deletion item must name a model and asset id.' }
+        }
+        const model = runtime.schema.models.find(candidate => candidate.id === asset.model)
+        if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:delete`]).allowed) {
+          return { allowed: false, reason: 'The user cannot delete one or more selected assets.' }
+        }
+      }
+      return { allowed: true }
+    }
+    const matched = matchManagementOperation(context.req.method, url.pathname)
+    if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
+    const rule = matched.operation.access
+    if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
+    if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
+    if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
+    if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAssignableTeamRoles' || matched.operation.id === 'listAccessRoleTeams' || matched.operation.id === 'listAccessUserTeams' ||
+      matched.operation.id === 'createAccessTeam' || matched.operation.id === 'updateAccessTeam' || matched.operation.id === 'deleteAccessTeam' ||
+      matched.operation.id === 'changeAccessTeamMembers' || matched.operation.id === 'changeAccessTeamRoles' || matched.operation.id === 'changeAccessUserTeams') {
+      return authorizeHumanPermissions(principal, [rule.permission])
+    }
+    if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
+      matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
+      return authorizeHumanPermissions(principal, [rule.permission])
+    }
+    const operationId = matched.operation.id
+    const mediaOperations = new Set(['listMedia', 'getMediaMetadata', 'getMediaUsage', 'listMediaRenditions', 'createMediaRendition',
+      'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia'])
+    if (mediaOperations.has(operationId)) {
+      const needs: 'media:read' | 'media:write' | 'media:delete' = operationId === 'uploadMediaFile' || operationId === 'createMediaRendition' || operationId === 'updateMediaMetadata'
+        ? 'media:write' : operationId === 'deleteMedia' ? 'media:delete' : 'media:read'
+      const mediaGrant = authorizeHumanPermissions(principal, [needs])
+      if (!mediaGrant.allowed) return mediaGrant
+      if (operationId === 'listMedia') {
+        const selected = (url.searchParams.get('models') ?? '').split(',').filter(Boolean)
+        if (!selected.length || new Set(selected).size !== selected.length) return { allowed: false, reason: 'Role-authorized Media queries must name unique upload collections.' }
+        for (const id of selected) {
+          const model = runtime.schema.models.find(candidate => candidate.id === id)
+          if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(id)}:read`]).allowed) {
+            return { allowed: false, reason: 'The user cannot read one or more selected upload collections.' }
+          }
+          if (!roleHasEveryFieldGrant(id, model.fields, principal.permissions, 'read')) {
+            return { allowed: false, reason: 'Media catalogs require read grants for every asset metadata field.' }
+          }
+        }
+        return { allowed: true }
+      }
+      const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
+      if (!model?.upload) return { allowed: false, reason: 'Media access requires an upload collection.' }
+      const action = operationId === 'uploadMediaFile' ? 'create' : operationId === 'deleteMedia' ? 'delete' : operationId === 'updateMediaMetadata' || operationId === 'createMediaRendition' ? 'update' : 'read'
+      const modelGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${action}`])
+      if (!modelGrant.allowed) return modelGrant
+      if (action === 'read' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'Media reads require read grants for every asset metadata field.' }
+      }
+      if (operationId === 'getMediaUsage') {
+        if (!authorizeHumanPermissions(principal, ['references:read']).allowed ||
+          runtime.schema.models.some(candidate => candidate.upload && !authorizeHumanPermissions(principal, ['media:read']).allowed ||
+            !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed ||
+            !roleHasEveryFieldGrant(candidate.id, candidate.fields, principal.permissions, 'read'))) {
+          return { allowed: false, reason: 'Media usage spans models and requires read access to every model and references.' }
+        }
+      }
+      if (operationId === 'getMediaMetadata' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'Media metadata requires read grants for every asset field.' }
+      }
+      if (operationId === 'updateMediaMetadata') {
+        const body = await readBoundedJson(context.req.raw, 1_048_576)
+        if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized metadata update requires a data object.' }
+        for (const [key, value] of Object.entries(body.data)) {
+          const field = model.fields.find(candidate => candidate.name === key)
+          if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions)) {
+            return { allowed: false, reason: `The user cannot write the ${key} asset field or one of its nested fields.` }
+          }
+        }
+      }
+      return { allowed: true }
+    }
+    if (operationId === 'listTrash') {
+      const modelId = url.searchParams.get('model')
+      if (!modelId) return { allowed: false, reason: 'Role-authorized Trash queries must name one permitted model.' }
+      const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+      if (!model || model.upload || model.singleton || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
+        return { allowed: false, reason: 'This model does not have a supported role-authorized Trash policy.' }
+      }
+      const trashRead = authorizeHumanPermissions(principal, [rule.permission])
+      if (!trashRead.allowed) return trashRead
+      const modelRead = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:read`])
+      if (!modelRead.allowed) return modelRead
+      if (!roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'Trash titles require read access to every field in this model.' }
+      }
+      return { allowed: true }
+    }
+    if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument',
+      'getSingleton', 'saveSingleton',
+      'getDocumentLocalization', 'getDocumentQuality', 'getDocumentLifecycle', 'listDocumentRevisions',
+      'getDocumentRevision', 'restoreDocumentRevision', 'publishDocument', 'publishAllDocumentLocales',
+      'unpublishDocument', 'discardDocumentDraft', 'trashDocument', 'restoreTrashedDocument', 'previewDocumentImpact',
+      'createDocumentLocale', 'deleteDocumentLocale'].includes(operationId)) {
+      return { allowed: false, reason: 'This Management operation does not yet have a complete human visibility policy.' }
+    }
+    const modelId = matched.params.model
+    const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+    if (!model || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
+      return { allowed: false, reason: 'Role-based content requires supported scalar or structured fields without hierarchy or upload behavior.' }
+    }
+    if (!roleCanReadRelationshipTargets(model.fields, runtime.schema.models, principal.permissions)) {
+      return { allowed: false, reason: 'Relationship access requires read grants for every referenced model and its fields.' }
+    }
+    const hasModelGrant = (action: string, corePermission: string) => authorizeHumanPermissions(principal, [corePermission, `model.${permissionSegment(model.id)}:${action}`], true)
+    const requireAllFields = (action: 'read' | 'write') => roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, action)
+    if (model.upload && (operationId === 'getDocument' || operationId === 'updateDocument')) {
+      const mediaGrant = authorizeHumanPermissions(principal, [operationId === 'getDocument' ? 'media:read' : 'media:write'])
+      if (!mediaGrant.allowed) return mediaGrant
+      const actionGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${operationId === 'getDocument' ? 'read' : 'update'}`])
+      if (!actionGrant.allowed) return actionGrant
+      if (operationId === 'getDocument') {
+        if (!requireAllFields('read')) return { allowed: false, reason: 'Reading asset records requires read grants for every asset field.' }
+        return { allowed: true }
+      }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'Asset metadata writes require a data object.' }
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions)) {
+          return { allowed: false, reason: `The user cannot write the ${key} asset field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
+    if (model.upload) return { allowed: false, reason: 'Upload collections are available only through the Media operations.' }
+    if (operationId === 'getSingleton') {
+      if (!model.singleton) return { allowed: false, reason: 'Singleton access requires a singleton model.' }
+      const grant = hasModelGrant('read', rule.permission)
+      if (!grant.allowed) return grant
+      if (!requireAllFields('read')) return { allowed: false, reason: 'Reading a singleton requires read grants for every field.' }
+      if (model.localization !== 'none' && !canonicalLocale(url.searchParams.get('locale')) && url.searchParams.get('workspace') !== 'all') {
+        return { allowed: false, reason: 'Localized singleton reads require an explicit locale or all-locales workspace.' }
+      }
+      if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
+        !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
+        return { allowed: false, reason: 'Published singleton reads require publication access for this model.' }
+      }
+      if (model.localization !== 'none' && url.searchParams.get('locale')) {
+        const locale = canonicalLocale(url.searchParams.get('locale'))
+        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
+          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
+        }
+      }
+      return { allowed: true }
+    }
+    if (operationId === 'saveSingleton') {
+      if (!model.singleton) return { allowed: false, reason: 'Singleton writes require a singleton model.' }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A singleton write requires a data object.' }
+      const grant = hasModelGrant('update', rule.permission)
+      if (!grant.allowed) return grant
+      const scope = body.scope
+      if (model.localization === 'none' && (scope !== undefined || body.locale !== undefined)) {
+        return { allowed: false, reason: 'A nonlocalized singleton does not accept locale or scope overrides.' }
+      }
+      if (model.localization !== 'none' && scope !== undefined && scope !== 'localized' && scope !== 'shared') {
+        return { allowed: false, reason: 'Singleton writes require a valid shared or localized scope.' }
+      }
+      if ((scope === 'shared' && body.locale !== undefined) || (scope === 'localized' && !canonicalLocale(body.locale))) {
+        return { allowed: false, reason: 'Singleton write locale and scope do not match.' }
+      }
+      if (typeof body.locale === 'string') {
+        const locale = canonicalLocale(body.locale)
+        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
+          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
+        }
+      }
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        const localizedScope = scope === 'shared' ? false : scope === 'localized' ? true : model.localization === 'none' ? undefined : field?.localized
+        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
+          !authorizeRoleFieldWrite(model.id, field, value, principal.permissions, field.name, undefined, localizedScope)) {
+          return { allowed: false, reason: `The user cannot write the ${key} singleton field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
+    if (operationId === 'getDocumentQuality' || operationId === 'getDocumentLifecycle' || operationId === 'listDocumentRevisions' ||
+      operationId === 'getDocumentRevision' || operationId === 'restoreDocumentRevision' || operationId === 'publishDocument' ||
+      operationId === 'publishAllDocumentLocales' || operationId === 'unpublishDocument' || operationId === 'discardDocumentDraft' ||
+      operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' || operationId === 'getDocumentLocalization' || operationId === 'previewDocumentImpact' ||
+      operationId === 'createDocumentLocale' || operationId === 'deleteDocumentLocale') {
+      const permission = rule.permission
+      const impact = operationId === 'previewDocumentImpact' ? url.searchParams.get('operation') : undefined
+      if (operationId === 'previewDocumentImpact' && !['publish', 'publish-all', 'unpublish', 'trash', 'restore'].includes(impact ?? '')) {
+        return { allowed: false, reason: 'Unsupported impact previews require Owner authorization.' }
+      }
+      const action = operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales' || impact === 'publish' || impact === 'publish-all' ? 'publish'
+        : operationId === 'unpublishDocument' || impact === 'unpublish' ? 'unpublish'
+          : operationId === 'trashDocument' || impact === 'trash' ? 'delete'
+            : operationId === 'restoreTrashedDocument' || impact === 'restore' || operationId === 'restoreDocumentRevision' ? 'update'
+              : operationId === 'discardDocumentDraft' || operationId === 'deleteDocumentLocale' ? 'delete'
+                : operationId === 'createDocumentLocale' ? 'update' : 'read'
+      const separateModelAction = operationId === 'listDocumentRevisions' || operationId === 'getDocumentRevision' ||
+        operationId === 'restoreDocumentRevision' || operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales' ||
+        operationId === 'unpublishDocument' || operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' ||
+        operationId === 'previewDocumentImpact'
+      let grant = hasModelGrant(action, permission)
+      if (separateModelAction) {
+        grant = authorizeHumanPermissions(principal, [permission])
+        if (grant.allowed) grant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${action}`])
+      }
+      if (grant.allowed && operationId === 'previewDocumentImpact') {
+        const impactPermission = impact === 'publish' || impact === 'publish-all' ? 'publication:publish'
+          : impact === 'unpublish' ? 'publication:unpublish' : 'trash:write'
+        grant = authorizeHumanPermissions(principal, [impactPermission])
+      }
+      if (!grant.allowed) return grant
+      if ((operationId.includes('Revision') || operationId === 'restoreDocumentRevision') && !model.publishing) {
+        return { allowed: false, reason: 'Revision operations require a publishing model.' }
+      }
+      if ((operationId.startsWith('publish') || operationId === 'unpublishDocument' || operationId === 'getDocumentLifecycle') && !model.publishing) {
+        return { allowed: false, reason: 'Publication operations require a publishing model.' }
+      }
+      if ((operationId === 'getDocumentLocalization' || operationId === 'publishAllDocumentLocales') && model.localization === 'none') {
+        return { allowed: false, reason: 'This model has no locale variants.' }
+      }
+      if (operationId === 'getDocumentRevision' && !requireAllFields('read') ||
+        operationId === 'restoreDocumentRevision' && !requireAllFields('write') ||
+        (operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales') && !requireAllFields('write') ||
+        operationId === 'previewDocumentImpact' && (impact === 'publish' || impact === 'publish-all') && !requireAllFields('write') ||
+        operationId === 'getDocumentLocalization' && !requireAllFields('read') ||
+        operationId === 'getDocumentQuality' && !requireAllFields('read') ||
+        operationId === 'previewDocumentImpact' && (impact === 'trash' || impact === 'restore') && (!requireAllFields('read') || !requireAllFields('write')) ||
+        (operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' || operationId === 'discardDocumentDraft') && !requireAllFields('write')) {
+        return { allowed: false, reason: 'This operation exposes or changes the full document and requires grants for every field.' }
+      }
+      if (operationId === 'publishAllDocumentLocales' || operationId === 'getDocumentLocalization') {
+        const stage = url.searchParams.get('stage')
+        if (stage === 'published' && !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed) {
+          return { allowed: false, reason: 'Reading every locale at the published stage requires publication access for this model.' }
+        }
+      }
+      if ((operationId === 'createDocumentLocale' || operationId === 'deleteDocumentLocale') && model.localization === 'none') {
+        return { allowed: false, reason: 'Locale variants require a localized model.' }
+      }
+      if (operationId === 'createDocumentLocale') {
+        const body = await readBoundedJson(context.req.raw, 1_048_576)
+        if (!isRecord(body) || !isRecord(body.data) || !canonicalLocale(body.locale)) return { allowed: false, reason: 'Creating a locale variant requires one locale and a data object.' }
+        for (const [key, value] of Object.entries(body.data)) {
+          const field = model.fields.find(candidate => candidate.name === key)
+          if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions, field.name, undefined, true)) {
+            return { allowed: false, reason: `The user cannot write the localized ${key} field or one of its nested fields.` }
+          }
+        }
+      }
+      if (operationId === 'deleteDocumentLocale' && !requireAllFields('write')) {
+        return { allowed: false, reason: 'Deleting a locale variant requires write access to every model field.' }
+      }
+      return { allowed: true }
+    }
+    if ((operationId === 'listDocuments' || operationId === 'createDocument') && model.singleton) {
+      return { allowed: false, reason: 'This operation requires a collection model.' }
+    }
+    if (model.localization === 'none' && url.searchParams.has('locale')) {
+      return { allowed: false, reason: 'This model does not accept a locale override.' }
+    }
+    if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
+      !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
+      return { allowed: false, reason: 'Published content requires publication access for this model.' }
+    }
+    if (model.localization !== 'none') {
+      const allLocales = url.searchParams.get('workspace') === 'all' || url.searchParams.get('allLocales') === 'true'
+      const locale = canonicalLocale(url.searchParams.get('locale'))
+      if (!locale && !allLocales) return { allowed: false, reason: 'Role-authorized reads of localized content require one explicit locale or the all-locales workspace.' }
+      const project = await runtime.project.get()
+      if (locale && !project.locales.some(entry => entry.code === locale)) return { allowed: false, reason: 'The requested locale is not registered.' }
+      if (allLocales && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'The all-locales workspace requires read grants for every model field.' }
+      }
+    }
+    if (operationId === 'createDocument' || operationId === 'updateDocument') {
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized content write requires a data object.' }
+      if (body.includeShared !== undefined) return { allowed: false, reason: 'Role-authorized writes cannot override shared-field inclusion.' }
+      if (model.localization === 'none' && (body.locale !== undefined || body.scope !== undefined)) {
+        return { allowed: false, reason: 'This model does not accept locale or scope overrides.' }
+      }
+      if (model.localization !== 'none') {
+        if (operationId === 'createDocument') {
+          const locale = canonicalLocale(body.locale)
+          if (!locale) return { allowed: false, reason: 'Creating a localized document requires one explicit locale.' }
+        } else if (body.scope !== 'shared' && body.scope !== 'localized') {
+          return { allowed: false, reason: 'Updating localized content requires an explicit shared or localized scope.' }
+        }
+        if (body.scope === 'shared' && body.locale !== undefined) return { allowed: false, reason: 'Shared-field updates must omit locale.' }
+        if (body.scope === 'localized' && !canonicalLocale(body.locale)) return { allowed: false, reason: 'Localized-field updates require one explicit locale.' }
+      }
+      const action = operationId === 'createDocument' ? 'create' : 'update'
+      const actionGrant = authorizeHumanPermissions(principal, [rule.permission, `model.${permissionSegment(model.id)}:${action}`], true)
+      if (!actionGrant.allowed) return actionGrant
+      for (const key of Object.keys(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        const localizedScope = body.scope === 'localized' ? true : body.scope === 'shared' ? false : undefined
+        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
+          !authorizeRoleFieldWrite(model.id, field, body.data[key], principal.permissions, field.name, undefined, localizedScope)) {
+          return { allowed: false, reason: `The user cannot write the ${key} field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
+    const modelPermission = `model.${permissionSegment(model.id)}:read`
+    const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
+    if (!modelGrant.allowed) return modelGrant
+    const readable = roleReadableFields(model.id, model.fields, principal.permissions)
+    if (readable.length !== model.fields.length || !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+      return { allowed: false, reason: 'This operation returns full records and requires read access to every field in the model.' }
+    }
+    return { allowed: true }
   }
   // Authorization gate. Everything under /api/admin requires a trusted principal: a signed-in administrator, or a machine
   // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
@@ -192,7 +713,61 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
     const trusted = trustedRequests.get(context.req.raw)
-    const resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
+    let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
+    const requestUrl = new URL(context.req.raw.url)
+    if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
+      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+        requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
+      const identity = await authentication.sessionIdentity(context.req.raw)
+      if (identity.status === 'ok') {
+        const effective = await runtime.accessManagement.resolveUser(identity.user.id)
+        if (effective?.status === 'active') {
+          const rolePrincipal: HumanPrincipal = {
+            type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
+            administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id),
+          }
+          let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
+            .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
+            .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
+            .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
+          let roleMethod = context.req.method
+          if (requestUrl.pathname === '/api/admin/media') rolePath = '/api/admin/management/v1/media'
+          if (requestUrl.pathname.startsWith('/api/admin/media/')) rolePath = requestUrl.pathname.replace('/api/admin/media/', '/api/admin/management/v1/media/')
+          const assetCollection = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets$/)
+          const assetMetadata = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets\/([^/]+)\/(?:metadata|thumbnail)$/)
+          const assetFile = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets\/([^/]+)$/)
+          if (assetCollection && roleMethod === 'GET') {
+            rolePath = '/api/admin/management/v1/media'
+            const params = new URLSearchParams(requestUrl.search)
+            params.set('models', assetCollection[1]!)
+            requestUrl.search = params.toString()
+          } else if (assetCollection && roleMethod === 'POST') {
+            rolePath = `/api/admin/management/v1/media/${assetCollection[1]}/upload`
+          } else if (assetMetadata) {
+            rolePath = `/api/admin/management/v1/media/${assetMetadata[1]}/${assetMetadata[2]}/metadata`
+          } else if (assetFile) {
+            rolePath = `/api/admin/management/v1/media/${assetFile[1]}/${assetFile[2]}/file`
+          }
+          if (requestUrl.pathname === '/api/admin/media/delete') rolePath = requestUrl.pathname
+          if (requestUrl.pathname.endsWith('/singleton') && roleMethod === 'POST') roleMethod = 'PUT'
+          if (requestUrl.pathname === '/api/admin/trash') rolePath = '/api/admin/management/v1/trash'
+          if (requestUrl.pathname.endsWith('/integrity') && requestUrl.searchParams.get('view') === 'impact') rolePath = rolePath.replace(/\/integrity$/, '/impact')
+          if (roleMethod === 'DELETE' && /\/documents\/[^/]+$/.test(requestUrl.pathname)) {
+            const body = await readBoundedJson(context.req.raw, 1_048_576)
+            if (isRecord(body) && body.includeTrashReceipt === true) {
+              rolePath = `${rolePath}/trash`
+              roleMethod = 'POST'
+            }
+          }
+          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
+            ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
+            : context
+          const decision = await authorizeRoleManagement(roleContext, rolePrincipal)
+          if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
+          resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
+        }
+      }
+    }
     if (resolved.status === 'unauthenticated') return errorResponse(context, 401, 'UNAUTHENTICATED', 'Sign in, or send a valid x-api-key credential.')
     if (resolved.status === 'ambiguous') return errorResponse(context, 401, 'AMBIGUOUS_CREDENTIALS', 'Send either a session cookie or an x-api-key credential, not both.')
     if (resolved.status === 'rate-limited') return errorResponse(context, 429, 'RATE_LIMITED', 'The credential exceeded its rate limit.')
@@ -214,30 +789,88 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     return authentication.handle(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
   })
 
+  // Invitation tokens are the only public account-establishment path. Better Auth's ordinary sign-up HTTP endpoint
+  // remains disabled, and accepted invitees receive no administrator grant.
+  app.use('/api/invitations/*', async (context, next) => {
+    const host = context.req.header('host') ?? ''
+    if (!acceptHost(host)) return errorResponse(context, 403, 'HOST_REJECTED', 'The request Host does not match the application origin.')
+    const origin = context.req.header('origin')
+    if (!origin || origin !== (originPolicy?.origin ?? `http://${host.toLowerCase()}`)) return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Invitation acceptance requires a same-origin browser request.')
+    const fetchSite = context.req.header('sec-fetch-site')
+    if (fetchSite && fetchSite !== 'same-origin') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin invitation requests are not accepted.')
+    const length = context.req.header('content-length')
+    if (length && (!/^\d+$/.test(length) || Number(length) > 16_384)) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The invitation request exceeds its size limit.')
+    const server = context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined
+    const address = authentication.resolveClientAddress(context.req.raw, server?.requestIP?.(context.req.raw)?.address)
+    if (address && !allowInvitationAttempt(address)) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many invitation attempts. Wait a minute and try again.')
+    await next()
+  })
+  app.post('/api/invitations/accept', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'invitationAccept')
+      const invitation = await runtime.accessManagement.inspectInvitation(input.token)
+      if (!invitation) throw new OperationError('INVALID_OPERATION', 'This invitation is invalid or has expired.')
+      const userId = await authentication.establishInvitedAccount({
+        email: invitation.email, firstName: input.firstName, lastName: input.lastName, password: input.password,
+      })
+      await runtime.accessManagement.acceptInvitation({ token: input.token, userId, firstName: input.firstName, lastName: input.lastName })
+      context.header('Cache-Control', 'no-store')
+      return context.json({ accepted: true }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
   app.get('/api/admin/bootstrap', async context => {
     context.header('Cache-Control', 'private, no-store')
     const project = await runtime.project.get()
     const resolved = await authentication.humanPrincipal(context.req.raw)
     const status = await authentication.status()
+    let principal: HumanPrincipal | undefined = resolved.status === 'ok' ? resolved.principal : undefined
+    let setCookies: readonly string[] = resolved.status === 'ok' ? resolved.setCookies : []
+    let roleModels: readonly DashboardModel[] | undefined
+    if (!principal && authentication.sessionIdentity) {
+      const identity = await authentication.sessionIdentity(context.req.raw)
+      if (identity.status === 'ok') {
+        const effective = await runtime.accessManagement.resolveUser(identity.user.id)
+        if (effective?.status === 'active' && !effective.owner) {
+          const rolePrincipal: HumanPrincipal = { type: 'user', id: `user:${identity.user.id}`, name: identity.user.name,
+            email: identity.user.email, administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id) }
+          roleModels = roleDashboardModels(projectSchema(runtime.schema, project), runtime.schema, rolePrincipal.permissions)
+          if (roleModels.length) {
+            principal = rolePrincipal
+            setCookies = identity.setCookies
+          }
+        }
+      }
+    }
     const authenticationState = {
       status: status.schema !== 'available' ? 'unavailable' : status.administrator === 'unprovisioned' ? 'setup-required'
-        : resolved.status === 'ok' ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
-      recovery: authentication.recoveryEnabled, minPasswordLength: authentication.minPasswordLength,
-      ...(resolved.status === 'ok' ? { account: { name: resolved.principal.name, email: resolved.principal.email } } : {}),
+        : principal ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
+      recovery: authentication.recoveryEnabled, emailOtp: authentication.otpEnabled, minPasswordLength: authentication.minPasswordLength,
+      ...(principal ? { account: { name: principal.name, email: principal.email } } : {}),
     }
-    if (resolved.status !== 'ok') {
+    if (!principal) {
       // Signed-out browsers learn only what the sign-in and setup screens need.
       return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: setupToken !== undefined && status.administrator === 'unprovisioned', dashboardI18n })
     }
-    const queryPlaygroundScope = await installation
-    const comments = runtime.database?.documents.comments && await options.comments?.(context.req.raw)
-    for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
-    return context.json({ ...projectSchema(runtime.schema, project), project, projectInitialized: project.initialized, authentication: authenticationState,
-      dashboardI18n, dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed), serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor), ...(runtime.config.uploadTransport ? { uploadTransport: { id: runtime.config.uploadTransport.id } } : {}), ...(queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(originPolicy || !production ? {
-      workspaceIdentity: resolved.principal.id,
-      dashboardModules: runtime.modules.ordered.map(module => module.id),
-      jobs: runtime.modules.ordered.flatMap(module => module.jobs ?? []).map(job => ({ name: job.name, adminInput: job.admin?.input === true })),
-    } : {}), mutationsAllowed: options.allowLocalMutations === true, ...(options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}), permanentDeletionAllowed: canPurgeTrash(), ...(comments ? { comments: true } : {}), ...(options.allowLocalMutations ? { recoveryIdentity: resolved.principal.id } : {}) })
+    const administrator = principal.administrator
+    const queryPlaygroundScope = administrator ? await installation : undefined
+    const comments = administrator && runtime.database?.documents.comments && await options.comments?.(context.req.raw)
+    for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
+    const schema = projectSchema(runtime.schema, project)
+    return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
+      authentication: authenticationState, administrator, dashboardI18n,
+      permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : principal.permissions,
+      ...(administrator ? { dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed),
+        serverMediaProcessing: Boolean(runtime.config.serverMediaProcessor),
+        ...(runtime.config.uploadTransport ? { uploadTransport: { id: runtime.config.uploadTransport.id } } : {}),
+        jobs: runtime.modules.ordered.flatMap(module => module.jobs ?? []).map(job => ({ name: job.name, adminInput: job.admin?.input === true })),
+      } : {}),
+      ...(administrator && queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(administrator && (originPolicy || !production) ? {
+      workspaceIdentity: principal.id, dashboardModules: runtime.modules.ordered.map(module => module.id),
+    } : !administrator ? { workspaceIdentity: principal.id, dashboardModules: [] as string[] } : {}),
+      mutationsAllowed: options.allowLocalMutations === true, ...(administrator && options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}),
+      ...(administrator ? { permanentDeletionAllowed: canPurgeTrash() } : {}), ...(comments ? { comments: true } : {}),
+      ...(administrator && options.allowLocalMutations ? { recoveryIdentity: principal.id } : {}) })
   })
 
   // Versioned, machine-oriented discovery for trusted local development clients.
@@ -251,6 +884,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
 
   app.get('/api/admin/management/v1/access/permissions', context => context.json({ contractVersion: 1, permissions: runtime.permissions.all() }))
+  app.get('/api/admin/management/v1/account/profile', async context => {
+    try {
+      const user = await runtime.accessManagement.getOwnProfile(humanIssuer())
+      if (!user) throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      return context.json({ contractVersion: 1, profile: ownProfile(user) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/account/profile', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'accountProfileUpdate')
+      const actorId = humanIssuer()
+      const user = await runtime.accessManagement.updateOwnProfile({ ...input, userId: actorId, actorId })
+      return context.json({ contractVersion: 1, profile: ownProfile(user) })
+    } catch (error) { return handleError(context, error) }
+  })
   app.get('/api/admin/management/v1/access/roles', async context => {
     try { return context.json({ contractVersion: 1, roles: await runtime.accessManagement.listRoles() }) }
     catch (error) { return handleError(context, error) }
@@ -280,6 +928,197 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
     catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/access/roles/:id/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessRoleTeamsResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/users', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const roleId = context.req.query('roleId')
+      const roleAssignment = context.req.query('roleAssignment')
+      const teamId = context.req.query('teamId')
+      const withoutTeams = context.req.query('withoutTeams')
+      const status = context.req.query('status')
+      if (status !== undefined && status !== 'active' && status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
+      if (roleAssignment !== undefined && roleAssignment !== 'direct' && roleAssignment !== 'effective') throw new OperationError('INVALID_OPERATION', 'Role assignment filter is invalid.')
+      if (withoutTeams !== undefined && withoutTeams !== 'true' && withoutTeams !== 'false') throw new OperationError('INVALID_OPERATION', 'Team membership filter is invalid.')
+      const result = await runtime.accessManagement.listUsers({
+        ...(query ? { query } : {}),
+        ...(status ? { status } : {}),
+        ...(roleId ? { roleId } : {}), page, limit,
+        ...(roleAssignment ? { roleAssignment } : {}), ...(teamId ? { teamId } : {}), ...(withoutTeams === 'true' ? { withoutTeams: true } : {}),
+      })
+      return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/teams', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamCreate')
+      const team = await runtime.accessManagement.createTeam(input)
+      return context.json({ contractVersion: 1, team } satisfies ManagementAccessTeamResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamUpdate')
+      const team = await runtime.accessManagement.updateTeam({ ...input, id: context.req.param('id') })
+      return context.json({ contractVersion: 1, team } satisfies ManagementAccessTeamResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/teams/:id', async context => {
+    try {
+      const id = context.req.param('id')
+      await runtime.accessManagement.deleteTeam(id)
+      return context.json({ contractVersion: 1, deleted: true, id } satisfies ManagementAccessTeamDeleteResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams/:id/members', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamMembersResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id/members', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamMembershipChange')
+      const teamId = context.req.param('id')
+      await runtime.accessManagement.changeTeamMembers({ teamId, ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, teamId, updated: true } satisfies ManagementAccessTeamMembersChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams/:id/roles', async context => {
+    try {
+      const teamId = context.req.param('id')
+      const roles = await runtime.accessManagement.listTeamRoles(teamId)
+      return context.json({ contractVersion: 1, teamId, roles } satisfies ManagementAccessTeamRolesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/team-role-options', async context => {
+    try {
+      const roles = await runtime.accessManagement.listAssignableTeamRoles(humanIssuer())
+      return context.json({ contractVersion: 1, roles } satisfies ManagementAccessAssignableTeamRolesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id/roles', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamRoleChange')
+      const teamId = context.req.param('id')
+      await runtime.accessManagement.changeTeamRoles({ teamId, ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, teamId, updated: true } satisfies ManagementAccessTeamRolesChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/team-users', async context => {
+    try {
+      const query = context.req.query('q')
+      const limit = parseInteger(context.req.query('limit') ?? null, 50, 'limit')
+      const users = await runtime.accessManagement.listTeamCandidates({ ...(query ? { query } : {}), limit })
+      return context.json({ contractVersion: 1, users } satisfies ManagementAccessTeamCandidatesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/users/:userId/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/teams', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userTeamMembershipChange')
+      const userId = context.req.param('userId')
+      await runtime.accessManagement.changeUserTeams({ userId, ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, userId, updated: true } satisfies ManagementAccessUserTeamsChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/invitations', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const status = context.req.query('status')
+      if (status !== undefined && !['pending', 'accepted', 'expired', 'revoked'].includes(status)) throw new OperationError('INVALID_OPERATION', 'Invitation status filter is invalid.')
+      const result = await runtime.accessManagement.listInvitations({ page, limit, ...(status ? { status: status as 'pending' | 'accepted' | 'expired' | 'revoked' } : {}) })
+      return context.json({ contractVersion: 1, ...result, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/invitations', async context => {
+    let created: Awaited<ReturnType<typeof runtime.accessManagement.createInvitation>> | undefined
+    try {
+      if (!runtime.email.deliveryAvailable) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
+      const input = await managementBody(context.req.raw, 'invitationCreate')
+      created = await runtime.accessManagement.createInvitation({ ...input, actorId: humanIssuer() })
+      const requestUrl = new URL(context.req.url)
+      const base = originPolicy?.origin ?? requestUrl.origin
+      const link = new URL('/dashboard/', base)
+      link.hash = new URLSearchParams({ invitation: created.token }).toString()
+      const delivered = await runtime.email.sendTemplate({ kind: 'invitation', to: created.invitation.email, data: { url: link.toString(), expiresAt: created.invitation.expiresAt } })
+      if (!delivered.accepted) throw new Error('Email delivery was not accepted.')
+      return context.json({ contractVersion: 1, invitation: created.invitation }, 201)
+    } catch (error) {
+      if (created) {
+        try { await runtime.accessManagement.revokeInvitation({ id: created.invitation.id, actorId: humanIssuer() }) }
+        catch { /* The original failure is returned; the pending token is unusable without a delivered link. */ }
+      }
+      return handleError(context, error)
+    }
+  })
+  app.delete('/api/admin/management/v1/access/invitations/:id', async context => {
+    try {
+      await runtime.accessManagement.revokeInvitation({ id: context.req.param('id'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, revoked: true, id: context.req.param('id') })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userUpdate')
+      const user = await runtime.accessManagement.updateUser({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/users/:userId/sessions', async context => {
+    try {
+      const userId = context.req.param('userId')
+      return context.json({ contractVersion: 1, sessions: await authentication.listUserSessions(userId) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/users/:userId/sessions/:sessionId', async context => {
+    try {
+      const userId = context.req.param('userId')
+      const sessionId = context.req.param('sessionId')
+      const revoked = await authentication.revokeUserSession(userId, sessionId)
+      return context.json({ contractVersion: 1, revoked, sessionId, userId })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/status', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userStatus')
+      if (input.status === 'active') await authentication.revokeUserSessions(context.req.param('userId'))
+      const user = await runtime.accessManagement.setUserStatus({ ...input, userId: context.req.param('userId'), actorId: humanIssuer() })
+      if (user.status === 'inactive') await authentication.revokeUserSessions(user.userId)
+      return context.json({ contractVersion: 1, user: { ...user, permissions: (await runtime.accessManagement.resolveUser(user.userId))?.permissions ?? [] } })
+    } catch (error) { return handleError(context, error) }
+  })
   app.put('/api/admin/management/v1/access/users/:userId/roles', async context => {
     try {
       const userId = context.req.param('userId')
@@ -287,7 +1126,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       await runtime.accessManagement.assignRoles({ userId, roleIds, actorId: humanIssuer() })
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
-      return context.json({ contractVersion: 1, userId, roles: access.roles, permissions: access.permissions })
+      return context.json({ contractVersion: 1, userId, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/roles/bulk', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'bulkUserRoleChange')
+      await runtime.accessManagement.changeUserRoleAssignments({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, updated: true } satisfies ManagementAccessBulkChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/memberships/bulk', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'bulkUserMembershipChange')
+      await runtime.accessManagement.changeUserMemberships({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, updated: true } satisfies ManagementAccessBulkChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -315,20 +1168,53 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const issuer = humanIssuer()
       const input = await managementBody(context.req.raw, 'credentialCreate')
       if (input.models !== '*') for (const model of input.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
+      await validateContentKeyGrants(input.kind ?? 'secret', input, true)
       const locales = input.locales === '*' ? '*' as const : input.locales.map(code => canonicalLocaleCode(code))
       let created: { id: string; secret: string }
-      try { created = await authentication.createCredential(issuer, { ...input, locales }) }
+      try { created = await authentication.createCredential(issuer, { ...input, kind: input.kind ?? 'secret', locales }) }
       catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
       const credential = (await authentication.listCredentials()).find(item => item.id === created.id)
       if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The credential was created but could not be read back.')
       return context.json({ contractVersion: 1, credential, secret: created.secret } satisfies ManagementCredentialCreateResponse, 201)
     } catch (error) { return handleError(context, error) }
   })
+  app.patch('/api/admin/management/v1/credentials/:id', async context => {
+    try {
+      humanIssuer()
+      const body = await managementBody(context.req.raw, 'credentialUpdate')
+      if (body.models !== '*') for (const model of body.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
+      const current = (await authentication.listCredentials()).find(item => item.id === context.req.param('id'))
+      if (!current) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
+      await validateContentKeyGrants(current.kind, body)
+      const locales = body.locales === '*' ? '*' as const : body.locales.map(code => canonicalLocaleCode(code))
+      let updated: boolean | 'busy'
+      try { updated = await authentication.updateCredential(context.req.param('id'), { ...body, locales }) }
+      catch (error) { if (error instanceof RangeError) throw new OperationError('INVALID_OPERATION', error.message); throw error }
+      if (updated === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
+      if (!updated) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such key.')
+      const credential = (await authentication.listCredentials()).find(item => item.id === context.req.param('id'))
+      if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The key was updated but could not be read back.')
+      return context.json({ contractVersion: 1, credential } satisfies ManagementCredentialUpdateResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/credentials/:id/rotate', async context => {
+    try {
+      humanIssuer()
+      const created = await authentication.rotateCredential(context.req.param('id'))
+      if (created === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
+      if (!created) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No active key to rotate.')
+      const credential = (await authentication.listCredentials()).find(item => item.id === created.id)
+      if (!credential) throw new OperationError('DATABASE_OPERATION_ERROR', 'The replacement key was created but could not be read back.')
+      return context.json({ contractVersion: 1, credential, secret: created.secret } satisfies ManagementCredentialRotateResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
   app.post('/api/admin/management/v1/credentials/:id/revoke', async context => {
     try {
       humanIssuer()
       const id = context.req.param('id')
-      if (!await authentication.revokeCredential(id)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such credential.')
+      const revoked = await authentication.revokeCredential(id)
+      if (revoked === 'busy') throw new OperationError('CONCURRENCY_CONFLICT', 'This key is being changed by another request. Retry shortly.')
+      if (!revoked) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'No such credential.')
       return context.json({ contractVersion: 1, revoked: true, id } satisfies ManagementCredentialRevokeResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -586,7 +1472,6 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           readable = Promise.all([runtime.accessManagement.canUser(actorId, 'documents:read'), runtime.accessManagement.canUser(actorId, `model.${resource}:read`)]).then(([documents, model]) => documents && model)
           readableModels.set(modelId, readable)
         }
-        // The current grant engine has model and field permissions; locale-scoped reads are an AUTH integration seam.
         return readable
       }
       type ProjectionRequest = { readonly model: string; readonly id: string; readonly locale?: string }
@@ -635,7 +1520,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       await mapLimit(projectionGroups, 12, async group => {
         const model = runtime.schema.models.find(candidate => candidate.id === group.model)
         for (const chunk of group.batches) {
-          const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, page: 1, limit: chunk.length }) : undefined
+          const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, page: 1, limit: chunk.length, context: dashboardContext }) : undefined
           const documents = new Map((result?.docs ?? []).map(document => [document.id, document]))
           await mapLimit(chunk, 24, async id => {
             const request = projectionRequests.get(projectionKey({ model: group.model, id, ...(group.locale ? { locale: group.locale } : {}) }))!
@@ -988,7 +1873,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const result = await runtime.media.list(mediaCatalogQuery(context.req.url))
+      const result = await runtime.media.list({ ...mediaCatalogQuery(context.req.url), context: dashboardContext })
       const response: ManagementMediaListResponse = { contractVersion: 1, result }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -997,7 +1882,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media/:model/:id/metadata', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
       const response: ManagementMediaMetadataResponse = { contractVersion: 1, metadata }
       return context.json(response)
@@ -1011,7 +1896,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = optionalQueryInt(query, 'page')
       const limit = optionalQueryInt(query, 'limit')
       const usage = await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
-        ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }) })
+        ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }), context: dashboardContext })
       const response: ManagementMediaUsageResponse = { contractVersion: 1, usage }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1020,7 +1905,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media/:model/:id/renditions', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const renditions = await runtime.media.renditions({ model: context.req.param('model'), id: context.req.param('id') })
+      const renditions = await runtime.media.renditions({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       const response: ManagementMediaRenditionsResponse = { contractVersion: 1, renditions }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1045,7 +1930,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Rendition body is required.')
       const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
-        ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body })
+        ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body, context: dashboardContext })
       const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
       return context.json(response, 201)
     } catch (error) { return handleError(context, error) }
@@ -1059,12 +1944,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (download !== null && download !== '1' && download !== '0') throw new OperationError('QUERY_VALIDATION_ERROR', 'download must be 1 or 0.')
       const identity = { model: context.req.param('model'), id: context.req.param('id') }
       const renditionId = query.get('rendition') ?? undefined
-      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}) })
+      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, download === '1') })
-      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
       if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, download === '1') })
     } catch (error) { return handleError(context, error) }
@@ -1133,11 +2018,33 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const where = params.has('where') ? parseWhereParameter(params.get('where')!) : undefined
       const sort = params.get('sort')?.split(',')
       if (sort && (sort.length > 8 || sort.some(field => !field || field.length > 128))) throw new OperationError('QUERY_VALIDATION_ERROR', 'sort must contain at most eight schema field names.')
+      const readPrincipal = principals.getStore()
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel)
+      const roleReadFields = fieldPermissions
+        ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
+        : undefined
+      if (roleReadFields) {
+        const readable = new Set(roleReadFields)
+        const requested = selectedFields ?? roleReadFields
+        if (requested.some(field => !readable.has(field))) return errorResponse(context, 403, 'FORBIDDEN', 'The user cannot read one or more requested fields.')
+        if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, compiledModel.fields, path, fieldPermissions!))) {
+          return errorResponse(context, 403, 'FORBIDDEN', 'The query filters on a field the user cannot read.')
+        }
+        if (sort?.some(value => {
+          const path = value.startsWith('-') ? value.slice(1) : value
+          return path !== 'id' && path !== 'createdAt' && path !== 'updatedAt' && !isRoleQueryablePath(model.id, compiledModel.fields, path, fieldPermissions!)
+        })) return errorResponse(context, 403, 'FORBIDDEN', 'The query sorts on a field the user cannot read.')
+      }
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), ...(where ? { where } : {}),
-        stage, sort: sort ?? ['-updatedAt'], page, limit })
-      const items: readonly ManagementDocumentListItem[] = selectedFields ? result.docs.map(document => {
+        stage, sort: sort ?? ['-updatedAt'], page, limit, context: dashboardContext })
+      const projectionFields = selectedFields ?? roleReadFields
+      const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
+        projectRoleDocument(model.id, document, compiledModel.fields.filter(field => projectionFields!.includes(field.name)), fieldPermissions!) as ManagementDocumentListItem
+      ) : selectedFields ? result.docs.map(document => {
         const projection = Object.create(null) as Record<string, JsonValue>
         projection.id = document.id
         projection.createdAt = document.createdAt
@@ -1146,13 +2053,16 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         if (document.localeId !== undefined) projection.localeId = document.localeId
         if (document.version !== undefined) projection.version = document.version
         if (document.status !== undefined) projection.status = document.status
-        for (const field of selectedFields) {
+        for (const field of selectedFields!) {
           const value = document[field]
           if (value !== undefined) projection[field] = value
         }
         return projection as ManagementDocumentListItem
       }) : result.docs
-      const response: ManagementDocumentListResponse = { contractVersion: 1, items, total: result.totalDocs, page, limit }
+      const withCapabilities = await Promise.all(items.map(async item => ({ ...item,
+        recordCapabilities: await recordCapabilities(model.id, item.id, locale, stage),
+      })))
+      const response: ManagementDocumentListResponse = { contractVersion: 1, items: withCapabilities, total: result.totalDocs, page, limit }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1164,9 +2074,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
-      const response: ManagementDocumentResponse = { contractVersion: 1, document }
+      const readPrincipal = principals.getStore()
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+      const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel)
+      const roleReadFields = fieldPermissions
+        ? roleReadableFields(model.id, compiledModel.fields, fieldPermissions)
+        : undefined
+      const capabilities = await recordCapabilities(model.id, document.id, locale, stage)
+      const projected = roleReadFields
+        ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadFields.includes(field.name)), fieldPermissions!) as typeof document
+        : document
+      const response: ManagementDocumentResponse = { contractVersion: 1, document: { ...projected, recordCapabilities: capabilities } as typeof document }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1178,9 +2099,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}) })
+      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}), context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
-      return context.json({ contractVersion: 1, document } satisfies ManagementDocumentResponse)
+      const principal = principals.getStore()
+      const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
+      const fieldPermissions = principalFieldPermissions(principal, model.id, compiledModel)
+      const projected = fieldPermissions
+        ? projectRoleDocument(model.id, document, compiledModel.fields.filter(field => roleReadableFields(model.id, [field], fieldPermissions).includes(field.name)), fieldPermissions) as typeof document
+        : document
+      return context.json({ contractVersion: 1, document: projected } satisfies ManagementDocumentResponse)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1206,7 +2133,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', 'This model does not have localized content.')
       const params = requireSearch(context.req.url, ['stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
-      const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage })
+      const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext })
       if (!workspace) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document is unavailable.')
       return context.json({ contractVersion: 1, workspace } satisfies ManagementDocumentLocalizationResponse)
     } catch (error) { return handleError(context, error) }
@@ -1218,7 +2145,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['stage', 'locale'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}) })
+      const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}), context: dashboardContext })
       return context.json({ contractVersion: 1, issues } satisfies ManagementDocumentQualityResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -1230,7 +2157,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publication state.`)
       const params = requireSearch(context.req.url, ['locale'])
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
-      const [lifecycle] = await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) })
+      const [lifecycle] = await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext })
       if (!lifecycle) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
       const response: ManagementDocumentLifecycleResponse = { contractVersion: 1, lifecycle }
       return context.json(response)
@@ -1247,7 +2174,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'direction must be incoming or outgoing.')
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
       const result = await runtime.api.inspectDependencies({ model: model.id, id: context.req.param('id'), direction, stage,
-        ...(locale ? { locale } : {}), page: parseInteger(params.get('page'), 1, 'page') })
+        ...(locale ? { locale } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext })
       const response: ManagementDocumentDependenciesResponse = { contractVersion: 1, direction, stage, ...result }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1266,7 +2193,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const includeShared = params.get('includeShared')
       if (includeShared !== null && includeShared !== 'true' && includeShared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'includeShared must be true or false.')
       const impact = await runtime.api.previewImpact({ model: model.id, id: context.req.param('id'), operation,
-        ...(locale ? { locale } : {}), ...(includeShared === null ? {} : { includeShared: includeShared === 'true' }) })
+        ...(locale ? { locale } : {}), ...(includeShared === null ? {} : { includeShared: includeShared === 'true' }), context: dashboardContext })
       const response: ManagementDocumentImpactResponse = { contractVersion: 1, impact }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1282,7 +2209,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = parseInteger(params.get('page'), 1, 'page')
       const limit = parseInteger(params.get('limit'), 20, 'limit')
       if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
-      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true })
+      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext })
       return context.json({ contractVersion: 1, result })
     } catch (error) { return handleError(context, error) }
   })
@@ -1292,7 +2219,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
-      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), context: dashboardContext })
       if (!revision) return errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
       return context.json({ contractVersion: 1, revision })
     } catch (error) { return handleError(context, error) }
@@ -1324,8 +2251,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be at most 120 characters.')
       const page = parseInteger(params.get('page'), 1, 'page')
       if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000.')
-      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page })
-      const response: ManagementTrashResponse = { contractVersion: 1, ...result, page }
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page, context: dashboardContext })
+      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+        recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
+      })))
+      const response: ManagementTrashResponse = { contractVersion: 1, ...result, entries, page }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
   })
@@ -1755,10 +2685,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           }
           const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedForReference, runtime)
           const document = allLocales && model.localization !== 'none'
-            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1 })).docs[0] ?? null
+            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1, context: dashboardContext })).docs[0] ?? null
             : model.singleton
-              ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-              : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage })
+              ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+              : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
           if (!document || document.id !== ref.id) return unavailableSearchReference(ref.model, ref.id, stage, locale)
           const titleValue = model.titleField ? document[model.titleField] : undefined
           const reference: DashboardSearchReference = { model: model.id, id: document.id,
@@ -1793,11 +2723,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
       const target = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}) }
       const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
-      if (view === 'quality') return context.json({ issues: await runtime.api.inspectQuality({ ...target, stage, allLocales }) })
+      if (view === 'quality') return context.json({ issues: await runtime.api.inspectQuality({ ...target, stage, allLocales, context: dashboardContext }) })
       if (view === 'dependencies') {
         const direction = params.get('direction')
         if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a dependency direction.')
-        return context.json(await runtime.api.inspectDependencies({ ...target, stage, direction, page: parseInteger(params.get('page'), 1, 'page') }))
+        return context.json(await runtime.api.inspectDependencies({ ...target, stage, direction, page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext }))
       }
       if (view !== 'impact') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown integrity view.')
       if (stage === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Operation impact requires the working perspective.')
@@ -1805,7 +2735,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (operation === 'purge' && !canPurgeTrash()) return errorResponse(context, 403, 'PERMANENT_DELETION_DISABLED', 'Permanent deletion is unavailable for this editor or database.')
       const shared = params.get('shared')
       if (shared !== null && shared !== 'true' && shared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'shared must be true or false.')
-      return context.json(await runtime.api.previewImpact({ ...target, operation, ...(shared !== null ? { includeShared: shared === 'true' } : {}) }))
+      return context.json(await runtime.api.previewImpact({ ...target, operation, ...(shared !== null ? { includeShared: shared === 'true' } : {}), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1824,13 +2754,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const severity = params.get('severity')
       if (severity !== null && severity !== 'blocking' && severity !== 'warning') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
       const result = await runtime.api.find({ model: model.id, stage, page, limit: 10, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
-        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}) })
+        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}), context: dashboardContext })
       const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []
       for (const document of result.docs) {
         const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
         const base = { id: document.id, title }
         try {
-          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}) })
+          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}), context: dashboardContext })
           const matching = severity ? issues.filter(issue => issue.severity === severity) : issues
           if (matching.length) rows.push({ ...base, issues: matching })
         } catch {
@@ -1850,7 +2780,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (model) requireModel(models, model)
       const query = params.get('q')
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search must be at most 120 characters.')
-      return context.json(await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page') }))
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext })
+      const entries = await Promise.all(result.entries.map(async entry => ({ ...entry,
+        recordCapabilities: await recordCapabilities(entry.model, entry.id, undefined, 'draft', true),
+      })))
+      return context.json({ ...result, entries })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1890,7 +2824,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
 
   app.get('/api/admin/media', async context => {
     try {
-      return context.json(await runtime.media.list(mediaCatalogQuery(context.req.url)))
+      return context.json(await runtime.media.list({ ...mediaCatalogQuery(context.req.url), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1951,7 +2885,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = optionalQueryInt(query, 'page')
       const limit = optionalQueryInt(query, 'limit')
       return context.json(await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
-        ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}) }))
+        ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1967,7 +2901,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         assertKeys(asset, ['model', 'id'])
         return { model: requiredString(asset.model, 'model'), id: requiredString(asset.id, 'id') }
       })
-      return context.json({ results: await runtime.media.deleteMany(assets, { source: 'studio' }) })
+      return context.json({ results: await runtime.media.deleteMany(assets, dashboardContext) })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -1983,7 +2917,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         (kind !== null && kind !== 'image' && kind !== 'video')) {
         return errorResponse(context, 400, 'INVALID_QUERY', 'Invalid asset search.')
       }
-      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}) })
+      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
       return context.json({ ...result, docs: result.docs.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
     } catch (error) { return handleError(context, error) }
   })
@@ -2000,14 +2934,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!filename) return errorResponse(context, 400, 'INVALID_FILENAME', 'A filename query parameter is required.')
       const body = context.req.raw.body
       if (!body) return errorResponse(context, 400, 'BODY_REQUIRED', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: { source: 'studio' } })
+      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       return context.json(await readDocumentResult(runtime, model, uploaded.document.id, undefined, 'draft'), 201)
     } catch (error) { return handleError(context, error) }
   })
 
   app.get('/api/admin/models/:model/assets/:id/metadata', async context => {
     try {
-      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       return metadata ? context.json(dashboardMediaMetadata(metadata)) : errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
     } catch (error) { return handleError(context, error) }
   })
@@ -2017,7 +2951,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist.')
       const id = context.req.param('id')
-      const metadata = await runtime.media.stat({ model: model.id, id })
+      const metadata = await runtime.media.stat({ model: model.id, id, context: dashboardContext })
       if (!metadata || metadata.kind !== 'image' || !metadata.width || !metadata.height) {
         return errorResponse(context, 404, 'ASSET_THUMBNAIL_UNAVAILABLE', 'An image thumbnail is unavailable for this asset.')
       }
@@ -2026,7 +2960,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const key = JSON.stringify([model.id, id, metadata.createdAt, metadata.size, metadata.contentType, metadata.width, metadata.height])
       const thumbnail = await getCachedThumbnail(key, () => withThumbnailProcessingSlot(async () => {
-        const file = await runtime.media.get({ model: model.id, id })
+        const file = await runtime.media.get({ model: model.id, id, context: dashboardContext })
         if (!file) throw new OperationError('OPERATION_NOT_FOUND', 'Asset file is unavailable.')
         const source = await readBlobWithinLimit(file.body, 25 * 1024 * 1024)
         return createImageThumbnail(source)
@@ -2048,14 +2982,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       const id = context.req.param('id')
       const renditionId = context.req.query('rendition')
-      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}) })
+      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') {
         return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, context.req.query('download') === '1') })
       }
-      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
       if (!file) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, context.req.query('download') === '1') })
     } catch (error) { return handleError(context, error) }
@@ -2261,7 +3195,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (ids.length === 0) return context.json({ docs: [], totalDocs: 0, page, limit, totalPages: 0, translations: {} })
       const result = await runtime.api.find({
         model: source.id, ...(sourceLocale ? { locale: sourceLocale } : {}), stage: source.publishing ? stage : 'draft',
-        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit,
+        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit, context: dashboardContext,
       })
       return context.json({ ...result, translations: {} })
     } catch (error) { return handleError(context, error) }
@@ -2313,6 +3247,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         sort: [query.sort ?? '-updatedAt'],
         page: query.page,
         limit: query.limit,
+        context: dashboardContext,
       })
       if (query.selection) {
         const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
@@ -2324,8 +3259,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const ids = result.docs.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
-        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage }),
-        stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}) }) : [],
+        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),
+        stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}), context: dashboardContext }) : [],
       ])
       return context.json({
         ...result,
@@ -2342,7 +3277,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       if (model.localization === 'none') return errorResponse(context, 400, 'LOCALIZATION_DISABLED', `Model "${model.id}" is not localized.`)
       const stage = resolveStage(model, context.req.query('stage'))
-      const result = await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage })
+      const result = await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext })
       if (!result) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
       return context.json(result)
     } catch (error) {
@@ -2372,7 +3307,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           fieldIdentity = decoded
         } catch { return errorResponse(context, 400, 'INVALID_QUERY', 'fieldIdentity must be an array of stable path segments.') }
       }
-      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit })
+      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit, context: dashboardContext })
       return context.json(result)
     } catch (error) { return handleError(context, error) }
   })
@@ -2390,11 +3325,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const translations = model.localization === 'none'
         ? []
-        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage }))?.translations
+        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }))?.translations
       if (model.localization !== 'none' && translations === undefined) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
-      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
-      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) }))[0] : undefined
-      const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage }) : null
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
+      const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }) : null
       return context.json({ document, translations: translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
     } catch (error) {
       return handleError(context, error)
@@ -2410,23 +3345,23 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         ? undefined : await resolveLocale(model, context.req.query('locale'), runtime)
       const stage = resolveStage(model, context.req.query('stage'))
       if (allLocalesWorkspace) {
-        const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+        const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage, context: dashboardContext })
         return context.json(identity ? await readLocalization(runtime, model, identity.id, stage) : { document: null, translations: [] })
       }
       if (model.localization === 'none') {
-        const document = await runtime.api.get({ model: model.id, stage })
-        const lifecycle = stage === 'draft' && model.publishing && document ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [document.id] }))[0] : undefined
+        const document = await runtime.api.get({ model: model.id, stage, context: dashboardContext })
+        const lifecycle = stage === 'draft' && model.publishing && document ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [document.id], context: dashboardContext }))[0] : undefined
         return context.json({ document, translations: [], ...(lifecycle ? { lifecycle } : {}) })
       }
       const baseLocale = (await runtime.project.get()).defaultLocale
       if (!baseLocale) return errorResponse(context, 500, 'INVALID_SCHEMA', 'The localized Singleton has no registered default locale.')
-      const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+      const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage, context: dashboardContext })
       if (!identity) return context.json({ document: null, translations: [] })
       const summary = await runtime.api.getTranslations({ model: model.id, id: identity.id, stage })
       // Resolve identity independently so a singleton first created in a non-default
       // locale remains addressable, and always read content from the requested stage.
-      const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [identity.id], ...(locale ? { locale } : {}) }))[0] : undefined
+      const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [identity.id], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
       const workspace = await runtime.api.getLocalization({ model: model.id, id: identity.id, stage })
       return context.json({ document, translations: summary?.translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
     } catch (error) {
@@ -2571,7 +3506,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
       if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
       const locale = await resolveLocale(model, context.req.query('locale'), runtime)
-      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true }))
+      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2579,7 +3514,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
-      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), context: dashboardContext })
       return revision ? context.json(revision) : errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
     } catch (error) { return handleError(context, error) }
   })
@@ -2602,7 +3537,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!pointPattern.test(left) || !pointPattern.test(right) || left === right) throw new OperationError('QUERY_VALIDATION_ERROR', 'Comparison sides must be distinct current perspectives or revision IDs.')
       const resolvePoint = async (point: string) => {
         if (point.startsWith('revision:')) {
-          const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length) })
+          const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length), context: dashboardContext })
           if (!revision) throw new OperationError('INVALID_REVISION', 'A selected revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
           if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'A selected revision belongs to a different locale.', { errorReason: 'revisionLocaleMismatch' })
           return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.scope === 'shared' ? ' · Shared' : revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: revision.operation === 'unpublish' ? null : safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
@@ -2632,7 +3567,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
       const revision = { model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') }
-      if (context.req.method === 'GET') return context.json({ checkpoint: await runtime.api.getRevisionCheckpoint(revision) })
+      if (context.req.method === 'GET') return context.json({ checkpoint: await runtime.api.getRevisionCheckpoint({ ...revision, context: dashboardContext }) })
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['name'])
       if (body.name !== null && typeof body.name !== 'string') throw new OperationError('INVALID_OPERATION', 'Checkpoint name must be text or null.', { errorReason: 'checkpointNameInvalid' })
@@ -2717,6 +3652,13 @@ function managementMutationResult(model: string, document: LocalDocument): Manag
   }
 }
 
+function ownProfile(user: NonNullable<Awaited<ReturnType<Runtime['accessManagement']['getOwnProfile']>>>) {
+  return {
+    userId: user.userId, email: user.email, name: user.name, firstName: user.firstName,
+    lastName: user.lastName, profile: user.profile, version: user.version,
+  }
+}
+
 function projectSchema(schema: CompiledSchema, project: Awaited<ReturnType<Runtime['project']['get']>>): DashboardBootstrap {
   return {
     locales: project.locales.map(locale => locale.code),
@@ -2750,6 +3692,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
       effectiveLocales: [...effectiveModelLocales(model, project)],
     } : {}),
     publishing: Boolean(model.publishing),
+    contentPublic: model.contentPublic,
     searchable: Boolean(model.search),
     ...(model.hierarchy ? { hierarchy: true } : {}),
     ...(model.orderable ? { orderable: true } : {}),
@@ -2777,6 +3720,54 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
   }
 }
 
+function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSchema, grants: readonly string[]): readonly DashboardModel[] {
+  const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
+  return schema.models.flatMap(model => {
+    if (model.hierarchy ||
+      model.fields.some(field => !isRoleSupportedField(field)) || !roleCanReadRelationshipTargets(model.fields, schema.models, grants)) return []
+    const modelSegment = permissionSegment(model.id)
+    const canRead = (model.upload
+      ? grants.includes('media:read') && grants.includes(`model.${modelSegment}:read`)
+      : grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
+      roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
+    const canUpdate = (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:update`)) &&
+      roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+    const canMediaWrite = Boolean(model.upload && grants.includes('media:write'))
+    const canPublish = Boolean(model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
+    if (!canRead) return []
+    const current = summaries.get(model.id)
+    if (!current) return []
+    return [{ ...current, access: {
+      read: true,
+      create: model.upload
+        ? canMediaWrite && grants.includes(`model.${modelSegment}:create`)
+        : (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:create`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
+      update: model.upload
+        ? canMediaWrite && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+        : canUpdate,
+      // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
+      // The Dashboard scopes ordinary-user Trash to one authorized model at a time.
+      trash: grants.includes('trash:read') && grants.includes('trash:write') &&
+        grants.includes('references:read') &&
+        grants.includes(`model.${modelSegment}:delete`) && grants.includes(`model.${modelSegment}:update`) &&
+        roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
+      publication: canPublish,
+      unpublish: Boolean(model.publishing && grants.includes('publication:unpublish') && grants.includes(`model.${modelSegment}:unpublish`)),
+      discard: (grants.includes('documents:delete') || grants.includes(`model.${modelSegment}:delete`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
+      published: canPublish,
+      revisions: Boolean(model.publishing && grants.includes('revisions:read')),
+      revisionRestore: Boolean(model.publishing && grants.includes('revisions:restore') && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')),
+      ...(model.upload ? {
+        mediaUpload: canMediaWrite && grants.includes(`model.${modelSegment}:create`),
+        mediaDelete: grants.includes('media:delete') && grants.includes(`model.${modelSegment}:delete`),
+        mediaUsage: grants.includes('references:read') && schema.models.every(candidate =>
+          (!candidate.upload || grants.includes('media:read')) &&
+          grants.includes(`model.${permissionSegment(candidate.id)}:read`) && roleHasEveryFieldGrant(candidate.id, candidate.fields, grants, 'read')),
+      } : {}),
+    } }]
+  })
+}
+
 function projectDisplayText(text: { [K in keyof import('@aonida/backend/dashboard-contract').DashboardDisplayText]?: import('@aonida/backend').LocalizedDashboardText | undefined }) {
   const { description } = text
   const fallback = resolveDashboardText(description, 'en')
@@ -2799,6 +3790,7 @@ function projectField(field: CompiledField): DashboardField {
     localized: field.localized,
     required: field.required,
     trackChanges: field.trackChanges,
+    ...(field.content ? { publicContent: { public: field.content.public, filter: Boolean(field.content.filter?.length), sort: field.content.sort === true, search: field.content.search === true } } : {}),
     unique: field.unique,
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
     ...(label === undefined ? {} : { label }),
@@ -2881,7 +3873,7 @@ function workspaceRequested(value: string | undefined): boolean {
 }
 
 async function readLocalization(runtime: Runtime, model: DashboardModel, id: string, stage: 'draft' | 'published') {
-  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage })
+  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage, context: activeDashboardContext() })
   if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'Document does not exist.')
   return { document: null, translations: [], workspace }
 }
@@ -2915,13 +3907,26 @@ function resolveStage(model: DashboardModel, requested: string | undefined): 'dr
 }
 
 async function readDocumentResult(runtime: Runtime, model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
+  const context = activeDashboardContext()
   const document = model.singleton
-    ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-    : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage })
-  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage }))?.translations ?? []
-  const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}) }))[0] : undefined
-  const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false })
+    ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context })
+    : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context })
+  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage, context }))?.translations ?? []
+  const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}), context }))[0] : undefined
+  const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false, context })
   return { document, translations, ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) }
+}
+
+function activeDashboardContext() {
+  const principal = principals.getStore()
+  if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required for Dashboard operations.')
+  return {
+    source: 'studio' as const,
+    actor: principalActor(principal),
+    authorization: principal.type === 'user'
+      ? { roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator }
+      : { roles: [], permissions: [], owner: false },
+  }
 }
 
 async function managementBody<K extends ManagementInputName>(request: Request, name: K) {
@@ -3220,7 +4225,7 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
   const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR' || error.code === 'TRANSLATION_UNAVAILABLE'
-  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
+  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' || error.code === 'RECORD_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
   const database = error.code.startsWith('DATABASE_')
   if (status >= 500) logDashboardFailure(error.code, error)
   return context.json({ error: operationErrorBody(error, database) }, status)
@@ -3362,4 +4367,277 @@ function readImpactToken(value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new OperationError('INVALID_OPERATION', 'The operation impact token is invalid.')
   return value
+}
+
+async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {
+  const declaredLength = request.headers.get('content-length')
+  if (declaredLength && (!/^\d+$/.test(declaredLength) || Number(declaredLength) > maxBytes)) return undefined
+  const reader = request.clone().body?.getReader()
+  if (!reader) return undefined
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        return undefined
+      }
+      chunks.push(value)
+    }
+    const body = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength }
+    return JSON.parse(new TextDecoder().decode(body)) as unknown
+  } catch {
+    return undefined
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+function permissionSegment(value: string): string {
+  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+  return segment
+}
+
+function principalFieldPermissions(principal: TrustedPrincipal | undefined, modelId: string, model: CompiledModel): readonly string[] | undefined {
+  if (principal?.type === 'user' && !principal.administrator) return principal.permissions
+  if (principal?.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return undefined
+  return secretFieldPermissions(modelId, model.fields, principal.access.fields.find(grant => grant.model === modelId)?.fields ?? [])
+}
+
+export function secretFieldPermissions(modelId: string, fields: readonly CompiledField[], grants: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[]): string[] {
+  const byPath = new Map(grants.map(grant => [grant.path, grant]))
+  const permissions: string[] = []
+  const visit = (items: readonly CompiledField[], parent = '', blockId?: string) => {
+    for (const field of items) {
+      const path = parent ? `${parent}.${field.name}` : field.name
+      const grant = byPath.get(field.path)
+      const fieldPath = blockId ? `${blockId}.${path}` : path
+      if (grant?.read) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
+      if (grant?.write) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`)
+      visit(field.fields ?? [], path, blockId)
+      for (const block of field.blocks ?? []) visit(block.fields, path, block.id)
+    }
+  }
+  visit(fields)
+  return permissions
+}
+
+function allSecretFieldPermissions(models: readonly CompiledModel[], principal: Extract<TrustedPrincipal, { type: 'machine' }>): string[] {
+  const permissions: string[] = [...principal.access.permissions]
+  for (const model of models) {
+    if (principal.access.models !== '*' && !principal.access.models.includes(model.id)) continue
+    permissions.push(`model.${permissionSegment(model.id)}:read`)
+    const grant = principal.access.fields?.find(item => item.model === model.id)
+    permissions.push(...secretFieldPermissions(model.id, model.fields, grant?.fields ?? []))
+  }
+  return permissions
+}
+
+function containsReadableRelationship(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): boolean {
+  const visit = (items: readonly CompiledField[], parent = '', blockId?: string): boolean => items.some(field => {
+    const path = parent ? `${parent}.${field.name}` : field.name
+    return field.type === 'relationship' && roleReadPermission(modelId, path, grants, blockId) ||
+      visit(field.fields ?? [], path, blockId) || (field.blocks ?? []).some(block => visit(block.fields, path, block.id))
+  })
+  return visit(fields)
+}
+
+const roleScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'identifier'])
+
+function isRoleSupportedField(field: CompiledField): boolean {
+  if (roleScalarTypes.has(field.type)) return true
+  if (field.type === 'relationship') return Boolean(field.relationTo && field.path === field.name)
+  if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
+  if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
+  return false
+}
+
+function roleCanReadRelationshipTargets(fields: readonly CompiledField[], models: readonly CompiledModel[], grants: readonly string[]): boolean {
+  const targets = new Set<string>()
+  const collect = (field: CompiledField) => {
+    if (field.type === 'relationship' && field.relationTo) targets.add(field.relationTo)
+    for (const child of field.fields ?? []) collect(child)
+    for (const block of field.blocks ?? []) for (const child of block.fields) collect(child)
+  }
+  fields.forEach(collect)
+  return [...targets].every(id => {
+    const target = models.find(candidate => candidate.id === id)
+    const segment = permissionSegment(id)
+    const modelRead = target?.upload
+      ? grants.includes('media:read') && grants.includes(`model.${segment}:read`)
+      : grants.includes('documents:read') || grants.includes(`model.${segment}:read`)
+    return Boolean(target && !target.singleton && !target.hierarchy && target.fields.every(isRoleSupportedField) && modelRead &&
+      roleHasEveryFieldGrant(id, target.fields, grants, 'read'))
+  })
+}
+
+function roleReadableFields(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): string[] {
+  return fields.filter(field => hasAnyRoleRead(modelId, field, grants)).map(field => field.name)
+}
+
+function roleReadPermission(modelId: string, path: string, grants: readonly string[], blockId?: string): boolean {
+  const fieldPath = blockId ? `${blockId}.${path}` : path
+  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`
+  return grants.includes(permission)
+}
+
+function roleHasEveryFieldGrant(modelId: string, fields: readonly CompiledField[], grants: readonly string[], action: 'read' | 'write'): boolean {
+  const suffix = action === 'read' ? 'read' : 'write'
+  const has = (path: string, blockId?: string) => {
+    const fieldPath = blockId ? `${blockId}.${path}` : path
+    return grants.includes(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:${suffix}`)
+  }
+  const complete = (field: CompiledField, path: string, blockId?: string): boolean => {
+    if (!has(path, blockId)) return false
+    if (field.type === 'group' || field.type === 'array') {
+      return (field.fields ?? []).every(child => complete(child, `${path}.${child.name}`, blockId))
+    }
+    if (field.type === 'blocks') {
+      return (field.blocks ?? []).every(block => block.fields.every(child => complete(child, `${path}.${child.name}`, block.id)))
+    }
+    return true
+  }
+  return fields.every(field => complete(field, field.name))
+}
+
+function hasAnyRoleRead(modelId: string, field: CompiledField, grants: readonly string[], path = field.name, blockId?: string): boolean {
+  if (!roleReadPermission(modelId, path, grants, blockId)) return false
+  if (field.type === 'group' || field.type === 'array') {
+    return (field.fields ?? []).some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, blockId))
+  }
+  if (field.type === 'blocks') {
+    return (field.blocks ?? []).some(block => block.fields.some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, block.id)))
+  }
+  return true
+}
+
+export function isRoleQueryablePath(modelId: string, fields: readonly CompiledField[], path: string, grants: readonly string[]): boolean {
+  const segments = path.split('.')
+  let candidates = fields
+  let prefix = ''
+  for (const [index, segment] of segments.entries()) {
+    const field = candidates.find(candidate => candidate.name === segment)
+    if (!field) return false
+    prefix = prefix ? `${prefix}.${segment}` : segment
+    if (!roleReadPermission(modelId, prefix, grants)) return false
+    if (index === segments.length - 1) return roleScalarTypes.has(field.type)
+    if (field.type !== 'group') return false
+    candidates = field.fields ?? []
+  }
+  return false
+}
+
+function* whereFieldNames(where: Where): Generator<string> {
+  for (const [key, value] of Object.entries(where)) {
+    if ((key === 'and' || key === 'or') && Array.isArray(value)) {
+      for (const child of value) if (isRecord(child)) yield* whereFieldNames(child as Where)
+    } else yield key
+  }
+}
+
+export function projectRoleDocument<T extends Readonly<Record<string, JsonValue>>>(modelId: string, document: T, fields: readonly CompiledField[], grants: readonly string[]): T {
+  const projection = Object.create(null) as Record<string, JsonValue>
+  for (const key of ['id', 'createdAt', 'updatedAt', 'locale', 'localeId', 'version', 'status']) {
+    const value = document[key]
+    if (value !== undefined) projection[key] = value
+  }
+  for (const field of fields) {
+    const value = document[field.name]
+    if (value === undefined) continue
+    const projected = projectRoleField(field, value, grants, field.name, undefined, modelId)
+    if (projected !== undefined) projection[field.name] = projected
+  }
+  return projection as T
+}
+
+function projectRoleField(field: CompiledField, value: unknown, grants: readonly string[], path: string, blockId: string | undefined, modelId: string): JsonValue | undefined {
+  if (!roleReadPermission(modelId, path, grants, blockId)) return undefined
+  if (field.type === 'group') {
+    if (!isRecord(value)) return undefined
+    const nested = Object.create(null) as Record<string, JsonValue>
+    for (const child of field.fields ?? []) {
+      const childValue = value[child.name]
+      if (childValue === undefined) continue
+      const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
+      if (projected !== undefined) nested[child.name] = projected
+    }
+    return Object.keys(nested).length ? nested : undefined
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) return undefined
+    return value.flatMap(item => {
+      if (!isRecord(item)) return []
+      const row = Object.create(null) as Record<string, JsonValue>
+      if (typeof item.id === 'string') row.id = item.id
+      for (const child of field.fields ?? []) {
+        const childValue = item[child.name]
+        if (childValue === undefined) continue
+        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
+        if (projected !== undefined) row[child.name] = projected
+      }
+      return Object.keys(row).length ? [row] : []
+    })
+  }
+  if (field.type === 'blocks') {
+    if (!Array.isArray(value)) return undefined
+    return value.flatMap(item => {
+      if (!isRecord(item) || typeof item.type !== 'string') return []
+      const block = field.blocks?.find(candidate => candidate.id === item.type)
+      if (!block) return []
+      const instance = Object.create(null) as Record<string, JsonValue>
+      if (typeof item.id === 'string') instance.id = item.id
+      instance.type = item.type
+      let included = false
+      for (const child of block.fields) {
+        const childValue = item[child.name]
+        if (childValue === undefined) continue
+        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, block.id, modelId)
+        if (projected !== undefined) { instance[child.name] = projected; included = true }
+      }
+      return included ? [instance] : []
+    })
+  }
+  return value as JsonValue
+}
+
+export function authorizeRoleFieldWrite(modelId: string, field: CompiledField, value: unknown, grants: readonly string[], path = field.name, blockId?: string, localizedScope?: boolean): boolean {
+  if (localizedScope !== undefined && field.localized !== localizedScope) return false
+  const fieldPath = blockId ? `${blockId}.${path}` : path
+  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`
+  if (!grants.includes(permission)) return false
+  if (field.type === 'group') {
+    if (!isRecord(value)) return value === undefined
+    return Object.entries(value).every(([key, childValue]) => {
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
+    })
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => isRecord(item) && Object.entries(item).every(([key, childValue]) => {
+      if (key === 'id') return true
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
+    }))
+  }
+  if (field.type === 'blocks') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => {
+      if (!isRecord(item) || typeof item.type !== 'string') return false
+      const block = field.blocks?.find(candidate => candidate.id === item.type)
+      if (!block) return false
+      return Object.entries(item).every(([key, childValue]) => {
+        if (key === 'id' || key === 'type') return true
+        const child = block.fields.find(candidate => candidate.name === key)
+        return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, block.id, localizedScope)
+      })
+    })
+  }
+  return true
 }

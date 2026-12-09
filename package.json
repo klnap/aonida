@@ -12,7 +12,7 @@
   "scripts": {
     "management:openapi": "bun scripts/management-openapi.ts",
     "i18n:check": "bun scripts/check-dashboard-i18n.ts",
-    "build": "bun run --filter @aonida/sdk build && bun run --filter @aonida/backend build && bun run --filter @aonida/dashboard build && bun run --filter @aonida/database-postgres build && bun run --filter @aonida/mcp build && bun run --filter @aonida/http build && bun run --filter @aonida/cli build && bun run --filter @aonida/cms build && bun run --filter @aonida/jobs-bullmq build && bun install --frozen-lockfile && bun run --filter @aonida/playground build:dashboard && bun run --filter create-aonida build",
+    "build": "bun run --filter @aonida/sdk build && bun run --filter @aonida/backend build && bun run --filter @aonida/email-smtp build && bun run --filter @aonida/dashboard build && bun run --filter @aonida/database-postgres build && bun run --filter @aonida/mcp build && bun run --filter @aonida/http build && bun run --filter @aonida/cli build && bun run --filter @aonida/cms build && bun run --filter @aonida/jobs-bullmq build && bun install --frozen-lockfile && bun run --filter @aonida/playground build:dashboard && bun run --filter create-aonida build",
     "typecheck": "bun run build && bun run --filter @aonida/backend typecheck && bun run --filter @aonida/dashboard typecheck && bun run --filter @aonida/database-postgres typecheck && bun run --filter @aonida/jobs-bullmq typecheck && bun run --filter @aonida/playground typecheck",
     "playground": "bun run --filter @aonida/playground example:registry",
     "dashboard": "bun run --filter @aonida/playground dashboard",
@@ -33,8 +33,8 @@
     "graphify:query": "graphify query",
     "graphify:path": "graphify path",
     "graphify:explain": "graphify explain",
-    "check:architecture": "depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src packages/jobs-bullmq/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src packages/jobs-bullmq/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
-    "test": "bun run --filter @aonida/dashboard test && bun run --filter @aonida/backend test && bun run --filter @aonida/database-postgres test"
+    "check:architecture": "depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src packages/jobs-bullmq/src packages/email-smtp/src apps/playground apps/web/src modules scripts --config .dependency-cruiser.cjs && depcruise packages/cms/src packages/cli/src packages/mcp/src packages/http/src packages/sdk/src packages/backend/src packages/dashboard/src packages/database-postgres/src packages/jobs-bullmq/src packages/email-smtp/src apps/playground apps/web/src modules scripts --config .dependency-cruiser-runtime.cjs",
+    "test": "bun run --filter @aonida/dashboard test && bun run --filter @aonida/backend test && bun run --filter @aonida/email-smtp test && bun run --filter @aonida/database-postgres test"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

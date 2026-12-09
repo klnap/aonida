@@ -219,6 +219,14 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
 
 function validateModelShape(model: Model): void {
   if (!model.id?.trim()) fail('INVALID_MODEL', 'Model id cannot be empty.')
+  if (model.access !== undefined) {
+    const operations = new Set(['read', 'create', 'update', 'delete', 'restore', 'publish', 'unpublish', 'revision'])
+    if (!model.access || typeof model.access !== 'object' || Array.isArray(model.access) ||
+      Object.entries(model.access).some(([operation, rule]) => !operations.has(operation) ||
+        !(typeof rule === 'boolean' || typeof rule === 'function' || (rule !== null && typeof rule === 'object' && !Array.isArray(rule))))) {
+      fail('INVALID_MODEL', `Model "${model.id}" has an invalid record access configuration.`)
+    }
+  }
   if (!Array.isArray(model.fields)) fail('INVALID_MODEL', `Model "${model.id}" must declare a fields array.`)
   if (model.singleton !== undefined && model.singleton !== false && model.singleton !== true) fail('INVALID_MODEL', `Model "${model.id}" has an invalid singleton discriminator.`)
   if (model.publishing !== undefined && typeof model.publishing !== 'boolean') fail('INVALID_MODEL', `Model "${model.id}" publishing must be a boolean.`)

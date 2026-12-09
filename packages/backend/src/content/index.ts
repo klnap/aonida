@@ -2,7 +2,7 @@ import { allowsPublicMedia, resolvePublicMediaUrl } from './media-delivery.js'
 import { isDocumentId } from '../identity.js'
 import type { ContentAssetRecord } from './database.js'
 import { OperationError } from '../errors.js'
-import type { CompiledSchema } from '../schema.js'
+import type { CompiledField, CompiledSchema } from '../schema.js'
 import type { Config, JsonValue, RichTextFeatureDefinition } from '../types.js'
 import { cursorContext, decodeCursor, encodeCursor } from './cursor.js'
 import type { CursorKey } from './cursor.js'
@@ -72,8 +72,18 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
     async query(input, context = {}) {
       const deadline = Date.now() + CONTENT_QUERY_LIMITS.executionMs
       const draftGrant = context.draftGrant === undefined ? undefined : structuredClone(context.draftGrant)
+      const publishableGrants = context.publishableGrants === undefined ? undefined : structuredClone(context.publishableGrants)
+      const keyScope = context.keyScope === undefined ? undefined : structuredClone(context.keyScope)
+      const planningSchema = publishableGrants ? contentSchemaForKey(schema, publishableGrants, keyScope) : schema
       const internal = { ...(draftGrant ? { draftGrant } : {}), ...(context.signal ? { signal: context.signal } : {}) }
-      const requestPlan = createContentQueryPlan(schema, input, internal)
+      const requestPlan = createContentQueryPlan(planningSchema, input, internal)
+      if (publishableGrants) for (const query of requestPlan.queries) {
+        const grant = publishableGrants.find(entry => entry.model === query.model.id)
+        const modelAllowed = keyScope?.models === undefined || keyScope.models === '*' || keyScope.models.includes(query.model.id)
+        if (!modelAllowed || !grant?.operations.includes(query.operation)) {
+          throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested model or operation.'))
+        }
+      }
       if (!database) throw new ContentError(503, 'INTERNAL_ERROR', 'The Content API database is unavailable.')
       if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
       requests++
@@ -87,6 +97,14 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         check()
         return await database.read({ ...internal, deadline }, async session => {
           const plan = resolveContentPlanLocales(requestPlan, session.localization())
+          if (publishableGrants) for (const query of plan.queries) {
+            const grant = publishableGrants.find(entry => entry.model === query.model.id)
+            const localeAllowed = keyScope?.locales === undefined || keyScope.locales === '*' || Boolean(query.locale && keyScope.locales.includes(query.locale))
+            const grantLocaleAllowed = grant && (grant.locales === '*' || Boolean(query.locale && grant.locales.includes(query.locale)))
+            if (!localeAllowed || !grantLocaleAllowed) {
+              throw errorAt(query, new ContentError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key does not grant the requested locale.'))
+            }
+          }
           const prepared = plan.queries.map(query => {
             if (query.draft && query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_REQUEST', 'Search with draft content is currently unavailable.', { path: 'search' }))
             if (query.draft && draftGrant) {
@@ -104,7 +122,8 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
             if (query.search !== undefined) throw errorAt(query, new ContentError(400, 'INVALID_PAGINATION', 'Use page pagination for search.', { path: 'pagination' }))
             if (!secret) throw errorAt(query, new ContentError(503, 'INVALID_CURSOR', 'Cursor pagination is unavailable.'))
             const binding = cursorContext({ model: query.model.id, locale: query.locale, where: query.where,
-              sort: query.sort.map(sort => [sort.path, sort.direction]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined, visibility })
+              sort: query.sort.map(sort => [sort.path, sort.direction]), order: query.order, draft: query.draft, grant: query.draft ? draftGrant : undefined,
+              key: publishableGrants ? [publishableGrants, keyScope] : undefined, visibility })
             const after = query.pagination.after === undefined ? undefined : decodeCursor(secret, binding, query.pagination.after,
               query.sort.length + Number(Boolean(query.order)) + Number(!query.sort.some(sort => sort.path.join('.') === 'id')))
             if (query.pagination.after !== undefined && !after) throw errorAt(query, new ContentError(400, 'INVALID_CURSOR', 'The cursor is invalid for this query.', { path: 'pagination.after' }))
@@ -170,6 +189,37 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
       finally { requests-- }
     },
   }
+}
+
+function contentSchemaForKey(schema: CompiledSchema, grants: NonNullable<ContentExecutionContext['publishableGrants']>,
+  scope: ContentExecutionContext['keyScope']): CompiledSchema {
+  const allowedModel = (model: string) => (scope?.models === undefined || scope.models === '*' || scope.models.includes(model)) && grants.some(grant => grant.model === model)
+  const models = schema.models.map(model => {
+    const grant = grants.find(candidate => candidate.model === model.id)
+    const fieldGrants = new Map((grant?.fields ?? []).map(field => [field.path, field]))
+    const fields = restrictFields(model.fields, fieldGrants)
+    return { ...model, contentPublic: model.contentPublic && allowedModel(model.id), fields }
+  })
+  return { ...schema, models }
+}
+
+function restrictFields(fields: readonly CompiledField[], grants: ReadonlyMap<string, NonNullable<ContentExecutionContext['publishableGrants']>[number]['fields'][number]>): CompiledField[] {
+  return fields.map(field => {
+    const grant = grants.get(field.path)
+    const content = field.content ? {
+      ...field.content,
+      public: field.content.public && grant?.read === true,
+      filter: field.content.filter && grant?.filter === true ? field.content.filter : [],
+      sort: field.content.sort === true && grant?.sort === true,
+      search: field.content.search === true && grant?.search === true,
+    } : undefined
+    return {
+      ...field,
+      ...(content ? { content } : {}),
+      ...(field.fields ? { fields: restrictFields(field.fields, grants) } : {}),
+      ...(field.blocks ? { blocks: field.blocks.map(block => ({ ...block, fields: restrictFields(block.fields, grants) })) } : {}),
+    }
+  })
 }
 
 function responseLimit(): ContentError {

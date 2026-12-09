@@ -47,7 +47,10 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   metadata?: DashboardMediaMetadata | undefined
 }) {
   const { t, i18n } = useTranslation('dashboard')
-  const activeLayout = showRecord ? mediaInspectorLayout : {
+  const { model, id } = asset
+  const modelSchema = bootstrap.models.find(item => item.id === model)
+  const canReadUsage = bootstrap.administrator !== false || modelSchema?.access?.mediaUsage === true
+  const activeLayout = showRecord && canReadUsage ? mediaInspectorLayout : {
     ...mediaInspectorLayout,
     entries: mediaInspectorLayout.entries.filter(entry => entry.id !== 'usage'),
   }
@@ -63,8 +66,6 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
   const [editing, setEditing] = useState(false)
   const [duration, setDuration] = useState<number>()
   const queryClient = useQueryClient()
-  const { model, id } = asset
-  const modelSchema = bootstrap.models.find(item => item.id === model)
   const posterModel = posterTarget(modelSchema?.fields)
   const catalogMetadata: DashboardMediaMetadata | undefined = asset.file && asset.kind ? { ...asset.file, kind: asset.kind, createdAt: asset.createdAt } : undefined
   const suppliedMetadata = knownMetadata ?? catalogMetadata
@@ -86,7 +87,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     } : {}),
   }))
   const url = client.assetDeliveryURL(model, id)
-  const editable = bootstrap.mutationsAllowed === true && file && (file.kind === 'image' || file.kind === 'video' || file.kind === 'audio') &&
+  const editable = bootstrap.mutationsAllowed === true && modelSchema?.access?.update !== false && file && (file.kind === 'image' || file.kind === 'video' || file.kind === 'audio') &&
     modelSchema?.fields.some(field => field.name === 'framing' && field.type === 'mediaFraming')
   const setEditor = (open: boolean) => { setEditing(open); registerModal(open) }
   const visibleFields = modelSchema?.fields.filter(field => field.trackChanges !== false && !field.admin?.condition &&
@@ -138,7 +139,7 @@ export function MediaInspector({ asset, client, bootstrap, onClose, onDelete, sh
     {placement !== 'page' && layout.editor}
     {[...(layout.resolved.zones.main ?? []), ...layout.resolved.hidden].map(entry => {
       const hidden = layout.resolved.hidden.some(item => item.id === entry.id)
-      const section = entry.id === 'usage' && showRecord
+      const section = entry.id === 'usage' && showRecord && canReadUsage
         ? <MediaReferences client={client} asset={asset} bootstrap={bootstrap} suspended={hidden} />
         : sectionContent[entry.id]
       return <div key={entry.id} hidden={hidden}>{section}</div>

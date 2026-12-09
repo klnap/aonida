@@ -30,6 +30,7 @@ export const dashboardReservedSegments = [
   'content-calendar',
   'ui-playground',
   'settings',
+  'access-management',
   'account',
   'extensions',
   '_assets',

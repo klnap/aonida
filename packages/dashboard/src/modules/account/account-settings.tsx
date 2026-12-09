@@ -3,14 +3,14 @@ import { icons } from '../../components/icons.js'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
 import { Container } from '../../components/ui/surface.js'
+import { Input } from '../../components/ui/input.js'
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AccessTokens } from './access-tokens.js'
 import { Page, Section } from '../../layouts/page.js'
 import { PasswordField } from '../../layouts/auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
@@ -23,8 +23,14 @@ const accountLayout: LayoutDefinition = {
   id: 'dashboard.settings.account', zones: [{ id: 'main' }], entries: [
     { id: 'profile', zone: 'main', required: true },
     { id: 'security', zone: 'main', required: true },
-    { id: 'tokens', zone: 'main', required: true },
     { id: 'applications', zone: 'main', required: true },
+    { id: 'sessions', zone: 'main', required: true },
+  ],
+}
+const selfServiceAccountLayout: LayoutDefinition = {
+  id: 'dashboard.settings.account.self', zones: [{ id: 'main' }], entries: [
+    { id: 'profile', zone: 'main', required: true },
+    { id: 'security', zone: 'main', required: true },
     { id: 'sessions', zone: 'main', required: true },
   ],
 }
@@ -36,16 +42,20 @@ export function AccountSettings() {
   const queryClient = useQueryClient()
   const bootstrap = useBootstrap().data
   const account = bootstrap?.authentication
-  const layout = useDashboardLayout(accountLayout, bootstrap?.workspaceIdentity, account?.account?.email, entry => {
+  const layout = useDashboardLayout(bootstrap?.administrator === false ? selfServiceAccountLayout : accountLayout, bootstrap?.workspaceIdentity, account?.account?.email, entry => {
     switch (entry.id) {
       case 'profile': return t('account.title')
       case 'security': return t('account.changePassword')
-      case 'tokens': return t('account.tokens.title')
       case 'applications': return t('account.apps.title')
       default: return t('account.sessions')
     }
   })
   const sessions = useQuery({ queryKey: ['dashboard', 'account', 'sessions'], queryFn: () => client.listSessions(), staleTime: 0 })
+  const profileQuery = useQuery({ queryKey: ['dashboard', 'account', 'profile'], queryFn: () => client.getOwnProfile(), staleTime: 0 })
+  const [profileDraft, setProfileDraft] = useState<{ firstName: string; lastName: string }>({ firstName: '', lastName: '' })
+  const [profileDirty, setProfileDirty] = useState(false)
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [profileMessage, setProfileMessage] = useState<{ ok: boolean; text: string }>()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -56,6 +66,27 @@ export function AccountSettings() {
   const [signingOut, setSigningOut] = useState(false)
   const sessionActionPending = revokingSession !== undefined || revokingOthers || signingOut
   const minimum = account?.minPasswordLength ?? 15
+
+  useEffect(() => {
+    if (profileQuery.data && !profileDirty) setProfileDraft({ firstName: profileQuery.data.firstName, lastName: profileQuery.data.lastName })
+  }, [profileQuery.data, profileDirty])
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault()
+    const profile = profileQuery.data
+    if (!profile || profileBusy) return
+    setProfileBusy(true)
+    setProfileMessage(undefined)
+    try {
+      const saved = await client.updateOwnProfile({ expectedVersion: profile.version, ...profileDraft, profile: profile.profile })
+      queryClient.setQueryData(['dashboard', 'account', 'profile'], saved)
+      setProfileDirty(false)
+      setProfileMessage({ ok: true, text: t('account.profileSaved') })
+      await queryClient.invalidateQueries({ queryKey: bootstrapKey })
+    } catch (reason) {
+      setProfileMessage({ ok: false, text: reason instanceof DashboardRequestError && reason.status === 409 ? t('account.profileConflict') : t('account.profileFailed') })
+    } finally { setProfileBusy(false) }
+  }
 
   async function changePassword(event: FormEvent) {
     event.preventDefault()
@@ -93,9 +124,16 @@ export function AccountSettings() {
   }
 
   const sections: Record<string, ReactNode> = {
-    profile: <Container className="grid gap-1 p-5">
-      <Text size="small">{account?.account?.name}</Text>
-      <Text size="small" className="text-muted-foreground">{account?.account?.email}</Text>
+    profile: <Container className="grid gap-4 p-5">
+      {profileQuery.isError ? <Text role="alert" size="small" className="text-destructive">{t('account.profileFailed')}</Text> : <form className="grid gap-4" onSubmit={event => void saveProfile(event)}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">{t('auth.firstName')}<Input autoComplete="given-name" maxLength={120} value={profileDraft.firstName} disabled={!profileQuery.data || profileBusy} onChange={event => { setProfileDirty(true); setProfileDraft(current => ({ ...current, firstName: event.target.value })) }} /></label>
+          <label className="grid gap-1 text-sm">{t('auth.lastName')}<Input autoComplete="family-name" maxLength={120} value={profileDraft.lastName} disabled={!profileQuery.data || profileBusy} onChange={event => { setProfileDirty(true); setProfileDraft(current => ({ ...current, lastName: event.target.value })) }} /></label>
+        </div>
+        <Text size="small" className="text-muted-foreground">{profileQuery.data?.email ?? account?.account?.email}</Text>
+        {profileMessage && (profileMessage.ok ? <Alert variant="success">{profileMessage.text}</Alert> : <Text role="alert" size="small" className="text-destructive">{profileMessage.text}</Text>)}
+        <div><Button type="submit" size="sm" loading={profileBusy} disabled={!profileDirty || profileBusy || !profileQuery.data}><Icon icon={icons.action.save} />{t('account.saveProfile')}</Button></div>
+      </form>}
     </Container>,
     security: <Container className="p-5">
       <form className="grid gap-4" onSubmit={event => void changePassword(event)}>
@@ -107,7 +145,6 @@ export function AccountSettings() {
         <div><Button type="submit" loading={busy} disabled={busy || !current || !next || !confirmation}><Icon icon={icons.navigation.tokens} />{t('account.changePassword')}</Button></div>
       </form>
     </Container>,
-    tokens: <AccessTokens />,
     applications: <ConnectedApplications />,
     sessions: <Section>
       <Section.Header><Heading level="h2">{t('account.sessions')}</Heading></Section.Header>

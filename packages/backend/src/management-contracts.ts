@@ -40,11 +40,43 @@ export const managementInputSchemas = {
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   credentialCreate: { type: 'object', properties: {
+    kind: { enum: ['secret', 'publishable'] },
     name: { type: 'string', minLength: 1, maxLength: 32 },
-    expiresInDays: { type: 'integer', minimum: 1, maximum: 365 },
+    expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
     permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+    contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+      operations: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['find', 'findOne', 'findById', 'singleton', 'count'] } },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: { path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, filter: { type: 'boolean' }, sort: { type: 'boolean' }, search: { type: 'boolean' } }, required: ['path', 'read', 'filter', 'sort', 'search'], additionalProperties: false } },
+    }, required: ['model', 'locales', 'operations', 'fields'], additionalProperties: false } },
+    fieldGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: {
+        path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, write: { type: 'boolean' },
+      }, required: ['path', 'read', 'write'], additionalProperties: false } },
+    }, required: ['model', 'fields'], additionalProperties: false } },
+  }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
+  credentialUpdate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 32 },
+    expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
+    permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
+    models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
+    locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+    contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+      operations: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['find', 'findOne', 'findById', 'singleton', 'count'] } },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: { path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, filter: { type: 'boolean' }, sort: { type: 'boolean' }, search: { type: 'boolean' } }, required: ['path', 'read', 'filter', 'sort', 'search'], additionalProperties: false } },
+    }, required: ['model', 'locales', 'operations', 'fields'], additionalProperties: false } },
+    fieldGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: {
+        path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, write: { type: 'boolean' },
+      }, required: ['path', 'read', 'write'], additionalProperties: false } },
+    }, required: ['model', 'fields'], additionalProperties: false } },
   }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
   roleCreate: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 120 },
@@ -60,6 +92,44 @@ export const managementInputSchemas = {
   roleAssignments: { type: 'object', properties: {
     roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
   }, required: ['roleIds'], additionalProperties: false },
+  userUpdate: { type: 'object', properties: {
+    expectedVersion: expectedVersionSchema,
+    firstName: { type: 'string', maxLength: 120 },
+    lastName: { type: 'string', maxLength: 120 },
+    profile: { type: 'object', additionalProperties: true },
+  }, required: ['expectedVersion', 'firstName', 'lastName', 'profile'], additionalProperties: false },
+  accountProfileUpdate: { type: 'object', properties: {
+    expectedVersion: expectedVersionSchema,
+    firstName: { type: 'string', maxLength: 120 },
+    lastName: { type: 'string', maxLength: 120 },
+    profile: { type: 'object', additionalProperties: true },
+  }, required: ['expectedVersion', 'firstName', 'lastName', 'profile'], additionalProperties: false },
+  userStatus: { type: 'object', properties: { expectedVersion: expectedVersionSchema, status: { enum: ['active', 'inactive'] } }, required: ['expectedVersion', 'status'], additionalProperties: false },
+  teamCreate: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 1000 } }, required: ['name'], additionalProperties: false },
+  teamUpdate: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 1000 }, expectedVersion: expectedVersionSchema }, required: ['name', 'description', 'expectedVersion'], additionalProperties: false },
+  teamMembershipChange: { type: 'object', properties: {
+    addUserIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeUserIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['addUserIds', 'removeUserIds'], additionalProperties: false },
+  userTeamMembershipChange: { type: 'object', properties: {
+    addTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['addTeamIds', 'removeTeamIds'], additionalProperties: false },
+  bulkUserRoleChange: { type: 'object', properties: {
+    userIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    addRoleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeRoleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['userIds', 'addRoleIds', 'removeRoleIds'], additionalProperties: false },
+  bulkUserMembershipChange: { type: 'object', properties: {
+    add: { type: 'array', maxItems: 100, items: { type: 'object', properties: { userId: { type: 'string', minLength: 1, maxLength: 128 }, teamId: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['userId', 'teamId'], additionalProperties: false } },
+    remove: { type: 'array', maxItems: 100, items: { type: 'object', properties: { userId: { type: 'string', minLength: 1, maxLength: 128 }, teamId: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['userId', 'teamId'], additionalProperties: false } },
+  }, required: ['add', 'remove'], additionalProperties: false },
+  teamRoleChange: { type: 'object', properties: {
+    addRoleIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeRoleIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['addRoleIds', 'removeRoleIds'], additionalProperties: false },
+  invitationCreate: { type: 'object', properties: { email: { type: 'string', minLength: 3, maxLength: 254 }, roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, teamIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, expiresInDays: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['email', 'expiresInDays'], additionalProperties: false },
+  invitationAccept: { type: 'object', properties: { token: { type: 'string', pattern: '^[a-f0-9]{64}$' }, firstName: { type: 'string', minLength: 1, maxLength: 120 }, lastName: { type: 'string', minLength: 1, maxLength: 120 }, password: { type: 'string', minLength: 15, maxLength: 128 } }, required: ['token', 'firstName', 'lastName', 'password'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 64 },
     redirectUris: { type: 'array', minItems: 1, maxItems: 5, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 2048 } },

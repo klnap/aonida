@@ -1,9 +1,10 @@
 import { postgresMediaCatalog } from './media-catalog.js'
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
+import { filterConditionSql } from './filter-condition.js'
 import { OperationError } from '@aonida/backend'
 import { extractMediaReferences } from '@aonida/backend/database'
-import type { DatabaseMediaOperations, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord, MediaUploadIntentRecord } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DatabasePredicate, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord, MediaUploadIntentRecord } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type Row = Record<string, unknown>
@@ -182,11 +183,12 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       if (!table || !uploads.has(input.model)) return []
       const title = table.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === input.titleField)
       const search = title && input.search ? sql`AND strpos(lower(asset.${sql.identifier(title.name)}), lower(${input.search})) > 0` : sql``
+      const where = input.where ? sql`AND ${mediaRecordPredicate(input.where, models.get(input.model)!)}` : sql``
       const kind = input.kind ? sql`object.kind = ${input.kind}` : sql`object.kind IN ('image', 'video')`
       return rows(await db.execute(sql`
         SELECT object.id FROM media_objects object
         JOIN ${sql.identifier(table.name)} asset ON asset.id = object.id
-        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search}
+        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}
         ORDER BY asset.created_at DESC, object.id DESC LIMIT ${input.limit} OFFSET ${input.offset}
       `)).map(row => String(row.id))
     },
@@ -208,6 +210,24 @@ export function postgresMedia(db: Executor, models: ReadonlyMap<string, Postgres
       await db.execute(sql`DELETE FROM media_references WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope = 'revision'`)
     },
   }
+}
+
+function mediaRecordPredicate(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  if ('predicates' in predicate) {
+    if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
+    return sql`(${sql.join(predicate.predicates.map(child => mediaRecordPredicate(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+  }
+  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in upload collections.')
+  const path = predicate.path.join('.')
+  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+    ? 'id'
+    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+      ? 'created_at'
+      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+        ? 'updated_at'
+        : model.document.columns.find(item => item.fieldPath?.join('.') === path)?.name
+  if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${path}".`)
+  return filterConditionSql(sql`asset.${sql.identifier(column)}`, predicate.operator, predicate.value)
 }
 
 function rows(result: unknown): Row[] { return result as Row[] }

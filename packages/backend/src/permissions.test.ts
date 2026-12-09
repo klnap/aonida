@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { PermissionRegistry, corePermissions } from './permissions.js'
 import { permissions } from './authorization.js'
+import { authorizeAccess } from './authorization.js'
 
 describe('PermissionRegistry', () => {
   test('projects every existing server permission exactly once', () => {
@@ -18,7 +19,7 @@ describe('PermissionRegistry', () => {
       label: { en: 'Process assets', pl: 'Przetwarzaj zasoby' }, group: 'assets',
     })
     expect(registry.has('assets:delete')).toBe(false)
-    expect(registry.all()).toHaveLength(18)
+    expect(registry.all()).toHaveLength(corePermissions.length + 1)
   })
 
   test('rejects duplicate or malformed contributed identities', () => {
@@ -51,5 +52,27 @@ describe('PermissionRegistry', () => {
     const definition = registry.get('assets:read')!
     ;(definition as { label: string }).label = 'Changed'
     expect(registry.get('assets:read')?.label).toBe('Read assets')
+  })
+})
+
+describe('machine key authorization', () => {
+  const key = { type: 'machine' as const, kind: 'secret' as const, id: 'key:k1', name: 'automation', access: {
+    permissions: ['documents:read'] as const, models: ['articles'] as const, locales: ['en'] as const,
+  } }
+
+  test('uses only the key grants and never inherits an Owner grant', () => {
+    expect(authorizeAccess(key, { permission: 'documents:read', model: true, locale: 'query' }, { model: 'articles', locale: 'en' })).toEqual({ allowed: true })
+    expect(authorizeAccess(key, { permission: 'documents:write', model: true }, { model: 'articles' })).toMatchObject({ allowed: false })
+    expect(authorizeAccess(key, { permission: 'documents:read', model: true, locale: 'query' }, { model: 'private', locale: 'en' })).toMatchObject({ allowed: false })
+    expect(authorizeAccess(key, { permission: 'documents:read', model: true, locale: 'query' }, { model: 'articles', locale: 'fr' })).toMatchObject({ allowed: false })
+    expect(authorizeAccess(key, { permission: 'human' }, {})).toMatchObject({ allowed: false })
+  })
+
+  test('requires an explicit draft capability for new Secret Keys while preserving legacy key behavior', () => {
+    const restricted = { ...key, access: { ...key.access, fields: [] } }
+    expect(authorizeAccess(restricted, { permission: 'documents:read', model: true, draft: true }, { model: 'articles' })).toMatchObject({ allowed: false })
+    const preview = { ...restricted, access: { ...restricted.access, permissions: ['documents:read', 'content:draft'] as const } }
+    expect(authorizeAccess(preview, { permission: 'documents:read', model: true, draft: true }, { model: 'articles' })).toEqual({ allowed: true })
+    expect(authorizeAccess(key, { permission: 'documents:read', model: true, draft: true }, { model: 'articles' })).toEqual({ allowed: true })
   })
 })
