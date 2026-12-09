@@ -322,7 +322,9 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, settingsPage, accountPage, accessPage], [configuration.pages])
+  const pages = useMemo(() => bootstrap.data?.administrator === false
+    ? [accountPage]
+    : [...configuration.pages, settingsPage, accountPage, accessPage], [bootstrap.data?.administrator, configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])

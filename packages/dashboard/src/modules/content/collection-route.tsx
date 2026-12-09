@@ -146,7 +146,8 @@ export function CollectionRoute(): UI {
   if (!model) return <NotFound title={t('collections.unavailable.modelNotFound')} detail={t('collections.unavailable.modelNotRegistered', { model: id })} />
   if (model.singleton) return <NotFound title={t('collections.unavailable.singletonTitle')} detail={t('collections.unavailable.singletonDetail')} />
   if (!modelInPerspective(model, stage)) return <NotFound title={t('errors.publishingDisabled')} detail={t('errors.readOnly')} />
-  const writable = stage === 'draft' && model.publishing && bootstrap.data?.mutationsAllowed === true
+  const writable = stage === 'draft' && bootstrap.data?.mutationsAllowed === true &&
+    (model.access ? model.access.update : model.publishing)
   const setSearch = (patch: Partial<SearchState>) => void navigate({ search: (old: SearchState) => ({ ...old, ...patch, page: patch.page ?? 1 }) })
   const savedViewKey = actor ? legacySavedViewKey(dashboardClient.recoveryEndpoint, actor, model.id) : undefined
   const selectionKey = JSON.stringify([storageScope, id, selection, locale, stage, search.q ?? '', translation, listSearch.publication,
@@ -170,13 +171,13 @@ export function CollectionRoute(): UI {
     return page.docs.map(item => item.id)
   }
   const collectionLabel = model.labels?.plural ?? model.label
-  const createAction = stage === 'draft' && bootstrap.data?.mutationsAllowed === true && <Button id="collection-create-trigger" type="button" size="sm" onClick={() => {
+  const createAction = stage === 'draft' && bootstrap.data?.mutationsAllowed === true && model.access?.create !== false && <Button id="collection-create-trigger" type="button" size="sm" onClick={() => {
     if (router.history.location.href !== router.state.location.publicHref || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search, resetScroll: false,
       state: { collectionCreateFrom: router.state.location.pathname, collectionNavigation } })
   }} disabled={model.localization !== 'none' && !locale}><Icon icon={icons.action.create} />{creationTitle(model, t)}</Button>
   const createChild = (parentId: string) => {
-    if (stage !== 'draft' || bootstrap.data?.mutationsAllowed !== true || model.localization !== 'none' && !locale || creating) return
+    if (stage !== 'draft' || bootstrap.data?.mutationsAllowed !== true || model.access?.create === false || model.localization !== 'none' && !locale || creating) return
     void navigate({ to: dashboardRoutes.create, params: { model: id }, search: { ...search, parent: parentId }, resetScroll: false,
       state: { collectionCreateFrom: router.state.location.pathname, collectionNavigation } })
   }
@@ -618,7 +619,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const workspaceActions = registry?.actions ?? []
   const canEditCells = writable && editableFields.length > 0
   const canReplace = writable && model.fields.some(field => field.name !== model.manualOrderField && replaceableText(field))
-  const showTrash = stage === 'draft' && supportsTrash(model)
+  const showTrash = stage === 'draft' && supportsTrash(model) && model.access?.trash !== false
   const pageBusy = refreshing || staleRows || Boolean(listError) || requestPending || creating || editing || Boolean(operation)
   const actionBlocked = hierarchyView || pageBusy
   const contextRow = rowData.find(row => row.id === contextRowId)

@@ -117,7 +117,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const queryClient = useQueryClient()
   const dashboardClient = useDashboardClient()
   const bootstrap = useBootstrap().data
-  const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true
+  const writable = stage === 'draft' && bootstrap?.mutationsAllowed === true && model.access?.update !== false
   const hierarchyQuery = useQuery({
     queryKey: ['dashboard', 'hierarchy', model.id, allLocales ? 'all' : locale, stage],
     enabled: model.hierarchy === true && Boolean(documentId),
@@ -317,7 +317,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       model={model} client={dashboardClient} document={displayedDocument} locale={locale} allLocales={allLocales}
       workspace={workspace} resetKey={resetKey} localeMetadata={localeMetadata} coverage={selectedVariant}
       readOnly={stage === 'published'} canEdit={writable} recoveryIdentity={writable ? bootstrap?.recoveryIdentity : undefined}
-      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={writable}
+      preferenceIdentity={bootstrap?.recoveryIdentity} commentsEnabled={bootstrap?.comments} canPublish={writable && model.access?.publication !== false}
       onDocument={onDocument} onPublish={publish} onCloseGuard={onCloseGuard}
       onDuplicateDraft={duplicate => {
         void refreshEditorialFeed(queryClient)
@@ -360,7 +360,7 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderOverflow={({ busy, unpublish, review, revealField, copyMissing, duplicateDraft }) => <DocumentActions
           model={model} models={bootstrap?.models ?? []} locales={bootstrap?.locales ?? []} document={displayedDocument} locale={locale} client={dashboardClient} disabled={busy}
           savedDocument={document}
-          contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={bootstrap?.mutationsAllowed === true}
+          contextual={Boolean(onCloseGuard)} stage={stage} allLocales={allLocales} writable={bootstrap?.mutationsAllowed === true && model.access?.update !== false}
           workspace={workspace} localeMetadata={localeMetadata} onRelated={onCloseGuard ? undefined : request => {
             if (request.kind === 'edit' && (stage !== 'draft' || bootstrap?.mutationsAllowed !== true)) return
             setRelated(request)
@@ -1104,8 +1104,8 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const router = useRouter()
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
-  const editable = stage === 'draft' && writable && !disabled
-  const canCreateAnother = editable && !contextual && !reviewOnly && !model.singleton && !model.upload
+  const editable = stage === 'draft' && writable && !disabled && model.access?.update !== false
+  const canCreateAnother = editable && model.access?.create !== false && !contextual && !reviewOnly && !model.singleton && !model.upload
   const collectionContext = (): { search: CollectionNavigation['search']; state?: CollectionNavigation | undefined } => {
     const stored = router.state.location.state.collectionNavigation
     const selection = readLocaleSearch(router.state.location.search)
@@ -1264,11 +1264,11 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const inspectionActions = inspections.filter(action => !reviewActions.includes(action))
   const canPreviewJson = !contextual && !reviewOnly && Boolean(savedDocument || (allLocales && workspace))
   const publishedLocales = workspace?.locales.filter(variant => variant.published) ?? []
-  const canManageDraft = editable && !reviewOnly
-  const canUnpublishLocales = allLocales && publishedLocales.length > 0
-  const canDiscard = !allLocales && model.publishing
-  const canDeleteTranslation = canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
-  const canMoveToTrash = canManageDraft && !contextual && !model.singleton && !model.upload
+  const canManageDraft = editable && !reviewOnly && (model.access?.publication !== false || model.access?.trash !== false)
+  const canUnpublishLocales = model.access?.publication !== false && allLocales && publishedLocales.length > 0
+  const canDiscard = model.access?.publication !== false && !allLocales && model.publishing
+  const canDeleteTranslation = model.access?.trash !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
+  const canMoveToTrash = model.access?.trash !== false && canManageDraft && !contextual && !model.singleton && !model.upload
 
   return <>
     <DropdownMenu>

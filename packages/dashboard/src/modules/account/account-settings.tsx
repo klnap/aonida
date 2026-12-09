@@ -29,6 +29,13 @@ const accountLayout: LayoutDefinition = {
     { id: 'sessions', zone: 'main', required: true },
   ],
 }
+const selfServiceAccountLayout: LayoutDefinition = {
+  id: 'dashboard.settings.account.self', zones: [{ id: 'main' }], entries: [
+    { id: 'profile', zone: 'main', required: true },
+    { id: 'security', zone: 'main', required: true },
+    { id: 'sessions', zone: 'main', required: true },
+  ],
+}
 
 /** The signed-in administrator's own account: password change and their own sessions. Nothing here reaches other users. */
 export function AccountSettings() {
@@ -37,7 +44,7 @@ export function AccountSettings() {
   const queryClient = useQueryClient()
   const bootstrap = useBootstrap().data
   const account = bootstrap?.authentication
-  const layout = useDashboardLayout(accountLayout, bootstrap?.workspaceIdentity, account?.account?.email, entry => {
+  const layout = useDashboardLayout(bootstrap?.administrator === false ? selfServiceAccountLayout : accountLayout, bootstrap?.workspaceIdentity, account?.account?.email, entry => {
     switch (entry.id) {
       case 'profile': return t('account.title')
       case 'security': return t('account.changePassword')

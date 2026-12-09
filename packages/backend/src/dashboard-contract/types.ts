@@ -70,6 +70,8 @@ export interface DashboardModel {
   readonly hierarchy?: true
   readonly path?: { readonly mode: 'slug' | 'path' }
   readonly inverseRelations?: readonly { readonly name: string; readonly model: string; readonly field: string }[]
+  /** Server-derived human capabilities. Omitted for the protected Owner and legacy browser fixtures. */
+  readonly access?: { readonly read: boolean; readonly create: boolean; readonly update: boolean; readonly trash: boolean; readonly publication: boolean; readonly revisions: boolean }
 }
 
 export interface HierarchyPlacement {
@@ -93,6 +95,8 @@ export interface HierarchySnapshot {
 export interface DashboardBootstrap {
   readonly dashboardI18n?: DashboardI18nResources
   readonly authentication?: AuthenticationState
+  /** True only when the authenticated human has the protected Owner grant. */
+  readonly administrator?: boolean
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
   readonly queryPlayground?: boolean

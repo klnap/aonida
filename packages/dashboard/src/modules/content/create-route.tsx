@@ -48,7 +48,7 @@ export function CreateRoute(): UI {
     }
   }
 
-  if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
+  if (search.stage === 'published' || bootstrap.data?.mutationsAllowed !== true || model.access?.create === false) return <FocusModal open onOpenChange={open => { if (!open) dismiss() }}>
     <FocusModal.Content onCloseAutoFocus={restoreFocus}>
       <FocusModal.Header><FocusModal.Title asChild><Heading level="h2" className="wrap-anywhere">{creationTitle(model, t)}</Heading></FocusModal.Title></FocusModal.Header>
       <FocusModal.Body className="min-h-0">
