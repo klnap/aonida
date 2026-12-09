@@ -86,6 +86,7 @@ import { PublicationSchedulesSettings } from '../modules/settings/publication-sc
 import { ContentReleasesSettings } from '../modules/settings/content-releases-settings.js'
 import { SchedulingSettings } from '../modules/settings/scheduling-settings.js'
 import { ContentCalendar } from '../modules/content/content-calendar.js'
+import { NotificationInboxPage, NotificationBell } from '../modules/notifications/notifications.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../core/navigation/dashboard-routes.js'
 import { compileDashboardNavigation, dashboardDestinationKey } from '../core/navigation/dashboard-navigation.js'
@@ -268,6 +269,7 @@ const accountPage: DashboardPage = { id: 'account-settings', path: '/account', l
 const accessPage: DashboardPage = { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement, settings: { group: 'access', order: 10 } }
 const teamsPage: DashboardPage = { id: 'access-teams', path: '/settings/access/teams', label: 'Teams', labelKey: 'settings.teams.title', icon: dashboardIcons.navigation.account, component: TeamsManagement, settings: { group: 'access', order: 20 } }
 const apiKeysPage: DashboardPage = { id: 'access-api-keys', path: '/settings/access/api-keys', label: 'API Keys', labelKey: 'account.tokens.title', icon: dashboardIcons.navigation.tokens, component: AccessTokens, settings: { group: 'access', order: 30 } }
+const inboxPage: DashboardPage = { id: 'notifications-inbox', path: '/inbox', label: 'Inbox', labelKey: 'notifications.title', icon: dashboardIcons.navigation.notifications, component: NotificationInboxPage }
 const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
   icon: dashboardIcons.localization.language, component: LocalesSettings, settings: { group: 'general' },
@@ -337,7 +339,7 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   useDashboardTitle(undefined, documentLanguage && (unavailable || bootstrap.error instanceof DashboardAuthRequiredError))
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
-  const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage], [configuration.pages])
+  const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage, inboxPage], [configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])
@@ -815,6 +817,7 @@ function RootRoute(): UI {
         </>}
         {detail && <><BreadcrumbSeparator className="max-[479px]:hidden" /><BreadcrumbItem className="min-w-0 truncate"><BreadcrumbPage className="min-w-0 truncate">{detail}</BreadcrumbPage></BreadcrumbItem></>}
       </BreadcrumbList></Breadcrumb>}>
+      <NotificationBell />
       {!inSettings && <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
           if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
           else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })

@@ -23,6 +23,7 @@ export interface CommentStorage {
     readonly targetFound: boolean
   }>
   replyTarget(threadId: string, commentId: string): Promise<boolean>
+  participants(threadId: string): Promise<readonly string[]>
   reply(threadId: string, entry: CommentEntry): Promise<void>
   edit(input: { threadId: string; commentId: string; actorId: string; version: number; content: readonly CommentPart[]; editedAt: string }): Promise<boolean>
   resolve(input: { threadId: string; version: number; actor: CommentIdentity | null; resolvedAt: string | null }): Promise<boolean>

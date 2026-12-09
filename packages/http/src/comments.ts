@@ -109,6 +109,17 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
   if (!database?.documents.comments) return denied()
   const action = body === undefined ? 'read' : 'write'
   if (action === 'write' && subject.stage === 'published') return denied()
+  const notify = async (tx: DatabaseTransaction, type: 'comment.mentioned' | 'comment.reply', recipients: readonly string[], entry: CommentEntry, threadId: string, anchor: CommentAnchor) => {
+    const unique = [...new Set(recipients)].filter(id => id !== access.actor.id && id.startsWith('user:'))
+    if (!unique.length) return
+    await runtime.notifications.send({
+      type, recipients: unique, actorId: access.actor.id,
+      data: {},
+      resource: { kind: 'document.comment', model: subject.model, id: subject.id, stage: subject.stage,
+        ...(anchor.scope === 'localized' ? { locale: anchor.locale } : {}), threadId, commentId: entry.id, anchor },
+      idempotencyKey: `${entry.id}:${type}`,
+    }, { transaction: tx })
+  }
   return database.transaction(async (db: DatabaseTransaction) => {
     const store = db.comments
     const localizationStore = db.localization
@@ -247,6 +258,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
           }
         }
         await store.create({ ...subject, threadId, anchor, root: entry })
+        await notify(db, 'comment.mentioned', content.flatMap(part => part.type === 'mention' ? [part.id] : []), entry, threadId, anchor)
         return { ok: true, threadId, commentId: entry.id }
       }
       let replyToCommentId: string | undefined
@@ -262,6 +274,10 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       if (intent === 'reply' && thread) {
         if (thread.resolvedAt) return conflict()
         await store.reply(thread.id, entry)
+        const mentioned = [...new Set(content.flatMap(part => part.type === 'mention' ? [part.id] : []))]
+        await notify(db, 'comment.mentioned', mentioned, entry, thread.id, thread.anchor)
+        const participants = (await store.participants(thread.id)).filter(id => !mentioned.includes(id))
+        await notify(db, 'comment.reply', participants, entry, thread.id, thread.anchor)
         return { ok: true, threadId: thread.id, commentId: entry.id }
       } else if (thread && intent === 'edit') {
         const { commentId, version } = body

@@ -18,7 +18,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && cp src/framework-schema.sql dist/framework-schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test test"
+    "test": "bun test --max-concurrency=1 test"
   },
   "dependencies": {
     "@mikro-orm/core": "7.2.13",

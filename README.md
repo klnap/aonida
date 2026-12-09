@@ -198,7 +198,7 @@ Public reads use the published representation and honor explicit grants on model
 
 ## Maintainer workspace
 
-The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, the example module in `modules/example/`, and the default starter in `starters/default/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes backend, HTTP, CLI, MCP, Dashboard and PostgreSQL packages. See [Architecture foundation](docs/architecture/foundation.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
+The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, the example module in `modules/example/`, and the default starter in `starters/default/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes backend, HTTP, CLI, MCP, Dashboard and PostgreSQL packages. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
 

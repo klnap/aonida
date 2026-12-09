@@ -227,7 +227,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
       const layoutPreference = path.startsWith('/api/admin/layouts/')
-      const tablePerspective = path.startsWith('/api/admin/perspectives/')
+      const tablePerspective = path.startsWith('/api/admin/perspectives/') || path === '/api/admin/notifications/read-state' || path === '/api/admin/notification-preferences'
       if (!authorizedSetup && !readOnlyPlanning && !consentDecision && !layoutPreference && !jobAdministration && !tablePerspective && !options.allowLocalMutations) return errorResponse(context, 403, 'MUTATIONS_DISABLED', 'Dashboard content mutations are disabled for this installation.')
       if (authorizedSetup && path === '/api/admin/setup' && (await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_ALREADY_INITIALIZED', 'This project is already initialized. The setup credential can no longer be used.')
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
@@ -730,9 +730,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const trusted = trustedRequests.get(context.req.raw)
     let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
+    const ownNotifications = context.req.method === 'GET' && ['/api/admin/notifications', '/api/admin/notifications/types', '/api/admin/notification-preferences'].includes(requestUrl.pathname) ||
+      context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
+      context.req.method === 'PUT' && requestUrl.pathname === '/api/admin/notification-preferences'
     const personalTablePreference = /^(GET|PUT)$/.test(context.req.method) && /^\/api\/admin\/perspectives\/[^/]+$/.test(requestUrl.pathname)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (personalTablePreference || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+      (personalTablePreference || ownNotifications || requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
         requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
       if (identity.status === 'ok') {
@@ -778,7 +781,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference ? { allowed: true as const } : await authorizeRoleManagement(roleContext, rolePrincipal)
+          const decision = personalTablePreference || ownNotifications ? { allowed: true as const } : await authorizeRoleManagement(roleContext, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
         }
@@ -2903,6 +2906,98 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
       return context.json(await discussion(runtime, await options.comments?.(context.req.raw), { model: model.id, id: context.req.param('id'), stage },
         new URL(context.req.url).searchParams, body))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  const notificationRecipient = () => {
+    const principal = principals.getStore()
+    return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id)
+      ? principal.id.slice('user:'.length) : undefined
+  }
+  const resourceFreeNotifications = () => {
+    const principal = principals.getStore()
+    return principal?.type !== 'user' || !principal.administrator || runtime.schema.models.some(model => model.access?.read !== undefined)
+  }
+  app.get('/api/admin/notifications/types', context => {
+    context.header('Cache-Control', 'private, no-store')
+    if (!notificationRecipient()) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+    return context.json({ types: runtime.notifications.types, categories: runtime.notifications.categories })
+  })
+  app.get('/api/admin/notifications', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const recipientId = notificationRecipient()
+      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const store = runtime.database?.documents.notifications
+      if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
+      const query = new URL(context.req.url).searchParams
+      const allowed = new Set(['category', 'type', 'unread', 'cursor', 'limit'])
+      if ([...query.keys()].some(key => !allowed.has(key))) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown notification query parameter.')
+      const category = query.get('category') ?? undefined
+      if (category && !runtime.notifications.categories.includes(category)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown notification category.')
+      const type = query.get('type') ?? undefined
+      if (type && !runtime.notifications.types.some(item => item.name === type)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown notification type.')
+      const unreadValue = query.get('unread')
+      if (unreadValue !== null && unreadValue !== 'true' && unreadValue !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid unread filter.')
+      const rawLimit = query.get('limit')
+      const limit = rawLimit === null ? 20 : parseInteger(rawLimit, 50, 'limit')
+      if (limit < 1) throw new OperationError('QUERY_VALIDATION_ERROR', 'Page size must be between 1 and 50.')
+      return context.json(await store.list({ recipientId, resourceFreeOnly: resourceFreeNotifications(), ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}), ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit }))
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/notifications/read-state', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const recipientId = notificationRecipient()
+      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const store = runtime.database?.documents.notifications
+      if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
+      const body = await readObjectBody(context.req.raw)
+      if (body.action === 'allRead' && Object.keys(body).length === 1) return context.json({ changed: await store.markAllRead(recipientId, resourceFreeNotifications()) })
+      if ((body.action !== 'read' && body.action !== 'unread') || !Array.isArray(body.ids) || body.ids.length > 100 ||
+          !body.ids.every(id => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)) || Object.keys(body).some(key => !['action', 'ids'].includes(key))) {
+        throw new OperationError('INVALID_OPERATION', 'Invalid notification read-state update.')
+      }
+      return context.json({ changed: await store.setRead({ recipientId, resourceFreeOnly: resourceFreeNotifications(), ids: [...new Set(body.ids as string[])], read: body.action === 'read' }) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/notification-preferences', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const recipientId = notificationRecipient()
+      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
+      const store = runtime.database?.documents.notifications
+      if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
+      const saved = new Map((await store.preferences(recipientId)).map(item => [`${item.category}:${item.channel}`, item.enabled]))
+      const preferences = runtime.notifications.categories.flatMap(category => {
+        const types = runtime.notifications.types.filter(item => item.category === category)
+        const channels = [...new Set(types.flatMap(item => item.channels))]
+        return channels.map(channel => ({ category, channel, enabled: saved.get(`${category}:${channel}`) ?? channel === 'inApp' }))
+      })
+      return context.json({ preferences })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/notification-preferences', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const recipientId = notificationRecipient()
+      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
+      const store = runtime.database?.documents.notifications
+      if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
+      const body = await readObjectBody(context.req.raw)
+      if (!Array.isArray(body.preferences) || body.preferences.length > 100 || Object.keys(body).some(key => key !== 'preferences')) throw new OperationError('INVALID_OPERATION', 'Invalid notification preferences.')
+      const preferences = body.preferences.map(value => {
+        if (!isRecord(value) || typeof value.category !== 'string' || (value.channel !== 'inApp' && value.channel !== 'email') || typeof value.enabled !== 'boolean') throw new OperationError('INVALID_OPERATION', 'Invalid notification preference.')
+        const definitions = runtime.notifications.types.filter(item => item.category === value.category)
+        if (!definitions.length || !definitions.some(item => item.channels.includes(value.channel as 'inApp' | 'email')) ||
+            definitions.some(item => item.optional === false && item.channels.includes(value.channel as 'inApp' | 'email')) && !value.enabled) {
+          throw new OperationError('INVALID_OPERATION', 'This notification preference is not available.')
+        }
+        return { category: value.category, channel: value.channel as 'inApp' | 'email', enabled: value.enabled }
+      })
+      if (new Set(preferences.map(item => `${item.category}:${item.channel}`)).size !== preferences.length) throw new OperationError('INVALID_OPERATION', 'Notification preferences contain duplicates.')
+      await runtime.database!.transaction(async tx => { await tx.notifications!.savePreferences(recipientId, preferences) })
+      return context.json({ ok: true })
     } catch (error) { return handleError(context, error) }
   })
 

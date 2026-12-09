@@ -37,6 +37,25 @@ import type { ConfigurationAPI } from './configuration.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import { createRedirectAPI, redirectsModule, validateRedirectConfiguration } from './redirects.js'
 import type { RedirectAPI } from './redirects.js'
+import { NotificationRegistry, createNotificationAPI } from './notifications/registry.js'
+import type { NotificationAPI } from './notifications/registry.js'
+import type { NotificationDefinition } from './notifications/types.js'
+const nativeNotificationTypes: readonly NotificationDefinition[] = [
+  { name: 'comment.mentioned', category: 'collaboration.mentions', channels: ['inApp'], optional: true,
+    messageKey: 'notifications.messages.commentMentioned', validate: isEmptyNotification },
+  { name: 'comment.reply', category: 'collaboration.replies', channels: ['inApp'], optional: true,
+    messageKey: 'notifications.messages.commentReply', validate: isEmptyNotification },
+  { name: 'job.succeeded', category: 'jobs.executions', channels: ['inApp'], optional: true,
+    messageKey: 'notifications.messages.jobSucceeded', validate: isEmptyNotification },
+  { name: 'job.failed', category: 'jobs.executions', channels: ['inApp'], optional: true,
+    messageKey: 'notifications.messages.jobFailed', validate: isEmptyNotification },
+]
+function isNotificationObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+function isEmptyNotification(value: unknown): value is Readonly<Record<string, never>> {
+  return isNotificationObject(value) && Object.keys(value).length === 0
+}
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
 export { principalActor } from './principal.js'
@@ -101,6 +120,9 @@ export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, Red
 export { redirectsModule, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS } from './redirects.js'
 export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from './redirects.js'
 export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from './types.js'
+export { defineNotification } from './notifications/index.js'
+export type { NotificationAPI } from './notifications/index.js'
+export type { NotificationChannel, NotificationDefinition, NotificationPage, NotificationPreference, NotificationQuery, NotificationRecord, NotificationResource, NotificationSendInput, NotificationTypeInfo } from './notifications/index.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
@@ -159,6 +181,7 @@ export interface Runtime {
   readonly api: LocalAPI
   readonly media: MediaAPI
   readonly redirects?: RedirectAPI
+  readonly notifications: NotificationAPI
   /** Application-supplied structured logger; silent when none was configured. */
   readonly logger: Logger
   /** Aborted as soon as `close()` begins. Pass it to `database.outbox.process({ signal })` so shutdown stops new deliveries. */
@@ -191,6 +214,7 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   const blocks = new BlockRegistry()
   for (const module of orderedModules) for (const block of module.blocks ?? []) blocks.register(block, module.id, fields)
   const richText = new RichTextFeatureRegistry(orderedModules)
+  const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
   const models = new ModelRegistry(config.models, orderedModules, fields)
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
@@ -200,7 +224,7 @@ function compileRuntime(config: Omit<Config, 'database'>) {
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
   }
   const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
-  return { orderedModules, permissions, fields, blocks, richText, models, schema, userFields }
+  return { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
 
 export function compileApplicationSchema(config: Omit<Config, 'database'>): CompiledSchema {
@@ -208,7 +232,7 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 }
 
 export async function createRuntime(config: Config): Promise<Runtime> {
-  const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields } = compileRuntime(config)
+  const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compileRuntime(config)
   const email = createEmailService(config.email, config.logger)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
@@ -273,13 +297,20 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
   const accessManagement = createAccessManagementAPI(database, permissions, { userFields, fieldTypes: fields, richText })
+  const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
+    database ? callback => database.transaction(callback) : undefined)
   let jobs!: import('./jobs.js').JobsAPI
   const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
   const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
   const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
   const reservedJobs = [publicationScheduling.job, contentReleases.job]
   for (const reserved of reservedJobs) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native CMS feature.`)
-  jobs = createJobsAPI([...registeredJobs, ...reservedJobs] as import('./jobs.js').JobDefinition[], database, lifecycle.signal, logger)
+  jobs = createJobsAPI([...registeredJobs, ...reservedJobs] as import('./jobs.js').JobDefinition[], database, lifecycle.signal, logger, async (job, status) => {
+    if (!database?.documents.notifications || job.actorType !== 'user' || !job.actorId) return
+    const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
+    await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
+      idempotencyKey: `job:${job.id}:${job.attempts}:${status}` })
+  })
   let closing: Promise<void> | undefined
   const health = { database, storageConfigured: storage.length > 0, translationConfigured: config.translation !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
@@ -373,6 +404,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
     ...(redirects ? { redirects } : {}),
+    notifications: notificationAPI,
     hierarchy,
     ordering,
     ...(database ? { database } : {}),
@@ -429,6 +461,7 @@ function copyModule(module: Module): Module {
     ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
+    ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
   }
 }
 

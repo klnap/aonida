@@ -29,11 +29,28 @@ import type { DashboardBootstrap, DashboardField } from '@aonida/backend/dashboa
 import { localeName } from '../../components/locale-label.js'
 import { humanize } from '../../components/dashboard-format.js'
 
-type MessageLink = { threadId: string; commentId: string }
+type MessageLink = { threadId: string; commentId: string; anchor?: CommentAnchor }
 export interface CommentTarget { anchor: CommentAnchor; label?: string; message?: MessageLink }
 export function parseCommentLink(hash: string): MessageLink | undefined {
-  const match = /^comment=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(hash)
-  return match?.[1] && match[2] ? { threadId: match[1], commentId: match[2] } : undefined
+  const params = new URLSearchParams(hash.replace(/^#/, ''))
+  const match = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(params.get('comment') ?? '')
+  if (!match?.[1] || !match[2]) return undefined
+  const rawAnchor = params.get('anchor')
+  if (!rawAnchor) return { threadId: match[1], commentId: match[2] }
+  try {
+    const anchor: unknown = JSON.parse(rawAnchor)
+    if (!isCommentAnchor(anchor)) return undefined
+    return { threadId: match[1], commentId: match[2], anchor }
+  } catch { return undefined }
+}
+function isCommentAnchor(value: unknown): value is CommentAnchor {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const item = value as Record<string, unknown>
+  if (item.scope === 'document') return Object.keys(item).length === 1
+  if ((item.scope !== 'shared' && item.scope !== 'localized') || !Array.isArray(item.path) || !item.path.length || item.path.length > 32 ||
+      !item.path.every(part => typeof part === 'string' && part.length > 0 && part.length <= 160)) return false
+  return item.scope === 'shared' ? Object.keys(item).every(key => key === 'scope' || key === 'path')
+    : Object.keys(item).every(key => key === 'scope' || key === 'path' || key === 'locale') && typeof item.locale === 'string'
 }
 export const documentCommentTarget: CommentTarget = { anchor: { scope: 'document' } }
 type InlineTarget = { kind: 'reply' | 'edit'; thread: CommentThreadView; entry: CommentEntry }
@@ -203,7 +220,9 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
     if (!linkBase) return
     try {
       const url = linkBase()
-      url.hash = `comment=${message.threadId}:${message.commentId}`
+      const link = new URLSearchParams({ comment: `${message.threadId}:${message.commentId}` })
+      if (message.anchor && message.anchor.scope !== 'document') link.set('anchor', JSON.stringify(message.anchor))
+      url.hash = link.toString()
       await navigator.clipboard.writeText(url.href)
       setFeedback('linkCopied')
     } catch { setFeedback('linkFailed') }
@@ -220,6 +239,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
     try {
       const result = await client.changeComment(model, documentId, stage, mutation)
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'comments', model, documentId] })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'notifications'] })
       after?.(result)
     } catch (error) {
       report(error)
@@ -332,7 +352,7 @@ export function CommentsDrawer({ client, model, documentId, stage, context, meta
             onCompose={compose}
             onRevealField={onRevealField && thread.anchor.scope !== 'document' && canRevealField?.(thread.anchor) !== false
               ? field => void revealField(field) : undefined}
-            onCopyLink={linkBase ? commentId => void copyLink({ threadId: thread.id, commentId }) : undefined}
+            onCopyLink={linkBase ? commentId => void copyLink({ threadId: thread.id, commentId, anchor: thread.anchor }) : undefined}
             onResolve={() => void mutate({ action: thread.resolvedAt ? 'reopen' : 'resolve', version: thread.version, threadId: thread.id },
               () => {
                 setFeedback(thread.resolvedAt ? 'reopened' : 'resolved')

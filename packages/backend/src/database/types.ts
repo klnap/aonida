@@ -342,7 +342,20 @@ export interface OperationRecordQuery {
   readonly offset: number
 }
 
-export interface DatabaseConnectionContext extends DatabaseOperations {}
+export interface DatabaseConnectionContext extends DatabaseOperations {
+  readonly notifications?: NotificationStorage
+}
+
+/** Recipient-scoped persistence. Implementations must include recipient identity in every read and mutation predicate. */
+export interface NotificationStorage {
+  create(input: import('../notifications/types.js').StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
+  list(input: import('../notifications/types.js').NotificationQuery): Promise<import('../notifications/types.js').NotificationPage>
+  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly resourceFreeOnly?: boolean }): Promise<number>
+  markAllRead(recipientId: string, resourceFreeOnly?: boolean): Promise<number>
+  preferences(recipientId: string): Promise<readonly import('../notifications/types.js').NotificationPreference[]>
+  savePreferences(recipientId: string, preferences: readonly import('../notifications/types.js').NotificationPreference[]): Promise<void>
+  prune(cutoff: string, limit: number): Promise<number>
+}
 
 export interface DatabaseTransaction extends DatabaseConnectionContext {
   readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue'>

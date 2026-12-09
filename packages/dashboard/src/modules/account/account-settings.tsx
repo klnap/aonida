@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { Page, Section } from '../../layouts/page.js'
 import { PasswordField } from '../../layouts/auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
+import { NotificationPreferences } from '../notifications/notifications.js'
 import { bootstrapKey, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
@@ -24,6 +25,7 @@ const accountLayout: LayoutDefinition = {
     { id: 'profile', zone: 'main', required: true },
     { id: 'security', zone: 'main', required: true },
     { id: 'applications', zone: 'main', required: true },
+    { id: 'notifications', zone: 'main', required: true },
     { id: 'sessions', zone: 'main', required: true },
   ],
 }
@@ -47,6 +49,7 @@ export function AccountSettings() {
       case 'profile': return t('account.title')
       case 'security': return t('account.changePassword')
       case 'applications': return t('account.apps.title')
+      case 'notifications': return t('notifications.preferencesTitle')
       default: return t('account.sessions')
     }
   })
@@ -146,6 +149,7 @@ export function AccountSettings() {
       </form>
     </Container>,
     applications: <ConnectedApplications />,
+    notifications: <NotificationPreferences />,
     sessions: <Section>
       <Section.Header><Heading level="h2">{t('account.sessions')}</Heading></Section.Header>
       <Section.Body className="grid gap-4">

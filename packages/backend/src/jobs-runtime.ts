@@ -32,11 +32,16 @@ export function createJobTransactionAPI(definitions: readonly JobDefinition[], j
   }
 }
 
-export function createJobsAPI(definitions: readonly JobDefinition[], database: DatabaseAdapter | undefined, signal: AbortSignal, logger: Logger): JobsAPI {
+export function createJobsAPI(definitions: readonly JobDefinition[], database: DatabaseAdapter | undefined, signal: AbortSignal, logger: Logger,
+  onTerminal?: (record: StoredJobExecution, status: 'succeeded' | 'failed') => Promise<void>): JobsAPI {
   const jobs = database?.jobs
   const store = () => {
     if (!jobs) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This runtime has no durable job store.')
     return jobs
+  }
+  const notifyTerminal = async (record: StoredJobExecution, status: 'succeeded' | 'failed') => {
+    try { await onTerminal?.(record, status) }
+    catch { logger({ level: 'warn', component: 'jobs', event: 'notification.failed', jobId: record.id }) }
   }
   const registry = new Map(definitions.map(definition => [definition.name, definition]))
   const activeExecutions = new Set<Promise<string>>()
@@ -133,7 +138,9 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         }
         const resultJson = JSON.parse(encodeJson(result ?? null, maxResultBytes, 'Job result')) as JsonValue
         if (lost) return 'leaseLost' as const
-        return await databaseJobs.complete({ id: record.id, owner, result: resultJson }) ? 'completed' as const : 'leaseLost' as const
+        if (!await databaseJobs.complete({ id: record.id, owner, result: resultJson })) return 'leaseLost' as const
+        await notifyTerminal(record, 'succeeded')
+        return 'completed' as const
       } catch (error) {
         if (lost) return 'leaseLost' as const
         const message = safeError(error)
@@ -149,7 +156,8 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         const retryable = error instanceof JobError ? error.options.retryable : !(error instanceof OperationError)
         const retryAt = retryable && record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + Math.min(300_000, 1000 * (2 ** (record.attemptsInBudget - 1)))).toISOString() : undefined
         const code = error instanceof JobError ? error.options.code ?? 'JOB_FAILED' : error instanceof OperationError ? error.code : 'JOB_FAILED'
-        await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : {}) })
+        if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : {}) })) return 'leaseLost' as const
+        if (!retryAt) await notifyTerminal(record, 'failed')
         return 'failed' as const
       } finally { if (timeout) clearTimeout(timeout); clearInterval(heartbeat); signal.removeEventListener('abort', abort); options?.signal?.removeEventListener('abort', externalAbort) }
     })

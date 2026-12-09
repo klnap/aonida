@@ -1,0 +1,15 @@
+import { Migration } from '@aonida/cms/migrations'
+
+/** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
+export class Migration20261208210200_publication_scheduling extends Migration {
+  override up(): void {
+    this.addSql("ALTER TABLE cms_job_schedule ALTER COLUMN every_ms DROP NOT NULL;")
+    this.addSql("ALTER TABLE cms_job_schedule DROP CONSTRAINT IF EXISTS cms_job_schedule_every_ms_check;")
+    this.addSql("ALTER TABLE cms_job_schedule ADD COLUMN cron_expression text CHECK (cron_expression IS NULL OR length(cron_expression) BETWEEN 1 AND 120);")
+    this.addSql("ALTER TABLE cms_job_schedule ADD CONSTRAINT cms_job_schedule_recurrence_check CHECK ((every_ms IS NOT NULL AND cron_expression IS NULL) OR (every_ms IS NULL AND cron_expression IS NOT NULL));")
+    this.addSql("CREATE TABLE IF NOT EXISTS cms_publication_schedule (\n    id uuid PRIMARY KEY,\n    model text NOT NULL,\n    document_id text NOT NULL,\n    locales jsonb NOT NULL CHECK (jsonb_typeof(locales) = 'array'),\n    action text NOT NULL CHECK (action IN ('publish','unpublish')),\n    starts_at timestamptz NOT NULL,\n    ends_at timestamptz,\n    time_zone text NOT NULL,\n    expected_version integer NOT NULL CHECK (expected_version >= 1),\n    include_shared boolean NOT NULL DEFAULT false,\n    content_hash text NOT NULL CHECK (length(content_hash) = 64),\n    published_hash text CHECK (published_hash IS NULL OR length(published_hash) = 64),\n    impact_tokens jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(impact_tokens) = 'array'),\n    end_impact_tokens jsonb CHECK (end_impact_tokens IS NULL OR jsonb_typeof(end_impact_tokens) = 'array'),\n    status text NOT NULL CHECK (status IN ('scheduled','publishing','active','unpublishing','completed','failed','conflict','expired','cancelled','modifying')),\n    created_by text NOT NULL,\n    start_execution_id uuid,\n    end_execution_id uuid,\n    last_execution_id uuid,\n    last_phase text CHECK (last_phase IS NULL OR last_phase IN ('publish','unpublish')),\n    failure_code text CHECK (failure_code IS NULL OR length(failure_code) BETWEEN 1 AND 64),\n    failure_message text CHECK (failure_message IS NULL OR length(failure_message) <= 1000),\n    result jsonb,\n    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),\n    version integer NOT NULL DEFAULT 1 CHECK (version >= 1),\n    generation integer NOT NULL DEFAULT 1 CHECK (generation >= 1),\n    CHECK (ends_at IS NULL OR ends_at > starts_at)\n  );")
+    this.addSql("CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_upcoming ON cms_publication_schedule (starts_at, id) WHERE status = 'scheduled';")
+    this.addSql("CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_active_end ON cms_publication_schedule (ends_at, id) WHERE status = 'active';")
+    this.addSql("CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_history ON cms_publication_schedule (created_at DESC, id);")
+  }
+}

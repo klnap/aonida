@@ -32,6 +32,7 @@ export const dashboardReservedSegments = [
   'settings',
   'access-management',
   'account',
+  'inbox',
   'extensions',
   '_assets',
 ] as const

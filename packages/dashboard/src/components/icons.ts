@@ -13,6 +13,7 @@ import {
   IconArrowsSort,
   IconAt,
   IconBold,
+  IconBell,
   IconBookmarks,
   IconBraces,
   IconCalendar,
@@ -168,6 +169,7 @@ export const icons = {
     replace: IconRefresh,
   },
   navigation: {
+    notifications: IconBell,
     account: IconUserCircle,
     playground: IconComponents,
     query: IconBraces,

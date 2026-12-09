@@ -32,6 +32,7 @@ import type { PublishAllResult } from '@aonida/backend/browser'
 import { fieldValidationReasons, operationErrorReasons } from '@aonida/backend/browser'
 
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@aonida/backend/browser'
+import type { NotificationPage, NotificationPreference, NotificationTypeInfo } from '@aonida/backend/browser'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -148,6 +149,34 @@ export class DashboardClient {
     return this.#mutation(commentPath(model, id, { stage }), 'POST', mutation,
       (value): value is { ok: true } & CommentMutationResult => isRecord(value) && value.ok === true &&
         (value.threadId === undefined || isString(value.threadId)) && (value.commentId === undefined || isString(value.commentId)) )
+  }
+
+  notifications(options: { category?: string; type?: string; unread?: boolean; cursor?: string; limit?: number } = {}, signal?: AbortSignal): Promise<NotificationPage> {
+    const params = new URLSearchParams()
+    if (options.category) params.set('category', options.category)
+    if (options.type) params.set('type', options.type)
+    if (options.unread) params.set('unread', 'true')
+    if (options.cursor) params.set('cursor', options.cursor)
+    if (options.limit) params.set('limit', String(options.limit))
+    return this.#request(`/notifications${params.size ? `?${params}` : ''}`, signal, isNotificationPage)
+  }
+
+  notificationTypes(signal?: AbortSignal): Promise<{ types: readonly NotificationTypeInfo[]; categories: readonly string[] }> {
+    return this.#request('/notifications/types', signal, (value): value is { types: readonly NotificationTypeInfo[]; categories: readonly string[] } =>
+      isRecord(value) && Array.isArray(value.types) && value.types.every(isNotificationTypeInfo) && Array.isArray(value.categories) && value.categories.every(isString))
+  }
+
+  updateNotificationReadState(input: { action: 'read' | 'unread'; ids: readonly string[] } | { action: 'allRead' }): Promise<{ changed: number }> {
+    return this.#mutation('/notifications/read-state', 'POST', input, (value): value is { changed: number } => isRecord(value) && isNumber(value.changed))
+  }
+
+  notificationPreferences(signal?: AbortSignal): Promise<{ preferences: readonly NotificationPreference[] }> {
+    return this.#request('/notification-preferences', signal, (value): value is { preferences: readonly NotificationPreference[] } =>
+      isRecord(value) && Array.isArray(value.preferences) && value.preferences.every(isNotificationPreference))
+  }
+
+  saveNotificationPreferences(preferences: readonly NotificationPreference[]): Promise<{ ok: true }> {
+    return this.#mutation('/notification-preferences', 'PUT', { preferences }, (value): value is { ok: true } => isRecord(value) && value.ok === true)
   }
 
   previewImpact(input: ImpactInput, signal?: AbortSignal): Promise<ImpactResult> {
@@ -1568,6 +1597,24 @@ function isCommentThreadView(value: unknown): value is CommentThreadView {
     isNumber(value.replies) && isString(value.label) && typeof value.unavailable === 'boolean' && isNumber(value.version) &&
     (value.resolvedAt === null || isString(value.resolvedAt)) && (value.resolvedBy === null || isCommentIdentity(value.resolvedBy)) &&
     (value.writable === undefined || typeof value.writable === 'boolean')
+}
+
+function isNotificationRecord(value: unknown): value is import('@aonida/backend/browser').NotificationRecord {
+  return isRecord(value) && isString(value.id) && isString(value.type) && isString(value.category) && isRecord(value.data) &&
+    (value.actorId === null || isString(value.actorId)) && (value.resource === null || isRecord(value.resource)) &&
+    (value.groupKey === null || isString(value.groupKey)) && isString(value.createdAt) && (value.readAt === null || isString(value.readAt))
+}
+function isNotificationPage(value: unknown): value is NotificationPage {
+  return isRecord(value) && Array.isArray(value.items) && value.items.every(isNotificationRecord) &&
+    (value.nextCursor === null || isString(value.nextCursor)) && isNumber(value.unreadCount)
+}
+function isNotificationPreference(value: unknown): value is NotificationPreference {
+  return isRecord(value) && isString(value.category) && (value.channel === 'inApp' || value.channel === 'email') && typeof value.enabled === 'boolean'
+}
+function isNotificationTypeInfo(value: unknown): value is NotificationTypeInfo {
+  return isRecord(value) && isString(value.name) && isString(value.category) && Array.isArray(value.channels) &&
+    value.channels.length > 0 && value.channels.every(channel => channel === 'inApp' || channel === 'email') &&
+    typeof value.optional === 'boolean' && isString(value.messageKey)
 }
 
 function integrityQuery(input: Record<string, string | number | boolean | undefined>): URLSearchParams {

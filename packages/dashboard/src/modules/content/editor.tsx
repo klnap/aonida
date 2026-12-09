@@ -513,7 +513,7 @@ export function DocumentEditor(props: {
     const message = parseCommentLink(hash)
     if (message) {
       commentOpener.current = null
-      setCommentContext({ ...documentCommentTarget, message })
+      setCommentContext({ anchor: message.anchor ?? documentCommentTarget.anchor, message })
     } else setCommentContext(context => context?.message ? null : context)
   }, [hash, props.document.id, props.commentsEnabled, props.onCloseGuard])
   const commentCounts = useQuery({

@@ -14,6 +14,10 @@
       "types": "./dist/database/index.d.ts",
       "import": "./dist/database/index.js"
     },
+    "./notifications": {
+      "types": "./dist/notifications/index.d.ts",
+      "import": "./dist/notifications/index.js"
+    },
     "./dashboard-contract": {
       "types": "./dist/dashboard-contract/index.d.ts",
       "import": "./dist/dashboard-contract/index.js"

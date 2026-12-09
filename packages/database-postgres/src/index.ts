@@ -5,6 +5,7 @@ import type { PostgresOutboxOptions } from './outbox.js'
 export type { PostgresOutboxOptions } from './outbox.js'
 import type { PresetLibrary } from '@aonida/backend'
 import { postgresComments } from './comments.js'
+import { postgresNotifications } from './notifications.js'
 import { postgresMedia } from './media.js'
 import { postgresAccessControl } from './access-control.js'
 import { postgresSearch } from './search.js'
@@ -546,6 +547,7 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
     hierarchy: postgresHierarchy(executor, models, atomic),
     ordering: postgresOrderable(executor, models, callback => atomic(transaction => callback(transaction, appendOutbox))),
     localization,
+    notifications: postgresNotifications(executor),
     ...(media ? { media: media.operations } : {}),
     comments: postgresComments(executor),
     integrity: {

@@ -119,6 +119,10 @@ export function postgresComments(db: Executor): CommentStorage {
       return (await rows(db, sql`select id from editorial_comments
         where thread_id = ${threadId} and id = ${commentId} limit 1`)).length === 1
     },
+    async participants(threadId) {
+      const result = await rows(db, sql`select distinct author ->> 'id' as id from editorial_comments where thread_id = ${threadId}`)
+      return result.flatMap(row => typeof row.id === 'string' ? [row.id] : [])
+    },
     async reply(threadId, comment) {
       await insert(threadId, comment, false)
       await db.execute(sql`update editorial_comment_threads set version = version + 1 where id = ${threadId}`)

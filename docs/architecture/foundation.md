@@ -286,6 +286,12 @@ If an existing local media catalog reports that the reference index is unavailab
 
 Deferred acceptance covers creating a thread, retargeting and replying to replies, one-level ordering, linked and paginated reply navigation, resolution, ownership, cross-thread and cross-document rejection, unavailable references, count failures, and published and read-only contexts. Exercise multiline composition, failed submission and retry, concurrent submission, mentions, IME, and Escape ownership. Check light and dark themes, narrow and wide layouts, text wrapping, long discussions, keyboard and touch controls, field navigation, and Drawer focus restoration.
 
+### Persistent notifications and Inbox
+
+- Module contributions register stable notification type, category, channel, data-validation and translation-key contracts through `Module.notifications`. `cms.notifications.send` is server-side only and validates registered types, `user:` recipients, bounded semantic data, resource identities and idempotency keys.
+- PostgreSQL records are scoped to active IAM administrators, keyed by recipient and idempotency key, and indexed for recipient pagination, unread counts and 90-day pruning. Comment mentions and replies are created inside the existing comment transaction. Explicit mention recipients are de-duplicated, thread participants receive reply updates, and the actor is excluded. The current authentication contract provisions one administrator and has no active-user directory, so no other user can currently receive these comment notifications.
+- The Dashboard has one shared feed implementation for the Topbar popover and `/dashboard/inbox`, plus preferences in Account. This branch advertises in-app delivery only. The related IAM/Email and Jobs branches are not yet integrated here, so email templates, asynchronous email delivery and scheduled cleanup remain unintegrated. Details and the consumer API are in [Notifications and Inbox](../notifications.md).
+
 ## PostgreSQL field storage
 
 | Logical field | Physical representation | Status |

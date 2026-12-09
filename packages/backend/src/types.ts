@@ -2,6 +2,7 @@ import type { ContentMediaField } from '@aonida/sdk/contracts'
 import type { JsonValue } from '@aonida/sdk/contracts'
 import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from './errors.js'
+import type { NotificationDefinition } from './notifications/types.js'
 
 export type LocalizationMode = 'none' | 'field' | 'document'
 
@@ -588,6 +589,8 @@ export interface Module {
    * the resulting canonical registry to trusted server integrations. Registration never grants a capability.
    */
   readonly permissions?: readonly PermissionDefinition[]
+  /** Notification types contributed by this native module. */
+  readonly notifications?: readonly NotificationDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
   /** Trusted server-side background handlers contributed by this module. */
   readonly jobs?: readonly JobDefinition[]
