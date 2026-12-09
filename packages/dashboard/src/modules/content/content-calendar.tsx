@@ -9,12 +9,14 @@ import { Drawer } from '../../components/ui/drawer.js'
 import { Page, Section } from '../../layouts/page.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { dashboardPagePath } from '../../core/navigation/dashboard-routes.js'
-import { zonedLocalTimeToIso } from '../../core/time/zoned-time.js'
 import { workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
+import { calendarDays, calendarEventSlice, formatEventClock, formatEventTime, groupEvents, nextDayBoundary, rangeFor, shiftDate, todayKey } from './calendar-model.js'
+import type { CalendarView } from './calendar-model.js'
 
-type View = 'month' | 'week' | 'agenda'
+type View = CalendarView
 type Filters = { model: string; locale: string; type: string; status: string }
 const queryBase = ['dashboard', 'editorial-calendar'] as const
+const noEvents: readonly DashboardCalendarEvent[] = []
 type CalendarPreferences = { view: View; filters: Filters; displayZone?: string | undefined }
 const emptyFilters: Filters = { model: '', locale: '', type: '', status: '' }
 const views: readonly View[] = ['month', 'week', 'agenda']
@@ -47,13 +49,15 @@ export function ContentCalendar() {
   const view = preferences.view
   const filters = preferences.filters
   const [selectedDate, setSelectedDate] = useState<string>()
+  const [dayRollover, setDayRollover] = useState(0)
   const [selectedEvent, setSelectedEvent] = useState<DashboardCalendarEvent>()
   const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState<string>()
   const projectTimeZone = bootstrap.data?.project.defaultSchedulingTimeZone ?? 'UTC'
   const timeZone = preferences.displayZone ?? projectTimeZone
   const language = i18n.resolvedLanguage ?? i18n.language ?? 'en'
-  const date = selectedDate ?? todayKey(timeZone)
+  const today = useMemo(() => todayKey(timeZone), [timeZone, dayRollover])
+  const date = selectedDate ?? today
   const range = useMemo(() => rangeFor(date, view, timeZone), [date, view, timeZone])
   const query = useQuery<{ events: readonly DashboardCalendarEvent[] }>({
     queryKey: [...queryBase, range.from, range.to, timeZone, filters],
@@ -76,16 +80,27 @@ export function ContentCalendar() {
     if (preferenceState.key !== preferenceKey) setPreferenceState({ key: preferenceKey, value: readPreferences(preferenceKey) })
   }, [preferenceKey, preferenceState.key])
   useEffect(() => {
+    const timer = setTimeout(() => setDayRollover(value => value + 1), Math.max(1, nextDayBoundary(timeZone) - Date.now() + 50))
+    return () => clearTimeout(timer)
+  }, [dayRollover, timeZone])
+  useEffect(() => {
     if (!preferenceKey || preferenceState.key !== preferenceKey) return
     try { localStorage.setItem(preferenceKey, JSON.stringify(preferences)) } catch { /* Keep the active preference in memory. */ }
   }, [preferenceKey, preferenceState.key, preferences])
-  const events = query.data?.events ?? []
+  const events = query.data?.events ?? noEvents
+  const eventById = useMemo(() => new Map(events.map(event => [event.id, event])), [events])
+  const drawerEvent = selectedEvent ? eventById.get(selectedEvent.id) ?? selectedEvent : undefined
+  useEffect(() => {
+    if (selectedEvent && query.isSuccess && !query.isFetching && query.data && !eventById.has(selectedEvent.id)) setSelectedEvent(undefined)
+  }, [eventById, query.data, query.isFetching, query.isSuccess, selectedEvent])
   const days = useMemo(() => groupEvents(events, timeZone), [events, timeZone])
   const dates = useMemo(() => calendarDays(date, view), [date, view])
-  const models = [...new Set([...events.flatMap(event => event.models), filters.model].filter(Boolean))].sort()
-  const locales = [...new Set([...events.flatMap(event => event.locales), filters.locale].filter(Boolean))].sort()
-  const statuses = [...new Set([...events.map(event => event.status), filters.status].filter(Boolean))].sort()
-  const zones = typeof Intl.supportedValuesOf === 'function' ? [...new Set([timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort() : [timeZone, 'UTC']
+  const models = useMemo(() => [...new Set([...events.flatMap(event => event.models), filters.model].filter(Boolean))].sort(), [events, filters.model])
+  const locales = useMemo(() => [...new Set([...events.flatMap(event => event.locales), filters.locale].filter(Boolean))].sort(), [events, filters.locale])
+  const statuses = useMemo(() => [...new Set([...events.map(event => event.status), filters.status].filter(Boolean))].sort(), [events, filters.status])
+  const zones = useMemo(() => typeof Intl.supportedValuesOf === 'function'
+    ? [...new Set([timeZone, 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort()
+    : [...new Set([timeZone, 'UTC'])], [timeZone])
 
   function movePeriod(direction: -1 | 1) {
     setSelectedDate(shiftDate(date, view === 'month' ? 'month' : view === 'week' ? 'week' : 'agenda', direction))
@@ -144,34 +159,34 @@ export function ContentCalendar() {
           : <Section><Section.Body className="p-0">
                 {view !== 'agenda' && <div className="grid grid-cols-7 border-b border-border text-center text-xs font-medium text-muted-foreground">{weekdays(language).map(day => <div key={day} className="px-1 py-2">{day}</div>)}</div>}
                 {view !== 'agenda' && events.length === 0 && <p className="border-b border-border px-3 py-5 text-center text-sm text-muted-foreground">{t('calendar.noEvents')}</p>}
-            {view === 'agenda' ? <Agenda dates={dates} groups={days} timeZone={timeZone} language={language} selected={date} onSelect={setSelectedDate} onEvent={setSelectedEvent} t={t} /> :
+            {view === 'agenda' ? <Agenda dates={dates} groups={days} timeZone={timeZone} today={today} language={language} selected={date} onSelect={setSelectedDate} onEvent={setSelectedEvent} t={t} /> :
               <div className="overflow-x-auto"><div className="grid min-w-[42rem] grid-cols-7 sm:min-w-0">
-                {dates.map(day => <CalendarDay key={day} day={day} inPeriod={view === 'week' || day.slice(0, 7) === date.slice(0, 7)} today={day === todayKey(timeZone)} selected={day === date}
+                {dates.map(day => <CalendarDay key={day} day={day} inPeriod={view === 'week' || day.slice(0, 7) === date.slice(0, 7)} today={day === today} selected={day === date}
                   events={days.get(day) ?? []} expanded={expandedDays.has(day)} view={view} timeZone={timeZone} language={language} onSelect={() => setSelectedDate(day)} onExpand={() => setExpandedDays(current => { const next = new Set(current); if (next.has(day)) next.delete(day); else next.add(day); return next })} onEvent={setSelectedEvent} t={t} />)}
               </div></div>}
           </Section.Body></Section>}
       </div>
     </Page.Body>
-    <Drawer.Root open={Boolean(selectedEvent)} onOpenChange={open => { if (!open) setSelectedEvent(undefined) }}>
-      <Drawer.Content><Drawer.Header><div><Drawer.Title>{selectedEvent?.title}</Drawer.Title><Drawer.Description>{selectedEvent && eventTypeLabel(selectedEvent.type, t)}</Drawer.Description></div></Drawer.Header>
-        <Drawer.Body>{selectedEvent && <dl className="grid gap-4 text-sm">
-          <Detail label={t('calendar.scheduledExecution')} value={new Date(selectedEvent.at).toLocaleString(language, { timeZone, dateStyle: 'full', timeStyle: 'short' })} />
+    <Drawer.Root open={Boolean(drawerEvent)} onOpenChange={open => { if (!open) setSelectedEvent(undefined) }}>
+      <Drawer.Content><Drawer.Header><div className="min-w-0"><Drawer.Title className="break-words">{drawerEvent?.title}</Drawer.Title><Drawer.Description className="break-words">{drawerEvent && eventTypeLabel(drawerEvent.type, t)}</Drawer.Description></div></Drawer.Header>
+        <Drawer.Body>{drawerEvent && <dl className="grid gap-4 text-sm">
+          <Detail label={t('calendar.scheduledExecution')} value={formatEventTime(drawerEvent.at, language, timeZone, true)} />
           <Detail label={t('calendar.projectTimeZone')} value={projectTimeZone} />
-          <Detail label={t('calendar.displayTimeZone')} value={timeZone} /><Detail label={t('calendar.scheduleTimeZone')} value={selectedEvent.timeZone} />
-          <Detail label={t('calendar.status')} value={statusLabel(selectedEvent.status, t)} />
-          {selectedEvent.boundary && <Detail label={t('calendar.boundary')} value={t(`calendar.boundaries.${selectedEvent.boundary}`)} />}
-          {selectedEvent.documentTitle && <Detail label={t('calendar.document')} value={selectedEvent.documentTitle} />}
-          {selectedEvent.models.length > 0 && <Detail label={t('calendar.model')} value={selectedEvent.models.join(', ')} />}
-          {selectedEvent.locales.length > 0 && <Detail label={t('calendar.locale')} value={selectedEvent.locales.join(', ')} />}
-          {selectedEvent.scheduleId && <Detail label={t('calendar.scheduleId')} value={selectedEvent.scheduleId} />}
-          {selectedEvent.releaseId && <Detail label={t('calendar.releaseId')} value={selectedEvent.releaseId} />}
+          <Detail label={t('calendar.displayTimeZone')} value={timeZone} /><Detail label={t('calendar.scheduleTimeZone')} value={drawerEvent.timeZone} />
+          <Detail label={t('calendar.status')} value={statusLabel(drawerEvent.status, t)} />
+          {drawerEvent.boundary && <Detail label={t('calendar.boundary')} value={t(`calendar.boundaries.${drawerEvent.boundary}`)} />}
+          {drawerEvent.documentTitle && <Detail label={t('calendar.document')} value={drawerEvent.documentTitle} />}
+          {drawerEvent.models.length > 0 && <Detail label={t('calendar.model')} value={drawerEvent.models.join(', ')} />}
+          {drawerEvent.locales.length > 0 && <Detail label={t('calendar.locale')} value={drawerEvent.locales.join(', ')} />}
+          {drawerEvent.scheduleId && <Detail label={t('calendar.scheduleId')} value={drawerEvent.scheduleId} />}
+          {drawerEvent.releaseId && <Detail label={t('calendar.releaseId')} value={drawerEvent.releaseId} />}
         </dl>}</Drawer.Body>
         <Drawer.Footer className="flex flex-wrap justify-end gap-2">
-          {selectedEvent?.model && selectedEvent.documentId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={documentHref(selectedEvent.model, selectedEvent.documentId)}>{t('calendar.openDocument')}</a>}
-          {selectedEvent?.scheduleId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={`${dashboardPagePath('/settings/publication-schedules')}?scheduleId=${encodeURIComponent(selectedEvent.scheduleId)}`}>{t('calendar.openSchedule')}</a>}
-          {selectedEvent?.releaseId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={`${dashboardPagePath('/releases')}?releaseId=${encodeURIComponent(selectedEvent.releaseId)}`}>{t('calendar.openRelease')}</a>}
-          {selectedEvent?.scheduleId && selectedEvent.status === 'scheduled' && <Button variant="outline" onClick={() => void scheduleAction(selectedEvent, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}
-          {selectedEvent?.scheduleId && selectedEvent.status === 'failed' && <Button variant="outline" onClick={() => void scheduleAction(selectedEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
+          {drawerEvent?.model && drawerEvent.documentId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={documentHref(drawerEvent.model, drawerEvent.documentId)}>{t('calendar.openDocument')}</a>}
+          {drawerEvent?.scheduleId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={`${dashboardPagePath('/settings/publication-schedules')}?scheduleId=${encodeURIComponent(drawerEvent.scheduleId)}`}>{t('calendar.openSchedule')}</a>}
+          {drawerEvent?.releaseId && <a className="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-muted" href={`${dashboardPagePath('/releases')}?releaseId=${encodeURIComponent(drawerEvent.releaseId)}`}>{t('calendar.openRelease')}</a>}
+          {drawerEvent?.scheduleId && drawerEvent.status === 'scheduled' && <Button variant="outline" onClick={() => void scheduleAction(drawerEvent, 'cancel')}>{t('publishing.scheduleCancel')}</Button>}
+          {drawerEvent?.scheduleId && drawerEvent.status === 'failed' && <Button variant="outline" onClick={() => void scheduleAction(drawerEvent, 'retry')}>{t('publishing.scheduleRetry')}</Button>}
         </Drawer.Footer>
       </Drawer.Content>
     </Drawer.Root>
@@ -187,28 +202,27 @@ function CalendarDay({ day, inPeriod, today, selected, events, expanded, view, t
   onSelect(): void; onExpand(): void; onEvent(event: DashboardCalendarEvent): void; t: TFunction<'dashboard'>
 }) {
   const limit = view === 'month' ? 3 : 6
-  const shown = expanded ? events : events.slice(0, limit)
-  const remainder = events.length - limit
+  const { visible: shown, hiddenCount, canExpand } = calendarEventSlice(events, limit, expanded)
   const eventListId = `calendar-events-${day}`
   return <div className={`min-h-24 border-b border-r border-border p-1.5 sm:min-h-32 ${!inPeriod ? 'bg-muted/30 text-muted-foreground' : ''} ${selected ? 'ring-2 ring-inset ring-primary' : ''}`}>
     <button type="button" className={`mb-1 grid size-7 place-items-center rounded-full text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${today ? 'bg-primary font-semibold text-primary-foreground' : ''}`} aria-label={t('calendar.selectDay', { date: dateLabel(day, language) })} aria-pressed={selected} onClick={onSelect}>{Number(day.slice(-2))}</button>
-    <ul id={eventListId} className="grid gap-1">{shown.map(event => <li key={event.id}><EventButton event={event} timeZone={timeZone} language={language} onClick={() => onEvent(event)} t={t} compact={view === 'month'} /></li>)}</ul>
-    {remainder > 0 && <button type="button" aria-expanded={expanded} aria-controls={eventListId} onClick={onExpand} className="mt-1 px-1 text-xs font-medium text-primary underline-offset-2 hover:underline">{expanded ? t('calendar.fewerEvents') : t('calendar.moreEvents', { count: remainder })}</button>}
+    <ul id={eventListId} className="grid gap-1">{shown.map(event => <li key={event.id}><EventButton event={event} timeZone={timeZone} language={language} onClick={() => onEvent(event)} t={t} /></li>)}</ul>
+    {canExpand && <button type="button" aria-expanded={expanded} aria-controls={eventListId} onClick={onExpand} className="mt-1 px-1 text-xs font-medium text-primary underline-offset-2 hover:underline">{expanded ? t('calendar.fewerEvents') : t('calendar.moreEvents', { count: hiddenCount })}</button>}
   </div>
 }
 
-function EventButton({ event, timeZone, language, onClick, t, compact = false }: { event: DashboardCalendarEvent; timeZone: string; language: string; onClick(): void; t: TFunction<'dashboard'>; compact?: boolean }) {
+function EventButton({ event, timeZone, language, onClick, t }: { event: DashboardCalendarEvent; timeZone: string; language: string; onClick(): void; t: TFunction<'dashboard'> }) {
   const color = event.type === 'publish' ? 'border-information-border bg-information-surface text-information' : event.type === 'unpublish' ? 'border-warning-border bg-warning-surface text-warning' : 'border-accent bg-accent text-accent-foreground'
   const marker = event.type === 'publish' ? 'PUB' : event.type === 'unpublish' ? 'UNP' : 'REL'
-  return <button type="button" onClick={onClick} className={`block w-full truncate rounded border px-1.5 py-1 text-left text-xs hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${color}`} aria-label={`${eventTypeLabel(event.type, t)}: ${event.title}, ${new Date(event.at).toLocaleString(language, { timeZone, dateStyle: 'medium', timeStyle: 'short' })}, ${statusLabel(event.status, t)}`}>
-    <span className="mr-1 font-semibold">{marker}</span>{compact && <span className="mr-1">{new Date(event.at).toLocaleTimeString(language, { timeZone, hour: 'numeric', minute: '2-digit' })}</span>}{event.title}<span className="ml-1 font-medium opacity-80">· {statusLabel(event.status, t)}</span>
+  return <button type="button" onClick={onClick} className={`block w-full truncate rounded border px-1.5 py-1 text-left text-xs hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${color}`} aria-label={`${eventTypeLabel(event.type, t)}: ${event.title}, ${formatEventTime(event.at, language, timeZone)}, ${statusLabel(event.status, t)}`}>
+    <span className="mr-1 font-semibold">{marker}</span><time className="mr-1" dateTime={event.at}>{formatEventClock(event.at, language, timeZone)}</time>{event.title}<span className="ml-1 font-medium opacity-80">· {statusLabel(event.status, t)}</span>
   </button>
 }
 
-function Agenda({ dates, groups, timeZone, language, selected, onSelect, onEvent, t }: { dates: readonly string[]; groups: ReadonlyMap<string, readonly DashboardCalendarEvent[]>; timeZone: string; language: string; selected: string; onSelect(date: string): void; onEvent(event: DashboardCalendarEvent): void; t: TFunction<'dashboard'> }) {
+function Agenda({ dates, groups, timeZone, today, language, selected, onSelect, onEvent, t }: { dates: readonly string[]; groups: ReadonlyMap<string, readonly DashboardCalendarEvent[]>; timeZone: string; today: string; language: string; selected: string; onSelect(date: string): void; onEvent(event: DashboardCalendarEvent): void; t: TFunction<'dashboard'> }) {
   if (!dates.some(day => groups.get(day)?.length)) return <p className="px-3 py-5 text-center text-sm text-muted-foreground">{t('calendar.noEvents')}</p>
   return <div className="divide-y divide-border">{dates.map(day => <section key={day} className="grid gap-2 p-3 sm:grid-cols-[12rem_1fr]">
-    <button type="button" className={`h-fit text-left text-sm font-medium hover:underline ${day === selected ? 'text-primary' : ''}`} aria-pressed={day === selected} onClick={() => onSelect(day)}>{dateLabel(day, language)}{day === todayKey(timeZone) && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">{t('calendar.today')}</span>}</button>
+    <button type="button" className={`h-fit text-left text-sm font-medium hover:underline ${day === selected ? 'text-primary' : ''}`} aria-pressed={day === selected} onClick={() => onSelect(day)}>{dateLabel(day, language)}{day === today && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">{t('calendar.today')}</span>}</button>
     <ul className="grid gap-2">{(groups.get(day) ?? []).map(event => <li key={event.id}><EventButton event={event} timeZone={timeZone} language={language} onClick={() => onEvent(event)} t={t} /></li>)}</ul>
   </section>)}</div>
 }
@@ -218,67 +232,6 @@ function eventTypeLabel(type: string, t: TFunction<'dashboard'>) { return t(`cal
 function statusLabel(status: string, t: TFunction<'dashboard'>) { return t(`calendar.statuses.${status}`, { defaultValue: status }) }
 function documentHref(model: string, id: string) { return `${dashboardPagePath(`/${encodeURIComponent(model)}/${encodeURIComponent(id)}`)}?stage=draft` }
 function dateLabel(date: string, language = 'en') { return new Date(`${date}T12:00:00Z`).toLocaleDateString(language, { timeZone: 'UTC', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) }
-function todayKey(timeZone: string) { return dateKey(new Date(), timeZone) }
-function dateKey(date: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date)
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value
-  return `${get('year')}-${get('month')}-${get('day')}`
-}
-
-function dateAdd(value: string, days: number) {
-  const [year, month, day] = value.split('-').map(Number)
-  const date = new Date(Date.UTC(year!, month! - 1, day! + days))
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
-}
-
-function shiftDate(value: string, amount: 'month' | 'week' | 'agenda', direction: -1 | 1) {
-  if (amount === 'week') return dateAdd(value, direction * 7)
-  if (amount === 'agenda') return dateAdd(value, direction * 30)
-  const [year, month] = value.split('-').map(Number)
-  const date = new Date(Date.UTC(year!, month! - 1 + direction, 1))
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`
-}
-function calendarDays(value: string, view: View) {
-  if (view === 'agenda') return Array.from({ length: 30 }, (_, index) => dateAdd(value, index))
-  const [year, month, day] = value.split('-').map(Number)
-  const weekday = new Date(Date.UTC(year!, month! - 1, day!)).getUTCDay()
-  const mondayOffset = (weekday + 6) % 7
-  if (view === 'week') return Array.from({ length: 7 }, (_, index) => dateAdd(value, index - mondayOffset))
-  const firstWeekday = new Date(Date.UTC(year!, month! - 1, 1)).getUTCDay()
-  const monthStart = `${year}-${String(month).padStart(2, '0')}-01`
-  const start = dateAdd(monthStart, -((firstWeekday + 6) % 7))
-  const daysInMonth = new Date(Date.UTC(year!, month!, 0)).getUTCDate()
-  const count = Math.ceil((daysInMonth + ((firstWeekday + 6) % 7)) / 7) * 7
-  return Array.from({ length: count }, (_, index) => dateAdd(start, index))
-}
-function rangeFor(value: string, view: View, timeZone: string) {
-  const days = calendarDays(value, view)
-  return { from: zonedBoundary(days[0]!, timeZone), to: zonedBoundary(dateAdd(days.at(-1)!, 1), timeZone) }
-}
-
-function zonedBoundary(day: string, timeZone: string) {
-  new Intl.DateTimeFormat('en', { timeZone }).format(new Date())
-  for (let minute = 0; minute <= 2880; minute++) {
-    const localDate = dateAdd(day, Math.floor(minute / 1440))
-    const localMinute = minute % 1440
-    const hour = String(Math.floor(localMinute / 60)).padStart(2, '0')
-    const min = String(localMinute % 60).padStart(2, '0')
-    try { return zonedLocalTimeToIso(`${localDate}T${hour}:${min}`, timeZone) }
-    catch { /* A DST gap or skipped local date: continue at the next wall-clock minute. */ }
-  }
-  throw new RangeError(`No local boundary exists near ${day} in ${timeZone}.`)
-}
-
-function groupEvents(events: readonly DashboardCalendarEvent[], timeZone: string) {
-  const grouped = new Map<string, DashboardCalendarEvent[]>()
-  for (const event of events) {
-    const day = dateKey(new Date(event.at), timeZone)
-    const list = grouped.get(day) ?? []
-    list.push(event)
-    grouped.set(day, list)
-  }
-  return grouped
-}
 function weekdays(language: string) {
   const monday = new Date(Date.UTC(2024, 0, 1, 12))
   return Array.from({ length: 7 }, (_, index) => new Date(monday.getTime() + index * 86400000).toLocaleDateString(language, { timeZone: 'UTC', weekday: 'short' }))
