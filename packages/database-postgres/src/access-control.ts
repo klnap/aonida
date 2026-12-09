@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessUserRecord } from '@aonida/backend/database'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessUserRecord, AccessUserRoleAssignment } from '@aonida/backend/database'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 
@@ -13,11 +13,14 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     createdAt: asIso(row.created_at),
     updatedAt: asIso(row.updated_at),
   })
-  const user = (row: Record<string, unknown>, roles: readonly AccessRoleRecord[]): AccessUserRecord => ({
+  const user = (row: Record<string, unknown>, assignments: readonly AccessUserRoleAssignment[]): AccessUserRecord => ({
     userId: String(row.user_id), email: String(row.email), name: String(row.name),
     firstName: String(row.first_name ?? ''), lastName: String(row.last_name ?? ''),
     profile: parseProfile(row.profile), status: row.status === 'active' ? 'active' : 'inactive',
-    owner: row.owner === true, roles, version: Number(row.version),
+    owner: row.owner === true,
+    roles: assignments.filter(assignment => assignment.direct).map(assignment => assignment.role),
+    effectiveRoleAssignments: assignments,
+    version: Number(row.version),
     createdAt: asIso(row.created_at), updatedAt: asIso(row.updated_at),
   })
   const invitation = (row: Record<string, unknown>): AccessInvitationRecord => ({
@@ -43,18 +46,55 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     return sql.join(conditions, sql` AND `)
   }
   const rolesFor = async (tx: Database, userIds: readonly string[]) => {
-    if (!userIds.length) return new Map<string, AccessRoleRecord[]>()
-    const rows = await tx.execute(sql`SELECT ur.user_id, r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
-      FROM public.cms_user_roles ur JOIN public.cms_roles r ON r.id = ur.role_id
-      WHERE ur.user_id IN (${sql.join(userIds.map(id => sql`${id}`))}) ORDER BY lower(r.name), r.id`)
-    const grouped = new Map<string, AccessRoleRecord[]>()
+    if (!userIds.length) return new Map<string, AccessUserRoleAssignment[]>()
+    const rows = await tx.execute(sql`WITH assignments AS (
+        SELECT ur.user_id, ur.role_id, true AS direct, NULL::text AS team_id, NULL::text AS team_name
+        FROM public.cms_user_roles ur WHERE ur.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
+        UNION ALL
+        SELECT tm.user_id, tr.role_id, false AS direct, t.id AS team_id, t.name AS team_name
+        FROM public.cms_team_members tm JOIN public.cms_team_roles tr ON tr.team_id = tm.team_id
+        JOIN public.cms_teams t ON t.id = tm.team_id
+        WHERE tm.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
+      )
+      SELECT a.user_id, a.direct, a.team_id, a.team_name,
+        r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
+      FROM assignments a JOIN public.cms_roles r ON r.id = a.role_id
+      ORDER BY a.user_id, lower(r.name), r.id, lower(a.team_name), a.team_id`)
+    const grouped = new Map<string, Map<string, { role: AccessRoleRecord; direct: boolean; teams: { id: string; name: string }[] }>>()
     for (const row of rows) {
       const userId = String(row.user_id)
-      const values = grouped.get(userId) ?? []
-      values.push(role(row))
-      grouped.set(userId, values)
+      const byRole = grouped.get(userId) ?? new Map()
+      grouped.set(userId, byRole)
+      const roleId = String(row.id)
+      const value = byRole.get(roleId) ?? { role: role(row), direct: false, teams: [] }
+      if (row.direct === true) value.direct = true
+      if (row.team_id !== null && row.team_id !== undefined) value.teams.push({ id: String(row.team_id), name: String(row.team_name) })
+      byRole.set(roleId, value)
     }
-    return grouped
+    return new Map([...grouped].map(([userId, byRole]) => [userId, [...byRole.values()].map(assignment => ({ ...assignment, teams: assignment.teams }))]))
+  }
+  const canDelegateRoles = async (tx: Database, actorId: string, roleIds: readonly string[], registeredPermissionIds: readonly string[], protectedPermissionIds: readonly string[]) => {
+    const [actor] = await tx.execute(sql`SELECT c.status,
+      EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = c.user_id) AS owner
+      FROM public.cms_users c WHERE c.user_id = ${actorId}`)
+    if (!actor || actor.status !== 'active') return false
+    const requestedIds = [...new Set(roleIds)]
+    const targetRows = requestedIds.length ? await tx.execute(sql`SELECT id, permissions FROM public.cms_roles
+      WHERE id IN (${sql.join(requestedIds.map(id => sql`${id}`))}) FOR SHARE`) : []
+    if (targetRows.length !== requestedIds.length) return 'role-not-found' as const
+    const protectedPermissions = new Set(protectedPermissionIds)
+    const knownPermissions = new Set(registeredPermissionIds)
+    const targetPermissions = new Set(targetRows.flatMap(row => parsePermissionIds(row.permissions)))
+    if ([...targetPermissions].some(permission => protectedPermissions.has(permission) || !knownPermissions.has(permission))) return false
+    if (actor.owner === true) return true
+    const assignments = await rolesFor(tx, [actorId])
+    const actorPermissions = new Set((assignments.get(actorId) ?? []).flatMap(assignment => assignment.role.permissions)
+      .filter(permission => knownPermissions.has(permission) && !protectedPermissions.has(permission)))
+    if (!actorPermissions.has('teams:write')) return false
+    for (const permission of targetPermissions) {
+      if (!actorPermissions.has(permission)) return false
+    }
+    return true
   }
 
   return {
@@ -92,6 +132,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         if (!existing) return 'not-found'
         const [assigned] = await tx.execute(sql`SELECT 1 WHERE
           EXISTS (SELECT 1 FROM public.cms_user_roles WHERE role_id = ${id}) OR
+          EXISTS (SELECT 1 FROM public.cms_team_roles WHERE role_id = ${id}) OR
           EXISTS (SELECT 1 FROM public.cms_invitations WHERE status = 'pending' AND expires_at > clock_timestamp() AND role_ids ? ${id})`)
         if (assigned) return 'assigned'
         await tx.execute(sql`DELETE FROM public.cms_roles WHERE id = ${id}`)
@@ -109,10 +150,10 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
           EXISTS (SELECT 1 FROM public.cms_administrators owner WHERE owner.user_id = u.id) AS owner
           FROM auth."user" u LEFT JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
         if (!row) return null
-        const roleRows = await tx.execute(sql`SELECT r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
-          FROM public.cms_user_roles ur JOIN public.cms_roles r ON r.id = ur.role_id
-          WHERE ur.user_id = ${userId} ORDER BY lower(r.name), r.id`)
-        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true, roles: roleRows.map(role) }
+        const assignments = await rolesFor(tx, [userId])
+        const effectiveRoleAssignments = assignments.get(userId) ?? []
+        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true,
+          roles: effectiveRoleAssignments.filter(assignment => assignment.direct).map(assignment => assignment.role), effectiveRoleAssignments }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
     async getUserProfile(userId) {
@@ -131,7 +172,8 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       return db.transaction(async tx => {
         const conditions = [sql`true`]
         if (query.status) conditions.push(sql`c.status = ${query.status}`)
-        if (query.roleId) conditions.push(sql`EXISTS (SELECT 1 FROM public.cms_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ${query.roleId})`)
+        if (query.roleId) conditions.push(sql`(EXISTS (SELECT 1 FROM public.cms_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ${query.roleId}) OR
+          EXISTS (SELECT 1 FROM public.cms_team_members tm JOIN public.cms_team_roles tr ON tr.team_id = tm.team_id WHERE tm.user_id = u.id AND tr.role_id = ${query.roleId}))`)
         const search = query.query?.trim() || null
         if (search) {
           const pattern = `%${search}%`
@@ -358,17 +400,65 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         ORDER BY lower(u.name), u.id LIMIT ${input.limit}`)
       return rows.map(teamMember)
     },
+    async listTeamRoles(teamId) {
+      return db.transaction(async tx => {
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_teams WHERE id = ${teamId}`)
+        if (!existing) return null
+        const rows = await tx.execute(sql`SELECT r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
+          FROM public.cms_team_roles tr JOIN public.cms_roles r ON r.id = tr.role_id
+          WHERE tr.team_id = ${teamId} ORDER BY lower(r.name), r.id`)
+        return rows.map(role)
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async listRoleTeams(query) {
+      return db.transaction(async tx => {
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_roles WHERE id = ${query.roleId}`)
+        if (!existing) return 'role-not-found'
+        const conditions = [sql`tr.role_id = ${query.roleId}`]
+        const search = query.query?.trim()
+        if (search) { const pattern = `%${search}%`; conditions.push(sql`(t.name ILIKE ${pattern} OR t.description ILIKE ${pattern})`) }
+        const where = sql.join(conditions, sql` AND `)
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM public.cms_team_roles tr
+          JOIN public.cms_teams t ON t.id = tr.team_id WHERE ${where}`)
+        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM public.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
+          FROM public.cms_team_roles tr JOIN public.cms_teams t ON t.id = tr.team_id WHERE ${where}
+          ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async changeTeamRoles(input) {
+      return db.transaction(async tx => {
+        const [teamRow] = await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id = ${input.teamId} FOR UPDATE`)
+        if (!teamRow) return 'team-not-found'
+        const grantable = await canDelegateRoles(tx, input.actorId, input.addRoleIds, input.registeredPermissionIds, input.protectedPermissionIds)
+        if (grantable === 'role-not-found') return grantable
+        if (!grantable) return 'forbidden'
+        let changed = false
+        if (input.removeRoleIds.length) changed = (await tx.execute(sql`DELETE FROM public.cms_team_roles
+          WHERE team_id = ${input.teamId} AND role_id IN (${sql.join(input.removeRoleIds.map(id => sql`${id}`))}) RETURNING role_id`)).length > 0
+        for (const roleId of input.addRoleIds) changed = (await tx.execute(sql`INSERT INTO public.cms_team_roles (team_id, role_id, assigned_by)
+          VALUES (${input.teamId}, ${roleId}, ${input.actorId}) ON CONFLICT DO NOTHING RETURNING role_id`)).length > 0 || changed
+        if (changed) await tx.execute(sql`UPDATE public.cms_teams SET authorization_version = authorization_version + 1 WHERE id = ${input.teamId}`)
+        return 'updated'
+      }, { isolationLevel: 'repeatable read' })
+    },
     async changeTeamMembers(input) {
       return db.transaction(async tx => {
         const [teamRow] = await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id = ${input.teamId} FOR UPDATE`)
         if (!teamRow) return 'team-not-found'
+        const assigned = input.addUserIds.length ? await tx.execute(sql`SELECT role_id FROM public.cms_team_roles WHERE team_id = ${input.teamId}`) : []
+        const grantable = await canDelegateRoles(tx, input.actorId, assigned.map(row => String(row.role_id)), input.registeredPermissionIds, input.protectedPermissionIds)
+        if (grantable !== true) return grantable === 'role-not-found' ? 'team-not-found' : 'forbidden'
         const userIds = [...new Set([...input.addUserIds, ...input.removeUserIds])]
         const users = userIds.length ? await tx.execute(sql`SELECT user_id FROM public.cms_users WHERE user_id IN (${sql.join(userIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
         if (users.length !== userIds.length) return 'user-not-found'
-        if (input.removeUserIds.length) await tx.execute(sql`DELETE FROM public.cms_team_members WHERE team_id = ${input.teamId} AND user_id IN (${sql.join(input.removeUserIds.map(id => sql`${id}`))})`)
-        for (const userId of input.addUserIds) await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${input.teamId}, ${userId}) ON CONFLICT DO NOTHING`)
+        let changed = false
+        if (input.removeUserIds.length) changed = (await tx.execute(sql`DELETE FROM public.cms_team_members WHERE team_id = ${input.teamId} AND user_id IN (${sql.join(input.removeUserIds.map(id => sql`${id}`))}) RETURNING user_id`)).length > 0
+        for (const userId of input.addUserIds) changed = (await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${input.teamId}, ${userId}) ON CONFLICT DO NOTHING RETURNING user_id`)).length > 0 || changed
+        if (changed) await tx.execute(sql`UPDATE public.cms_teams SET authorization_version = authorization_version + 1 WHERE id = ${input.teamId}`)
         return 'updated'
-      })
+      }, { isolationLevel: 'repeatable read' })
     },
     async listUserTeams(query) {
       if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user team list bounds.')
@@ -385,15 +475,28 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     },
     async changeUserTeams(input) {
       return db.transaction(async tx => {
+        const teamIds = [...new Set([...input.addTeamIds, ...input.removeTeamIds])]
+        const teams = teamIds.length ? await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id IN (${sql.join(teamIds.map(id => sql`${id}`))}) ORDER BY id FOR UPDATE`) : []
+        if (teams.length !== teamIds.length) return 'team-not-found'
         const [user] = await tx.execute(sql`SELECT user_id FROM public.cms_users WHERE user_id = ${input.userId} FOR UPDATE`)
         if (!user) return 'user-not-found'
-        const teamIds = [...new Set([...input.addTeamIds, ...input.removeTeamIds])]
-        const teams = teamIds.length ? await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id IN (${sql.join(teamIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
-        if (teams.length !== teamIds.length) return 'team-not-found'
-        if (input.removeTeamIds.length) await tx.execute(sql`DELETE FROM public.cms_team_members WHERE user_id = ${input.userId} AND team_id IN (${sql.join(input.removeTeamIds.map(id => sql`${id}`))})`)
-        for (const teamId of input.addTeamIds) await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${teamId}, ${input.userId}) ON CONFLICT DO NOTHING`)
+        const assigned = input.addTeamIds.length ? await tx.execute(sql`SELECT DISTINCT role_id FROM public.cms_team_roles
+          WHERE team_id IN (${sql.join(input.addTeamIds.map(id => sql`${id}`))})`) : []
+        const grantable = await canDelegateRoles(tx, input.actorId, assigned.map(row => String(row.role_id)), input.registeredPermissionIds, input.protectedPermissionIds)
+        if (grantable !== true) return grantable === 'role-not-found' ? 'team-not-found' : 'forbidden'
+        const changedTeamIds = new Set<string>()
+        if (input.removeTeamIds.length) {
+          const removed = await tx.execute(sql`DELETE FROM public.cms_team_members WHERE user_id = ${input.userId} AND team_id IN (${sql.join(input.removeTeamIds.map(id => sql`${id}`))}) RETURNING team_id`)
+          for (const row of removed) changedTeamIds.add(String(row.team_id))
+        }
+        for (const teamId of input.addTeamIds) {
+          const inserted = await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${teamId}, ${input.userId}) ON CONFLICT DO NOTHING RETURNING team_id`)
+          if (inserted.length) changedTeamIds.add(teamId)
+        }
+        if (changedTeamIds.size) await tx.execute(sql`UPDATE public.cms_teams SET authorization_version = authorization_version + 1
+          WHERE id IN (${sql.join([...changedTeamIds].map(id => sql`${id}`))})`)
         return 'updated'
-      })
+      }, { isolationLevel: 'repeatable read' })
     },
   }
 }

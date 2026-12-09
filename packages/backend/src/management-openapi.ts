@@ -24,12 +24,13 @@ const schemas: Record<string, Schema> = {
   AccessPermission: obj({ id: str, resource: str, action: str, label: { oneOf: [str, { type: 'object', additionalProperties: str }] }, group: str, protected: bool }, ['id', 'resource', 'action', 'label', 'group']),
   AccessPermissionListResponse: envelope({ permissions: list(ref('AccessPermission')) }),
   AccessRole: obj({ id: str, name: str, description: str, permissions: list(str), version: int, createdAt: str, updatedAt: str }),
+  AccessUserRoleAssignment: obj({ role: ref('AccessRole'), direct: bool, teams: list(obj({ id: str, name: str })) }, ['role', 'direct', 'teams']),
   AccessRoleListResponse: envelope({ roles: list(ref('AccessRole')) }),
   AccessRoleResponse: envelope({ role: ref('AccessRole') }),
   AccessRoleDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   AccessRoleMembersResponse: envelope({ members: list(obj({ id: str, name: str, email: str })) }),
-  AccessUserRolesResponse: envelope({ userId: str, roles: list(ref('AccessRole')), permissions: list(str) }),
-  AccessUser: obj({ userId: str, email: str, name: str, firstName: str, lastName: str, profile: { type: 'object', additionalProperties: true }, status: { enum: ['active', 'inactive'] }, owner: bool, roles: list(ref('AccessRole')), permissions: list(str), version: int, createdAt: str, updatedAt: str }),
+  AccessUserRolesResponse: envelope({ userId: str, roles: list(ref('AccessRole')), effectiveRoleAssignments: list(ref('AccessUserRoleAssignment')), permissions: list(str) }),
+  AccessUser: obj({ userId: str, email: str, name: str, firstName: str, lastName: str, profile: { type: 'object', additionalProperties: true }, status: { enum: ['active', 'inactive'] }, owner: bool, roles: list(ref('AccessRole')), effectiveRoleAssignments: list(ref('AccessUserRoleAssignment')), permissions: list(str), version: int, createdAt: str, updatedAt: str }),
   AccessProfileField: { type: 'object', properties: { name: str, path: str, type: str, dataType: str, localized: bool, required: bool, label: str, description: str, defaultValue: json, min: { type: 'number' }, max: { type: 'number' }, minLength: int, maxLength: int, minRows: int, maxRows: int, options: list({ type: 'object', additionalProperties: true }), fields: list({ type: 'object', additionalProperties: true }), blocks: list({ type: 'object', additionalProperties: true }), admin: { type: 'object', additionalProperties: true }, dashboardText: { type: 'object', additionalProperties: true }, rendererModule: str, previousName: str, trackChanges: bool, unique: bool }, required: ['name', 'path', 'type', 'dataType', 'localized', 'required'], additionalProperties: true },
   AccessUserListResponse: envelope({ users: list(ref('AccessUser')), profileFields: list(ref('AccessProfileField')), total: int, page: int, limit: int }),
   AccessUserResponse: envelope({ user: ref('AccessUser') }),
@@ -165,8 +166,12 @@ export function managementOpenApi(): Record<string, unknown> {
       [operation.method]: {
         operationId: operation.id,
         summary: operation.summary,
-        description: [operation.effect, operation.access.permission === 'human' ? 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.' : `Credential or grant permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}${operation.access.draft ? '; reading the working perspective also requires content:draft' : ''}.`].filter(Boolean).join(' '),
-        security: operation.access.permission === 'human' ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
+        description: [operation.effect, operation.access.permission === 'human'
+          ? 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.'
+          : operation.access.humanOnly
+            ? `Requires a signed-in user with ${operation.access.permission}; machine credentials and delegated OAuth applications are refused.`
+            : `Credential or grant permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}${operation.access.draft ? '; reading the working perspective also requires content:draft' : ''}.`].filter(Boolean).join(' '),
+        security: operation.access.permission === 'human' || operation.access.humanOnly ? [{ sessionCookie: [] }] : [{ sessionCookie: [] }, { apiKey: [] }],
         'x-permission': operation.access.permission,
         ...(operation.access.draft ? { 'x-draft-permission': 'content:draft' } : {}),
         tags: [operation.path.split('/')[1] ?? 'project'],

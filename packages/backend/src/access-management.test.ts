@@ -8,6 +8,7 @@ const roles = [
   { id: 'editor', name: 'Editor', description: '', permissions: ['documents:read', 'documents:write', 'unknown:grant'], version: 1, createdAt: '', updatedAt: '' },
   { id: 'publisher', name: 'Publisher', description: '', permissions: ['documents:read', 'publication:publish'], version: 1, createdAt: '', updatedAt: '' },
 ]
+const directAssignments = roles.map(role => ({ role, direct: true, teams: [] as { id: string; name: string }[] }))
 const store = {
   async listRoles() { return roles },
   async getRole(id: string) { return roles.find(role => role.id === id) ?? null },
@@ -16,13 +17,14 @@ const store = {
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
   async listUsers() { return { users: [
-    { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles, version: 1, createdAt: '', updatedAt: '' },
-    { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, owner: false, roles, version: 1, createdAt: '', updatedAt: '' },
-    { userId: 'owner', email: 'owner@example.test', name: 'Owner', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: true, roles, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles, effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, owner: false, roles, effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'owner', email: 'owner@example.test', name: 'Owner', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: true, roles, effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'inherited', email: 'inherited@example.test', name: 'Inherited', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles: [], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], version: 1, createdAt: '', updatedAt: '' },
   ], total: 3 } },
   async getUserProfile(id: string) {
     if (id === 'missing') return null
-    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: [], version: 1, createdAt: '', updatedAt: '' }
+    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
   },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
   async listInvitations() { return { invitations: [], total: 0 } },
@@ -32,12 +34,14 @@ const store = {
   async acceptInvitation() { return 'invalid' as const },
   async updateUser() { throw new Error('not used') },
   async updateOwnUserProfile(input: { userId: string; firstName: string; lastName: string; profile: Readonly<Record<string, import('./types.js').JsonValue>> }) {
-    return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, owner: input.userId === 'owner', roles: [], version: 2, createdAt: '', updatedAt: '' }
+    return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, owner: input.userId === 'owner', roles: [], effectiveRoleAssignments: [], version: 2, createdAt: '', updatedAt: '' }
   },
   async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
     if (id === 'missing') return null
-    return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: id === 'owner' ? [] : roles }
+    if (id === 'inherited') return { userId: id, status: 'active' as const, owner: false, roles: [], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }] }] }
+    if (id === 'inactive-inherited') return { userId: id, status: 'inactive' as const, owner: false, roles: [], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }] }
+    return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: id === 'owner' ? [] : roles, effectiveRoleAssignments: id === 'owner' ? [] : directAssignments }
   },
   async replaceUserRoles() { return 'updated' as const },
   async listTeams() { return { teams: [], total: 0 } },
@@ -46,6 +50,9 @@ const store = {
   async deleteTeam() { return 'not-found' as const },
   async listTeamMembers() { return { members: [], total: 0 } },
   async listTeamCandidates() { return [] },
+  async listTeamRoles() { return [] },
+  async listRoleTeams() { return { teams: [], total: 0 } },
+  async changeTeamRoles() { return 'updated' as const },
   async changeTeamMembers() { return 'updated' as const },
   async listUserTeams() { return 'user-not-found' as const },
   async changeUserTeams() { return 'updated' as const },
@@ -72,6 +79,7 @@ describe('native access management', () => {
     expect(result.users[1]?.permissions).toEqual([])
     expect(result.users[1]?.roles[0]?.permissions).not.toContain('unknown:grant')
     expect(result.users[2]?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
+    expect(result.users[3]).toMatchObject({ roles: [], effectiveRoleAssignments: [{ role: { id: 'editor' }, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], permissions: ['documents:read', 'documents:write'] })
   })
 
   test('inactive and missing identities receive no authority', async () => {
@@ -83,6 +91,15 @@ describe('native access management', () => {
     expect(await api.isEligibleRecipient('editor')).toBe(true)
     expect(await api.lookupActiveUsers()).toEqual([{ id: 'editor', name: 'Editor', email: 'editor@example.test' }])
     await expect(api.lookupActiveUsers({ limit: 101 })).rejects.toThrow('at most 100 results')
+  })
+
+  test('team-derived roles are effective once and retain their assignment provenance', async () => {
+    const user = await api.resolveUser('inherited')
+    expect(user?.directRoles).toEqual([])
+    expect(user?.roles.map(role => role.id)).toEqual(['editor'])
+    expect(user?.effectiveRoleAssignments).toMatchObject([{ role: { id: 'editor' }, direct: false, teams: [{ id: 'team-marketing' }, { id: 'team-design' }] }])
+    expect(user?.permissions).toContain('documents:write')
+    expect((await api.resolveUser('inactive-inherited'))?.permissions).toEqual([])
   })
 
   test('the protected Owner resolves all registered permissions and only Owner can mutate roles', async () => {
@@ -98,13 +115,13 @@ describe('native access management', () => {
     await expect(api.updateOwnProfile({ userId: 'inactive', actorId: 'inactive', expectedVersion: 1, firstName: 'Inactive', lastName: 'User', profile: {} })).rejects.toThrow('No active account')
   })
 
-  test('teams are registered capabilities and team management validates input without touching roles', async () => {
+  test('teams are registered capabilities and team management validates assignments', async () => {
     expect(api.permissions.get('teams:read')).toMatchObject({ resource: 'teams', action: 'read', group: 'access' })
     expect(api.permissions.get('teams:write')).toMatchObject({ resource: 'teams', action: 'write', group: 'access' })
     expect(await api.listTeams({ page: 1, limit: 10 })).toEqual({ teams: [], total: 0 })
     expect(await api.createTeam({ name: '  Editorial  ' })).toMatchObject({ name: 'Editorial', description: '', memberCount: 0 })
     await expect(api.createTeam({ name: '  ' })).rejects.toThrow('Team names must contain')
-    await expect(api.changeTeamMembers({ teamId: 'team-one', addUserIds: ['user-one'], removeUserIds: ['user-one'] })).rejects.toThrow('without duplicates')
+    await expect(api.changeTeamMembers({ teamId: 'team-one', addUserIds: ['user-one'], removeUserIds: ['user-one'], actorId: 'editor' })).rejects.toThrow('without duplicates')
     expect((await api.resolveUser('editor'))?.roles.map(role => role.id)).toEqual(['editor', 'publisher'])
   })
 
@@ -119,9 +136,17 @@ describe('native access management', () => {
       ['GET', '/api/admin/management/v1/access/team-users', 'teams:write'],
       ['GET', '/api/admin/management/v1/access/users/user-id/teams', 'teams:read'],
       ['PUT', '/api/admin/management/v1/access/users/user-id/teams', 'teams:write'],
+      ['GET', '/api/admin/management/v1/access/teams/team-id/roles', 'teams:read'],
+      ['GET', '/api/admin/management/v1/access/team-role-options', 'teams:write'],
+      ['PUT', '/api/admin/management/v1/access/teams/team-id/roles', 'teams:write'],
+      ['GET', '/api/admin/management/v1/access/roles/role-id/teams', 'teams:read'],
     ] as const
     for (const [method, path, permission] of routes) {
       expect(matchManagementOperation(method, path)?.operation.access.permission).toBe(permission)
+    }
+    for (const path of ['/access/teams/team-id/roles', '/access/team-role-options', '/access/teams/team-id/members', '/access/users/user-id/teams']) {
+      const method = path.includes('team-role-options') ? 'GET' : path.includes('/roles') ? 'PUT' : path.includes('/members') ? 'PUT' : 'PUT'
+      expect(matchManagementOperation(method, `/api/admin/management/v1${path}`)?.operation.access.humanOnly).toBe(true)
     }
   })
 })

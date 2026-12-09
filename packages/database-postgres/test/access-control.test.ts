@@ -6,35 +6,103 @@ import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from './support.js'
 
 describe('native access-control persistence', () => {
-  test('persists searchable team memberships independently of user roles and preserves users and roles on deletion', async () => {
+  test('resolves dynamic team roles once with complete direct and inherited provenance', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
         await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+          ('team-owner', 'Owner', 'team-owner@example.test', false),
+          ('team-manager', 'Manager', 'team-manager@example.test', false),
           ('team-user-one', 'Avery One', 'avery@example.test', false),
-          ('team-user-two', 'Blair Two', 'blair@example.test', false)`
+          ('team-user-two', 'Blair Two', 'blair@example.test', false),
+          ('team-user-three', 'Casey Three', 'casey@example.test', false)`
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-owner', 'first-administrator')`
         await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
-          ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two')`
-        const orm = await createOrm({ url, maxConnections: 1 })
+          ('team-owner', 'Owner', ''), ('team-manager', 'Manager', ''), ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two'), ('team-user-three', 'Casey', 'Three')`
+        const orm = await createOrm({ url, maxConnections: 4 })
         try {
           const access = postgresAccessControl(databaseOf(orm.em))
-          const role = await access.createRole({ id: 'team-independent-role', name: 'Editor', description: '', permissions: ['documents:read'], actorId: 'team-user-one' })
-          await access.replaceUserRoles({ userId: 'team-user-one', roleIds: [role.id], actorId: 'team-user-one' })
-          const created = await access.createTeam({ id: 'team-editors', name: 'Editors', description: 'Content review' })
-          expect(created).toMatchObject({ name: 'Editors', memberCount: 0, version: 1 })
-          expect(await access.changeTeamMembers({ teamId: created.id, addUserIds: ['team-user-one', 'team-user-two'], removeUserIds: [] })).toBe('updated')
-          expect(await access.listTeams({ query: 'review', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: created.id, memberCount: 2 }] })
-          expect(await access.listTeamMembers({ teamId: created.id, query: 'avery', page: 1, limit: 10 })).toMatchObject({ total: 1, members: [{ userId: 'team-user-one' }] })
-          expect(await access.listUserTeams({ userId: 'team-user-two', query: 'edit', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: created.id }] })
-          expect((await access.getUserAuthorization('team-user-two'))?.roles).toEqual([])
-          expect((await access.getUserAuthorization('team-user-one'))?.roles.map(item => item.id)).toEqual([role.id])
-          expect(await access.updateTeam({ id: created.id, expectedVersion: 1, name: 'Editorial', description: '' })).toMatchObject({ name: 'Editorial', memberCount: 2, version: 2 })
-          expect(await access.updateTeam({ id: created.id, expectedVersion: 1, name: 'Stale', description: '' })).toBe('conflict')
-          expect(await access.deleteTeam(created.id)).toBe('deleted')
-          expect(await access.getUserProfile('team-user-one')).toMatchObject({ userId: 'team-user-one', roles: [{ id: role.id }] })
-          expect(await access.getUserProfile('team-user-two')).toMatchObject({ userId: 'team-user-two', roles: [] })
-          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_team_members WHERE team_id = ${created.id}`)[0]?.count)).toBe(0)
+          const registeredPermissionIds = ['teams:read', 'teams:write', 'documents:read', 'documents:write']
+          const protectedPermissionIds = ['access:owner']
+          const change = (actorId: string) => ({ actorId, registeredPermissionIds, protectedPermissionIds })
+          const readRole = await access.createRole({ id: 'team-read-role', name: 'Content Reader', description: '', permissions: ['documents:read'], actorId: 'team-owner' })
+          const writeRole = await access.createRole({ id: 'team-write-role', name: 'Content Writer', description: '', permissions: ['documents:write'], actorId: 'team-owner' })
+          const managerRole = await access.createRole({ id: 'team-manager-role', name: 'Team Manager', description: '', permissions: ['documents:read', 'teams:write'], actorId: 'team-owner' })
+          await access.replaceUserRoles({ userId: 'team-manager', roleIds: [managerRole.id], actorId: 'team-owner' })
+          await access.replaceUserRoles({ userId: 'team-user-one', roleIds: [readRole.id], actorId: 'team-owner' })
+          const marketing = await access.createTeam({ id: 'team-marketing', name: 'Marketing', description: 'Content review' })
+          const design = await access.createTeam({ id: 'team-design', name: 'Design', description: '' })
+          expect(await access.changeTeamRoles({ teamId: marketing.id, addRoleIds: [readRole.id], removeRoleIds: [], ...change('team-owner') })).toBe('updated')
+          expect(await access.changeTeamRoles({ teamId: design.id, addRoleIds: [readRole.id], removeRoleIds: [], ...change('team-owner') })).toBe('updated')
+          expect(await access.changeTeamRoles({ teamId: marketing.id, addRoleIds: [writeRole.id], removeRoleIds: [], ...change('team-manager') })).toBe('forbidden')
+          expect(await access.changeTeamMembers({ teamId: marketing.id, addUserIds: ['team-user-one'], removeUserIds: [], ...change('team-manager') })).toBe('updated')
+          expect(await access.changeUserTeams({ userId: 'team-user-one', addTeamIds: [design.id], removeTeamIds: [], ...change('team-manager') })).toBe('updated')
+          expect(await access.changeUserTeams({ userId: 'team-user-two', addTeamIds: [design.id], removeTeamIds: [], ...change('team-manager') })).toBe('updated')
+
+          const userOne = await access.getUserAuthorization('team-user-one')
+          expect(userOne?.roles.map(item => item.id)).toEqual([readRole.id])
+          expect(userOne?.effectiveRoleAssignments).toEqual([{ role: expect.objectContaining({ id: readRole.id }), direct: true, teams: [{ id: marketing.id, name: marketing.name }, { id: design.id, name: design.name }] }])
+          const userTwo = await access.getUserAuthorization('team-user-two')
+          expect(userTwo?.roles).toEqual([])
+          expect(userTwo?.effectiveRoleAssignments).toEqual([{ role: expect.objectContaining({ id: readRole.id }), direct: false, teams: [{ id: design.id, name: design.name }] }])
+          expect(await access.listTeamRoles(marketing.id)).toMatchObject([{ id: readRole.id }])
+          expect(await access.listRoleTeams({ roleId: readRole.id, query: 'ign', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: marketing.id }] })
+          expect(await access.deleteRole(readRole.id)).toBe('assigned')
+
+          const updatedRole = await access.updateRole({ id: readRole.id, expectedVersion: 1, name: 'Content Reader', description: '', permissions: ['documents:read', 'documents:write'], actorId: 'team-owner' })
+          expect((await access.getUserAuthorization('team-user-two'))?.effectiveRoleAssignments[0]?.role).toMatchObject({ permissions: ['documents:read', 'documents:write'], version: updatedRole.version })
+          expect(await access.changeTeamRoles({ teamId: marketing.id, addRoleIds: [], removeRoleIds: [readRole.id], ...change('team-owner') })).toBe('updated')
+          expect((await access.getUserAuthorization('team-user-one'))?.effectiveRoleAssignments[0]?.teams).toEqual([{ id: design.id, name: design.name }])
+          expect((await access.getUserAuthorization('team-user-two'))?.effectiveRoleAssignments).toHaveLength(1)
+
+          const memberless = await access.createTeam({ id: 'team-empty', name: 'Empty', description: '' })
+          expect(await access.listTeamRoles(memberless.id)).toEqual([])
+          expect(await access.deleteTeam(marketing.id)).toBe('deleted')
+          expect((await access.getUserAuthorization('team-user-one'))?.roles.map(item => item.id)).toEqual([readRole.id])
+          expect(await access.getUserProfile('team-user-two')).toMatchObject({ userId: 'team-user-two', roles: [], effectiveRoleAssignments: [{ role: { id: readRole.id }, teams: [{ id: design.id }] }] })
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_roles WHERE id = ${readRole.id}`)[0]?.count)).toBe(1)
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_users WHERE user_id = 'team-user-two'`)[0]?.count)).toBe(1)
+          expect(await access.deleteTeam(design.id)).toBe('deleted')
+          expect((await access.getUserAuthorization('team-user-two'))?.effectiveRoleAssignments).toEqual([])
+          expect(await access.replaceUserRoles({ userId: 'team-user-one', roleIds: [], actorId: 'team-owner' })).toBe('updated')
+          expect(await access.deleteRole(readRole.id)).toBe('deleted')
+        } finally { await orm.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
+
+  test('serializes simultaneous membership and team-role grants and checks protected grants', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async (url, sql) => {
+        await migrate({ url, folder: migrations.folder })
+        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+          ('team-lock-owner', 'Owner', 'team-lock-owner@example.test', false), ('team-lock-member', 'Member', 'team-lock-member@example.test', false)`
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-lock-owner', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('team-lock-owner', 'Owner', ''), ('team-lock-member', 'Member', '')`
+        const orm = await createOrm({ url, maxConnections: 4 })
+        try {
+          const access = postgresAccessControl(databaseOf(orm.em))
+          const role = await access.createRole({ id: 'team-lock-role', name: 'Reader', description: '', permissions: ['documents:read'], actorId: 'team-lock-owner' })
+          const protectedRole = await access.createRole({ id: 'team-protected-role', name: 'Invalid Owner', description: '', permissions: ['access:owner'], actorId: 'team-lock-owner' })
+          const team = await access.createTeam({ id: 'team-lock', name: 'Concurrent', description: '' })
+          const options = { actorId: 'team-lock-owner', registeredPermissionIds: ['teams:write', 'documents:read', 'access:owner'], protectedPermissionIds: ['access:owner'] }
+          expect(await access.changeTeamRoles({ teamId: team.id, addRoleIds: [protectedRole.id], removeRoleIds: [], ...options })).toBe('forbidden')
+          const concurrentChanges = [
+            () => access.changeTeamRoles({ teamId: team.id, addRoleIds: [role.id], removeRoleIds: [], ...options }),
+            () => access.changeTeamMembers({ teamId: team.id, addUserIds: ['team-lock-member'], removeUserIds: [], ...options }),
+          ] as const
+          const results = await Promise.allSettled(concurrentChanges.map(change => change()))
+          for (const [index, result] of results.entries()) {
+            if (result.status === 'fulfilled') expect(result.value).toBe('updated')
+            else {
+              expect((result.reason as { code?: string }).code).toMatch(/^(40001|40P01)$/)
+              expect(await concurrentChanges[index]!()).toBe('updated')
+            }
+          }
+          expect((await access.getUserAuthorization('team-lock-member'))?.effectiveRoleAssignments).toMatchObject([{ role: { id: role.id }, direct: false, teams: [{ id: team.id }] }])
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_team_roles WHERE team_id = ${team.id} AND role_id = ${role.id}`)[0]?.count)).toBe(1)
         } finally { await orm.close() }
       })
     } finally { await migrations.dispose() }

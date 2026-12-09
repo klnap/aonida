@@ -1,4 +1,4 @@
-import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
+import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
@@ -13,7 +13,11 @@ export interface AccessManagementOptions {
   readonly richText?: RichTextFeatureRegistry
 }
 
-export interface EffectiveUserAccess extends AccessUserState {
+export interface EffectiveUserAccess extends Omit<AccessUserState, 'roles'> {
+  /** Unique roles consumed by operation and record authorization. */
+  readonly roles: readonly AccessRoleRecord[]
+  /** Direct assignments are kept separate for administrative editing. */
+  readonly directRoles: readonly AccessRoleRecord[]
   readonly permissions: readonly string[]
 }
 
@@ -49,9 +53,13 @@ export interface AccessManagementAPI {
   deleteTeam(id: string): Promise<void>
   listTeamMembers(query: AccessTeamMemberListQuery): Promise<{ readonly members: readonly AccessTeamMember[]; readonly total: number }>
   listTeamCandidates(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly AccessTeamMember[]>
-  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }): Promise<void>
+  listTeamRoles(teamId: string): Promise<readonly AccessRoleRecord[]>
+  listAssignableTeamRoles(actorId: string): Promise<readonly AccessRoleRecord[]>
+  listRoleTeams(query: AccessRoleTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  changeTeamRoles(input: { readonly teamId: string; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<void>
+  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[]; readonly actorId: string }): Promise<void>
   listUserTeams(query: AccessUserTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
-  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }): Promise<void>
+  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[]; readonly actorId: string }): Promise<void>
 }
 
 /**
@@ -84,12 +92,14 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     ...role,
     permissions: role.permissions.filter(id => permissions.has(id) && !permissions.get(id)?.protected),
   })
-  const effectiveAccess = <T extends AccessUserState>(state: T): T & { readonly permissions: readonly string[] } => {
-    const roles = state.roles.map(validRole)
-    if (state.status !== 'active') return { ...state, roles, permissions: [] }
-    if (state.owner) return { ...state, roles, permissions: permissions.all().map(entry => entry.id) }
-    const grants = new Set(roles.flatMap(role => role.permissions))
-    return { ...state, roles, permissions: [...grants].sort() }
+  const effectiveAccess = <T extends AccessUserState>(state: T): Omit<T, 'roles'> & { readonly roles: readonly AccessRoleRecord[]; readonly directRoles: readonly AccessRoleRecord[]; readonly permissions: readonly string[] } => {
+    const directRoles = state.roles.map(validRole)
+    const effectiveRoleAssignments = state.effectiveRoleAssignments.map(assignment => ({ ...assignment, role: validRole(assignment.role) }))
+    const roles = [...new Map(effectiveRoleAssignments.map(assignment => [assignment.role.id, assignment.role])).values()]
+    if (state.status !== 'active') return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [] }
+    if (state.owner) return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: permissions.all().map(entry => entry.id) }
+    const grants = new Set(effectiveRoleAssignments.flatMap(assignment => assignment.role.permissions))
+    return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [...grants].sort() }
   }
   const resolveUser = async (userId: string): Promise<EffectiveUserAccess | null> => {
     const state = await requireStore().getUserAuthorization(userId)
@@ -126,7 +136,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       await requireOwner(input.actorId)
       const result = await requireStore().deleteRole(input.id)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
-      if (result === 'assigned') throw new OperationError('INVALID_OPERATION', 'A role with assigned users cannot be deleted.')
+      if (result === 'assigned') throw new OperationError('INVALID_OPERATION', 'A role assigned to users, invitations, or teams cannot be deleted.')
     },
     async roleMembers(id) {
       const role = await requireStore().getRole(id)
@@ -139,7 +149,10 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
       return requireStore().listUsers({ ...query, page, limit }).then(result => ({
-        users: result.users.map(effectiveAccess),
+        users: result.users.map(user => {
+          const access = effectiveAccess(user)
+          return { ...user, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions }
+        }),
         total: result.total,
       }))
     },
@@ -282,9 +295,48 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       }
       return requireStore().listTeamCandidates({ ...(input.query === undefined ? {} : { query: input.query }), limit })
     },
+    async listTeamRoles(teamId) {
+      const roles = await requireStore().listTeamRoles(validateIdentity(teamId, 'team'))
+      if (!roles) throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
+      return roles.map(validRole)
+    },
+    async listAssignableTeamRoles(actorId) {
+      const actor = await resolveUser(validateIdentity(actorId, 'user'))
+      if (!actor || actor.status !== 'active') throw new OperationError('INVALID_OPERATION', 'Only an active user can manage team role assignments.')
+      const delegable = new Set(actor.permissions)
+      const registered = new Set(permissions.all().filter(permission => !permission.protected).map(permission => permission.id))
+      return (await requireStore().listRoles()).filter(role => role.permissions.every(permission => registered.has(permission)))
+        .map(validRole).filter(role => role.permissions.every(permission => delegable.has(permission)))
+    },
+    async listRoleTeams(query) {
+      const { page = 1, limit = 20 } = query
+      validateTeamList(page, limit, query.query)
+      const result = await requireStore().listRoleTeams({ ...query, roleId: validateIdentity(query.roleId, 'role'), page, limit })
+      if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such role.')
+      return result
+    },
+    async changeTeamRoles(input) {
+      validateMembershipChange(input.addRoleIds, input.removeRoleIds, 'role')
+      let result: AccessTeamRoleChangeResult
+      try {
+        result = await requireStore().changeTeamRoles({
+          ...input, teamId: validateIdentity(input.teamId, 'team'), actorId: validateIdentity(input.actorId, 'user'),
+          registeredPermissionIds: permissions.all().map(permission => permission.id),
+          protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id),
+        })
+      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
+      if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
+      if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot delegate permissions you do not currently hold.')
+    },
     async changeTeamMembers(input) {
       validateMembershipChange(input.addUserIds, input.removeUserIds, 'user')
-      const result = await requireStore().changeTeamMembers({ ...input, teamId: validateIdentity(input.teamId, 'team') })
+      let result: AccessTeamMembershipResult | 'forbidden'
+      try {
+        result = await requireStore().changeTeamMembers({ ...input, teamId: validateIdentity(input.teamId, 'team'), actorId: validateIdentity(input.actorId, 'user'),
+          registeredPermissionIds: permissions.all().map(permission => permission.id), protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id) })
+      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot grant team roles whose permissions you do not currently hold.')
       handleMembershipResult(result)
     },
     async listUserTeams(query) {
@@ -296,10 +348,23 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     },
     async changeUserTeams(input) {
       validateMembershipChange(input.addTeamIds, input.removeTeamIds, 'team')
-      const result = await requireStore().changeUserTeams({ ...input, userId: validateIdentity(input.userId, 'user') })
+      let result: AccessTeamMembershipResult | 'forbidden'
+      try {
+        result = await requireStore().changeUserTeams({ ...input, userId: validateIdentity(input.userId, 'user'), actorId: validateIdentity(input.actorId, 'user'),
+          registeredPermissionIds: permissions.all().map(permission => permission.id), protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id) })
+      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot grant team roles whose permissions you do not currently hold.')
       handleMembershipResult(result)
     },
   }
+}
+
+function normalizeTeamAccessConcurrency(error: unknown): never {
+  if (typeof error === 'object' && error !== null && 'code' in error &&
+    ((error as { code?: unknown }).code === '40001' || (error as { code?: unknown }).code === '40P01')) {
+    throw new OperationError('CONCURRENCY_CONFLICT', 'Team access changed concurrently. Reload and retry.')
+  }
+  throw error
 }
 
 function validateTeamList(page: number, limit: number, query?: string): void {

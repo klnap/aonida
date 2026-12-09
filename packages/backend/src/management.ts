@@ -75,10 +75,17 @@ export interface ManagementAccessUser {
   readonly status: 'active' | 'inactive'
   readonly owner: boolean
   readonly roles: readonly ManagementAccessRole[]
+  readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]
   readonly permissions: readonly string[]
   readonly version: number
   readonly createdAt: string
   readonly updatedAt: string
+}
+export interface ManagementAccessTeamReference { readonly id: string; readonly name: string }
+export interface ManagementAccessUserRoleAssignment {
+  readonly role: ManagementAccessRole
+  readonly direct: boolean
+  readonly teams: readonly ManagementAccessTeamReference[]
 }
 export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
 export interface ManagementAccessTeam {
@@ -97,6 +104,10 @@ export interface ManagementAccessTeamDeleteResponse { readonly contractVersion: 
 export interface ManagementAccessTeamMembersResponse { readonly contractVersion: 1; readonly members: readonly ManagementAccessTeamMember[]; readonly total: number; readonly page: number; readonly limit: number }
 export interface ManagementAccessTeamCandidatesResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessTeamMember[] }
 export interface ManagementAccessTeamMembersChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
+export interface ManagementAccessTeamRolesResponse { readonly contractVersion: 1; readonly teamId: string; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessAssignableTeamRolesResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
+export interface ManagementAccessTeamRolesChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
+export interface ManagementAccessRoleTeamsResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
 export interface ManagementAccessUserTeamsChangeResponse { readonly contractVersion: 1; readonly userId: string; readonly updated: true }
 export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
 export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
@@ -104,7 +115,7 @@ export interface ManagementAccessRoleResponse { readonly contractVersion: 1; rea
 export interface ManagementAccessRoleDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
 export interface ManagementAccessRoleMembersResponse { readonly contractVersion: 1; readonly members: readonly { readonly id: string; readonly name: string; readonly email: string }[] }
 export interface ManagementAccessPermissionListResponse { readonly contractVersion: 1; readonly permissions: readonly import('./types.js').PermissionDefinition[] }
-export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1; readonly userId: string; readonly roles: readonly ManagementAccessRole[]; readonly permissions: readonly string[] }
+export interface ManagementAccessUserRolesResponse { readonly contractVersion: 1; readonly userId: string; readonly roles: readonly ManagementAccessRole[]; readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]; readonly permissions: readonly string[] }
 
 /** Bounded operational evidence. See RuntimeDiagnostics for what each state does and does not prove. */
 export interface ManagementDiagnosticsResponse {
@@ -492,6 +503,7 @@ type ManagementInputMap = {
   teamCreate: { readonly name: string; readonly description?: string }
   teamUpdate: { readonly name: string; readonly description: string; readonly expectedVersion: number }
   teamMembershipChange: { readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }
+  teamRoleChange: { readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }
   userTeamMembershipChange: { readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }
   invitationCreate: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number }
   invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }

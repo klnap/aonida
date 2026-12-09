@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, HumanPrincipal, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import type { AccessDecision, HumanPrincipal, ManagementAccessAssignableTeamRolesResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -251,6 +251,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     // Dashboard routes, setup and anything unclassified stay with signed-in administrators.
     if (!matched) return { allowed: false, reason: 'This route is available to signed-in administrators only.' }
     const rule = matched.operation.access
+    if (rule.humanOnly) return { allowed: false, reason: 'This operation requires a signed-in user.' }
     let body: Record<string, unknown> = {}
     if (rule.locale === 'body' || rule.locales || rule.shared || principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && ['POST', 'PUT', 'PATCH'].includes(context.req.method)) {
       const length = Number(context.req.raw.headers.get('content-length') ?? 0)
@@ -400,9 +401,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const rule = matched.operation.access
     if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
-    if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAccessUserTeams' ||
+    if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
+    if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAssignableTeamRoles' || matched.operation.id === 'listAccessRoleTeams' || matched.operation.id === 'listAccessUserTeams' ||
       matched.operation.id === 'createAccessTeam' || matched.operation.id === 'updateAccessTeam' || matched.operation.id === 'deleteAccessTeam' ||
-      matched.operation.id === 'changeAccessTeamMembers' || matched.operation.id === 'changeAccessUserTeams') {
+      matched.operation.id === 'changeAccessTeamMembers' || matched.operation.id === 'changeAccessTeamRoles' || matched.operation.id === 'changeAccessUserTeams') {
       return authorizeHumanPermissions(principal, [rule.permission])
     }
     if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
@@ -920,6 +922,15 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try { return context.json({ contractVersion: 1, members: await runtime.accessManagement.roleMembers(context.req.param('id')) }) }
     catch (error) { return handleError(context, error) }
   })
+  app.get('/api/admin/management/v1/access/roles/:id/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listRoleTeams({ roleId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessRoleTeamsResponse)
+    } catch (error) { return handleError(context, error) }
+  })
   app.get('/api/admin/management/v1/access/users', async context => {
     try {
       const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
@@ -979,8 +990,29 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const input = await managementBody(context.req.raw, 'teamMembershipChange')
       const teamId = context.req.param('id')
-      await runtime.accessManagement.changeTeamMembers({ teamId, ...input })
+      await runtime.accessManagement.changeTeamMembers({ teamId, ...input, actorId: humanIssuer() })
       return context.json({ contractVersion: 1, teamId, updated: true } satisfies ManagementAccessTeamMembersChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams/:id/roles', async context => {
+    try {
+      const teamId = context.req.param('id')
+      const roles = await runtime.accessManagement.listTeamRoles(teamId)
+      return context.json({ contractVersion: 1, teamId, roles } satisfies ManagementAccessTeamRolesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/team-role-options', async context => {
+    try {
+      const roles = await runtime.accessManagement.listAssignableTeamRoles(humanIssuer())
+      return context.json({ contractVersion: 1, roles } satisfies ManagementAccessAssignableTeamRolesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id/roles', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamRoleChange')
+      const teamId = context.req.param('id')
+      await runtime.accessManagement.changeTeamRoles({ teamId, ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, teamId, updated: true } satisfies ManagementAccessTeamRolesChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/team-users', async context => {
@@ -1004,7 +1036,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const input = await managementBody(context.req.raw, 'userTeamMembershipChange')
       const userId = context.req.param('userId')
-      await runtime.accessManagement.changeUserTeams({ userId, ...input })
+      await runtime.accessManagement.changeUserTeams({ userId, ...input, actorId: humanIssuer() })
       return context.json({ contractVersion: 1, userId, updated: true } satisfies ManagementAccessUserTeamsChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -1082,7 +1114,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       await runtime.accessManagement.assignRoles({ userId, roleIds, actorId: humanIssuer() })
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
-      return context.json({ contractVersion: 1, userId, roles: access.roles, permissions: access.permissions })
+      return context.json({ contractVersion: 1, userId, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions })
     } catch (error) { return handleError(context, error) }
   })
 

@@ -519,7 +519,7 @@
     "/api/admin/management/v1/access/roles/{id}/members": {
       "get": {
         "operationId": "listAccessRoleMembers",
-        "summary": "List users assigned to a role.",
+        "summary": "List users directly assigned to a role.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -580,10 +580,108 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/access/roles/{id}/teams": {
+      "get": {
+        "operationId": "listAccessRoleTeams",
+        "summary": "Search teams directly assigned to a role.",
+        "description": "Credential or grant permission: teams:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "teams:read",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessRoleTeamsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      }
+    },
     "/api/admin/management/v1/access/users/{userId}/roles": {
       "put": {
         "operationId": "replaceUserRoles",
-        "summary": "Replace a user’s role assignments.",
+        "summary": "Replace a user’s direct role assignments and return effective role provenance.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -662,7 +760,7 @@
     "/api/admin/management/v1/access/users": {
       "get": {
         "operationId": "listAccessUsers",
-        "summary": "Search and page native users with their active roles.",
+        "summary": "Search and page native users with direct roles, effective role assignment sources and permissions.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -854,7 +952,7 @@
       },
       "post": {
         "operationId": "createAccessTeam",
-        "summary": "Create a team. Membership does not grant CMS permissions.",
+        "summary": "Create an organizational team.",
         "description": "Credential or grant permission: teams:write.",
         "security": [
           {
@@ -1007,7 +1105,7 @@
       },
       "delete": {
         "operationId": "deleteAccessTeam",
-        "summary": "Delete a team and its memberships without changing its users or their roles.",
+        "summary": "Delete a team, its memberships and role assignments while preserving its users and role definitions.",
         "description": "Credential or grant permission: teams:write.",
         "security": [
           {
@@ -1176,14 +1274,11 @@
       },
       "put": {
         "operationId": "changeAccessTeamMembers",
-        "summary": "Bulk add and remove existing CMS users from a team.",
-        "description": "Credential or grant permission: teams:write.",
+        "summary": "Bulk change team members. Adding members to a role-bearing team requires permission delegation.",
+        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
-          },
-          {
-            "apiKey": []
           }
         ],
         "x-permission": "teams:write",
@@ -1254,6 +1349,204 @@
           }
         },
         "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/access/teams/{id}/roles": {
+      "get": {
+        "operationId": "listAccessTeamRoles",
+        "summary": "List existing native roles assigned to a team.",
+        "description": "Credential or grant permission: teams:read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "teams:read",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessTeamRolesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "put": {
+        "operationId": "changeAccessTeamRoles",
+        "summary": "Assign or remove existing native roles. New grants must be within the administrator’s current permissions.",
+        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "teams:write",
+        "tags": [
+          "access"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamRoleChangeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessTeamRolesChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/access/team-role-options": {
+      "get": {
+        "operationId": "listAssignableTeamRoles",
+        "summary": "List roles the current administrator may delegate to a team.",
+        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "teams:write",
+        "tags": [
+          "access"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessAssignableTeamRolesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
       }
     },
     "/api/admin/management/v1/access/team-users": {
@@ -1432,14 +1725,11 @@
       },
       "put": {
         "operationId": "changeAccessUserTeams",
-        "summary": "Bulk add and remove team memberships for a user.",
-        "description": "Credential or grant permission: teams:write.",
+        "summary": "Bulk add and remove team memberships for a user. Adding role-bearing teams requires permission delegation.",
+        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
-          },
-          {
-            "apiKey": []
           }
         ],
         "x-permission": "teams:write",
@@ -7760,6 +8050,42 @@
         ],
         "additionalProperties": false
       },
+      "AccessUserRoleAssignment": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/AccessRole"
+          },
+          "direct": {
+            "type": "boolean"
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "role",
+          "direct",
+          "teams"
+        ],
+        "additionalProperties": false
+      },
       "AccessRoleListResponse": {
         "type": "object",
         "properties": {
@@ -7866,6 +8192,12 @@
               "$ref": "#/components/schemas/AccessRole"
             }
           },
+          "effectiveRoleAssignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessUserRoleAssignment"
+            }
+          },
           "permissions": {
             "type": "array",
             "items": {
@@ -7877,6 +8209,7 @@
           "contractVersion",
           "userId",
           "roles",
+          "effectiveRoleAssignments",
           "permissions"
         ],
         "additionalProperties": false
@@ -7918,6 +8251,12 @@
               "$ref": "#/components/schemas/AccessRole"
             }
           },
+          "effectiveRoleAssignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessUserRoleAssignment"
+            }
+          },
           "permissions": {
             "type": "array",
             "items": {
@@ -7944,6 +8283,7 @@
           "status",
           "owner",
           "roles",
+          "effectiveRoleAssignments",
           "permissions",
           "version",
           "createdAt",
@@ -12294,6 +12634,36 @@
         "required": [
           "addTeamIds",
           "removeTeamIds"
+        ],
+        "additionalProperties": false
+      },
+      "TeamRoleChangeInput": {
+        "type": "object",
+        "properties": {
+          "addRoleIds": {
+            "type": "array",
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "removeRoleIds": {
+            "type": "array",
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": [
+          "addRoleIds",
+          "removeRoleIds"
         ],
         "additionalProperties": false
       },

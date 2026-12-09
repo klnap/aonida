@@ -366,6 +366,13 @@ export interface AccessTeamMember {
   readonly status: 'active' | 'inactive'
 }
 
+export interface AccessTeamReference { readonly id: string; readonly name: string }
+export interface AccessUserRoleAssignment {
+  readonly role: AccessRoleRecord
+  readonly direct: boolean
+  readonly teams: readonly AccessTeamReference[]
+}
+
 export interface AccessTeamListQuery {
   readonly query?: string
   readonly page: number
@@ -374,9 +381,19 @@ export interface AccessTeamListQuery {
 
 export interface AccessTeamMemberListQuery extends AccessTeamListQuery { readonly teamId: string }
 export interface AccessUserTeamListQuery extends AccessTeamListQuery { readonly userId: string }
+export interface AccessRoleTeamListQuery extends AccessTeamListQuery { readonly roleId: string }
 
 export interface AccessTeamListResult { readonly teams: readonly AccessTeamRecord[]; readonly total: number }
 export interface AccessTeamMemberListResult { readonly members: readonly AccessTeamMember[]; readonly total: number }
+export interface AccessTeamRoleChangeInput {
+  readonly teamId: string
+  readonly addRoleIds: readonly string[]
+  readonly removeRoleIds: readonly string[]
+  readonly actorId: string
+  readonly registeredPermissionIds: readonly string[]
+  readonly protectedPermissionIds: readonly string[]
+}
+export type AccessTeamRoleChangeResult = 'updated' | 'team-not-found' | 'role-not-found' | 'forbidden'
 
 export type AccessTeamMembershipResult = 'updated' | 'team-not-found' | 'user-not-found'
 
@@ -385,6 +402,8 @@ export interface AccessUserState {
   readonly status: 'active' | 'inactive'
   readonly owner: boolean
   readonly roles: readonly AccessRoleRecord[]
+  /** Unique effective role identities with their direct and team assignment sources. */
+  readonly effectiveRoleAssignments: readonly AccessUserRoleAssignment[]
 }
 
 export interface AccessUserRecord extends AccessUserState {
@@ -454,9 +473,12 @@ export interface AccessControlDatabaseOperations {
   deleteTeam(id: string): Promise<'deleted' | 'not-found'>
   listTeamMembers(query: AccessTeamMemberListQuery): Promise<AccessTeamMemberListResult>
   listTeamCandidates(input: { readonly query?: string; readonly limit: number }): Promise<readonly AccessTeamMember[]>
-  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }): Promise<AccessTeamMembershipResult>
+  listTeamRoles(teamId: string): Promise<readonly AccessRoleRecord[] | null>
+  listRoleTeams(query: AccessRoleTeamListQuery): Promise<AccessTeamListResult | 'role-not-found'>
+  changeTeamRoles(input: AccessTeamRoleChangeInput): Promise<AccessTeamRoleChangeResult>
+  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<AccessTeamMembershipResult | 'forbidden'>
   listUserTeams(query: AccessUserTeamListQuery): Promise<AccessTeamListResult | 'user-not-found'>
-  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }): Promise<AccessTeamMembershipResult>
+  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<AccessTeamMembershipResult | 'forbidden'>
 }
 
 export interface MigrationStatus {

@@ -35,7 +35,7 @@ export function AccessManagement() {
     staleTime: 0,
   })
   const roles = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
-  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }) }
+  const refresh = async () => { await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }), queryClient.invalidateQueries({ queryKey: ['dashboard', 'bootstrap'] })]) }
   const run = async (id: string, operation: () => Promise<unknown>) => {
     setPending(id); setError(undefined)
     try { await operation(); await refresh() }
@@ -53,8 +53,17 @@ export function AccessManagement() {
       const changed = selectedRoles[user.userId] !== undefined && [...roleIds].sort().join('\\0') !== user.roles.map(role => role.id).sort().join('\\0')
       return <details className="group"><summary className="cursor-pointer text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.roleCount', { count: user.roles.length })}</summary>
         {user.owner ? <p className="mt-2 text-xs text-muted-foreground">{t('access.ownerProtected')}</p> : <div className="mt-2 grid gap-2">
+          <h3 className="text-xs font-semibold text-foreground">{t('access.directRoles')}</h3>
           {(roles.data ?? []).map(role => <label key={role.id} className="flex items-center gap-2 text-xs text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={pending !== undefined} onChange={event => setSelectedRoles(current => ({ ...current, [user.userId]: event.target.checked ? [...roleIds, role.id] : roleIds.filter(id => id !== role.id) }))} />{role.name}</label>)}
           {changed && <Button size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, () => client.replaceUserRoles(user.userId, roleIds))}>{t('access.saveRoles')}</Button>}
+          <div className="grid gap-1 border-t border-border pt-2"><h3 className="text-xs font-semibold text-foreground">{t('access.inheritedRoles')}</h3>
+            {user.effectiveRoleAssignments.filter(assignment => assignment.teams.length > 0).map(assignment => <p key={assignment.role.id} className="text-xs text-muted-foreground">{assignment.role.name} · {assignment.teams.map((team, index) => <span key={team.id}>{index > 0 && ', '}<a className="underline-offset-4 hover:underline" href="/dashboard/settings/access/teams">{team.name}</a></span>)}</p>)}
+            {!user.effectiveRoleAssignments.some(assignment => assignment.teams.length > 0) && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}
+          </div>
+          <div className="grid gap-1 border-t border-border pt-2"><h3 className="text-xs font-semibold text-foreground">{t('access.effectiveRoles')}</h3>
+            {user.effectiveRoleAssignments.map(assignment => <p key={assignment.role.id} className="text-xs text-foreground">{assignment.role.name}</p>)}
+            {!user.effectiveRoleAssignments.length && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}
+          </div>
         </div>}
       </details>
     } }),
@@ -122,7 +131,12 @@ function UserTeams({ userId }: { userId: string }) {
     try {
       await client.changeAccessUserTeams(userId, { addTeamIds: [...selectedAdds], removeTeamIds: [...selectedRemoves] })
       setSelectedAdds(new Set()); setSelectedRemoves(new Set())
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'user-teams', userId] }), queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'teams'] })])
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'user-teams', userId] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'users'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'bootstrap'] }),
+      ])
     } catch { setError(true) } finally { setBusy(false) }
   }
   return <>
@@ -368,7 +382,7 @@ function RoleManagement() {
         {roleQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
         {roles.map(role => <div key={role.id} className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
           <div className="min-w-0"><div className="truncate text-sm font-medium text-foreground">{role.name}</div><div className="text-xs text-muted-foreground">{t('access.permissionCount', { count: role.permissions.length })}</div></div>
-          <div className="flex shrink-0 gap-1"><Button size="sm" variant="secondary" disabled={busy} onClick={() => begin(role)}>{t('access.editRole')}</Button><Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(role.id)}>{t('access.deleteRole')}</Button></div>
+          <div className="flex shrink-0 items-center gap-2"><RoleTeams roleId={role.id} /><Button size="sm" variant="secondary" disabled={busy} onClick={() => begin(role)}>{t('access.editRole')}</Button><Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(role.id)}>{t('access.deleteRole')}</Button></div>
         </div>)}
         {!roles.length && !roleQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noRoles')}</p>}
       </Section.Body>
@@ -397,4 +411,20 @@ function RoleManagement() {
       </Section.Body>
     </Section>}
   </div>
+}
+
+function RoleTeams({ roleId }: { roleId: string }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const [page, setPage] = useState(1)
+  const teams = useQuery({ queryKey: ['dashboard', 'access', 'roles', roleId, 'teams', page], queryFn: () => client.listAccessRoleTeams(roleId, { page, limit: 20 }), enabled: false })
+  return <details onToggle={event => { if (event.currentTarget.open && !teams.data) void teams.refetch() }}>
+    <summary className="cursor-pointer rounded px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.roleTeams')}</summary>
+    <div className="absolute z-20 mt-2 grid max-h-56 w-64 gap-2 overflow-auto rounded-md border border-border bg-popover p-3 shadow-md">
+      {teams.isError && <p role="alert" className="text-xs text-destructive">{t('settings.teams.loadFailed')}</p>}
+      {(teams.data?.teams ?? []).map(team => <a key={team.id} href="/dashboard/settings/access/teams" className="truncate text-xs text-foreground underline-offset-4 hover:underline">{team.name}</a>)}
+      {!teams.data?.teams.length && !teams.isLoading && !teams.isError && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}
+      {teams.data && teams.data.total > 20 && <div className="flex items-center justify-between border-t border-border pt-2 text-xs"><span>{t('access.results', { count: teams.data.total, page, pages: Math.ceil(teams.data.total / 20) })}</span><div className="flex gap-1"><Button size="sm" variant="secondary" disabled={page <= 1 || teams.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= Math.ceil(teams.data.total / 20) || teams.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
+    </div>
+  </details>
 }

@@ -80,12 +80,16 @@ function TeamDrawer({ open, team, canWrite, onOpenChange, onSaved, onDeleted }: 
   const [candidateQuery, setCandidateQuery] = useState('')
   const [selectedAdds, setSelectedAdds] = useState<Set<string>>(new Set())
   const [selectedRemoves, setSelectedRemoves] = useState<Set<string>>(new Set())
+  const [selectedRoleAdds, setSelectedRoleAdds] = useState<Set<string>>(new Set())
+  const [selectedRoleRemoves, setSelectedRoleRemoves] = useState<Set<string>>(new Set())
   const key = team?.id ?? 'new'
   useEffect(() => {
     setName(team?.name ?? '')
     setDescription(team?.description ?? '')
     setSelectedAdds(new Set())
     setSelectedRemoves(new Set())
+    setSelectedRoleAdds(new Set())
+    setSelectedRoleRemoves(new Set())
     setMemberSearch('')
     setMemberQuery('')
     setCandidateSearch('')
@@ -95,7 +99,10 @@ function TeamDrawer({ open, team, canWrite, onOpenChange, onSaved, onDeleted }: 
   }, [team?.id, open])
   const members = useQuery({ queryKey: ['dashboard', 'access', 'teams', key, 'members', memberQuery, memberPage], enabled: open && Boolean(team), queryFn: () => client.listAccessTeamMembers(team!.id, { ...(memberQuery ? { query: memberQuery } : {}), page: memberPage, limit: pageSize }) })
   const candidates = useQuery({ queryKey: ['dashboard', 'access', 'team-candidates', candidateQuery], enabled: open && canWrite && Boolean(team), queryFn: () => client.listAccessTeamCandidates({ ...(candidateQuery ? { query: candidateQuery } : {}), limit: 100 }) })
+  const teamRoles = useQuery({ queryKey: ['dashboard', 'access', 'teams', key, 'roles'], enabled: open && Boolean(team), queryFn: () => client.listAccessTeamRoles(team!.id) })
+  const assignableRoles = useQuery({ queryKey: ['dashboard', 'access', 'team-role-options'], enabled: open && canWrite && Boolean(team), queryFn: () => client.listAssignableTeamRoles() })
   const assignedIds = useMemo(() => new Set((members.data?.members ?? []).map(member => member.userId)), [members.data])
+  const assignedRoleIds = useMemo(() => new Set((teamRoles.data ?? []).map(role => role.id)), [teamRoles.data])
 
   async function saveTeam(event: FormEvent) {
     event.preventDefault()
@@ -115,7 +122,26 @@ function TeamDrawer({ open, team, canWrite, onOpenChange, onSaved, onDeleted }: 
     try {
       await client.changeAccessTeamMembers(team.id, { addUserIds: [...selectedAdds], removeUserIds: [...selectedRemoves] })
       setSelectedAdds(new Set()); setSelectedRemoves(new Set())
-      await Promise.all([members.refetch(), queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'teams'] }), queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'user-teams'] })])
+      await Promise.all([
+        members.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'users'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'user-teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'bootstrap'] }),
+      ])
+    } catch { setError(true) } finally { setBusy(false) }
+  }
+  async function changeRoles() {
+    if (!team || !canWrite || busy || selectedRoleAdds.size + selectedRoleRemoves.size === 0) return
+    setBusy(true); setError(false)
+    try {
+      await client.changeAccessTeamRoles(team.id, { addRoleIds: [...selectedRoleAdds], removeRoleIds: [...selectedRoleRemoves] })
+      setSelectedRoleAdds(new Set()); setSelectedRoleRemoves(new Set())
+      await Promise.all([
+        teamRoles.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard', 'bootstrap'] }),
+      ])
     } catch { setError(true) } finally { setBusy(false) }
   }
   async function removeTeam() {
@@ -143,6 +169,23 @@ function TeamDrawer({ open, team, canWrite, onOpenChange, onSaved, onDeleted }: 
           <label className="grid gap-1 text-xs text-muted-foreground">{t('settings.teams.descriptionField')}<Input value={description} maxLength={1000} disabled={!canWrite || busy} onChange={event => setDescription(event.target.value)} /></label>
           {canWrite && <Button type="submit" size="sm" className="justify-self-start" loading={busy} disabled={busy || !name.trim()}>{team ? t('common.actions.save') : t('settings.teams.create')}</Button>}
         </form>
+        {team && <section className="grid gap-3 border-t border-border pt-4">
+          <div><h3 className="text-sm font-semibold text-foreground">{t('settings.teams.roles')}</h3><p className="mt-1 text-xs text-muted-foreground">{t('settings.teams.rolesDescription')}</p></div>
+          {teamRoles.isError || assignableRoles.isError ? <Alert variant="destructive">{t('settings.teams.loadFailed')}</Alert> : <>
+            <div className="grid gap-2">{(teamRoles.data ?? []).map(role => <div key={role.id} className="flex items-center gap-2 rounded-md border border-border px-3 py-2">
+              <div className="min-w-0 flex-1"><a className="text-sm font-medium text-foreground underline-offset-4 hover:underline" href="/dashboard/access-management">{role.name}</a><p className="text-xs text-muted-foreground">{t('access.permissionCount', { count: role.permissions.length })}</p></div>
+              {canWrite && <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" disabled={busy} checked={selectedRoleRemoves.has(role.id)} onChange={event => setSelectedRoleRemoves(current => { const next = new Set(current); if (event.target.checked) next.add(role.id); else next.delete(role.id); return next })} />{t('settings.teams.remove')}</label>}
+            </div>)}{!teamRoles.data?.length && !teamRoles.isLoading && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}</div>
+            {canWrite && <div className="grid gap-2 rounded-md border border-border p-3">
+              <p className="text-xs text-muted-foreground">{t('settings.teams.availableRoles')}</p>
+              <div className="grid max-h-40 gap-1 overflow-y-auto">{(assignableRoles.data ?? []).filter(role => !assignedRoleIds.has(role.id)).map(role => <label key={role.id} className="flex items-center gap-2 rounded px-2 py-1 text-xs text-foreground hover:bg-muted">
+                <input type="checkbox" disabled={busy} checked={selectedRoleAdds.has(role.id)} onChange={event => setSelectedRoleAdds(current => { const next = new Set(current); if (event.target.checked) next.add(role.id); else next.delete(role.id); return next })} />
+                <span className="min-w-0 flex-1 truncate">{role.name}</span><span className="text-muted-foreground">{t('access.permissionCount', { count: role.permissions.length })}</span>
+              </label>)}</div>
+              <Button size="sm" variant="secondary" loading={busy} disabled={busy || selectedRoleAdds.size + selectedRoleRemoves.size === 0} onClick={() => void changeRoles()}>{t('settings.teams.applyRoleChanges', { count: selectedRoleAdds.size + selectedRoleRemoves.size })}</Button>
+            </div>}
+          </>}
+        </section>}
         {team && <section className="grid gap-3 border-t border-border pt-4">
           <div><h3 className="text-sm font-semibold text-foreground">{t('settings.teams.members')}</h3><p className="mt-1 text-xs text-muted-foreground">{t('settings.teams.membersDescription')}</p></div>
           <form className="flex gap-2" onSubmit={event => { event.preventDefault(); setMemberPage(1); setMemberQuery(memberSearch.trim()) }}><Input aria-label={t('settings.teams.searchMembers')} value={memberSearch} maxLength={120} onChange={event => setMemberSearch(event.target.value)} /><Button size="sm" type="submit" variant="secondary">{t('access.searchAction')}</Button></form>

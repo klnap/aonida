@@ -51,6 +51,8 @@ export interface MachineAccess {
 export interface AccessRule {
   /** `human` operations (credentials, provisioning, operations, bulk changes, registry mutations) never accept a machine or delegated client. */
   readonly permission: Permission | 'human'
+  /** Requires a signed-in user principal in addition to the declared registered permission. */
+  readonly humanOnly?: true
   /** The request names one model in its path. */
   readonly model?: true
   /** Where the single locale comes from. A locale-restricted credential must name a permitted one explicitly. */
