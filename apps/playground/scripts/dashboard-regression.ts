@@ -103,6 +103,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       revokeUserSession: async () => false,
       resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
       layouts: {
+        getTable: async () => ({ preference: { version: 1 as const, items: [] }, revision: null }),
+        saveTable: async (_scope: string, _user: string, preference: import('@aonida/cms/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
         get: async () => ({}),
         savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
         deletePersonal: async () => undefined,

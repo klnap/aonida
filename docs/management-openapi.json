@@ -5856,7 +5856,7 @@
       "post": {
         "operationId": "translateField",
         "summary": "Suggest a translation of one localized field from the source into the target locale.",
-        "description": "Calls the configured provider with the field text, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without an adapter, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion). Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
+        "description": "Requires translation, document read and write, field read and write, model and source/target locale capabilities. Calls the configured provider with the selected field, which may include unpublished content, and may incur cost. Persists nothing, publishes nothing and is never retried. 503 without a provider, 502 on provider failure or invalid provider output, 409 when the document changed during translation. Save accepted values with updateDocument (scope localized, expectedVersion from the suggestion). Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -5947,8 +5947,8 @@
     "/api/admin/management/v1/models/{model}/documents/{id}/translation/document": {
       "post": {
         "operationId": "translateDocument",
-        "summary": "Suggest translations for every eligible localized field.",
-        "description": "Same provider, cost and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
+        "summary": "Suggest translations for eligible localized fields or an explicit field selection.",
+        "description": "Same provider, cost, authorization and persistence semantics as translateField. Existing target content is skipped unless overwrite is true. Shared, unique, slug and opted-out fields are never translated. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -6040,7 +6040,7 @@
       "post": {
         "operationId": "translateMissing",
         "summary": "Suggest translations only for values missing from the target.",
-        "description": "Same provider, cost and persistence semantics as translateField. Meaningful existing target content is never replaced. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
+        "description": "Same provider, cost, authorization and persistence semantics as translateField. Meaningful existing target content is never replaced. Credential or grant permission: translation:generate; the model must be included; the locale must be named and included.",
         "security": [
           {
             "sessionCookie": []
@@ -16401,6 +16401,17 @@
             "minLength": 1,
             "maxLength": 128
           },
+          "fields": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
           "overwrite": {
             "type": "boolean"
           }
@@ -16440,49 +16451,13 @@
           "permissions": {
             "type": "array",
             "minItems": 1,
+            "maxItems": 500,
             "uniqueItems": true,
             "items": {
-              "enum": [
-                "schema:read",
-                "documents:read",
-                "documents:write",
-                "documents:delete",
-                "publication:publish",
-                "publication:unpublish",
-                "publication:schedule",
-                "publication:schedule-unpublish",
-                "publication:schedule-manage",
-                "publication:schedule-manage-any",
-                "publication:schedule-retry",
-                "revisions:read",
-                "revisions:restore",
-                "references:read",
-                "trash:read",
-                "trash:write",
-                "media:read",
-                "media:write",
-                "media:delete",
-                "translation:generate",
-                "configuration:read",
-                "configuration:write",
-                "content:read",
-                "content:draft",
-                "teams:read",
-                "teams:write",
-                "scheduling-settings:read",
-                "scheduling-settings:write",
-                "redirects:read",
-                "redirects:create",
-                "redirects:update",
-                "redirects:delete",
-                "redirects:resolve",
-                "redirects:scopes-read",
-                "redirects:scopes-create",
-                "redirects:scopes-update",
-                "redirects:scopes-delete",
-                "transfer:import",
-                "transfer:export"
-              ]
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 256,
+              "pattern": "^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$"
             }
           },
           "models": {
@@ -16686,49 +16661,13 @@
           "permissions": {
             "type": "array",
             "minItems": 1,
+            "maxItems": 500,
             "uniqueItems": true,
             "items": {
-              "enum": [
-                "schema:read",
-                "documents:read",
-                "documents:write",
-                "documents:delete",
-                "publication:publish",
-                "publication:unpublish",
-                "publication:schedule",
-                "publication:schedule-unpublish",
-                "publication:schedule-manage",
-                "publication:schedule-manage-any",
-                "publication:schedule-retry",
-                "revisions:read",
-                "revisions:restore",
-                "references:read",
-                "trash:read",
-                "trash:write",
-                "media:read",
-                "media:write",
-                "media:delete",
-                "translation:generate",
-                "configuration:read",
-                "configuration:write",
-                "content:read",
-                "content:draft",
-                "teams:read",
-                "teams:write",
-                "scheduling-settings:read",
-                "scheduling-settings:write",
-                "redirects:read",
-                "redirects:create",
-                "redirects:update",
-                "redirects:delete",
-                "redirects:resolve",
-                "redirects:scopes-read",
-                "redirects:scopes-create",
-                "redirects:scopes-update",
-                "redirects:scopes-delete",
-                "transfer:import",
-                "transfer:export"
-              ]
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 256,
+              "pattern": "^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$"
             }
           },
           "models": {

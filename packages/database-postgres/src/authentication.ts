@@ -28,6 +28,8 @@ export interface AuthenticationOptions {
   readonly baseURL: string
   /** Exact origins allowed to send credentialed state-changing requests (the Dashboard origins). */
   readonly trustedOrigins: readonly string[]
+  /** Compiled Core, model, field and module capabilities available to machine credentials. */
+  readonly availablePermissions?: readonly string[]
   readonly secret?: string | undefined
   readonly production: boolean
   /** Path where the Dashboard is served, used to build password-reset links. */
@@ -107,7 +109,7 @@ export interface CredentialInput {
   readonly kind?: 'secret' | 'publishable'
   readonly name: string
   readonly expiresInDays: number | null
-  readonly permissions: readonly Permission[]
+  readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
   readonly contentGrants?: readonly PublishableModelGrant[]
@@ -131,13 +133,13 @@ const remoteRoutes = new Set(['GET /oauth2/authorize', 'POST /oauth2/token', 'PO
 const disabledPaths = ['/token', '/sign-jwt', '/verify-jwt', '/sign-up/email', '/update-user', '/delete-user', '/delete-user/callback', '/change-email', '/link-social', '/unlink-account', '/list-accounts', '/forget-password', '/send-verification-email', '/verify-email', '/sign-in/social', '/callback/:id', '/account-info', '/refresh-token', '/get-access-token', '/api-key/create', '/api-key/get', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/verify', '/api-key/delete-all-expired-api-keys']
 
 /** Reads a stored permissions object. Unknown capabilities are dropped, so a malformed record can only lose access. */
-function parsePermissions(raw: unknown): Permission[] {
+function parsePermissions(raw: unknown, available: ReadonlySet<string>): string[] {
   const value = typeof raw === 'string' ? safeJson(raw) : raw
   if (!value || typeof value !== 'object' || Array.isArray(value)) return []
-  const granted = new Set<Permission>()
+  const granted = new Set<string>()
   for (const [resource, actions] of Object.entries(value as Record<string, unknown>)) {
     if (!Array.isArray(actions)) continue
-    for (const action of actions) if (typeof action === 'string' && isPermission(`${resource}:${action}`)) granted.add(`${resource}:${action}` as Permission)
+    for (const action of actions) if (typeof action === 'string' && available.has(`${resource}:${action}`)) granted.add(`${resource}:${action}`)
   }
   return [...granted]
 }
@@ -193,6 +195,7 @@ function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
 export function createAuthentication(options: AuthenticationOptions) {
+  const availablePermissions = new Set<string>([...knownPermissions, ...(options.availablePermissions ?? [])])
   const base = new URL(options.baseURL)
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
   let secret = options.secret
@@ -348,7 +351,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
       const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
       const fieldGrants = parseSecretFieldGrants(scope.fieldGrants)
-      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
+      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions, availablePermissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
         ...(scope.kind === 'publishable' ? { content: parseContentGrants(scope.contentGrants) } : {}),
         ...(fieldGrants !== undefined ? { fields: fieldGrants } : {}) }
       const principal: MachinePrincipal = { type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
@@ -552,7 +555,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       const name = input.name.trim()
       if (!name || name.length > 32) throw new RangeError('Name the credential with 1 to 32 characters.')
       if (input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('A credential expires in 1 to 365 days, or never.')
-      if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+      if (!input.permissions.length || input.permissions.some(permission => !availablePermissions.has(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant only registered, unique permissions.')
       if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
       const scope = (value: '*' | readonly string[]) => value === '*' || (Array.isArray(value) && value.length > 0 && value.length <= 100)
       if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
@@ -585,7 +588,7 @@ export function createAuthentication(options: AuthenticationOptions) {
           status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
           createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
           issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
-          permissions: parsePermissions(row.permissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
+          permissions: parsePermissions(row.permissions, availablePermissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
           ...(metadata?.kind === 'publishable' ? { contentGrants: parseContentGrants(metadata.contentGrants) } : {}),
           ...(metadata?.kind !== 'publishable' && parseSecretFieldGrants(metadata?.fieldGrants) !== undefined ? { fieldGrants: parseSecretFieldGrants(metadata?.fieldGrants)! } : {}),
         }
@@ -614,7 +617,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
         const name = input.name.trim()
         if (!name || name.length > 32 || input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('Use a name and a valid expiry from 1 to 365 days, or never.')
-        if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+        if (!input.permissions.length || input.permissions.some(permission => !availablePermissions.has(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant only registered, unique permissions.')
         if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
         if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read' && permission !== 'redirects:resolve')) throw new RangeError('Publishable keys may only grant Content API reads and redirect lookup.')
         if (kind === 'publishable' && (!input.contentGrants?.length || !input.permissions.includes('content:read'))) throw new RangeError('Publishable keys require explicit model, field and query grants.')
@@ -640,7 +643,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
         const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
         if (expirySeconds !== null && expirySeconds < 1) return undefined
-        const grants = parsePermissions(row.permissions)
+        const grants = parsePermissions(row.permissions, availablePermissions)
         const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
         const replacementPermissions: Record<string, string[]> = {}
         for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }

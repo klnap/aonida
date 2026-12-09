@@ -1700,6 +1700,11 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
   const { filter, hiddenLocales } = filters
   const features = useRichTextFeatures()
   const loadFeatures = useRichTextFeatureLoader()
+  const [fieldRequest, setFieldRequest] = useState<{ readonly id: number; readonly field: string; readonly sourceLocale: string; readonly targetLocale: string }>()
+  const fieldRequestId = useRef(0)
+  const requestFieldTranslation = (field: string, sourceLocale: string, targetLocale: string) => {
+    setFieldRequest({ id: ++fieldRequestId.current, field, sourceLocale, targetLocale })
+  }
   const anchor = workspace.locales.findIndex(item => item.locale === (singleLocale ?? referenceLocale))
   const render = (field: DashboardField, path: string, inherited: readonly WorkspaceCondition[] = []): ReactNode => {
     const condition = field.admin?.condition
@@ -1720,7 +1725,7 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
       if (index < 0) return null
       return <LocalizedField key={path} field={field} path={path} name={`translations.l${index}.${path}`}
         workspace={workspace} variant={workspace.locales[index]!} conditions={conditions} hidden={false} filter="all" single onFieldHistory={onFieldHistory}
-        model={model} client={client} metadata={metadata} readOnly={readOnly} disabled={disabled} renderValue={renderValue} flush={flush} onReview={onReview} comments={comments} />
+        model={model} client={client} metadata={metadata} readOnly={readOnly} disabled={disabled} renderValue={renderValue} flush={flush} onReview={onReview} comments={comments} onTranslateRequest={requestFieldTranslation} />
     }
     const headingId = `${headingPrefix}-${path}`
     return <Container key={path} role="group" aria-labelledby={headingId}
@@ -1731,13 +1736,13 @@ export function LocalizationFields({ workspace, filters = defaultWorkspaceFilter
       </div>
       {workspace.locales.map((variant, index) => <LocalizedField key={variant.locale} field={field} path={path} name={`translations.l${index}.${path}`}
         workspace={workspace} variant={variant} conditions={conditions} hidden={hiddenLocales.has(variant.locale)} filter={filter} onFieldHistory={onFieldHistory}
-        model={model} client={client} metadata={metadata} readOnly={readOnly} disabled={disabled} renderValue={renderValue} flush={flush} onReview={onReview} comments={comments} />)}
+        model={model} client={client} metadata={metadata} readOnly={readOnly} disabled={disabled} renderValue={renderValue} flush={flush} onReview={onReview} comments={comments} onTranslateRequest={requestFieldTranslation} />)}
     </Container>
   }
 
   const prepareValue = async (field: DashboardField, value: unknown) => withTemporaryStructureIds(field, await prepareEditorialValue(field, value, { features, loadFeatures }))
   return <>
-    <div className="flex justify-end py-1 empty:hidden"><TranslateDocumentControl workspace={workspace} model={model} client={client} metadata={metadata} singleLocale={singleLocale} readOnly={readOnly || Boolean(disabled)} prepareValue={prepareValue} /></div>
+    <div className="flex justify-end py-1 empty:hidden"><TranslateDocumentControl workspace={workspace} model={model} client={client} metadata={metadata} singleLocale={singleLocale} readOnly={readOnly || Boolean(disabled)} prepareValue={prepareValue} fieldRequest={fieldRequest} /></div>
     <SchemaFieldTabs model={model} active={activeTab} onChange={onTabChange} errors={errors}
       renderField={field => render(field, field.name)} />
   </>
@@ -1823,10 +1828,10 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
   </Surface>
 }
 
-function LocalizedField({ field, path, name, workspace, variant, conditions, hidden, filter, single, onFieldHistory, model, client, metadata, readOnly, disabled, renderValue, flush, onReview, comments }: {
+function LocalizedField({ field, path, name, workspace, variant, conditions, hidden, filter, single, onFieldHistory, model, client, metadata, readOnly, disabled, renderValue, flush, onReview, comments, onTranslateRequest }: {
   field: DashboardField; path: string; name: string; workspace: LocalizationWorkspace; variant: LocalizationVariant; conditions: readonly WorkspaceCondition[];
   hidden: boolean; filter: WorkspaceFilter; single?: boolean; onFieldHistory?: ((path: string, localized: boolean, locale?: string, identity?: readonly string[]) => void) | undefined; model: DashboardModel; client: DashboardClient; metadata?: DashboardBootstrap['localeMetadata'];
-  readOnly: boolean; disabled?: boolean | undefined; renderValue?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined; flush?: (() => Promise<DashboardDocument>) | undefined; onReview?: (() => void) | undefined; comments?: FieldComments | undefined
+  readOnly: boolean; disabled?: boolean | undefined; renderValue?: ((field: DashboardField, value: unknown, locale?: string) => ReactNode) | undefined; flush?: (() => Promise<DashboardDocument>) | undefined; onReview?: (() => void) | undefined; comments?: FieldComments | undefined; onTranslateRequest?: ((field: string, sourceLocale: string, targetLocale: string) => void) | undefined
 }) {
   const { t } = useTranslation('dashboard')
   const form = useFormContext<FieldValues>()
@@ -1894,9 +1899,8 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
     } finally { copyInFlight.current = false }
   }
   const translationAvailable = useBootstrap().data?.translationAvailable === true
-  const translateInFlight = useRef(false)
   const translateFromLocale = async (sourceLocale: string) => {
-    if (translateInFlight.current || copyDisabled.current || !translationAvailable) return
+    if (copyDisabled.current || !translationAvailable || !onTranslateRequest) return
     const sourceIndex = workspace.locales.findIndex(item => item.locale === sourceLocale)
     if (sourceIndex < 0 || sourceLocale === variant.locale) return
     const sourceName = `translations.l${sourceIndex}.${path}`
@@ -1906,31 +1910,7 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       return
     }
     const sourceSnapshot = stable(form.getValues(sourceName))
-    const targetSnapshot = stable(form.getValues(name))
-    const replace = hasValue
-    if (replace && !await prompt(t => ({
-      title: t('localization.translateOverwriteTitle', { field: label }),
-      description: t('localization.translateOverwriteDescription', { source: localeName(sourceLocale, metadata), target: language }),
-      confirmText: t('localization.translateFromLocale'), confirmIcon: icons.localization.translation, cancelText: t('common.actions.cancel'),
-    }))) return
-    translateInFlight.current = true
-    try {
-      const suggestion = await client.translate(model.id, workspace.id, { mode: 'field', field: field.name, sourceLocale, targetLocale: variant.locale, ...(replace ? { overwrite: true } : {}) })
-      // A late answer is applied only to the exact field state it was requested for.
-      if (!copyMounted.current || copyDisabled.current || stable(form.getValues(sourceName)) !== sourceSnapshot || stable(form.getValues(name)) !== targetSnapshot ||
-        (workspace.version !== undefined && suggestion.version !== undefined && suggestion.version !== workspace.version)) {
-        toast.info(uiMessage('localization.translateStale'))
-        return
-      }
-      const proposed = suggestion.values[field.name]
-      if (proposed === undefined) { toast.info(uiMessage('localization.translateNothing')); return }
-      const prepared = await prepareEditorialValue(field, proposed, { features, loadFeatures })
-      if (!copyMounted.current || copyDisabled.current || stable(form.getValues(name)) !== targetSnapshot) { toast.info(uiMessage('localization.translateStale')); return }
-      form.setValue(name, withTemporaryStructureIds(field, prepared), { shouldDirty: true, shouldValidate: true })
-      toast.success(uiMessage('localization.translateAdded', { source: localeName(sourceLocale, metadata) }))
-    } catch (error) {
-      toast.error(error instanceof Error ? error : uiMessage("errors.unexpected"))
-    } finally { translateInFlight.current = false }
+    onTranslateRequest(field.name, sourceLocale, variant.locale)
   }
   const translateFromLocales = translationAvailable && !readOnly && !disabled && field.localized && !path.includes('.') && variant.values !== null
     ? workspace.locales.flatMap(source => source.locale !== variant.locale && source.values !== null && valueAt(source.values, path) !== undefined

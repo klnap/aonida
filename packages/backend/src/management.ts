@@ -164,7 +164,7 @@ export interface ManagementCredentialCreateInput {
   readonly kind?: 'secret' | 'publishable'
   readonly name: string
   readonly expiresInDays: number | null
-  readonly permissions: readonly Permission[]
+  readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
   readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
@@ -185,7 +185,7 @@ export interface ManagementCredential {
   readonly lastUsedAt: string | null
   /** Who issued it. The credential never acts as the issuer. */
   readonly issuer: { readonly id: string; readonly name: string; readonly email: string } | null
-  readonly permissions: readonly Permission[]
+  readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
   readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
@@ -773,6 +773,8 @@ export interface ManagementTranslationInput {
   readonly targetLocale: string
   /** Required for the field operation only. */
   readonly field?: string
+  /** Optional top-level selection for document and missing-only operations. */
+  readonly fields?: readonly string[]
   /** Replace meaningful existing target content. Never accepted by the missing-content operation. */
   readonly overwrite?: boolean
 }

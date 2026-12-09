@@ -12,8 +12,8 @@ export type { JsonValue } from '@aonida/sdk/contracts'
 export interface FieldAdminConfig {
   /** Three-letter display currency for number fields. Values stay in the configured currency units. */
   readonly currency?: string
-  /** Set to false to exclude this field from provider translation. Shared, unique and slug fields are always excluded. */
-  readonly translate?: false
+  /** Exclude a field from machine translation, or explicitly opt a custom scalar string field in. */
+  readonly translate?: boolean
   /** Stable display order among sibling fields. Ties retain schema declaration order. */
   readonly order?: number
   /** Presentation-only section shared by sibling fields with the same id. */

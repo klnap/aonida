@@ -130,6 +130,12 @@ function addFieldPermissions(entries: Map<string, PermissionDefinition>, model: 
   }
 }
 
+/** Stable field capability identities shared by schema registration and operation authorization. */
+export function fieldPermissionId(model: string, path: string, action: 'read' | 'write', block?: string): string {
+  const resource = `field.${resourceSegment(model)}.${resourceSegment(block ? `${block}.${path}` : path)}`
+  return `${resource}:${action}`
+}
+
 function addGenerated(entries: Map<string, PermissionDefinition>, definition: PermissionDefinition, owner: string): void {
   validatePermission(definition, owner)
   if (entries.has(definition.id)) fail('INVALID_CONFIG', `Permission "${definition.id}" is already registered.`)

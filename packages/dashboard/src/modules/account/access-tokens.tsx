@@ -18,7 +18,6 @@ import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { permissions } from '@aonida/backend/browser'
-import type { Permission } from '@aonida/backend/browser'
 import type { ManagementCredential } from '@aonida/backend/browser'
 import type { PublishableFieldGrant, PublishableModelGrant, SecretFieldGrant } from '@aonida/backend/browser'
 import type { DashboardModel, DashboardField } from '@aonida/backend/dashboard-contract'
@@ -26,7 +25,7 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 
-export function permissionLabel(t: TFunction<'dashboard'>, permission: Permission): string {
+export function permissionLabel(t: TFunction<'dashboard'>, permission: string): string {
   switch (permission) {
     case 'schema:read': return t('account.tokens.permission.schemaRead')
     case 'documents:read': return t('account.tokens.permission.documentsRead')
@@ -69,6 +68,11 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'redirects:scopes-delete': return t('modules.redirects.scopesDeletePermission')
     case 'transfer:import': return t('account.tokens.permission.transferImport')
     case 'transfer:export': return t('account.tokens.permission.transferExport')
+    default: {
+      const [resource, action] = permission.split(':')
+      if (resource?.startsWith('field.')) return `${action === 'read' ? 'Read' : 'Edit'} ${resource.slice('field.'.length).replaceAll('.', ' ')}`
+      return `${resource ?? permission} ${action ?? ''}`.trim()
+    }
   }
 }
 
@@ -117,7 +121,7 @@ export function AccessTokens() {
   const [contentMatrix, setContentMatrix] = useState<readonly PublishableModelGrant[]>([])
   const [secretMatrix, setSecretMatrix] = useState<readonly SecretFieldGrant[]>([])
   const [days, setDays] = useState('30')
-  const [granted, setGranted] = useState<ReadonlySet<Permission>>(new Set())
+  const [granted, setGranted] = useState<ReadonlySet<string>>(new Set())
   const [models, setModels] = useState<Scope>({ all: false, selected: new Set() })
   const [locales, setLocales] = useState<Scope>({ all: false, selected: new Set() })
   const [secret, setSecret] = useState<string>()

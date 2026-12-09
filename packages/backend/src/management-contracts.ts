@@ -38,12 +38,12 @@ export const managementInputSchemas = {
   documentDeleteLocale: { type: 'object', properties: { expectedVersion: expectedVersionSchema }, additionalProperties: false },
   mediaUpdate: { type: 'object', properties: { data: localizedDataSchema, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['data', 'expectedUpdatedAt'], additionalProperties: false },
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
-  translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
+  translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, fields: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   credentialCreate: { type: 'object', properties: {
     kind: { enum: ['secret', 'publishable'] },
     name: { type: 'string', minLength: 1, maxLength: 32 },
     expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
-    permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
+    permissions: { type: 'array', minItems: 1, maxItems: 500, uniqueItems: true, items: { type: 'string', minLength: 3, maxLength: 256, pattern: '^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$' } },
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
     contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
@@ -62,7 +62,7 @@ export const managementInputSchemas = {
   credentialUpdate: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 32 },
     expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
-    permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
+    permissions: { type: 'array', minItems: 1, maxItems: 500, uniqueItems: true, items: { type: 'string', minLength: 3, maxLength: 256, pattern: '^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$' } },
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
     contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {

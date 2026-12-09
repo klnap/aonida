@@ -43,7 +43,8 @@ export function isPermission(value: unknown): value is Permission {
 
 /** What a credential grants. Models and locales are explicit: `*` means all, a list means only those, and nothing is implied. */
 export interface MachineAccess {
-  readonly permissions: readonly Permission[]
+  /** Core permissions and schema-registered field capabilities. */
+  readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
   readonly content?: readonly PublishableModelGrant[]
@@ -71,6 +72,10 @@ export interface AccessRule {
   readonly shared?: true
   /** A catalog query naming upload collections in `models`. */
   readonly mediaModels?: true
+  /** Selected content is returned and may be applied, so every field needs read and write capability. */
+  readonly fieldAccess?: true
+  /** Additional operation-level permissions that must also be present. */
+  readonly additionalPermissions?: readonly Permission[]
   /** Draft perspective is separately granted; absent stage has the Management API's draft default. */
   readonly draft?: true
 }
@@ -83,6 +88,9 @@ export interface AccessContext {
   readonly scope?: string
   readonly includeShared?: boolean
   readonly stage?: string
+  readonly fieldPermissions?: readonly { readonly read: string; readonly write: string }[]
+  /** Additional server-derived field identities from the Secret Key field matrix. */
+  readonly grantedFieldPermissions?: readonly string[]
 }
 
 export type AccessDecision = { readonly allowed: true } | { readonly allowed: false; readonly reason: string }
@@ -94,12 +102,21 @@ export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | 
     if (principal.administrator) return { allowed: true }
     if (!rule || rule.permission === 'human') return deny('This operation is available to the protected Owner only.')
     if (!principal.permissions.includes(rule.permission)) return deny(`The user lacks the ${rule.permission} permission.`)
+    for (const permission of rule.additionalPermissions ?? []) if (!principal.permissions.includes(permission)) return deny(`The user lacks the ${permission} permission.`)
+    if (rule.fieldAccess) {
+      if (!context.fieldPermissions?.length) return deny('Name at least one permitted field for translation.')
+      for (const field of context.fieldPermissions) {
+        if (!principal.permissions.includes(field.read)) return deny('The user cannot read every selected field.')
+        if (!principal.permissions.includes(field.write)) return deny('The user cannot write every selected field.')
+      }
+    }
     return { allowed: true }
   }
   if (!rule) return deny('This operation is not available to credentials.')
   if (rule.permission === 'human') return deny('This operation is available to signed-in administrators only.')
   const { access } = principal
   if (!access.permissions.includes(rule.permission)) return deny(`The credential lacks the ${rule.permission} permission.`)
+  for (const permission of rule.additionalPermissions ?? []) if (!access.permissions.includes(permission)) return deny(`The credential lacks the ${permission} permission.`)
   if (rule.draft && context.stage !== 'published' && !access.permissions.includes('content:draft') &&
     !(principal.type === 'machine' && principal.kind === 'secret' && access.fields === undefined)) {
     return deny('The credential lacks the content:draft permission for the working perspective.')
@@ -114,6 +131,14 @@ export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | 
   }
   if (rule.locale && access.locales !== '*' && (!context.locale || !allowsLocale(context.locale))) return deny('Name a locale the credential includes.')
   if (rule.locales && access.locales !== '*' && !(context.locales?.length === 2 && context.locales.every(allowsLocale))) return deny('Both locales must be included in the credential.')
+  if (rule.fieldAccess) {
+    if (!context.fieldPermissions?.length) return deny('Name at least one permitted field for translation.')
+    const fieldGrants = new Set([...access.permissions, ...(context.grantedFieldPermissions ?? [])])
+    for (const field of context.fieldPermissions) {
+      if (!fieldGrants.has(field.read)) return deny('The credential cannot read every selected field.')
+      if (!fieldGrants.has(field.write)) return deny('The credential cannot write every selected field.')
+    }
+  }
   if (rule.shared && access.locales !== '*' && (context.scope !== 'localized' || context.includeShared === true)) return deny('A locale-restricted credential may only write the localized scope, because Shared fields belong to every locale.')
   return { allowed: true }
 }

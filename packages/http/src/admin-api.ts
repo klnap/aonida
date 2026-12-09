@@ -7,7 +7,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
-import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
+import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
 import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
@@ -29,6 +29,33 @@ import { discussion } from './comments.js'
 import type { CommentAccess } from './comments.js'
 
 class PayloadTooLargeError extends Error {}
+
+function translationFieldPermissions(runtime: Runtime, operation: string, modelId: string, body: Record<string, unknown>) {
+  const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+  if (!model) return []
+  const selected = operation === 'translateField'
+    ? typeof body.field === 'string' ? [body.field] : []
+    : body.fields !== undefined
+      ? Array.isArray(body.fields) && body.fields.every((name): name is string => typeof name === 'string') ? body.fields : []
+      : runtime.translation.eligibleFields(modelId)
+  const result: { read: string; write: string }[] = []
+  result.push({ read: `model.${permissionSegment(modelId)}:read`, write: `model.${permissionSegment(modelId)}:update` })
+  const visit = (field: CompiledField, path: string, block?: string): void => {
+    result.push({ read: fieldPermissionId(modelId, path, 'read', block), write: fieldPermissionId(modelId, path, 'write', block) })
+    if (field.type === 'group' || field.type === 'array') {
+      for (const child of field.fields ?? []) if (child.localized) visit(child, `${path}.${child.name}`, block)
+    }
+    if (field.type === 'blocks') for (const definition of field.blocks ?? []) {
+      for (const child of definition.fields) if (child.localized) visit(child, `${path}.${child.name}`, definition.id)
+    }
+  }
+  for (const name of selected) {
+    const field = model.fields.find(candidate => candidate.name === name)
+    if (!field) return []
+    visit(field, field.name)
+  }
+  return result
+}
 
 // One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
 const requests = new AsyncLocalStorage<{ id: string; logger: Runtime['logger'] }>()
@@ -266,7 +293,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const rule = matched.operation.access
     if (rule.humanOnly) return { allowed: false, reason: 'This operation requires a signed-in user.' }
     let body: Record<string, unknown> = {}
-    if (!matched.operation.multipartBody && (rule.locale === 'body' || rule.locales || rule.shared || principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && ['POST', 'PUT', 'PATCH'].includes(context.req.method))) {
+    if (!matched.operation.multipartBody && (rule.locale === 'body' || rule.locales || rule.shared || rule.fieldAccess || principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && ['POST', 'PUT', 'PATCH'].includes(context.req.method))) {
       const length = Number(context.req.raw.headers.get('content-length') ?? 0)
       if (length <= 1_048_576) {
         try { const parsed: unknown = JSON.parse(await context.req.raw.clone().text()); if (isRecord(parsed)) body = parsed } catch { /* the handler answers invalid JSON */ }
@@ -274,9 +301,17 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const locale = rule.locale === 'query' ? canonicalLocale(url.searchParams.get('locale')) : rule.locale === 'path' ? canonicalLocale(matched.params.locale) : rule.locale === 'body' ? canonicalLocale(body.locale) : undefined
     const locales = rule.locales ? [canonicalLocale(body.sourceLocale), canonicalLocale(body.targetLocale)].filter((value): value is string => value !== undefined) : undefined
+    const fieldPermissions = rule.fieldAccess && matched.params.model
+      ? translationFieldPermissions(runtime, matched.operation.id, matched.params.model, body)
+      : undefined
+    const grantedFieldPermissions = rule.fieldAccess && principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && matched.params.model
+      ? secretFieldPermissions(matched.params.model, runtime.schema.models.find(model => model.id === matched.params.model)?.fields ?? [], principal.access.fields.find(grant => grant.model === matched.params.model)?.fields ?? [])
+      : undefined
     const decision = authorizeAccess(principal, rule, {
       ...(matched.params.model ? { model: matched.params.model } : {}),
       ...(locale ? { locale } : {}), ...(locales ? { locales } : {}),
+      ...(fieldPermissions ? { fieldPermissions } : {}),
+      ...(grantedFieldPermissions ? { grantedFieldPermissions } : {}),
       ...(url.searchParams.get('stage') ? { stage: url.searchParams.get('stage')! } : {}),
       ...(rule.mediaModels ? { models: (url.searchParams.get('models') ?? '').split(',').filter(Boolean) } : {}),
       ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
@@ -429,6 +464,18 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return authorizeHumanPermissions(principal, [rule.permission])
     }
     const operationId = matched.operation.id
+    if (operationId === 'translateField' || operationId === 'translateDocument' || operationId === 'translateMissing') {
+      const modelId = matched.params.model
+      const model = modelId ? runtime.schema.models.find(candidate => candidate.id === modelId) : undefined
+      if (!model) return { allowed: false, reason: 'The translation model is unavailable.' }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body)) return { allowed: false, reason: 'A translation request body is required.' }
+      const fields = translationFieldPermissions(runtime, operationId, model.id, body)
+      const required = ['translation:generate', 'documents:read', 'documents:write',
+        `model.${permissionSegment(model.id)}:read`, `model.${permissionSegment(model.id)}:update`,
+        ...fields.flatMap(field => [field.read, field.write])]
+      return authorizeHumanPermissions(principal, required)
+    }
     const mediaOperations = new Set(['listMedia', 'getMediaMetadata', 'getMediaUsage', 'listMediaRenditions', 'createMediaRendition',
       'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia'])
     if (mediaOperations.has(operationId)) {
@@ -750,6 +797,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
           let roleMethod = context.req.method
+          if (/^\/api\/admin\/models\/[^/]+\/documents\/[^/]+\/translate$/.test(requestUrl.pathname) && roleMethod === 'POST') {
+            const body = await readBoundedJson(context.req.raw.clone(), 1_048_576)
+            const mode = isRecord(body) ? body.mode : undefined
+            const operation = mode === 'field' ? 'field' : mode === 'document' ? 'document' : mode === 'missing' ? 'missing' : undefined
+            if (operation) rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/').replace(/\/translate$/, `/translation/${operation}`)
+          }
           if (requestUrl.pathname === '/api/admin/media') rolePath = '/api/admin/management/v1/media'
           if (requestUrl.pathname.startsWith('/api/admin/media/')) rolePath = requestUrl.pathname.replace('/api/admin/media/', '/api/admin/management/v1/media/')
           const assetCollection = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets$/)
@@ -772,7 +825,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           if (requestUrl.pathname === '/api/admin/trash') rolePath = '/api/admin/management/v1/trash'
           if (requestUrl.pathname.endsWith('/integrity') && requestUrl.searchParams.get('view') === 'impact') rolePath = rolePath.replace(/\/integrity$/, '/impact')
           if (roleMethod === 'DELETE' && /\/documents\/[^/]+$/.test(requestUrl.pathname)) {
-            const body = await readBoundedJson(context.req.raw, 1_048_576)
+            const body = await readBoundedJson(context.req.raw.clone(), 1_048_576)
             if (isRecord(body) && body.includeTrashReceipt === true) {
               rolePath = `${rolePath}/trash`
               roleMethod = 'POST'
@@ -1187,6 +1240,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const issuer = humanIssuer()
       const input = await managementBody(context.req.raw, 'credentialCreate')
       if (input.models !== '*') for (const model of input.models) if (!models.has(model)) throw new OperationError('INVALID_OPERATION', `Model "${model}" does not exist.`)
+      if (input.permissions.some(permission => !runtime.permissions.has(permission))) throw new OperationError('INVALID_OPERATION', 'permissions contains a capability that is not registered by this project.')
       await validateContentKeyGrants(input.kind ?? 'secret', input, true)
       const locales = input.locales === '*' ? '*' as const : input.locales.map(code => canonicalLocaleCode(code))
       let created: { id: string; secret: string }
@@ -2611,12 +2665,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       try {
         const model = requireModel(models, context.req.param('model'))
         const body = await managementBody(context.req.raw, 'translation')
-        if (mode === 'field' ? body.field === undefined : body.field !== undefined) throw new OperationError('INVALID_OPERATION', mode === 'field' ? 'field is required.' : 'field is only accepted by the field operation.')
+        if (mode === 'field' ? body.field === undefined || body.fields !== undefined : body.field !== undefined) throw new OperationError('INVALID_OPERATION', mode === 'field' ? 'field is required and fields is not accepted.' : 'field is only accepted by the field operation.')
         if (mode === 'missing' && body.overwrite !== undefined) throw new OperationError('INVALID_OPERATION', 'overwrite is not accepted when translating missing content.')
-        const target = { model: model.id, id: context.req.param('id'), sourceLocale: body.sourceLocale, targetLocale: body.targetLocale, signal: context.req.raw.signal }
+        const target = { model: model.id, id: context.req.param('id'), sourceLocale: body.sourceLocale, targetLocale: body.targetLocale, signal: context.req.raw.signal, context: dashboardContext }
         const suggestion = mode === 'field' ? await runtime.translation.translateField({ ...target, field: body.field!, ...(body.overwrite === undefined ? {} : { overwrite: body.overwrite }) })
-          : mode === 'document' ? await runtime.translation.translateDocument({ ...target, ...(body.overwrite === undefined ? {} : { overwrite: body.overwrite }) })
-          : await runtime.translation.translateMissing(target)
+          : mode === 'document' ? await runtime.translation.translateDocument({ ...target, ...(body.overwrite === undefined ? {} : { overwrite: body.overwrite }), ...(body.fields === undefined ? {} : { fields: body.fields }) })
+          : await runtime.translation.translateMissing({ ...target, ...(body.fields === undefined ? {} : { fields: body.fields }) })
         return context.json({ contractVersion: 1, suggestion } satisfies ManagementTranslationResponse)
       } catch (error) { return handleError(context, error) }
     })
@@ -3662,14 +3716,19 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['mode', 'field', 'sourceLocale', 'targetLocale', 'overwrite'])
+      assertKeys(body, ['mode', 'field', 'fields', 'sourceLocale', 'targetLocale', 'overwrite'])
       if (body.overwrite !== undefined && typeof body.overwrite !== 'boolean') throw new OperationError('INVALID_OPERATION', 'overwrite must be a boolean.')
-      const target = { model: model.id, id: context.req.param('id'), sourceLocale: requiredString(body.sourceLocale, 'sourceLocale'), targetLocale: requiredString(body.targetLocale, 'targetLocale'), signal: context.req.raw.signal }
+      const target = { model: model.id, id: context.req.param('id'), sourceLocale: requiredString(body.sourceLocale, 'sourceLocale'), targetLocale: requiredString(body.targetLocale, 'targetLocale'), signal: context.req.raw.signal, context: dashboardContext }
       const overwrite = body.overwrite === true ? { overwrite: true } : {}
-      if (body.mode === 'field') return context.json(await runtime.translation.translateField({ ...target, field: requiredString(body.field, 'field'), ...overwrite }))
+      if (body.mode === 'field') {
+        if (body.fields !== undefined) throw new OperationError('INVALID_OPERATION', 'fields is only accepted for document or missing translation.')
+        return context.json(await runtime.translation.translateField({ ...target, field: requiredString(body.field, 'field'), ...overwrite }))
+      }
       if (body.field !== undefined) throw new OperationError('INVALID_OPERATION', 'field is only accepted for field translation.')
-      if (body.mode === 'document') return context.json(await runtime.translation.translateDocument({ ...target, ...overwrite }))
-      if (body.mode === 'missing' && body.overwrite === undefined) return context.json(await runtime.translation.translateMissing(target))
+      if (body.fields !== undefined && (!Array.isArray(body.fields) || !body.fields.every(item => typeof item === 'string'))) throw new OperationError('INVALID_OPERATION', 'fields must be an array of field names.')
+      const fields = body.fields === undefined ? {} : { fields: body.fields as string[] }
+      if (body.mode === 'document') return context.json(await runtime.translation.translateDocument({ ...target, ...overwrite, ...fields }))
+      if (body.mode === 'missing' && body.overwrite === undefined) return context.json(await runtime.translation.translateMissing({ ...target, ...fields }))
       throw new OperationError('INVALID_OPERATION', 'mode must be field, document or missing; missing does not accept overwrite.')
     } catch (error) { return handleError(context, error) }
   })

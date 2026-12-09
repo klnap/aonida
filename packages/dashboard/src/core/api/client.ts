@@ -1023,9 +1023,9 @@ export class DashboardClient {
   }
 
   /** Requests a suggestion. Nothing is saved; the caller decides what to apply. */
-  translate(model: string, id: string, input: { mode: 'field' | 'document' | 'missing'; field?: string; sourceLocale: string; targetLocale: string; overwrite?: boolean }): Promise<TranslationSuggestion> {
+  translate(model: string, id: string, input: { mode: 'field' | 'document' | 'missing'; field?: string; fields?: readonly string[]; sourceLocale: string; targetLocale: string; overwrite?: boolean }, signal?: AbortSignal): Promise<TranslationSuggestion> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/translate`, 'POST', input,
-      (value): value is TranslationSuggestion => isRecord(value) && isString(value.id) && Array.isArray(value.fields) && isRecord(value.values) && typeof value.targetExists === 'boolean')
+      (value): value is TranslationSuggestion => isRecord(value) && isString(value.id) && Array.isArray(value.fields) && isRecord(value.values) && typeof value.targetExists === 'boolean', {}, signal)
   }
 
   lifecycleAction(model: string, id: string, action: 'publish' | 'unpublish' | 'discard', input: { locale?: string; expectedVersion?: number; includeShared?: boolean; impactToken?: string }): Promise<DashboardDocumentResult> {
@@ -1144,8 +1144,8 @@ export class DashboardClient {
     return this.#mutation(path, method, body, isRedirectResponse)
   }
 
-  #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}): Promise<T> {
-    return this.#request(path, undefined, isResponse, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+  #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
+    return this.#request(path, signal, isResponse, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   }
 
   async #request<T>(path: string, signal: AbortSignal | undefined, isResponse: (value: unknown) => value is T, init: RequestInit = {}): Promise<T> {

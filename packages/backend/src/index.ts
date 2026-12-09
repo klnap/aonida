@@ -24,7 +24,7 @@ import { createContentAPI } from './content/index.js'
 import type { ContentAPI } from './content/index.js'
 import { backfillLegacyLocalization, createProjectAPI, effectiveModelLocales } from './localization.js'
 import { createConfigurationAPI } from './configuration.js'
-import { createTranslationAPI } from './translation.js'
+import { createTranslationAPI, validateTranslationConfig } from './translation.js'
 import { checkReadiness, collectDiagnostics } from './health.js'
 import type { Readiness, RuntimeDiagnostics } from './health.js'
 import type { Logger } from './logging.js'
@@ -57,14 +57,16 @@ function isEmptyNotification(value: unknown): value is Readonly<Record<string, n
   return isNotificationObject(value) && Object.keys(value).length === 0
 }
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
-export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
+export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationProvider, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
+export { deeplTranslationProvider, deterministicTranslationProvider } from './translation-providers.js'
+export type { DeepLTranslationOptions } from './translation-providers.js'
 export { principalActor } from './principal.js'
 export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from './record-access.js'
 export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from './record-access.js'
 export type { DelegatedPrincipal, HumanPrincipal, MachinePrincipal, RestrictedPrincipal, TrustedPrincipal } from './principal.js'
 export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions } from './authorization.js'
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission, PublishableFieldGrant, PublishableModelGrant, PublishableOperation, SecretFieldGrant } from './authorization.js'
-export { PermissionRegistry, authorizeModuleAccess, corePermissions } from './permissions.js'
+export { PermissionRegistry, authorizeModuleAccess, corePermissions, fieldPermissionId } from './permissions.js'
 export { createAccessManagementAPI } from './access-management.js'
 export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from './access-management.js'
 export type { ActiveAccessUser } from './database/types.js'
@@ -200,6 +202,7 @@ export interface Runtime {
 
 function compileRuntime(config: Omit<Config, 'database'>) {
   validateConfig(config)
+  validateTranslationConfig(config.translation)
   const orderedModules = resolveModules(config.modules)
   const jobNames = new Set<string>()
   for (const job of orderedModules.flatMap(module => module.jobs ?? [])) {
@@ -395,7 +398,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     richText,
     api,
     project,
-    translation: createTranslationAPI({ config: config.translation, schema, project, api }),
+    translation: createTranslationAPI({ config: config.translation, schema, project, api, richText, validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }),
     jobs,
     publicationSchedules: publicationScheduling.api,
     contentReleases: contentReleases.api,

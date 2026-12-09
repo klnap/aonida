@@ -58,6 +58,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       databaseUrl: url,
       baseURL: origin.origin,
       trustedOrigins: authConfig?.trustedOrigins ?? [origin.origin],
+      availablePermissions: cms.permissions.all().map(permission => permission.id),
       secret: authConfig?.secret ?? process.env.BETTER_AUTH_SECRET,
       production: options.production,
       logger,
