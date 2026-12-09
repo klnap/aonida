@@ -264,6 +264,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return { allowed: true }
     }
     if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument',
+      'getSingleton', 'saveSingleton',
       'getDocumentLocalization', 'getDocumentQuality', 'getDocumentLifecycle', 'listDocumentRevisions',
       'getDocumentRevision', 'restoreDocumentRevision', 'publishDocument', 'publishAllDocumentLocales',
       'unpublishDocument', 'discardDocumentDraft', 'trashDocument', 'restoreTrashedDocument', 'previewDocumentImpact',
@@ -280,6 +281,58 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const hasModelGrant = (action: string, corePermission: string) => authorizeHumanPermissions(principal, [corePermission, `model.${permissionSegment(model.id)}:${action}`], true)
     const requireAllFields = (action: 'read' | 'write') => roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, action)
+    if (operationId === 'getSingleton') {
+      if (!model.singleton) return { allowed: false, reason: 'Singleton access requires a singleton model.' }
+      const grant = hasModelGrant('read', rule.permission)
+      if (!grant.allowed) return grant
+      if (!requireAllFields('read')) return { allowed: false, reason: 'Reading a singleton requires read grants for every field.' }
+      if (model.localization !== 'none' && !canonicalLocale(url.searchParams.get('locale')) && url.searchParams.get('workspace') !== 'all') {
+        return { allowed: false, reason: 'Localized singleton reads require an explicit locale or all-locales workspace.' }
+      }
+      if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
+        !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
+        return { allowed: false, reason: 'Published singleton reads require publication access for this model.' }
+      }
+      if (model.localization !== 'none' && url.searchParams.get('locale')) {
+        const locale = canonicalLocale(url.searchParams.get('locale'))
+        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
+          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
+        }
+      }
+      return { allowed: true }
+    }
+    if (operationId === 'saveSingleton') {
+      if (!model.singleton) return { allowed: false, reason: 'Singleton writes require a singleton model.' }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A singleton write requires a data object.' }
+      const grant = hasModelGrant('update', rule.permission)
+      if (!grant.allowed) return grant
+      const scope = body.scope
+      if (model.localization === 'none' && (scope !== undefined || body.locale !== undefined)) {
+        return { allowed: false, reason: 'A nonlocalized singleton does not accept locale or scope overrides.' }
+      }
+      if (model.localization !== 'none' && scope !== undefined && scope !== 'localized' && scope !== 'shared') {
+        return { allowed: false, reason: 'Singleton writes require a valid shared or localized scope.' }
+      }
+      if ((scope === 'shared' && body.locale !== undefined) || (scope === 'localized' && !canonicalLocale(body.locale))) {
+        return { allowed: false, reason: 'Singleton write locale and scope do not match.' }
+      }
+      if (typeof body.locale === 'string') {
+        const locale = canonicalLocale(body.locale)
+        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
+          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
+        }
+      }
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        const localizedScope = scope === 'shared' ? false : scope === 'localized' ? true : model.localization === 'none' ? undefined : field?.localized
+        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
+          !authorizeRoleFieldWrite(model.id, field, value, principal.permissions, field.name, undefined, localizedScope)) {
+          return { allowed: false, reason: `The user cannot write the ${key} singleton field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
     if (operationId === 'getDocumentQuality' || operationId === 'getDocumentLifecycle' || operationId === 'listDocumentRevisions' ||
       operationId === 'getDocumentRevision' || operationId === 'restoreDocumentRevision' || operationId === 'publishDocument' ||
       operationId === 'publishAllDocumentLocales' || operationId === 'unpublishDocument' || operationId === 'discardDocumentDraft' ||
@@ -438,6 +491,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
           let roleMethod = context.req.method
+          if (requestUrl.pathname.endsWith('/singleton') && roleMethod === 'POST') roleMethod = 'PUT'
           if (requestUrl.pathname === '/api/admin/trash') rolePath = '/api/admin/management/v1/trash'
           if (requestUrl.pathname.endsWith('/integrity') && requestUrl.searchParams.get('view') === 'impact') rolePath = rolePath.replace(/\/integrity$/, '/impact')
           if (roleMethod === 'DELETE' && /\/documents\/[^/]+$/.test(requestUrl.pathname)) {
@@ -2744,7 +2798,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
 function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSchema, grants: readonly string[]): readonly DashboardModel[] {
   const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
   return schema.models.flatMap(model => {
-    if (model.singleton || model.upload || model.hierarchy ||
+    if (model.upload || model.hierarchy ||
       model.fields.some(field => !isRoleSupportedField(field)) || !roleCanReadRelationshipTargets(model.fields, schema.models, grants)) return []
     const modelSegment = permissionSegment(model.id)
     const canRead = (grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
