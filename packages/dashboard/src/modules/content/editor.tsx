@@ -80,6 +80,7 @@ import { FieldOptionalText } from '../../components/ui/field.js'
 import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText, SharedFieldIndicator } from './editorial-components.js'
 import { useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
+import type { JsonEditorSession } from './json-field-editor.js'
 import type { LayoutDefinition, LayoutEntry } from '../../core/layout/types.js'
 import { TableEditor, validateTableInput } from './table-editor.js'
 
@@ -110,6 +111,7 @@ function galleryAttachment(field: DashboardField): DashboardField | undefined {
 const RichTextFieldEditor = lazy(() => import('./rich-text-editor.js').then(module => ({ default: module.RichTextFieldEditor })))
 const IconFieldControl = lazy(() => import('./icon-field-control.js').then(module => ({ default: module.IconFieldControl })))
 const CodeFieldControl = lazy(() => import('./code-field-control.js').then(module => ({ default: module.CodeFieldControl })))
+const JsonFieldEditor = lazy(() => import('./json-field-editor.js').then(module => ({ default: module.JsonFieldEditor })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
 const ActiveEditorTab = createContext(true)
@@ -332,6 +334,8 @@ export function DocumentEditor(props: {
     translations: Object.fromEntries(props.workspace.locales.map((item, index) => [`l${index}`, item.values ?? {}])),
   } : documentData(recoveryModel, props.document), [recoveryModel, props.document.id, props.document.localeId, props.resetKey, isMultilingual])
   const form = useForm<FieldValues>({ defaultValues: initialValues, mode: 'onSubmit' })
+  const { errors: editorErrors } = useFormState({ control: form.control })
+  const invalidJsonPending = hasUnparsedField(editorErrors)
   const galleries = useRef(new Map<string, () => GalleryField>())
   const referenceGalleries = useRef(new Map<string, () => ReferenceGallery | undefined>())
   const prompt = useDashboardPrompt()
@@ -632,6 +636,12 @@ export function DocumentEditor(props: {
   const save = useCallback(async (data: EditorData): Promise<DashboardDocument> => {
     if (propsRef.current.readOnly || propsRef.current.canEdit === false) throw new DashboardMessageError('errors.methodUnavailable')
     if (conflictDetected.current) throw new DashboardMessageError('editor.document.conflictBeforeSave')
+    if (hasUnparsedField(form.formState.errors)) {
+      const error = new DashboardMessageError('editor.document.fixFieldsBeforeSave')
+      setState('failed')
+      setMessage({ kind: 'error', error })
+      throw error
+    }
     if (activeSave.current) {
       pending.current = structuredClone(data)
       await activeSave.current
@@ -760,8 +770,15 @@ export function DocumentEditor(props: {
       }
       unconfirmed.current = false
       if (mounted.current) {
-        setMessage(undefined)
-        setState(stable(form.getValues()) === saved.current ? 'saved' : 'dirty')
+        if (hasUnparsedField(form.formState.errors)) {
+          pending.current = undefined
+          const error = new DashboardMessageError('editor.document.fixFieldsBeforeSave')
+          setMessage({ kind: 'error', error })
+          setState('failed')
+        } else {
+          setMessage(undefined)
+          setState(stable(form.getValues()) === saved.current ? 'saved' : 'dirty')
+        }
       }
       return latestDocument.current
     })()
@@ -779,6 +796,7 @@ export function DocumentEditor(props: {
           },
         })
       }
+      if (hasUnparsedField(form.formState.errors)) pending.current = undefined
       if (pending.current) return save(form.getValues() as EditorData)
       return result
     } catch (error) {
@@ -793,7 +811,7 @@ export function DocumentEditor(props: {
         setFieldFailures(previous => new Map(previous).set(path, error))
         form.setError(path, { type: 'server' })
       }
-      pending.current ??= data
+      if (!hasUnparsedField(form.formState.errors)) pending.current ??= data
       throw error
     } finally {
       if (activeSave.current === operation) activeSave.current = null
@@ -826,6 +844,16 @@ export function DocumentEditor(props: {
       timer.current = window.setTimeout(() => { void save(form.getValues() as EditorData).catch(() => undefined) }, 1200)
     } })
   }, [editingDisabled, form, props.model.publishing, save])
+
+  useEffect(() => {
+    if (!invalidJsonPending) return
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = undefined
+    pending.current = undefined
+    const error = new DashboardMessageError('editor.document.fixFieldsBeforeSave')
+    setMessage({ kind: 'error', error })
+    setState('failed')
+  }, [invalidJsonPending])
 
   useEffect(() => {
     setRecoveryRecord(undefined)
@@ -2534,6 +2562,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const mounted = useRef(true)
   const actionEnabled = useRef(!disabled)
   const focusOpener = useRef<HTMLButtonElement>(null)
+  const jsonEditorSession = useRef<JsonEditorSession>({})
   actionEnabled.current = !disabled
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const repeatable = field.type === 'array' || field.type === 'blocks' || field.type === 'table'
@@ -2546,7 +2575,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
   const textDirection = field.localized && locale ? localeMetadata?.[locale]?.direction : undefined
   const restoreFocus = () => (actionOptions?.triggerRef ?? focusOpener).current?.focus({ preventScroll: true })
   const renderInFocus = (surface: ReactNode, wide = false) => focused ? <FieldFocusModal label={focusLabel} readOnly={disabled} wide={wide}
-    canClose={() => !fieldHasUnparsedInput()} onClose={() => setFocused(false)} restoreFocus={restoreFocus}>{surface}</FieldFocusModal> : surface
+    canClose={() => field.type === 'json' || !fieldHasUnparsedInput()} onClose={() => setFocused(false)} restoreFocus={restoreFocus}>{surface}</FieldFocusModal> : surface
   const paste = async () => {
     if (pasteInFlight.current || disabled) return
     const previous = structuredClone(getValues(name))
@@ -2602,7 +2631,7 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
     onCopyLink: copyFieldLink,
     onFocus: canFocus ? () => requestAnimationFrame(() => {
       if (!mounted.current) return
-      if (fieldHasUnparsedInput()) dashboardToast.error(uiMessage('validation.invalidJson'))
+      if (field.type !== 'json' && fieldHasUnparsedInput()) dashboardToast.error(uiMessage('validation.invalidJson'))
       else setFocused(true)
     }) : undefined,
     onCopyValue: !mixedGroup ? copy : undefined,
@@ -2848,13 +2877,16 @@ function FieldControl({ field, disabled: inheritedDisabled, modelId, client, loc
       </div>
     }} /> : field.type === 'primitiveList' ? <Controller control={control} name={name} render={({ field: input }) => <PrimitiveListInput value={input.value} itemType={field.itemType!} disabled={disabled}
       inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'tags' ? <Controller control={control} name={name} render={({ field: input }) => <TagListInput value={input.value} disabled={disabled}
-      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' || field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
+      inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' ? <Suspense fallback={<Text size="small" role="status" className="p-3 text-muted-foreground">{t('editor.json.editor.loading')}</Text>}>
+      <JsonFieldEditor name={name} label={label} disabled={disabled} expanded={insideFieldFocus} inputProps={a11y}
+        session={jsonEditorSession.current} onExpand={() => setFocused(true)} />
+    </Suspense> : field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonTextareaEditor name={name} disabled={disabled} inputProps={a11y} />
     : prefix || suffix ? <InputGroup>
       {prefix && <InputGroupAddon>{prefix}</InputGroupAddon>}
       <InputGroupInput {...scalarInputProps} />
       {suffix && <InputGroupAddon align="inline-end">{suffix}</InputGroupAddon>}
     </InputGroup> : <Input {...scalarInputProps} />)
-  return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
+  return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface, field.type === 'json')
 }
 
 function FieldMetadata({ field }: { field: DashboardField }) {
@@ -2882,7 +2914,7 @@ function resolveConditionPath(fieldName: string, reference: string): string {
   return parent ? `${parent}.${reference}` : reference
 }
 
-function JsonEditor({ name, disabled, inputProps }: {
+function JsonTextareaEditor({ name, disabled, inputProps }: {
   name: Path<FieldValues>
   disabled: boolean
   inputProps: Pick<ComponentProps<typeof Textarea>, 'id' | 'aria-invalid' | 'aria-required' | 'aria-describedby'>
