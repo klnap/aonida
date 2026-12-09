@@ -92,6 +92,35 @@ export interface CompileDashboardNavigationInput extends DashboardNavigationConf
   readonly extensions?: readonly DashboardExtension[]
 }
 
+/** Remove configured model links unavailable to this authenticated principal before validating navigation. */
+export function filterDashboardNavigationModels(
+  navigation: DashboardNavigation | undefined,
+  models: readonly DashboardModel[],
+): DashboardNavigation | undefined {
+  if (!navigation) return undefined
+  const available = new Set(models.map(model => model.id))
+  const keepDestination = (destination: DashboardDestinationRef | undefined): boolean =>
+    !destination || !('model' in destination) || available.has(destination.model)
+  const filterItems = (items: readonly DashboardNavigationItem[]): DashboardNavigationItem[] => items.flatMap(item => {
+    const destinationAvailable = keepDestination(item.destination)
+    const children = item.children ? filterItems(item.children) : undefined
+    if ((!item.destination || !destinationAvailable) && !children?.length) return []
+    const { destination: _destination, children: _children, ...rest } = item
+    return [{ ...rest, ...(item.destination && destinationAvailable ? { destination: item.destination } : {}), ...(children ? { children } : {}) }]
+  })
+
+  if ('items' in navigation && navigation.items) return { items: filterItems(navigation.items) }
+  if (!('sections' in navigation) || !navigation.sections) return navigation
+  const sections = navigation.sections.flatMap(section => {
+    const landing = keepDestination(section.landing) ? section.landing : undefined
+    const items = section.items ? filterItems(section.items) : undefined
+    if (!landing && !items?.length) return []
+    const { landing: _landing, ...rest } = section
+    return [{ ...rest, ...(landing ? { landing } : {}), ...(items ? { items } : {}) }]
+  })
+  return sections.length ? { sections } : undefined
+}
+
 const stableIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const maxDepth = 6
 const maxItems = 256

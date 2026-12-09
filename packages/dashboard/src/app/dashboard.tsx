@@ -89,7 +89,7 @@ import { ContentCalendar } from '../modules/content/content-calendar.js'
 import { NotificationInboxPage, NotificationBell } from '../modules/notifications/notifications.js'
 
 import { dashboardBasePath, dashboardMediaId, dashboardRoutes, parseDashboardMediaId } from '../core/navigation/dashboard-routes.js'
-import { compileDashboardNavigation, dashboardDestinationKey } from '../core/navigation/dashboard-navigation.js'
+import { compileDashboardNavigation, dashboardDestinationKey, filterDashboardNavigationModels } from '../core/navigation/dashboard-navigation.js'
 import type { DashboardDestinationRef, DashboardNavigation, DashboardPage } from '../core/navigation/dashboard-navigation.js'
 import { NavigationRail, NavigationTree, navigateOnPlainClick } from '../layouts/navigation-tree.js'
 import { Sidebar as DashboardSidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator } from '../components/ui/sidebar.js'
@@ -340,9 +340,12 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
   const pages = useMemo(() => [...configuration.pages, contentCalendarPage, settingsPage, accessPage, teamsPage, apiKeysPage, jobsPage, schedulesPage, schedulingSettingsPage, publicationSchedulesPage, contentReleasesPage, accountPage, inboxPage], [configuration.pages])
+  const navigation = useMemo(() => bootstrap.data?.administrator === false
+    ? filterDashboardNavigationModels(configuration.navigation, models ?? [])
+    : configuration.navigation, [bootstrap.data?.administrator, configuration.navigation, models])
   const registry = useMemo(() => models ? compileDashboardNavigation({
-    models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
-  }) : null, [models, extensions, pages, configuration.home, configuration.navigation])
+    models, extensions, pages, home: configuration.home, navigation,
+  }) : null, [models, extensions, pages, configuration.home, navigation])
   const moduleIds = bootstrap.data?.dashboardModules
   const allowed = useMemo(() => (moduleIds ?? []).flatMap(id => {
     const extension = extensions.find(item => item.id === id)
