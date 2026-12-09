@@ -72,7 +72,7 @@ export async function visibleNotificationResources(options: {
         const target = targetMap.get(`${resource.threadId}:${resource.commentId}`)
         if (!target || target.model !== group.model.id || target.id !== resource.id ||
             !resource.anchor || commentAnchorKey(resource.anchor) !== commentAnchorKey(target.anchor) ||
-            (target.anchor.scope === 'localized' ? target.anchor.locale !== resource.locale : resource.locale !== undefined) ||
+            (target.anchor.scope === 'localized' && target.anchor.locale !== resource.locale) ||
             !canReadCommentAnchor(principal, group.model, target.anchor)) continue
         const subject = { model: group.model.id, id: target.id, stage: group.stage }
         if (!await comments!.allows(subject, 'read', documentAnchor) || !await comments!.allows(subject, 'read', target.anchor)) continue

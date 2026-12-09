@@ -14,6 +14,7 @@ export const documentAnchor = { scope: 'document' } as const
 const fieldLabel = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, char => char.toUpperCase())
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
+const nativeActorId = (id: string) => id.includes(':') ? id : `user:${id}`
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 const invalid = (message: string, errorReason?: import('@aonida/backend').OperationErrorReason): never => {
@@ -116,10 +117,11 @@ async function parseContent(value: unknown, people: () => Promise<readonly Comme
     } else if (item?.type === 'mention' && typeof item.id === 'string' && item.id.length <= 160 &&
       Object.keys(item).every(key => ['type', 'id', 'label'].includes(key))) {
       recipients ??= new Map((await people()).map(person => [person.id, person.name]))
-      const label = recipients.get(item.id)
+      const id = recipients.has(item.id) ? item.id : nativeActorId(item.id)
+      const label = recipients.get(id)
       if (!label) return invalid('This mention is no longer available.', 'commentMentionUnavailable')
       size += label.length + 1
-      result.push({ type: 'mention', id: item.id, label })
+      result.push({ type: 'mention', id, label })
     } else return invalid('Comments support only text and verified mentions.', 'commentContentUnsupported')
     if (size > 4000) return invalid('Enter a comment of up to 4,000 characters.', 'commentLength')
   }
@@ -136,16 +138,19 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
   if (!database?.documents.comments) return denied()
   const action = body === undefined ? 'read' : 'write'
   if (action === 'write' && subject.stage === 'published') return denied()
-  const notify = async (tx: DatabaseTransaction, type: 'comment.mentioned' | 'comment.reply', recipients: readonly string[], entry: CommentEntry, threadId: string, anchor: CommentAnchor) => {
-    const unique = [...new Set(recipients)].filter(id => id !== access.actor.id && id.startsWith('user:'))
-    if (!unique.length) return
-    await runtime.notifications.send({
-      type, recipients: unique, actorId: access.actor.id,
-      data: {},
-      resource: { kind: 'document.comment', model: subject.model, id: subject.id, stage: subject.stage,
-        ...(anchor.scope === 'localized' ? { locale: anchor.locale } : {}), threadId, commentId: entry.id, anchor },
-      idempotencyKey: `${entry.id}:${type}`,
-    }, { transaction: tx })
+  const notify = async (tx: DatabaseTransaction, type: 'comment.mentioned' | 'comment.reply', recipients: readonly string[], entry: CommentEntry, threadId: string, anchor: CommentAnchor, locale?: string) => {
+    // Older discussions can contain directory IDs recorded before the actor namespace was applied.
+    const unique = [...new Set(recipients.map(nativeActorId))]
+      .filter(id => id !== nativeActorId(access.actor.id) && /^user:[A-Za-z0-9_-]{1,128}$/.test(id))
+    for (let offset = 0; offset < unique.length; offset += 100) {
+      await runtime.notifications.send({
+        type, recipients: unique.slice(offset, offset + 100), actorId: access.actor.id,
+        data: {},
+        resource: { kind: 'document.comment', model: subject.model, id: subject.id, stage: subject.stage,
+          ...(locale ? { locale } : {}), threadId, commentId: entry.id, anchor },
+        idempotencyKey: `${entry.id}:${type}`,
+      }, { transaction: tx })
+    }
   }
   return runtime.api.transaction(async (api, db) => {
     const store = db.comments
@@ -178,12 +183,13 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
       // Working placeholders can discuss top-level fields before a locale is created.
       return { ...found, valid: found.valid && (subject.stage === 'draft' || data !== undefined) }
     }
+    const localeOf = (anchor: CommentAnchor) => model.localization === 'none' ? undefined
+      : (anchor.scope === 'localized' ? anchor.locale : query.get('locale') ?? localization?.defaultLocale) ?? undefined
     const readableByLocale = new Map<string | undefined, Promise<boolean>>()
     const allows = async (intent: Action, anchor: CommentAnchor) => {
       if (!await access.allows(subject, intent, anchor)) return false
-      const locale = anchor.scope === 'localized' ? anchor.locale : query.get('locale') ?? localization?.defaultLocale
-      if (model.localization !== 'none' && (!locale || !locales.includes(locale))) return false
-      const key = model.localization !== 'none' ? locale ?? undefined : undefined
+      const key = localeOf(anchor)
+      if (model.localization !== 'none' && (!key || !locales.includes(key))) return false
       let readable = readableByLocale.get(key)
       if (!readable) {
         readable = api.assertRecordAccess({ ...subject, operation: 'read', ...(key ? { locale: key, allowMissingLocale: true } : {}), context: operationContext })
@@ -303,7 +309,7 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
           }
         }
         await store.create({ ...subject, threadId, anchor, root: entry })
-        await notify(db, 'comment.mentioned', content.flatMap(part => part.type === 'mention' ? [part.id] : []), entry, threadId, anchor)
+        await notify(db, 'comment.mentioned', content.flatMap(part => part.type === 'mention' ? [part.id] : []), entry, threadId, anchor, localeOf(anchor))
         return { ok: true, threadId, commentId: entry.id }
       }
       let replyToCommentId: string | undefined
@@ -320,9 +326,9 @@ export function discussion(runtime: Runtime, access: CommentAccess | undefined, 
         if (thread.resolvedAt) return conflict()
         await store.reply(thread.id, entry)
         const mentioned = [...new Set(content.flatMap(part => part.type === 'mention' ? [part.id] : []))]
-        await notify(db, 'comment.mentioned', mentioned, entry, thread.id, thread.anchor)
-        const participants = (await store.participants(thread.id)).filter(id => !mentioned.includes(id))
-        await notify(db, 'comment.reply', participants, entry, thread.id, thread.anchor)
+        await notify(db, 'comment.mentioned', mentioned, entry, thread.id, thread.anchor, localeOf(thread.anchor))
+        const participants = (await store.participants(thread.id)).filter(id => !mentioned.includes(nativeActorId(id)))
+        await notify(db, 'comment.reply', participants, entry, thread.id, thread.anchor, localeOf(thread.anchor))
         return { ok: true, threadId: thread.id, commentId: entry.id }
       } else if (thread && intent === 'edit') {
         const { commentId, version } = body

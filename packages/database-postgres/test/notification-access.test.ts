@@ -26,14 +26,17 @@ test('notification routes apply current document, locale, comment and team grant
       database: postgres({ url, maxConnections: 2 }),
     })
     const authentication = {
-      principal: async () => ({ status: 'forbidden' }),
+      principal: async (request: Request) => request.headers.get('x-fixture-user') === 'inbox-owner'
+        ? { status: 'ok', principal: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', administrator: true, permissions: [] }, setCookies: [] }
+        : { status: 'forbidden' },
       sessionIdentity: async (request: Request) => {
         const id = request.headers.get('x-fixture-user') ?? 'inbox-user'
         return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
       },
     } as AdminAuthentication
-    const app = createAdminAPI(runtime, { authentication, comments: (_request, principal) => ({
-      actor: { id: principal.id, name: principal.name }, allows: () => true, mentionable: async () => [],
+    const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true, comments: (_request, principal) => ({
+      actor: { id: principal.id, name: principal.name }, allows: () => true,
+      mentionable: async () => (await runtime.accessManagement.lookupActiveUsers()).map(user => ({ id: `user:${user.id}`, name: user.name })),
     }) })
     const request = (path = '', body?: object, user = 'inbox-user') => app.request(`http://localhost/api/admin/notifications${path}`, {
       headers: { host: 'localhost', 'x-fixture-user': user, ...(body ? { origin: 'http://localhost', 'content-type': 'application/json' } : {}) },
@@ -106,6 +109,19 @@ test('notification routes apply current document, locale, comment and team grant
       expect((await page('?unread=true')).unreadCount).toBe(2)
       expect(await (await request('/read-state', { action: 'allRead' })).json()).toEqual({ changed: 2 })
       expect((await page('?unread=true')).items).toEqual([])
+
+      const commentUrl = `http://localhost/api/admin/models/categories/documents/${shown.id}/comments?stage=draft&locale=en`
+      const post = await app.request(commentUrl, {
+        method: 'POST', headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json', 'x-fixture-user': 'inbox-owner' },
+        body: JSON.stringify({ action: 'create', anchor: { scope: 'document' }, content: [{ type: 'mention', id: 'user:inbox-user' }] }),
+      })
+      expect(post.status).toBe(200)
+      const posted = await post.json() as { threadId: string; commentId: string }
+      const mention = await page('?type=comment.mentioned')
+      expect(mention).toMatchObject({ unreadCount: 1, items: [{ resource: { threadId: posted.threadId, commentId: posted.commentId, kind: 'document.comment', locale: 'en' } }] })
+      const discussion = await app.request(`${commentUrl}&view=thread&thread=${posted.threadId}`, { headers: { host: 'localhost' } })
+      expect(discussion.status).toBe(200)
+
       await sql`UPDATE cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
       expect((await request()).status).toBe(403)
     } finally { await runtime.close() }

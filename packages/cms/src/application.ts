@@ -95,7 +95,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
         return {
           actor,
           allows: (_subject, action) => action === 'read' || allowWrites,
-          mentionable: async (_subject, _anchor, query) => (await cms.accessManagement.lookupActiveUsers({ ...(query ? { query } : {}), limit: 100 })).map(user => ({ id: user.id, name: user.name })),
+          mentionable: async (_subject, _anchor, query) => (await cms.accessManagement.lookupActiveUsers({ ...(query ? { query } : {}), limit: 100 })).map(user => ({ id: `user:${user.id}`, name: user.name })),
         }
       },
     })
