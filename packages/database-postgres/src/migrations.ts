@@ -11,6 +11,7 @@ import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
+import { orderableRootStatements, orderableSchemaStatements, orderingGlobalEnabledStatement, orderingOrderIndexStatement, orderingScopeVersionSeedsStatement, orderingScopeVersionsStatement, orderingSourcesStatement } from './orderable-schema.js'
 
 /**
  * Migration history. Every application owns a folder of immutable history:
@@ -238,19 +239,41 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     const diff = await orm.schema.getUpdateSchemaMigrationSQL({ wrap: false, safe: true, dropTables: false })
     const split = (text: string) => text.split(/;\s*\n/).map(statement => statement.trim().replace(/;$/, '')).filter(Boolean)
     const hierarchical = options.schema.models.filter(entry => entry.model.hierarchy)
-    if (!hierarchical.length) return split(diff.up)
+    const orderable = options.schema.models.filter(entry => entry.model.orderable)
+    if (!hierarchical.length && !orderable.length) return split(diff.up)
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT
-      to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS settings,
-      to_regclass('public.cms_hierarchy_nodes') IS NOT NULL AS nodes`)
-    if (!existing || existing.settings !== existing.nodes) {
-      throw new MigrationHistoryError('Hierarchy storage is incomplete. Resolve the existing hierarchy migration before generating another migration.')
+      to_regclass('public.cms_hierarchy_settings') IS NOT NULL AS hierarchy_settings,
+      to_regclass('public.cms_hierarchy_nodes') IS NOT NULL AS hierarchy_nodes,
+      to_regclass('public.cms_ordering_rankings') IS NOT NULL AS ordering_rankings,
+      to_regclass('public.cms_ordering_positions') IS NOT NULL AS ordering_positions,
+      to_regclass('public.cms_ordering_scope_versions') IS NOT NULL AS ordering_scope_versions,
+      to_regclass('public.cms_ordering_sources') IS NOT NULL AS ordering_sources,
+      to_regclass('public.cms_ordering_positions_order_c') IS NOT NULL AS ordering_order_index`)
+    if (!existing || existing.hierarchy_settings !== existing.hierarchy_nodes || existing.ordering_rankings !== existing.ordering_positions ||
+        existing.ordering_scope_versions && !existing.ordering_rankings || existing.ordering_sources && !existing.ordering_rankings) {
+      throw new MigrationHistoryError('Hierarchy or ordering storage is incomplete. Resolve the existing adapter migration before generating another migration.')
     }
-    const configured = existing.settings
+    const configured = existing.hierarchy_settings
       ? new Set((await db.execute(sql`SELECT model FROM cms_hierarchy_settings`)).map(row => String(row.model)))
       : new Set<string>()
-    const roots = hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements)
-    return [...(existing.settings ? [] : hierarchySchemaStatements), ...split(diff.up), ...roots]
+    const orderingConfigured = existing.ordering_rankings
+      ? new Set((await db.execute(sql`SELECT model FROM cms_ordering_rankings WHERE source = 'global' AND context_id = ''`)).map(row => String(row.model)))
+      : new Set<string>()
+    const roots = [
+      ...hierarchical.filter(entry => !configured.has(entry.model.id)).flatMap(hierarchyRootStatements),
+      ...orderable.filter(entry => !orderingConfigured.has(entry.model.id)).flatMap(orderableRootStatements),
+    ]
+    const orderingSchema = !existing.ordering_rankings && orderable.length
+      ? orderableSchemaStatements
+      : existing.ordering_rankings && !existing.ordering_scope_versions
+        ? [orderingGlobalEnabledStatement, orderingScopeVersionsStatement, orderingScopeVersionSeedsStatement, ...(existing.ordering_sources ? [] : [orderingSourcesStatement]), ...(existing.ordering_order_index ? [] : [orderingOrderIndexStatement])]
+        : existing.ordering_rankings && !existing.ordering_sources
+          ? [orderingGlobalEnabledStatement, orderingSourcesStatement, ...(existing.ordering_order_index ? [] : [orderingOrderIndexStatement])]
+        : existing.ordering_rankings ? [orderingGlobalEnabledStatement, ...(existing.ordering_order_index ? [] : [orderingOrderIndexStatement])]
+        : []
+    return [...(!existing.hierarchy_settings && hierarchical.length ? hierarchySchemaStatements : []),
+      ...orderingSchema, ...split(diff.up), ...roots]
   } finally { await orm.close() }
 }
 

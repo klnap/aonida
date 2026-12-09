@@ -160,9 +160,20 @@ type Reader<S extends ContentSchemaDefinition, N extends S['models'][number]['id
 type Filtered<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = {
   readonly where?: Where<S, N>
 } & (Model<S, N> extends { search: true } ? { readonly search?: string } : { readonly search?: never })
-type Listing<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = {
-  readonly sort?: Sort<Model<S, N>['fields']>
-} & ({ readonly pagination?: Page; readonly search?: string } |
+type IncomingSources<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = S['models'][number] extends infer M
+  ? M extends { id: infer I extends string; fields: infer F extends Fields }
+    ? Extract<F[number], { type: 'relationship'; relationTo: N }> extends infer R
+      ? R extends { name: infer Name extends string } ? `${I}.${Name}` : never : never
+    : never
+  : never
+type Ranking<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = Model<S, N> extends { orderable: true }
+  ? { readonly scope: 'global' } | { readonly scope: 'context'; readonly relationship: Extract<Model<S, N>['fields'][number], { type: 'relationship' }>['name'] | IncomingSources<S, N>; readonly contextId: string }
+  : never
+type SortOrRanking<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> =
+  | { readonly sort: Sort<Model<S, N>['fields']>; readonly order?: never }
+  | { readonly order: Ranking<S, N>; readonly sort?: never }
+  | { readonly sort?: never; readonly order?: never }
+type Listing<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = SortOrRanking<S, N> & ({ readonly pagination?: Page; readonly search?: string } |
   (S['cursor'] extends true ? { readonly pagination: Cursor; readonly search?: never } : never))
 
 type CollectionOperation = 'find' | 'findOne' | 'findById' | 'count'

@@ -341,7 +341,52 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     const root = scope(input.model)
     const from = source(root, input.locale, input.draft)
     const id = sql`(${qualified(root.name, 'logical_id')} COLLATE "C")`
+    let rankingScope: string | undefined
+    let rankingJoin: SQL = sql``
+    let rankingMembership: SQL | undefined
+    if (input.order) {
+      const sourceId = input.order.scope === 'global' ? 'global' : input.order.relationship
+      const contextId = input.order.scope === 'global' ? '' : input.order.contextId
+      const [ranking] = await execute(sql`SELECT r.mode, r.enabled, s.enabled AS source_enabled
+        FROM cms_ordering_rankings r LEFT JOIN cms_ordering_sources s ON s.model = r.model AND s.source = r.source
+        WHERE r.model = ${input.model.id} AND r.source = ${sourceId} AND r.context_id = ${contextId}`)
+      if (!ranking || ranking.enabled !== true || input.order.scope === 'context' && ranking.source_enabled !== true) {
+        throw new ContentError(400, 'INVALID_ORDER', 'The requested ranking is unavailable.')
+      }
+      rankingScope = ranking.mode === 'global' ? '' : input.locale ?? ''
+      // Membership is authoritative in the source relationship. Rank rows can lag a newly-created document until
+      // the organizer synchronizes that scope, so retain members without a rank and place them deterministically last.
+      rankingJoin = sql`LEFT JOIN cms_ordering_positions order_position ON order_position.model = ${input.model.id}
+        AND order_position.source = ${sourceId} AND order_position.context_id = ${contextId}
+        AND order_position.locale = ${rankingScope} AND order_position.document_id = ${id}`
+      if (input.order.scope === 'context') {
+        const [direction, sourceModelId, ...sourcePath] = sourceId.split(':')
+        const relationshipModel = models.get(sourceModelId!)
+        const fieldPath = sourcePath.join(':')
+        const relationshipField = relationshipModel?.model.fields.find(field => field.type === 'relationship' && field.path === fieldPath)
+        if (!relationshipModel?.model.contentPublic || !relationshipField || !relationshipField.content?.public ||
+          direction === 'out' && (sourceModelId !== input.model.id || !relationshipField.relationTo) ||
+          direction === 'in' && relationshipField.relationTo !== input.model.id || !['out', 'in'].includes(direction ?? '')) {
+          throw new ContentError(400, 'INVALID_ORDER', 'The requested ranking is unavailable.')
+        }
+        const contextModelId = direction === 'out' ? relationshipField.relationTo! : sourceModelId!
+        const contextModel = models.get(contextModelId)
+        if (!contextModel?.model.contentPublic) throw new ContentError(400, 'INVALID_ORDER', 'The requested ranking is unavailable.')
+        const contextScope = scope(contextModel.model)
+        const contextRows = source(contextScope, input.locale, input.draft)
+        const edge = nextAlias()
+        const membership = direction === 'out'
+          ? sql`EXISTS (SELECT 1 FROM LATERAL (${relation(root, relationshipField)}) AS ${sql.identifier(edge)}
+              JOIN ${contextRows} ON ${qualified(contextScope.name, 'logical_id')} = ${qualified(edge, 'id')}
+              WHERE ${qualified(contextScope.name, 'logical_id')} = ${contextId})`
+          : sql`EXISTS (SELECT 1 FROM ${contextRows}
+              JOIN LATERAL (${relation(contextScope, relationshipField)}) AS ${sql.identifier(edge)} ON ${qualified(edge, 'id')} = ${id}
+              WHERE ${qualified(contextScope.name, 'logical_id')} = ${contextId})`
+        rankingMembership = membership
+      }
+    }
     const filters = [
+      ...(rankingMembership ? [rankingMembership] : []),
       ...(input.id ? [sql`${id} = ${input.id}`] : []),
       ...(input.where ? [predicate(root, input.where, input)] : []),
     ]
@@ -352,7 +397,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
       ...(input.locale ? { locale: input.locale } : {}), query: input.search,
       stage: input.model.publishing ? 'published' : 'draft', candidates,
     }) : undefined
-    const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id = ${id}` : from
+    const joined = search ? sql`${candidates} AS ${sql.identifier(root.name)} JOIN (${search}) AS matched ON matched.document_id = ${id} ${rankingJoin}` : sql`${from} ${rankingJoin}`
     const searchCte = search ? sql`${candidates} AS NOT MATERIALIZED (${eligible}), ` : sql``
     const eligibility = search ? [] : filters
     const page = input.pagination
@@ -365,6 +410,7 @@ export function postgresContentSession(db: Executor, schema: PostgresSchema, con
     }
     if (input.operation === 'count') return { rows: [], ...(total === undefined ? {} : { total }) }
     const values = input.sort.map(sort => ({ value: sortValue(root, sort, input), direction: sort.direction }))
+    if (input.order) values.push({ value: sql`order_position.rank`, direction: 'asc' as const })
     if (search && !input.sort.length) values.push({ value: sql`matched.score`, direction: 'desc' })
     if (!input.sort.some(sort => sort.path.join('.') === 'id')) values.push({ value: id, direction: 'asc' })
     const limit = input.operation === 'find' ? (page?.limit ?? 20) + 1 : input.operation === 'findOne' ? 2 : 1

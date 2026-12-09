@@ -364,7 +364,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const hierarchy = hierarchyQuery.data
   const needsHierarchyLocale = allLocales && hierarchy?.mode === 'per-locale'
   const canManageHierarchy = model.hierarchy && mutationsAllowed
-  const canOrganize = canManageHierarchy && stage === 'draft'
+  const canOrganize = (canManageHierarchy || model.orderable && mutationsAllowed) && stage === 'draft'
   const hierarchyScope = hierarchy && <HierarchyScope mode={hierarchy.mode} locale={allLocales ? undefined : locale} metadata={localeMetadata} />
   const remembered = useMemo(() => persistSelection ? readSelection(selectionKey) : {}, [selectionKey, persistSelection])
   const [selectionState, setSelectionState] = useState(() => ({ key: selectionKey, ids: remembered }))
@@ -431,7 +431,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       } else void queryClient.invalidateQueries({ queryKey: ['dashboard', 'integrity'] })
     }
   }
-  const manual = Boolean(model.manualOrderField && sort === model.manualOrderField)
+  const manual = Boolean(!model.orderable && model.manualOrderField && sort === model.manualOrderField)
   const orderScope = manual && writable && !staleRows && !listError && !query && !Object.keys(filters).length && !searchState.filterExpression?.length && !searchState.translation && !searchState.publication
     && (model.localization === 'none' || allLocales) && result.page === 1 && result.totalDocs === result.docs.length && !refreshing
   const ranks = orderScope && model.manualOrderField ? result.docs.map(row => row[model.manualOrderField!]) : []
@@ -739,8 +739,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     <ToggleGroupItem type="button" value="table"><Icon icon={icons.editor.table} />{t('hierarchy.table')}</ToggleGroupItem>
     <ToggleGroupItem type="button" value="tree"><Icon icon={icons.content.tree} />{t('hierarchy.tree')}</ToggleGroupItem>
   </ToggleGroup>
+  const organizeLabel = t('hierarchy.organizeAction')
   const organizeAction = canOrganize && <Button id="collection-organize-trigger" type="button" size="sm" variant="secondary" onClick={onOrganize}
-    disabled={!hierarchy || needsHierarchyLocale}><Icon icon={icons.action.configure} />{t('hierarchy.organizeAction')}</Button>
+    disabled={Boolean(model.hierarchy && (!hierarchy || needsHierarchyLocale))}><Icon icon={icons.action.configure} />{organizeLabel}</Button>
   const toolbarControls = new Map<string, ReactNode>([
     ['views', <span key="views">{savedViews}</span>],
     ['columns', <span key="columns">{columnMenu}</span>],
@@ -755,8 +756,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   ].filter(field => !visibleSorts.has(field.id))
   const sortingByOtherField = otherSorts.some(field => field.id === sorting.id)
   const customizeLayout = !hierarchyView && collectionLayout.available
-  const hasCollectionActions = customizeLayout || model.hierarchy || showTrash || workspaceActions.length > 0 ||
-    !hierarchyView && (canEditCells || canReplace || writable && model.manualOrderField || otherSorts.length > 0)
+  const hasCollectionActions = customizeLayout || model.hierarchy || model.orderable || showTrash || workspaceActions.length > 0 ||
+    !hierarchyView && (canEditCells || canReplace || writable && model.manualOrderField && !model.orderable || otherSorts.length > 0)
   const titleActions = hasCollectionActions && <DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton ref={actionsTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
@@ -771,7 +772,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       {model.hierarchy && <DropdownMenu.Item disabled={!canManageHierarchy || !hierarchy} onSelect={() => setHierarchySettings(true)}>
         <Icon icon={icons.navigation.settings} />{t('hierarchy.settings.title')}
       </DropdownMenu.Item>}
-      {!hierarchyView && writable && model.manualOrderField && <DropdownMenu.Item disabled={actionBlocked}
+      {!hierarchyView && writable && model.manualOrderField && !model.orderable && <DropdownMenu.Item disabled={actionBlocked}
         onSelect={() => onSort(manual ? '-updatedAt' : model.manualOrderField!)}>
         <Icon icon={icons.control.sort} /> {manual ? t('collections.actions.sortUpdated') : t('collections.actions.manualOrder')}
       </DropdownMenu.Item>}

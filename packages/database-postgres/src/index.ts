@@ -21,6 +21,7 @@ import type { Database, Executor, SQL } from './orm/index.js'
 import { ContentError, OperationError, canonicalLocaleCode, effectiveModelLocales, prepareContentLocale, createArrayItemId, createBlockInstanceId, isDocumentId } from '@aonida/backend'
 import { postgresContentSession } from './content.js'
 import { postgresHierarchy, validateAssignmentsAfterMove, validatePostgresPaths } from './hierarchy.js'
+import { postgresOrderable } from './orderable.js'
 import { editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
 import type {
   CompiledField,
@@ -81,6 +82,7 @@ export { postgresDatabase as postgres }
 export { compilePostgresSchema }
 
 type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
+type OrderingAtomic = <T>(callback: (executor: Executor, appendOutbox: (events: readonly import('@aonida/backend/database').OutboxEvent[]) => Promise<void>) => Promise<T>) => Promise<T>
 type Scope = 'document' | 'localized'
 
 function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
@@ -96,11 +98,16 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
   const localization = makeLocalization(observeQueries(db, options.onQuery), models)
   const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
   const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const ordering = postgresOrderable(observeQueries(db, options.onQuery), models,
+    callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
+      ? outbox.append(query => transaction.execute(query), events)
+      : Promise.resolve())), outbox?.source)
   return {
     id: 'postgres',
     capabilities,
     documents,
     hierarchy,
+    ordering,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     operations: {
@@ -163,7 +170,9 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
           const build = (tx: Database): DatabaseTransaction => {
             const executor = observeQueries(tx, options.onQuery)
             return {
-              ...makeOperations(executor, models, operation => operation(executor)),
+              ...makeOperations(executor, models, operation => operation(executor), events => outbox
+                ? outbox.append(query => executor.execute(query), events)
+                : Promise.resolve()),
               ...(outbox ? { outbox: {
                 source: outbox.source,
                 read: async deadline => {
@@ -475,11 +484,13 @@ function errorCode(error: unknown): string | undefined {
   return isRecord(error.cause) && typeof error.cause.code === 'string' ? error.cause.code : undefined
 }
 
-function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic): DatabaseConnectionContext {
+function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
+  appendOutbox: (events: readonly import('@aonida/backend/database').OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
   const localization = makeLocalization(executor, models)
   const media = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(executor, models, extractData) : undefined
   return {
     hierarchy: postgresHierarchy(executor, models, atomic),
+    ordering: postgresOrderable(executor, models, callback => atomic(transaction => callback(transaction, appendOutbox))),
     localization,
     ...(media ? { media: media.operations } : {}),
     comments: postgresComments(executor),
@@ -754,7 +765,22 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         assertTypeId(input.id, 'doc')
         const model = getModel(models, input.model)
         const result = await transaction.execute(sql`DELETE FROM ${sql.identifier(model.document.name)} WHERE ${sql.identifier('id')} = ${input.id} RETURNING ${sql.identifier('id')}`)
-        return rowsOf(result).length > 0
+        const deleted = rowsOf(result).length > 0
+        if (deleted && model.model.orderable) await transaction.execute(sql`WITH removed AS (
+            DELETE FROM cms_ordering_positions WHERE model = ${input.model} AND document_id = ${input.id}
+            RETURNING model, source, context_id, locale
+          ) UPDATE cms_ordering_scope_versions v SET version = v.version + 1
+            FROM (SELECT DISTINCT model, source, context_id, locale FROM removed) r
+            WHERE v.model = r.model AND v.source = r.source AND v.context_id = r.context_id AND v.locale = r.locale`)
+        if (deleted && [...models.values()].some(entry => entry.model.orderable)) {
+          await transaction.execute(sql`DELETE FROM cms_ordering_positions p USING cms_ordering_sources s
+            WHERE s.context_model = ${input.model} AND p.model = s.model AND p.source = s.source AND p.context_id = ${input.id}`)
+          await transaction.execute(sql`DELETE FROM cms_ordering_scope_versions v USING cms_ordering_sources s
+            WHERE s.context_model = ${input.model} AND v.model = s.model AND v.source = s.source AND v.context_id = ${input.id}`)
+          await transaction.execute(sql`DELETE FROM cms_ordering_rankings r USING cms_ordering_sources s
+            WHERE s.context_model = ${input.model} AND r.model = s.model AND r.source = s.source AND r.context_id = ${input.id}`)
+        }
+        return deleted
       }))
     },
     async deleteLocalizedDocument(input) {
@@ -766,7 +792,16 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         await registry.lockLocale(input.locale, false)
         await assertLocale(registry, input.locale)
         const result = await transaction.execute(sql`DELETE FROM ${sql.identifier(table.name)} WHERE ${sql.identifier('parent_id')} = ${input.parentId} AND ${sql.identifier('locale')} = ${input.locale} RETURNING ${sql.identifier('id')}`)
-        return rowsOf(result).length > 0
+        const deleted = rowsOf(result).length > 0
+        if (deleted && model.model.orderable) await transaction.execute(sql`WITH removed AS (
+            DELETE FROM cms_ordering_positions p USING cms_ordering_rankings r
+            WHERE p.model = ${input.model} AND p.document_id = ${input.parentId} AND p.locale = ${input.locale}
+              AND r.model = p.model AND r.source = p.source AND r.context_id = p.context_id AND r.mode = 'per-locale'
+            RETURNING p.model, p.source, p.context_id, p.locale
+          ) UPDATE cms_ordering_scope_versions v SET version = v.version + 1
+            FROM (SELECT DISTINCT model, source, context_id, locale FROM removed) r
+            WHERE v.model = r.model AND v.source = r.source AND v.context_id = r.context_id AND v.locale = r.locale`)
+        return deleted
       }))
     },
     async lockLifecycleDocument(input) {

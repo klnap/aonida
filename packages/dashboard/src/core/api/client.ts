@@ -20,6 +20,7 @@ import type { ModelLocalePolicy } from '@aonida/backend/browser'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/backend/browser'
 import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@aonida/backend/dashboard-contract'
 import type { HierarchySnapshot } from '@aonida/backend/dashboard-contract'
+import type { OrderingContext, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from '@aonida/backend/browser'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/backend/browser'
 import { isDocumentId } from '@aonida/backend/browser'
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
@@ -329,6 +330,41 @@ export class DashboardClient {
 
   setHierarchyMode(model: string, input: { expectedVersion: number; mode: 'global' | 'per-locale'; referenceLocale?: string; locale?: string }): Promise<HierarchySnapshot> {
     return this.#mutation(`/models/${encodeURIComponent(model)}/hierarchy/mode`, 'PUT', input, isHierarchySnapshot)
+  }
+
+  ordering(model: string, params: { source?: string; contextId?: string; locale?: string; search?: string; offset?: number; limit?: number }, signal?: AbortSignal): Promise<OrderingSnapshot> {
+    const query = new URLSearchParams()
+    if (params.source) query.set('source', params.source)
+    if (params.contextId) query.set('contextId', params.contextId)
+    if (params.locale) query.set('locale', params.locale)
+    if (params.search) query.set('search', params.search)
+    if (params.offset !== undefined) query.set('offset', String(params.offset))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return this.#request(`/models/${encodeURIComponent(model)}/ordering?${query}`, signal, isOrderingSnapshot)
+  }
+
+  orderingSources(model: string, signal?: AbortSignal): Promise<OrderingSourcesSnapshot> {
+    return this.#request(`/models/${encodeURIComponent(model)}/ordering/sources`, signal, isOrderingSourcesSnapshot)
+  }
+
+  configureOrderingSources(model: string, input: { enabled: readonly string[]; globalEnabled: boolean; expectedVersion: number }): Promise<OrderingSourcesSnapshot> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/ordering/sources`, 'PUT', input, isOrderingSourcesSnapshot)
+  }
+
+  orderingContexts(model: string, params: { source: string; search?: string; offset?: number; limit?: number }, signal?: AbortSignal): Promise<{ contexts: readonly OrderingContext[]; total: number }> {
+    const query = new URLSearchParams({ source: params.source })
+    if (params.search) query.set('search', params.search)
+    if (params.offset !== undefined) query.set('offset', String(params.offset))
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    return this.#request(`/models/${encodeURIComponent(model)}/ordering/contexts?${query}`, signal, isOrderingContexts)
+  }
+
+  saveOrdering(model: string, input: { source?: string; contextId?: string; locale?: string; expectedVersion: number; placements: readonly { id: string; beforeId?: string; afterId?: string }[] }): Promise<OrderingSnapshot> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/ordering`, 'PUT', input, isOrderingSnapshot)
+  }
+
+  setOrderingMode(model: string, input: { source?: string; contextId?: string; locale?: string; expectedVersion: number; mode: 'global' | 'per-locale'; referenceLocale?: string }): Promise<OrderingSnapshot> {
+    return this.#mutation(`/models/${encodeURIComponent(model)}/ordering/mode`, 'PUT', input, isOrderingSnapshot)
   }
 
   relatedHierarchyDocuments(model: string, id: string, params: { locale?: string | undefined; stage: 'draft' | 'published'; scope: 'direct' | 'subtree'; relation: string; page: number }, signal?: AbortSignal): Promise<DashboardFindResult> {
@@ -793,6 +829,19 @@ function isHierarchySnapshot(value: unknown): value is HierarchySnapshot {
   return isRecord(value) && (value.mode === 'global' || value.mode === 'per-locale') && isNumber(value.version) && Array.isArray(value.nodes) &&
     value.nodes.every(node => isRecord(node) && isString(node.id) && (node.parentId === null || isString(node.parentId)) && isNumber(node.rank) &&
       isString(node.title) && (node.icon === null || isString(node.icon)) && (node.path === null || isString(node.path)))
+}
+function isOrderingSnapshot(value: unknown): value is OrderingSnapshot {
+  return isRecord(value) && isString(value.model) && isString(value.source) && isString(value.contextId) &&
+    (value.mode === 'global' || value.mode === 'per-locale') && isNumber(value.version) && isNumber(value.total) &&
+    (value.locale === undefined || isString(value.locale)) && Array.isArray(value.items) &&
+    value.items.every(item => isRecord(item) && isString(item.id) && isString(item.rank) && /^-?\d+$/.test(item.rank))
+}
+function isOrderingSourcesSnapshot(value: unknown): value is OrderingSourcesSnapshot {
+  return isRecord(value) && isString(value.model) && typeof value.enabled === 'boolean' && isNumber(value.version) && Array.isArray(value.sources) && value.sources.every(item => isRecord(item) && isString(item.key) && isString(item.label) && isString(item.contextModel) &&
+    isString(item.field) && (item.direction === 'member-to-context' || item.direction === 'context-to-member') && typeof item.enabled === 'boolean')
+}
+function isOrderingContexts(value: unknown): value is { readonly contexts: readonly OrderingContext[]; readonly total: number } {
+  return isRecord(value) && isNumber(value.total) && Array.isArray(value.contexts) && value.contexts.every(item => isRecord(item) && isString(item.id) && isString(item.title))
 }
 function isRevision(value: unknown): value is DashboardRevision { return isRecord(value) && isString(value.id) && isString(value.model) && isString(value.documentId) && isString(value.scope) && isString(value.operation) && isNumber(value.version) && isString(value.createdAt) }
 function isRevisionResult(value: unknown): value is DashboardRevisionResult { return isRecord(value) && Array.isArray(value.docs) && value.docs.every(isRevision) && isNumber(value.totalDocs) && isNumber(value.page) && isNumber(value.limit) && isNumber(value.totalPages) }

@@ -1688,7 +1688,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const field = model.manualOrderField
-      if (!field || model.singleton || !model.publishing) throw new OperationError('INVALID_OPERATION', 'Manual ordering is disabled for this collection.', { errorReason: 'manualOrderingUnavailable' })
+      if (!field || model.singleton || !model.publishing || model.orderable) throw new OperationError('INVALID_OPERATION', 'Manual ordering is disabled for this collection.', { errorReason: 'manualOrderingUnavailable' })
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['first', 'second', 'firstVersion', 'secondVersion', 'locale'])
       if (typeof body.first !== 'string' || typeof body.second !== 'string' || body.first === body.second
@@ -1715,6 +1715,91 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         })
       })
       return context.json({ ok: true })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/ordering', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      const source = context.req.query('source') ?? 'global'
+      const contextId = context.req.query('contextId') ?? ''
+      const search = context.req.query('search')?.slice(0, 120)
+      const requestedLocale = context.req.query('locale')
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedLocale, runtime)
+      const offset = parseOrderingQueryInt(context.req.query('offset'), 0, Number.MAX_SAFE_INTEGER)
+      const limit = parseOrderingQueryInt(context.req.query('limit'), 50, 100)
+      return context.json(await runtime.ordering.snapshot({ model: model.id, source, contextId, ...(locale ? { locale } : {}), ...(search ? { search } : {}), stage: 'draft', offset, limit }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/ordering/sources', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      return context.json(await runtime.ordering.sources({ model: model.id }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/ordering/sources', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['enabled', 'globalEnabled', 'expectedVersion'])
+      if (!Array.isArray(body.enabled) || body.enabled.length > 100 || !body.enabled.every(item => typeof item === 'string') || typeof body.globalEnabled !== 'boolean') {
+        throw new OperationError('INVALID_OPERATION', 'Choose valid relationship ordering sources.')
+      }
+      return context.json(await runtime.ordering.configureSources({ model: model.id, enabled: body.enabled as string[], globalEnabled: body.globalEnabled,
+        expectedVersion: requiredOrderingVersion(body.expectedVersion) }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/models/:model/ordering/contexts', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      const source = requiredString(context.req.query('source'), 'source')
+      const search = context.req.query('search')
+      return context.json(await runtime.ordering.contexts({ model: model.id, source, contextId: '', ...(search ? { search: search.slice(0, 120) } : {}),
+        offset: parseOrderingQueryInt(context.req.query('offset'), 0, Number.MAX_SAFE_INTEGER),
+        limit: parseOrderingQueryInt(context.req.query('limit'), 50, 100) }))
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/ordering', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['expectedVersion', 'locale', 'placements', 'source', 'contextId'])
+      if (!Array.isArray(body.placements) || body.placements.length > 100) throw new OperationError('INVALID_OPERATION', 'Submit at most 100 ordering moves at a time.')
+      const placements = body.placements.map(value => {
+        if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'An ordering move is invalid.')
+        assertKeys(value, ['id', 'beforeId', 'afterId'])
+        if (typeof value.id !== 'string' || (value.beforeId !== undefined && typeof value.beforeId !== 'string') || (value.afterId !== undefined && typeof value.afterId !== 'string')) {
+          throw new OperationError('INVALID_OPERATION', 'An ordering move is invalid.')
+        }
+        return { id: value.id, ...(typeof value.beforeId === 'string' ? { beforeId: value.beforeId } : {}), ...(typeof value.afterId === 'string' ? { afterId: value.afterId } : {}) }
+      })
+      const requestedLocale = body.locale === undefined ? undefined : requiredString(body.locale, 'locale')
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedLocale, runtime)
+      const source = body.source === undefined ? 'global' : requiredString(body.source, 'source')
+      const contextId = body.contextId === undefined ? '' : typeof body.contextId === 'string' && (body.contextId.length > 0 || source === 'global') ? body.contextId : requiredString(body.contextId, 'contextId')
+      const result = await runtime.ordering.save({ model: model.id, source, contextId, ...(locale ? { locale } : {}),
+        expectedVersion: requiredOrderingVersion(body.expectedVersion), placements })
+      return context.json(result)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/models/:model/ordering/mode', async context => {
+    try {
+      const model = requireOrderableModel(models, context.req.param('model'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['mode', 'expectedVersion', 'locale', 'referenceLocale', 'source', 'contextId'])
+      if (body.mode !== 'global' && body.mode !== 'per-locale') throw new OperationError('INVALID_OPERATION', 'Choose shared or per-locale ordering.')
+      const requestedLocale = body.locale === undefined ? undefined : requiredString(body.locale, 'locale')
+      const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedLocale, runtime)
+      const source = body.source === undefined ? 'global' : requiredString(body.source, 'source')
+      const contextId = body.contextId === undefined ? '' : typeof body.contextId === 'string' && (body.contextId.length > 0 || source === 'global') ? body.contextId : requiredString(body.contextId, 'contextId')
+      return context.json(await runtime.ordering.setMode({ model: model.id, source, contextId, ...(locale ? { locale } : {}),
+        mode: body.mode, expectedVersion: requiredOrderingVersion(body.expectedVersion),
+        ...(typeof body.referenceLocale === 'string' ? { referenceLocale: body.referenceLocale } : {}) }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2277,6 +2362,7 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
     publishing: Boolean(model.publishing),
     searchable: Boolean(model.search),
     ...(model.hierarchy ? { hierarchy: true } : {}),
+    ...(model.orderable ? { orderable: true } : {}),
     ...(model.path ? { path: model.path } : {}),
     ...(inverseRelations.length ? { inverseRelations } : {}),
     ...(model.upload ? { upload: { mimeTypes: model.upload.mimeTypes, maxSizeBytes: model.upload.maxSizeBytes } } : {}),
@@ -2629,6 +2715,27 @@ function requireHierarchyModel(models: ReadonlyMap<string, DashboardModel>, id: 
   const model = requireModel(models, id)
   if (!model.hierarchy) throw new OperationError('OPERATION_NOT_FOUND', 'This collection has no hierarchy.')
   return model
+}
+
+function requireOrderableModel(models: ReadonlyMap<string, DashboardModel>, id: string): DashboardModel {
+  const model = requireModel(models, id)
+  if (!model.orderable) throw new OperationError('OPERATION_NOT_FOUND', 'This collection has no ordering.')
+  return model
+}
+
+function requiredOrderingVersion(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) {
+    throw new OperationError('CONCURRENCY_CONFLICT', 'A non-negative ordering version is required for this operation.')
+  }
+  return Number(value)
+}
+
+function parseOrderingQueryInt(value: string | undefined, fallback: number, max: number): number {
+  if (value === undefined) return fallback
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > max) {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Ordering pagination is invalid.')
+  }
+  return Number(value)
 }
 
 function projectHierarchySnapshot(snapshot: Awaited<ReturnType<Runtime['hierarchy']['snapshot']>>): HierarchySnapshot {

@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import type { DashboardBootstrap, HierarchyNode, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
 import { HierarchyTree, TreePicker } from './hierarchy-components.js'
 import { isHierarchyDescendant, placeHierarchyNode } from './hierarchy-projection.js'
+import { OrderableOrganizeRoute } from './orderable-organizer.js'
 
 const organizeRouteApi = getRouteApi(dashboardRoutes.organize)
 
@@ -60,6 +61,7 @@ export function OrganizeRoute() {
   const allLocales = model?.localization !== 'none' && selection === allLocaleOption
   const locale = allLocales ? allLocaleOption : activeLocale
   const { query, queryKey } = useCollectionHierarchy(id, locale, 'draft', model?.hierarchy === true && (model.localization === 'none' || Boolean(locale)))
+  if (model?.orderable && (!model.hierarchy || search.view !== 'tree')) return <OrderableOrganizeRoute />
   if (!model?.hierarchy) return null
 
   const label = model.labels?.plural ?? model.label
@@ -99,6 +101,7 @@ export function OrganizeRoute() {
   </FocusModal>
 
   return <HierarchyOrganizer key={JSON.stringify([id, locale])} dismiss={dismiss} restoreFocus={restoreFocus} snapshot={query.data} label={label}
+    hasOrderable={model.orderable === true} onRankings={() => void navigate({ to: dashboardRoutes.organize, params: { model: id }, search: { ...search, view: 'rankings' }, replace: true, resetScroll: false })}
     scope={<HierarchyScope mode={query.data.mode} locale={allLocales ? undefined : locale} metadata={data?.localeMetadata} />}
     onOpenDocument={openDocument} save={async input => {
       const snapshot = await client.saveHierarchy(id, { ...input, ...(locale ? { locale } : {}) })
@@ -109,7 +112,7 @@ export function OrganizeRoute() {
     }} />
 }
 
-function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scope, onOpenDocument }: {
+function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scope, onOpenDocument, hasOrderable, onRankings }: {
   dismiss(): void
   restoreFocus(event: Event): void
   snapshot: HierarchySnapshot
@@ -117,6 +120,8 @@ function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scop
   label: string
   scope: ReactNode
   onOpenDocument(id: string): void
+  hasOrderable: boolean
+  onRankings(): void
 }) {
   const { t } = useTranslation('dashboard')
   const prompt = useDashboardPrompt()
@@ -143,7 +148,7 @@ function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scop
 
   useBlocker({
     shouldBlockFn: async ({ current, next }) => {
-      if (current.pathname === next.pathname && current.search.locale === next.search.locale && current.search.stage === next.search.stage) return false
+      if (current.pathname === next.pathname && current.search.locale === next.search.locale && current.search.stage === next.search.stage && current.search.view === next.search.view) return false
       if (inFlight.current || confirmingLeave.current) return true
       if (!dirty || committed.current) return false
       confirmingLeave.current = true
@@ -198,7 +203,9 @@ function HierarchyOrganizer({ dismiss, restoreFocus, snapshot, save, label, scop
       <FocusModal.Header>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <FocusModal.Title asChild><Heading level="h2">{t('hierarchy.organize', { collection: label })}</Heading></FocusModal.Title>
-          {scope}
+          <div className="flex items-center gap-2">{scope}
+            {hasOrderable && <Button size="sm" variant="outline" disabled={saving} onClick={onRankings}>{t('collections.ordering.rankingsView')}</Button>}
+          </div>
         </div>
       </FocusModal.Header>
       <FocusModal.Body scrollArea={false} className="flex flex-col overflow-hidden">

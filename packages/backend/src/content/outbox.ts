@@ -41,9 +41,41 @@ export interface LocalizationChangedEvent {
   }
 }
 
+/** An explicit ranking edit changes public query order without changing document content or publication state. */
+export interface OrderingChangedEvent {
+  readonly specversion: '1.0'
+  readonly id: string
+  readonly source: string
+  readonly type: 'tbd.cms.ordering.changed.v1'
+  readonly time: string
+  readonly subject: string
+  readonly data: {
+    readonly model: string
+    readonly source: string
+    readonly contextId: string | null
+    readonly locale: string | null
+  }
+}
+
 /** @deprecated Use ContentChangedEvent when consuming document-only effects. */
 export type PublicContentEvent = ContentChangedEvent
-export type OutboxEvent = ContentChangedEvent | LocalizationChangedEvent
+export type OutboxEvent = ContentChangedEvent | LocalizationChangedEvent | OrderingChangedEvent
+
+export function orderingChangedEvent(input: {
+  readonly source: string
+  readonly model: string
+  readonly rankingSource: string
+  readonly contextId: string
+  readonly locale?: string
+}): OrderingChangedEvent {
+  const contextId = input.contextId || null
+  const subject = `${input.model}/ordering/${input.rankingSource}/${contextId ?? 'shared'}`
+  return {
+    specversion: '1.0', id: crypto.randomUUID(), source: input.source,
+    type: 'tbd.cms.ordering.changed.v1', time: new Date().toISOString(), subject,
+    data: { model: input.model, source: input.rankingSource, contextId, locale: input.locale ?? null },
+  }
+}
 
 export interface TransactionalOutbox {
   readonly source: string

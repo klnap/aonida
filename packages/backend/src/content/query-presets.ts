@@ -60,7 +60,7 @@ export function publicQuerySchema(schema: CompiledSchema, cursor: boolean, local
       ] : []),
     ]
     return { id: model.id, singleton: model.singleton, publishing: model.publishing, localization: model.localization,
-      ...(model.hierarchy ? { hierarchy: true as const } : {}), ...(model.path ? { path: model.path } : {}),
+      ...(model.hierarchy ? { hierarchy: true as const } : {}), ...(model.orderable ? { orderable: true as const } : {}), ...(model.path ? { path: model.path } : {}),
       fields: [...fields(model.fields), ...(model.hierarchy ? schema.models.filter(source => source.contentPublic).flatMap(source => source.fields.filter(candidate =>
         candidate.type === 'relationship' && candidate.relationTo === model.id && candidate.inverse && candidate.content?.public
       ).map(candidate => ({
