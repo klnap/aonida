@@ -214,6 +214,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(id)}:read`]).allowed) {
             return { allowed: false, reason: 'The user cannot read one or more selected upload collections.' }
           }
+          if (!roleHasEveryFieldGrant(id, model.fields, principal.permissions, 'read')) {
+            return { allowed: false, reason: 'Media catalogs require read grants for every asset metadata field.' }
+          }
         }
         return { allowed: true }
       }
@@ -224,9 +227,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!modelGrant.allowed) return modelGrant
       if (operationId === 'getMediaUsage') {
         if (!authorizeHumanPermissions(principal, ['references:read']).allowed ||
-          runtime.schema.models.some(candidate => !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed)) {
+          runtime.schema.models.some(candidate => !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed ||
+            !roleHasEveryFieldGrant(candidate.id, candidate.fields, principal.permissions, 'read'))) {
           return { allowed: false, reason: 'Media usage spans models and requires read access to every model and references.' }
         }
+      }
+      if (operationId === 'getMediaMetadata' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'Media metadata requires read grants for every asset field.' }
       }
       if (operationId === 'updateMediaMetadata') {
         const body = await readBoundedJson(context.req.raw, 1_048_576)
@@ -388,8 +395,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
     if (!modelGrant.allowed) return modelGrant
     const readable = roleReadableFields(model.id, model.fields, principal.permissions)
-    if (model.fields.length > 0 && readable.length === 0) {
-      return { allowed: false, reason: 'The user has no readable field grants for this model.' }
+    if (readable.length !== model.fields.length || !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+      return { allowed: false, reason: 'This operation returns full records and requires read access to every field in the model.' }
     }
     return { allowed: true }
   }
