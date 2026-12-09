@@ -93,6 +93,7 @@ export function ContentReleasesSettings() {
         : await client.createContentRelease(payload)
       setName(''); setDescription(''); setSelections([{ model: models[0]?.id ?? '', ids: [], operation: 'publish' }]); setSelected(created); setEditingId(undefined); setEditingVersion(undefined); setReviewedEntries(new Map()); setBaselineLocales([]); setChanges([]); setReviewed(false)
       await queryClient.invalidateQueries({ queryKey: releaseKey })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
     } catch (cause) { setError(cause) }
     finally { setBusy(undefined) }
   }
@@ -140,6 +141,7 @@ export function ContentReleasesSettings() {
       } else if (action === 'cancel') setSelected(await client.cancelContentRelease(release.id, release.version))
       else setSelected(await client.archiveContentRelease(release.id, release.version))
       await queryClient.invalidateQueries({ queryKey: releaseKey })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
     } catch (cause) { setError(cause) }
     finally { setBusy(undefined) }
   }

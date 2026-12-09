@@ -161,11 +161,11 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
   const visiblePublicationSchedules = publicationScheduleQuery.data?.filter(item => !['cancelled', 'completed', 'expired'].includes(item.status)) ?? []
   const cancelPublicationSchedule = async (item: NonNullable<typeof publicationScheduleQuery.data>[number]) => {
     if (!await prompt(t => ({ title: t('publishing.scheduleCancelTitle'), description: t('publishing.scheduleCancelDescription'), confirmText: t('publishing.scheduleCancel'), cancelText: t('common.actions.keep'), variant: 'danger' }))) return
-    try { await dashboardClient.cancelPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch() }
+    try { await dashboardClient.cancelPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch(); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] }) }
     catch (reason) { setActionError(reason) }
   }
   const retryPublicationSchedule = async (item: NonNullable<typeof publicationScheduleQuery.data>[number]) => {
-    try { await dashboardClient.retryPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch() }
+    try { await dashboardClient.retryPublicationSchedule(item.id, item.version); await publicationScheduleQuery.refetch(); await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] }) }
     catch (reason) { setActionError(reason) }
   }
   const openWorkingDocument = async (id: string, targetLocale: string | undefined) => {
@@ -533,6 +533,7 @@ function PublicationScheduleModal({ model, documentId, version, action, window, 
         await client.updatePublicationSchedule(existing.id, { expectedVersion: existing.version,
           ...(existing.status === 'scheduled' ? { startsAt } : {}), ...(endsAt ? { endsAt } : existing.endsAt ? { endsAt: null } : {}) })
         await queryClient.invalidateQueries({ queryKey: ['dashboard', 'publication-schedules'] })
+        await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
         onClose()
         return
       }
@@ -547,6 +548,7 @@ function PublicationScheduleModal({ model, documentId, version, action, window, 
         expectedVersion: version, includeShared: action === 'publish' && includeShared, impactTokens,
       })
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'publication-schedules'] })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
       onClose()
     } catch (reason) { setError(dashboardErrorMessage(t, reason)) }
     finally { setBusy(false) }

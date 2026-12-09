@@ -506,7 +506,7 @@ export const en = {
     selectDate: 'Select date', selectDay: 'Select {{date}}', view: 'Calendar view', month: 'Month', week: 'Week', agenda: 'Agenda',
     model: 'Content model', locale: 'Locale', eventType: 'Event type', status: 'Status', displayTimeZone: 'Display time zone', scheduleTimeZone: 'Schedule time zone',
     allModels: 'All models', allLocales: 'All locales', allTypes: 'All event types', allStatuses: 'All statuses',
-    timeZoneNote: 'Times and day boundaries are shown in {{zone}}.', scheduledExecution: 'Scheduled execution', document: 'Document',
+    timeZoneNote: 'Project time zone: {{project}} · Displaying in {{display}}.', projectTimeZone: 'Project time zone', fewerEvents: 'Show fewer', boundary: 'Window boundary', boundaries: { start: 'Publication begins', end: 'Publication ends' }, scheduledExecution: 'Scheduled execution', document: 'Document',
     scheduleId: 'Publication schedule', releaseId: 'Content release', openDocument: 'Open document', openSchedule: 'Open publication schedule', openRelease: 'Open content release',
     noEvents: 'No editorial events.', loadFailed: 'The calendar could not be loaded.', actionFailed: 'The scheduling action failed.',
     moreEvents: '+{{count}} more', types: { publish: 'Publication', unpublish: 'Unpublication', release: 'Content release' },

@@ -61,7 +61,6 @@ export interface ManagementProjectResponse {
 }
 export interface ManagementEditorialCalendarResponse {
   readonly contractVersion: 1
-  readonly defaultTimeZone: string | null
   readonly events: readonly import('./dashboard-contract/types.js').DashboardCalendarEvent[]
 }
 

@@ -9093,13 +9093,6 @@
           "contractVersion": {
             "const": 1
           },
-          "defaultTimeZone": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 100
-          },
           "events": {
             "type": "array",
             "items": {
@@ -9180,7 +9173,6 @@
         },
         "required": [
           "contractVersion",
-          "defaultTimeZone",
           "events"
         ],
         "additionalProperties": false

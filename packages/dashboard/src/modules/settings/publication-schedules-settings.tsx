@@ -41,6 +41,7 @@ export function PublicationSchedulesSettings() {
     try {
       if (action === 'cancel') await client.cancelPublicationSchedule(schedule.id, schedule.version)
       else await client.retryPublicationSchedule(schedule.id, schedule.version)
+      await queryClient.invalidateQueries({ queryKey: ['dashboard', 'editorial-calendar'] })
       await queryClient.invalidateQueries({ queryKey: publicationSchedulesQueryKey })
     } catch (reason) { setError(dashboardErrorMessage(t, reason)) }
     finally { setBusy(undefined) }

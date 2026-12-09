@@ -76,12 +76,11 @@ export class DashboardClient {
     return this.#request('/management/v1/scheduling-settings', signal,
       (value): value is { defaultTimeZone: string | null } => isRecord(value) && (value.defaultTimeZone === null || isString(value.defaultTimeZone)))
   }
-  listEditorialCalendar(input: { from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ defaultTimeZone: string | null; events: readonly DashboardCalendarEvent[] }> {
+  listEditorialCalendar(input: { from: string; to: string; model?: string; locale?: string; type?: DashboardCalendarEvent['type']; status?: DashboardCalendarEvent['status'] }, signal?: AbortSignal): Promise<{ events: readonly DashboardCalendarEvent[] }> {
     const query = new URLSearchParams({ from: input.from, to: input.to })
     for (const key of ['model', 'locale', 'type', 'status'] as const) if (input[key]) query.set(key, String(input[key]))
     return this.#request(`/management/v1/editorial-calendar?${query}`, signal,
-      (value): value is { defaultTimeZone: string | null; events: readonly DashboardCalendarEvent[] } => isRecord(value) &&
-        (value.defaultTimeZone === null || isString(value.defaultTimeZone)) && Array.isArray(value.events) && value.events.every(isCalendarEvent))
+      (value): value is { events: readonly DashboardCalendarEvent[] } => isRecord(value) && Array.isArray(value.events) && value.events.every(isCalendarEvent))
   }
   updateSchedulingSettings(defaultTimeZone: string): Promise<{ defaultTimeZone: string | null }> {
     return this.#mutation('/management/v1/scheduling-settings', 'PUT', { defaultTimeZone },

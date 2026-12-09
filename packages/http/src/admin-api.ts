@@ -646,8 +646,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       })
       events.push(...releaseEvents.filter((event): event is NonNullable<typeof event> => Boolean(event)))
       events.sort((left, right) => left.at.localeCompare(right.at) || left.id.localeCompare(right.id))
-      const project = await runtime.project.get()
-      return context.json({ contractVersion: 1, defaultTimeZone: project.defaultSchedulingTimeZone ?? null, events })
+      return context.json({ contractVersion: 1, events })
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/management/v1/schedules', async context => {
