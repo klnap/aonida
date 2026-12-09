@@ -6,7 +6,7 @@ export const MAX_REDIRECT_CHAIN_HOPS = 1000
 const graphLockKey = 'aonida:redirect-rule-graph'
 
 export class RedirectValidationError extends Error {
-  constructor(message: string) { super(message); this.name = 'RedirectValidationError' }
+  constructor(message: string, readonly presentationKey: `modules.redirects.${string}` = 'modules.redirects.invalidPath') { super(message); this.name = 'RedirectValidationError' }
 }
 
 function hasUnsafeCharacters(value: string): boolean {
@@ -25,7 +25,7 @@ export function assertRelativeRedirectPath(value: string): void {
   if ([...value].length > 4096) throw new RedirectValidationError('Redirect paths must be 4,096 characters or fewer.')
   if (hasUnsafeCharacters(value)) throw new RedirectValidationError('Paths must not contain backslashes or control characters.')
   const trimmed = value.trim()
-  if (!trimmed) throw new RedirectValidationError('A source and destination path are required.')
+  if (!trimmed) throw new RedirectValidationError('A source and destination path are required.', 'modules.redirects.pathRequired')
   if (/^[a-z][a-z\d+.-]*:/i.test(trimmed) || trimmed.startsWith('//')) {
     throw new RedirectValidationError('Paths must be site-relative; protocols and hostnames are not allowed.')
   }
@@ -58,7 +58,7 @@ export function normalizeRelativeRedirectPath(value: string): string {
 
 export function normalizeRedirectSourcePath(value: string): string {
   const normalized = normalizeRelativeRedirectPath(value)
-  if (normalized.includes('#')) throw new RedirectValidationError('A redirect source cannot contain a fragment.')
+  if (normalized.includes('#')) throw new RedirectValidationError('A redirect source cannot contain a fragment.', 'modules.redirects.sourceFragment')
   return normalized
 }
 
@@ -71,13 +71,13 @@ export function redirectRequestKey(value: string): string {
 function validateInput(input: { sourcePath: string; destinationPath: string; statusCode: number }): { sourcePath: string; destinationPath: string; statusCode: 301 | 302 } {
   const sourcePath = normalizeRedirectSourcePath(input.sourcePath)
   const destinationPath = normalizeRelativeRedirectPath(input.destinationPath)
-  if (sourcePath === destinationPath) throw new RedirectValidationError('A redirect cannot point to itself.')
-  if (input.statusCode !== 301 && input.statusCode !== 302) throw new RedirectValidationError('Redirect status must be 301 or 302.')
+  if (sourcePath === destinationPath) throw new RedirectValidationError('A redirect cannot point to itself.', 'modules.redirects.selfReference')
+  if (input.statusCode !== 301 && input.statusCode !== 302) throw new RedirectValidationError('Redirect status must be 301 or 302.', 'modules.redirects.invalidStatus')
   return { sourcePath, destinationPath, statusCode: input.statusCode }
 }
 
 function asRedirectFailure(error: unknown): never {
-  if (error instanceof RedirectValidationError) throw new OperationError('INVALID_OPERATION', error.message)
+  if (error instanceof RedirectValidationError) throw new OperationError('INVALID_OPERATION', error.message, { presentation: { key: error.presentationKey } })
   throw error
 }
 
@@ -90,17 +90,17 @@ async function assertGraph(store: RedirectDatabaseOperations, scopeId: string, s
   if (!enabled) return
   const sourceKey = redirectRequestKey(source)
   let current = redirectRequestKey(destination)
-  if (current === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.')
+  if (current === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.', 'modules.redirects.redirectCycle')
   const visited = new Set<string>()
   let hops = 1
   for (;;) {
-    if (hops > MAX_REDIRECT_CHAIN_HOPS) throw new RedirectValidationError(`Redirect chain cannot be verified beyond ${MAX_REDIRECT_CHAIN_HOPS} hops.`)
-    if (visited.has(current)) throw new RedirectValidationError('The destination already enters a cyclic redirect chain.')
+    if (hops > MAX_REDIRECT_CHAIN_HOPS) throw new RedirectValidationError(`Redirect chain cannot be verified beyond ${MAX_REDIRECT_CHAIN_HOPS} hops.`, 'modules.redirects.graphLimit')
+    if (visited.has(current)) throw new RedirectValidationError('The destination already enters a cyclic redirect chain.', 'modules.redirects.redirectCycle')
     visited.add(current)
     const rule = await store.findBySource(scopeId, current)
     if (!rule || !rule.enabled || rule.id === excludeId) return
     const next = redirectRequestKey(rule.destinationPath)
-    if (next === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.')
+    if (next === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.', 'modules.redirects.redirectCycle')
     current = next
     hops++
   }
@@ -109,7 +109,7 @@ async function assertGraph(store: RedirectDatabaseOperations, scopeId: string, s
 function asRecordInput(input: Omit<RedirectRecordInput, 'sourcePath' | 'destinationPath' | 'statusCode'> & { sourcePath: string; destinationPath: string; statusCode: number }): RedirectRecordInput {
   const path = validateInput(input)
   const notes = input.notes?.trim()
-  if (notes !== undefined && [...notes].length > 2000) throw new RedirectValidationError('Editorial notes must be 2,000 characters or fewer.')
+  if (notes !== undefined && [...notes].length > 2000) throw new RedirectValidationError('Editorial notes must be 2,000 characters or fewer.', 'modules.redirects.notesTooLong')
   return { ...path, scopeId: input.scopeId, enabled: input.enabled, origin: input.origin, ...(notes ? { notes } : {}) }
 }
 
@@ -159,7 +159,7 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
         try {
           validateScopeInput(input)
           return await mutate(async store => {
-            if (await store.findScopeByKey(input.key)) throw new RedirectValidationError(`Redirect scope key "${input.key}" is already in use.`)
+            if (await store.findScopeByKey(input.key)) throw new RedirectValidationError(`Redirect scope key "${input.key}" is already in use.`, 'modules.redirects.duplicateScopeKey')
             return store.createScope({ key: input.key, name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}) })
           })
         } catch (error) { return asRedirectFailure(error) }
@@ -196,7 +196,7 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
           const scope = await store.findScopeByKey(scopeKey)
           if (!scope) throw new OperationError('OPERATION_NOT_FOUND', `Redirect scope "${scopeKey}" was not found.`)
           const scoped = { ...normalized, scopeId: scope.id }
-          if (await store.findBySource(scope.id, scoped.sourcePath)) throw new RedirectValidationError('A redirect already exists for this source path in this scope.')
+          if (await store.findBySource(scope.id, scoped.sourcePath)) throw new RedirectValidationError('A redirect already exists for this source path in this scope.', 'modules.redirects.duplicateSource')
           await assertGraph(store, scope.id, scoped.sourcePath, scoped.destinationPath, scoped.enabled)
           const created = await store.create(scoped)
           await emitRedirectChange(tx.outbox, created, null, created)
@@ -211,7 +211,7 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
           const currentRecord = await store.findById(id)
           if (!currentRecord) throw new OperationError('OPERATION_NOT_FOUND', `Redirect "${id}" was not found.`)
           const current = await store.findBySource(currentRecord.scopeId, normalized.sourcePath)
-          if (current && current.id !== id) throw new RedirectValidationError('A redirect already exists for this source path.')
+          if (current && current.id !== id) throw new RedirectValidationError('A redirect already exists for this source path.', 'modules.redirects.duplicateSource')
           await assertGraph(store, currentRecord.scopeId, normalized.sourcePath, normalized.destinationPath, normalized.enabled, id)
           if (currentRecord.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect changed. Reload it before saving.')
           const saved = await store.update(id, { ...normalized, scopeId: currentRecord.scopeId }, input.expectedUpdatedAt)
@@ -248,10 +248,11 @@ export function redirectsModule(configuration: RedirectsConfiguration = {}): Mod
     title: 'Redirects', create: 'Create redirect', edit: 'Edit redirect', source: 'Source path', destination: 'Destination path',
     status: 'Status', origin: 'Origin', enabled: 'Enabled', updated: 'Updated', actions: 'Actions', save: 'Save redirect', cancel: 'Cancel',
     notes: 'Editorial notes', preview: 'Preview', sourcePlaceholder: '/old-path', destinationPlaceholder: '/new-path',
-    relativeOnly: 'Redirect destinations must be site-relative paths.', ownership: 'Editing an automatic rule changes its ownership to manual.',
+    relativeOnly: 'Redirect destinations must be site-relative paths.', ownership: 'Saving edits to this automatic rule changes its ownership to manual. Future publications will preserve the manual rule.',
     noRules: 'No redirects yet', noMatches: 'No matching redirects', search: 'Search redirects', statusFilter: 'Filter by status',
     originFilter: 'Filter by origin', enabledFilter: 'Filter by enabled state', allStatuses: 'All statuses', allOrigins: 'All origins',
     allEnabled: 'Enabled and disabled', manual: 'Manual', automatic: 'Automatic', permanent: 'Permanent', temporary: 'Temporary',
+    permanentStatus: '301 · Permanent', temporaryStatus: '302 · Temporary',
     delete: 'Delete', deleteTitle: 'Delete redirect?', deleteSelected: 'Delete {{count}} selected redirect rules?',
     deleteSelectedButton: 'Delete selected ({{count}})', bulkOutcome: '{{deleted}} deleted; {{unknown}} need review. No uncertain request was retried.',
     previewEmpty: 'Enter both paths to preview the redirect.', originLabel: 'Origin: {{origin}}', disabled: 'Disabled', yes: 'Yes',
@@ -263,6 +264,28 @@ export function redirectsModule(configuration: RedirectsConfiguration = {}): Mod
     scopeKeyPlaceholder: 'website',
     createScope: 'Create scope', editScope: 'Edit scope', deleteScope: 'Delete scope', deleteScopeTitle: 'Delete redirect scope?',
     scopeKeyHelp: 'Keys are stable identifiers used by applications and configuration; they cannot be edited later.',
+    scopeDeleteHelp: 'Deletion is blocked while rules remain or automatic path configuration references this key.',
+    scopeSelectionHelp: 'Select which independent application URL namespace will serve this redirect.',
+    sourceHelp: 'Enter the old site-relative path, including any query string to match. The server normalizes repeated slashes, dot segments, and trailing slashes.',
+    destinationHelp: 'Enter the new site-relative path. The server normalizes repeated slashes, dot segments, and trailing slashes; query strings and fragments are preserved.',
+    pathRequired: 'Enter a path.', pathInvalid: 'Use a site-relative path without a URL scheme, host, backslash, or control character.',
+    permanentHelp: 'Browsers and search engines may cache a permanent redirect.',
+    temporaryHelp: 'A temporary redirect is intended for a short-lived change.',
+    enable: 'Enable', disable: 'Disable', ownershipTitle: 'Change automatic redirect?',
+    ownershipToggle: 'Changing its enabled state makes this rule manual. Future publications will preserve your decision.',
+    continue: 'Continue', discardTitle: 'Discard redirect changes?',
+    discardDescription: 'The values entered in this Drawer have not been saved.', discardChanges: 'Discard changes', keepEditing: 'Keep editing',
+    selfReference: 'A redirect cannot point to the same normalized source path.',
+    sourceFragment: 'A source path cannot contain a URL fragment.',
+    invalidStatus: 'Choose permanent (301) or temporary (302).',
+    notesTooLong: 'Editorial notes are limited to 2,000 characters.',
+    duplicateSource: 'This scope already has a redirect for that source path, including disabled rules.',
+    redirectCycle: 'This destination would create or enter a redirect cycle in this scope.',
+    graphLimit: 'The redirect chain exceeds the safe validation limit and cannot be verified.',
+    duplicateScopeKey: 'That stable scope key is already in use.',
+    invalidScopeKey: 'Use a lowercase scope key beginning with a letter and containing only letters, digits, or hyphens.',
+    invalidScopeName: 'Enter a scope name of at most 120 characters.',
+    invalidScopeDescription: 'Scope descriptions are limited to 500 characters.',
     scopeDefault: 'The default scope cannot be deleted because legacy lookups use it.',
     scopeConfigured: 'Remove this scope’s automatic path mappings from developer configuration before deleting it.',
     scopeHasRules: 'Delete or move this scope’s redirect rules before deleting the scope.',
@@ -369,6 +392,17 @@ export function resolveConfiguredPath(options: RedirectPathOptions | undefined, 
   return resolved
 }
 
+/** Computes a publication transition without inventing a path for missing localized values. */
+export function configuredRedirectTransition(options: RedirectPathOptions, before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined, locale: string | undefined, prefixes?: Readonly<Record<string, string>>): { readonly sourcePath: string; readonly destinationPath: string } | null {
+  if (!before || !after) return null
+  const previous = resolveConfiguredPath(options, before, locale, prefixes)
+  const current = resolveConfiguredPath(options, after, locale, prefixes)
+  if (!previous || !current) return null
+  const sourcePath = normalizeRedirectSourcePath(previous)
+  const destinationPath = normalizeRelativeRedirectPath(current)
+  return redirectRequestKey(sourcePath) === redirectRequestKey(destinationPath) ? null : { sourcePath, destinationPath }
+}
+
 /** Automatic ownership semantics from payload-redirect: manual rules are immutable to the publisher. */
 export async function persistAutomaticRedirect(store: RedirectDatabaseOperations, scopeId: string, sourcePath: string, destinationPath: string, outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<'created' | 'skipped' | 'updated'> {
   try {
@@ -402,11 +436,11 @@ export async function emitRedirectChange(outbox: import('./content/outbox.js').T
 }
 
 function validateScopeInput(input: RedirectScopeInput, includeKey = true): void {
-  if (includeKey && (typeof input.key !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(input.key))) throw new RedirectValidationError('Scope keys must start with a lowercase letter and contain only lowercase letters, digits, or hyphens (63 characters maximum).')
+  if (includeKey && (typeof input.key !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(input.key))) throw new RedirectValidationError('Scope keys must start with a lowercase letter and contain only lowercase letters, digits, or hyphens (63 characters maximum).', 'modules.redirects.invalidScopeKey')
   validateScopeDetails(input)
 }
 
 function validateScopeDetails(input: Pick<RedirectScopeInput, 'name' | 'description'>): void {
-  if (typeof input.name !== 'string' || !input.name.trim() || [...input.name.trim()].length > 120) throw new RedirectValidationError('Scope names are required and limited to 120 characters.')
-  if (input.description !== undefined && (typeof input.description !== 'string' || [...input.description.trim()].length > 500)) throw new RedirectValidationError('Scope descriptions are limited to 500 characters.')
+  if (typeof input.name !== 'string' || !input.name.trim() || [...input.name.trim()].length > 120) throw new RedirectValidationError('Scope names are required and limited to 120 characters.', 'modules.redirects.invalidScopeName')
+  if (input.description !== undefined && (typeof input.description !== 'string' || [...input.description.trim()].length > 500)) throw new RedirectValidationError('Scope descriptions are limited to 500 characters.', 'modules.redirects.invalidScopeDescription')
 }

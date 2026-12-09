@@ -11,7 +11,7 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import { createJobTransactionAPI } from '../jobs-runtime.js'
-import { modelPathEntries, persistAutomaticRedirect, resolveConfiguredPath, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey } from '../redirects.js'
+import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirect } from '../redirects.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
@@ -25,6 +25,7 @@ const purgeAction = 'content.purge'
 
 type AfterCommit = () => Promise<void>
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
+type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
 
@@ -39,6 +40,22 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const hooks = modules.flatMap(module => module.hooks ?? [])
   const jobDefinitions = modules.flatMap(module => module.jobs ?? [])
   const redirectsConfiguration = modules.find(module => module.id === 'redirects')?.redirects
+  const persistRedirectTransitions = async (db: DatabaseTransaction, model: CompiledModel, transitions: readonly RedirectPathTransition[]): Promise<void> => {
+    const automaticPaths = redirectsConfiguration?.paths?.[model.id]
+    if (!automaticPaths) return
+    const store = db.redirects
+    if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
+    if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
+    for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
+      const scope = await store.findScopeByKey(scopeKey)
+      if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model.id}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
+      const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? redirectsConfiguration?.localePrefixes : undefined)
+      for (const transition of transitions) {
+        const change = configuredRedirectTransition(pathOptions, transition.before, transition.after, transition.locale, prefixes)
+        if (change) await persistAutomaticRedirect(store, scope.id, change.sourcePath, change.destinationPath, db.outbox)
+      }
+    }
+  }
   const validateCustomField = (field: import('../schema.js').CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })
   for (const registration of hooks) if (!modelMap.has(registration.model)) {
@@ -212,27 +229,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
     const afterPublished = action === 'content.publish' || action === 'content.unpublish' ? await read(resourceId, 'published') : null
-    const automaticPaths = redirectsConfiguration?.paths?.[model.id]
-    if (action === 'content.publish' && automaticPaths) {
-      const store = db.redirects
-      if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
-      if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
-      for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
-        const scope = await store.findScopeByKey(scopeKey)
-        if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model.id}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
-        if (beforePublished && afterPublished) {
-          const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? redirectsConfiguration?.localePrefixes : undefined)
-          const previousPath = resolveConfiguredPath(pathOptions, contentData(model, beforePublished) as Record<string, unknown>, locale, prefixes)
-          const publishedPath = resolveConfiguredPath(pathOptions, contentData(model, afterPublished) as Record<string, unknown>, locale, prefixes)
-          if (!previousPath || !publishedPath) continue
-          const from = normalizeRedirectSourcePath(previousPath)
-          const to = normalizeRelativeRedirectPath(publishedPath)
-          if (redirectRequestKey(from) !== redirectRequestKey(to)) {
-            await persistAutomaticRedirect(store, scope.id, from, to, db.outbox)
-          }
-        }
-      }
-    }
     if (afterDocument && !['content.publish', 'content.unpublish'].includes(action)) {
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))
@@ -544,11 +540,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     await enforceReferences(connection, model, input.id, analyze(model, publishedShared), 'published', locale, selfPublished, 'shared')
     await enforceReferences(connection, model, input.id, analyze(model, effectiveLocalized), 'published', locale, selfPublished, 'localized')
 
+    const publishedLocalizedBefore = new Map<string, Readonly<Record<string, JsonValue>>>()
     if (includeShared && model.localization !== 'none') {
       for (const otherLocale of localesBefore) {
         if (otherLocale === locale || !otherLocale || batch?.targets.has(otherLocale)) continue
         const publishedOther = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale: otherLocale, stage: 'published' })
         if (!publishedOther) continue
+        if (publishedOther.localeDocument) publishedLocalizedBefore.set(otherLocale, publishedOther.localeDocument.data)
         const combined = composeWithData(model, workingShared, publishedOther.localeDocument?.data ?? {}, input.id, otherLocale)
         validatePublication(model, contentData(model, combined), richText, validateCustomField, input.id, otherLocale, model.publicationCompleteness !== undefined)
         await enforceReferences(connection, model, input.id, analyze(model, workingShared), 'published', otherLocale, selfPublished, 'shared')
@@ -562,11 +560,33 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       ? { locale, localeId: working.localeDocument!.id, localized } : undefined
     const hierarchy = hierarchyFor(model, connection)
     const placementChanged = await hierarchy?.publish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) }) ?? false
-    if (!sharedChanged && !localizedWrite && !placementChanged) return composeDocument(model, working, version)
+    if (!sharedChanged && !localizedWrite && !placementChanged) {
+      if (!batch) await persistRedirectTransitions(connection, model, [])
+      return composeDocument(model, working, version)
+    }
     const publishedAt = batch?.publishedAt ?? new Date().toISOString()
     if (sharedChanged || localizedWrite) await connection.writePublishedState({ model: model.id, id: input.id, shared: workingShared, ...localizedWrite, includeShared: sharedChanged, publishedAt })
     if (model.path && placementChanged) await hierarchy?.validatePaths({ model: model.id, stage: 'published' })
     const nextVersion = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
+    if (!batch) {
+      const redirects: RedirectPathTransition[] = []
+      if (locale) {
+        if (previous?.localeDocument && previousShared) redirects.push({ locale,
+          before: contentData(model, composeWithData(model, previousShared.data, previous.localeDocument.data, input.id, locale)) as Record<string, unknown>,
+          after: candidateData as Record<string, unknown> })
+      } else if (previousShared) {
+        redirects.push({ before: contentData(model, composeWithData(model, previousShared.data, {}, input.id, '')) as Record<string, unknown>,
+          after: candidateData as Record<string, unknown> })
+      }
+      if (sharedChanged && locale) {
+        for (const [otherLocale, localizedData] of publishedLocalizedBefore) {
+          redirects.push({ locale: otherLocale,
+            before: contentData(model, composeWithData(model, previousShared!.data, localizedData, input.id, otherLocale)) as Record<string, unknown>,
+            after: contentData(model, composeWithData(model, publishedShared, localizedData, input.id, otherLocale)) as Record<string, unknown> })
+        }
+      }
+      await persistRedirectTransitions(connection, model, redirects)
+    }
     if (localizedWrite || !locale || placementChanged) await recordRevision(connection, model.id, input.id, locale ? 'locale' : 'document', locale, 'publish', nextVersion, locale ? effectiveLocalized : workingShared, input.context?.operationId)
     if (sharedChanged && model.localization !== 'none' && Object.keys(workingShared).length) await recordRevision(connection, model.id, input.id, 'shared', undefined, 'publish', nextVersion, workingShared, input.context?.operationId)
     const reread: StoredDocumentResult | null = locale
@@ -629,6 +649,22 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       }
     }
     const publishedLocales = [...affected]
+    if (publishedLocales.length) {
+      const afterSnapshot = (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0]
+      if (!afterSnapshot) throw new OperationError('DATABASE_OPERATION_ERROR', 'Published locale state could not be read after publishing all locales.')
+      const beforeVariants = new Map(snapshot.locales.map(variant => [variant.locale, variant]))
+      const afterVariants = new Map(afterSnapshot.locales.map(variant => [variant.locale, variant]))
+      const transitions: RedirectPathTransition[] = []
+      for (const locale of publishedLocales) {
+        const beforeVariant = beforeVariants.get(locale)?.published
+        const afterVariant = afterVariants.get(locale)?.published
+        if (!snapshot.published || !beforeVariant || !afterSnapshot.published || !afterVariant) continue
+        transitions.push({ locale,
+          before: contentData(model, composeWithData(model, snapshot.published.data, beforeVariant.data, input.id, locale)) as Record<string, unknown>,
+          after: contentData(model, composeWithData(model, afterSnapshot.published.data, afterVariant.data, input.id, locale)) as Record<string, unknown> })
+      }
+      await persistRedirectTransitions(connection, model, transitions)
+    }
     if (publicBefore.size) await enqueuePublicChanges(connection, model.id, input.id, publicBefore, await publicSnapshot(connection, model, input.id))
     if (publishedLocales.length) queuePublicChange(after, { model: model.id, id: input.id, operation: 'publish',
       locales: publishedLocales, sharedChanged: wroteShared, occurredAt: batch.publishedAt })

@@ -30,6 +30,23 @@ Every rule has exactly one `scope_id`; source uniqueness is `(scope_id, source_p
 
 `GET /api/content/v1/redirects?scope=guide&path=...` and `client.resolveRedirect({ scope: 'guide', path: '/getting-started' })` select an explicit namespace. Unknown scope returns `UNKNOWN_SCOPE`/404; disabled and missing rules return `null`. There is no cross-scope search or fallback. For compatibility, omitting `scope` and calling the older `resolveRedirect(path)` resolves only `default`. Management list accepts `scopeKey`; omitting it shows all scopes, with the scope identity returned on each row. Rule edits cannot change scope; moving a rule requires deliberate delete and create with fresh uniqueness and graph validation.
 
+A Next.js application uses the SDK from its own server-side request boundary and chooses the scope explicitly. For example, a Route Handler or application-owned routing adapter can resolve the current URL and construct the HTTP response:
+
+```ts
+import { cms, upstream } from '@/cms/client'
+
+export async function resolveIncomingRedirect(request: Request): Promise<Response | null> {
+  const current = new URL(request.url)
+  const rule = await upstream(() => cms().resolveRedirect({
+    scope: 'website',
+    path: current.pathname + current.search,
+  }))
+  return rule ? Response.redirect(new URL(rule.destinationPath, current), rule.statusCode) : null
+}
+```
+
+The application decides which requests to check, where redirect lookup fits its route precedence, and how to handle lookup outages. Keep the explicit scope in application configuration; do not infer it from forwarded host headers. The CMS response does not itself match incoming requests or emit HTTP redirects.
+
 ## Rule behavior
 
 - Only 301 and 302 are supported. Automatic rules are enabled 301 rules.
@@ -39,7 +56,7 @@ Every rule has exactly one `scope_id`; source uniqueness is `(scope_id, source_p
 - Each enabled write walks forward through enabled destinations, rejecting cycles and chains that exceed the verified 1,000-hop bound. This is a bounded forward check, not a graph-wide audit. The module does not repair or compact old chains.
 - Manual rules win over publication automation. An identical automatic rule is retained. A changed automatic rule is updated only while its origin remains automatic. Saving an automatic rule manually changes its origin to manual; disabling it manually does the same. Deleting a rule is deliberate and does not cause it to be reclaimed on an unchanged publication. A later actual transition may create a new rule for that source.
 - First publication, draft changes, unchanged publications, unpublication, deletion, and revision restoration without a changed published path create no redirect. A changed path from an existing published representation creates an automatic rule. A rule conflict rejects and rolls back that publication transaction.
-- Locale-specific publishes compare and update only that locale. Shared-field publication follows the existing publication projection and its affected locales. Publish-all, schedules, publication windows, Content Releases, and revision restoration use the same Operations Engine transaction and publication transition.
+- Locale-specific publishes generate path transitions for that locale; when the operation also publishes shared fields, it compares the previous and resulting published paths for every affected live locale. Publish-all snapshots the published locale paths before and after the batch. Schedules, publication windows, and Content Releases use the same Operations Engine transaction and publication transition. Revision restoration only changes working state; a later publication generates a redirect if the published path actually changes.
 
 ## Transactions, authorization, and events
 

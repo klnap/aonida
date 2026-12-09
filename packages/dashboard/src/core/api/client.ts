@@ -685,7 +685,7 @@ export class DashboardClient {
     return this.#mutation('/management/v1/redirects', 'POST', input, isRedirectResponse)
   }
 
-  updateRedirect(id: string, input: DashboardRedirectInput & { expectedUpdatedAt: string }): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
+  updateRedirect(id: string, input: Omit<DashboardRedirectInput, 'scopeKey'> & { expectedUpdatedAt: string }): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
     return this.#mutation(`/management/v1/redirects/${encodeURIComponent(id)}`, 'PUT', input, isRedirectResponse)
   }
 

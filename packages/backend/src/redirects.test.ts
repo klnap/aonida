@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
+import { configuredRedirectTransition, createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
 import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput, RedirectScopeRecord } from './database/types.js'
 import type { RedirectsConfiguration } from './types.js'
 import { PermissionRegistry } from './permissions.js'
@@ -54,7 +54,7 @@ describe('redirect graph integrity', () => {
   it('rejects direct, indirect and existing cyclic chains; disabled edges do not participate', async () => {
     const { api } = fixture()
     await api.create({ sourcePath: '/a', destinationPath: '/b', statusCode: 301, enabled: true })
-    await expect(api.create({ sourcePath: '/b', destinationPath: '/a', statusCode: 301, enabled: true })).rejects.toThrow(/cycle/i)
+    await expect(api.create({ sourcePath: '/b', destinationPath: '/a', statusCode: 301, enabled: true })).rejects.toMatchObject({ presentation: { key: 'modules.redirects.redirectCycle' } })
     await api.create({ sourcePath: '/x', destinationPath: '/y', statusCode: 301, enabled: false })
     await api.create({ sourcePath: '/y', destinationPath: '/x', statusCode: 301, enabled: true })
     const { api: bounded, rows } = fixture()
@@ -79,7 +79,7 @@ describe('redirect graph integrity', () => {
   it('enforces source uniqueness including disabled entries and serves only enabled rules', async () => {
     const { api } = fixture()
     const record = await api.create({ sourcePath: '/old/', destinationPath: '/new', statusCode: 302, enabled: false })
-    await expect(api.create({ sourcePath: '/old', destinationPath: '/other', statusCode: 301, enabled: true })).rejects.toThrow(/already exists/i)
+    await expect(api.create({ sourcePath: '/old', destinationPath: '/other', statusCode: 301, enabled: true })).rejects.toMatchObject({ presentation: { key: 'modules.redirects.duplicateSource' } })
     expect(await api.resolve('/old')).toBeNull()
     const saved = await api.update(record.id, { sourcePath: '/old', destinationPath: '/new', statusCode: 302, enabled: true, expectedUpdatedAt: record.updatedAt })
     expect(saved.origin).toBe('manual')
@@ -164,6 +164,27 @@ describe('configured published paths', () => {
       { paths: { article: { scopes: { 'Bad Scope': { path: '/[slug]' } } } } },
       new Map([['article', { publishing: true, fields: [{ path: 'slug' }] }]]),
     )).toThrow(/scope key/i)
+  })
+
+  it('computes publication transitions per locale without inventing missing paths', () => {
+    const options = { path: '/articles/[slug]', localePrefixes: { en: '', fr: '/fr' } }
+    expect(configuredRedirectTransition(options,
+      { slug: { en: 'old', fr: 'ancien' } }, { slug: { en: 'new', fr: 'nouveau' } }, 'fr', options.localePrefixes))
+      .toEqual({ sourcePath: '/fr/articles/ancien', destinationPath: '/fr/articles/nouveau' })
+    expect(configuredRedirectTransition(options,
+      { slug: { en: 'old' } }, { slug: { en: 'new' } }, 'fr', options.localePrefixes)).toBeNull()
+    expect(configuredRedirectTransition(options,
+      { slug: { en: 'same' } }, { slug: { en: 'same' } }, 'en', options.localePrefixes)).toBeNull()
+  })
+
+  it('resolves shared-field path changes against each affected locale publication', () => {
+    const options = { path: '/[section]/[slug]', localePrefixes: { en: '', fr: '/fr' } }
+    const before = { section: 'old-section', slug: { en: 'old-en', fr: 'old-fr' } }
+    const after = { section: 'new-section', slug: { en: 'old-en', fr: 'old-fr' } }
+    expect(configuredRedirectTransition(options, before, after, 'en', options.localePrefixes))
+      .toEqual({ sourcePath: '/old-section/old-en', destinationPath: '/new-section/old-en' })
+    expect(configuredRedirectTransition(options, before, after, 'fr', options.localePrefixes))
+      .toEqual({ sourcePath: '/fr/old-section/old-fr', destinationPath: '/fr/new-section/old-fr' })
   })
 })
 
