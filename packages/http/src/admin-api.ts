@@ -404,7 +404,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      requestUrl.pathname.startsWith('/api/admin/management/v1/') && authentication.sessionIdentity) {
+      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/')) && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
       if (identity.status === 'ok') {
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
@@ -413,7 +413,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
             administrator: false, permissions: effective.permissions,
           }
-          const decision = await authorizeRoleManagement(context, rolePrincipal)
+          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/')
+            ? { req: { raw: new Request(context.req.raw.url.replace('/api/admin/models/', '/api/admin/management/v1/models/'), context.req.raw.clone()), method: context.req.method } }
+            : context
+          const decision = await authorizeRoleManagement(roleContext, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
         }
