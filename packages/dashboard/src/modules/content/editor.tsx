@@ -58,7 +58,7 @@ import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, Da
 import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/backend/browser'
 import type { FieldIssue } from '@aonida/backend/browser'
-import { matchesCondition } from '@aonida/backend/browser'
+import { matchesCondition, resolveDashboardText } from '@aonida/backend/browser'
 import { EditorialGrid } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
 import { Kbd } from '../../components/ui/kbd.js'
@@ -2479,7 +2479,7 @@ function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onCha
 }
 
 function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
-  const { t } = useTranslation('dashboard')
+  const { t, i18n } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
   const extensions = useContext(DashboardExtensionsContext)
@@ -2490,6 +2490,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
   const { errors } = useFormState({ control, name, exact: true })
   const error = useFieldError(errors, field.name, t)
   const label = field.label ?? humanize(field.name)
+  const placeholder = resolveDashboardText(field.placeholder, i18n.language)
   const anchor = useCommentAnchor(field, locale, comments)
   const defaultHistory = onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(historyPath.replaceAll('[]', ''), field.localized, locale) : undefined
   const editorial = useContext(EditorialFields)
@@ -2649,7 +2650,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       return <div className="grid gap-2">
         {palette.length > 0 ? <div role="group" aria-label={label} className="flex flex-wrap gap-2">
           {palette.map(color => <Button key={color} type="button" size="icon-sm" variant="outline" disabled={disabled} aria-label={color} aria-pressed={current.toLowerCase() === color.toLowerCase()} onClick={() => chooseColor(color)} className="rounded-full border-2" style={{ backgroundColor: color }} />)}
-        </div> : field.alpha ? <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={field.placeholder ?? '#RRGGBBAA'} onChange={event => input.onChange(event.target.value)} /> :
+        </div> : field.alpha ? <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={placeholder ?? '#RRGGBBAA'} onChange={event => input.onChange(event.target.value)} /> :
           <Input {...a11y} type="color" ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(current) ? current : '#000000'} onChange={event => input.onChange(event.target.value)} />}
         {palette.length > 0 && <span className="text-xs text-muted-foreground">{current || t('common.actions.blank')}</span>}
         {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
@@ -2661,7 +2662,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         if (typeof source === 'string') input.onChange(slugify(source))
       }
       return <div className="flex flex-wrap items-center gap-2">
-        <Input {...a11y} type="text" placeholder={field.placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
+        <Input {...a11y} type="text" placeholder={placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
       </div>
     }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
@@ -2670,12 +2671,12 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = typeof input.value === 'string' ? input.value : ''
       return <div className="grid gap-3">
-        <Textarea {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={field.placeholder} onChange={event => input.onChange(event.target.value)} />
+        <Textarea {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={placeholder} onChange={event => input.onChange(event.target.value)} />
         <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
           {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
       </div>
     }} /> : field.type === 'bigInteger' || field.type === 'decimal' ? <Controller control={control} name={name} render={({ field: input }) => <Input {...a11y} type="text" inputMode="decimal" disabled={disabled} ref={input.ref} onBlur={input.onBlur}
-      value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} placeholder={field.placeholder} /> } /> : field.type === 'money' ? <Controller control={control} name={name} render={({ field: input }) => {
+      value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} placeholder={placeholder} /> } /> : field.type === 'money' ? <Controller control={control} name={name} render={({ field: input }) => {
       const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
       const currencies = field.currencies ?? []
       return <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
@@ -2703,7 +2704,19 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       return <div className="flex items-center gap-2"><Input {...a11y} ref={input.ref} type="number" min={field.min === undefined ? 0 : field.min / factor} max={field.max === undefined ? undefined : field.max / factor} step="1"
         value={typeof input.value === 'number' ? input.value / factor : ''} disabled={disabled} onBlur={input.onBlur} onChange={event => input.onChange(event.target.value === '' ? null : Number(event.target.value) * factor)} />
         <Text size="small" className="text-muted-foreground">{field.unit ?? 'seconds'}</Text></div>
-    }} /> : field.type === 'geolocation' || field.type === 'address' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
+    }} /> : field.type === 'geolocation' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const update = (key: 'latitude' | 'longitude', raw: string) => input.onChange({ ...current, [key]: raw === '' ? null : Number(raw) })
+      return <div className="grid grid-cols-2 gap-2">
+        {(['latitude', 'longitude'] as const).map((key, index) => <Input key={key} {...(index === 0 ? a11y : { 'aria-label': `${label} ${t(`editor.fields.${key}`)}` })} ref={index === 0 ? input.ref : undefined} type="number" step="any" min={key === 'latitude' ? -90 : -180} max={key === 'latitude' ? 90 : 180} disabled={disabled} onBlur={input.onBlur} value={typeof current[key] === 'number' ? current[key] : ''} placeholder={t(`editor.fields.${key}`)} onChange={event => update(key, event.target.value)} />)}
+      </div>
+    }} /> : field.type === 'address' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = input.value && typeof input.value === 'object' && !Array.isArray(input.value) ? input.value as Record<string, unknown> : {}
+      const keys = ['line1', 'line2', 'locality', 'region', 'postalCode', 'country'] as const
+      return <div className="grid gap-2 sm:grid-cols-2">
+        {keys.map((key, index) => <Input key={key} {...(index === 0 ? a11y : { 'aria-label': `${label} ${t(`editor.fields.address.${key}`)}` })} ref={index === 0 ? input.ref : undefined} disabled={disabled} maxLength={256} onBlur={input.onBlur} value={typeof current[key] === 'string' ? current[key] : ''} placeholder={t(`editor.fields.address.${key}`)} onChange={event => input.onChange({ ...current, [key]: event.target.value })} />)}
+      </div>
+    }} /> : field.type === 'slider' ? <Controller control={control} name={name} render={({ field: input }) => <div className="flex items-center gap-3">
       <Input {...a11y} type="range" ref={input.ref} onBlur={input.onBlur} disabled={disabled} min={field.min} max={field.max} step={field.step ?? 1}
         value={typeof input.value === 'number' ? input.value : field.min} onChange={event => input.onChange(Number(event.target.value))} />
       <span className="min-w-12 text-end text-sm tabular-nums">{String(input.value ?? field.min)}</span>
@@ -2765,7 +2778,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'tags' ? <Controller control={control} name={name} render={({ field: input }) => <TagListInput value={input.value} disabled={disabled}
       inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' || field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
-      placeholder={field.placeholder} type={['number', 'integer', 'percentage'].includes(field.type) ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
+      placeholder={placeholder} type={['number', 'integer', 'percentage'].includes(field.type) ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
       step={['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined} inputMode={['number', 'integer', 'percentage'].includes(field.type) ? 'decimal' : undefined}
       disabled={disabled} min={field.type === 'percentage' ? field.min ?? 0 : field.min} max={field.type === 'percentage' ? field.max ?? 100 : field.max} maxLength={field.maxLength}
       {...register(name, ['number', 'integer', 'percentage'].includes(field.type) ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)

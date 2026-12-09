@@ -1,4 +1,5 @@
 import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
+import type { LocalizedDashboardText } from './i18n.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
 import type { ContentLocaleInput } from './localization.js'
@@ -195,7 +196,7 @@ export interface ManagementFieldSchema {
   readonly dataType: LogicalDataType
   readonly label?: ManagementText
   readonly description?: ManagementText
-  readonly placeholder?: string
+  readonly placeholder?: LocalizedDashboardText
   readonly pattern?: string
   readonly localized: boolean
   readonly required: boolean

@@ -64,6 +64,8 @@ export interface FieldBase<TType extends string = string> {
   readonly type: TType
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: LocalizedDashboardText
+  readonly pattern?: string
   readonly required?: boolean
   readonly localized?: boolean
   readonly defaultValue?: JsonValue

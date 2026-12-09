@@ -186,7 +186,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.max !== undefined && value > field.max) throw invalid(path, `must be at most ${field.max}`, { reason: 'maxValue', limit: field.max })
       if (field.type === 'integer' && !Number.isSafeInteger(value)) throw invalid(path, 'expected a safe integer', { reason: 'invalid' })
       if (field.type === 'percentage' && (value < 0 || value > 100)) throw invalid(path, 'percentage must be between 0 and 100', { reason: 'invalid' })
-      if (field.type === 'slider' && field.step !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
+      if (field.type === 'slider' && field.min !== undefined && field.step !== undefined && Math.abs((value - field.min) / field.step - Math.round((value - field.min) / field.step)) > 1e-9) throw invalid(path, `value must follow step ${field.step}`, { reason: 'invalid' })
       if (field.type === 'rating' && (!Number.isInteger(value) || value < 0 || value > (field.max ?? 5))) throw invalid(path, `rating must be a whole number from 0 to ${field.max ?? 5}`, { reason: 'invalid' })
       if (field.type === 'duration' && (!Number.isSafeInteger(value) || value < (field.min ?? 0) || field.max !== undefined && value > field.max)) throw invalid(path, 'duration must be a whole number of seconds inside its configured bounds', { reason: 'invalid' })
       if ((field.type === 'number' || field.type === 'percentage') && field.precision !== undefined && Math.abs(value - Number(value.toFixed(field.precision))) > Number.EPSILON * Math.max(1, Math.abs(value)) * 4) throw invalid(path, `value must have at most ${field.precision} decimal places`, { reason: 'invalid' })
@@ -258,7 +258,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       }
       if (field.type === 'address') {
         const allowed = new Set(['line1', 'line2', 'locality', 'region', 'postalCode', 'country'])
-        if (!isRecord(value) || Object.keys(value).length > allowed.size || Object.entries(value).some(([key, item]) => !allowed.has(key) || typeof item !== 'string' || item.length > 256)) throw invalid(path, 'expected an address containing supported string properties', { reason: 'invalidObject' })
+        if (!isRecord(value) || Object.keys(value).length > allowed.size || Object.entries(value).some(([key, item]) => !allowed.has(key) || typeof item !== 'string' || item.length > 256) || typeof value.country === 'string' && value.country !== '' && (!/^[A-Z]{2}$/.test(value.country) || !hasFlag(value.country))) throw invalid(path, 'expected an address containing supported string properties and an optional ISO country code', { reason: 'invalidObject' })
         break
       }
       if (field.type === 'money') {

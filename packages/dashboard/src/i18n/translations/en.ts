@@ -937,6 +937,16 @@ export const en = {
       invalidListValue: 'Enter one valid {{type}} value per line.',
       rangeStart: 'Start',
       rangeEnd: 'End',
+      latitude: 'Latitude',
+      longitude: 'Longitude',
+      address: {
+        line1: 'Address line 1',
+        line2: 'Address line 2',
+        locality: 'City or locality',
+        region: 'State or region',
+        postalCode: 'Postal code',
+        country: 'Country code',
+      },
       array: {
         actions: 'Actions',
         pasteNew: 'Paste as new items',

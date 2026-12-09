@@ -23,7 +23,7 @@ export interface DashboardField {
   readonly defaultValue?: import('../types.js').JsonValue
   readonly label?: string
   readonly description?: string
-  readonly placeholder?: string
+  readonly placeholder?: LocalizedDashboardText
   readonly pattern?: string
   readonly admin?: Omit<import('../types.js').FieldAdminConfig, 'conditionDescription' | 'section'> & {
     readonly conditionDescription?: string

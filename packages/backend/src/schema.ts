@@ -26,7 +26,7 @@ export interface CompiledField {
   readonly content?: import('./types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
-  readonly placeholder?: string
+  readonly placeholder?: LocalizedDashboardText
   readonly pattern?: string
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
