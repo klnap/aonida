@@ -266,6 +266,14 @@ export interface RelationshipField extends FieldBase<'relationship'> {
   readonly assignment?: 'non-overlapping'
 }
 
+/** A CMS-managed user/profile reference stored and authorized as a normal relationship. */
+export interface UserReferenceField extends FieldBase<'userReference'> {
+  readonly relationTo: string
+  readonly hasMany?: boolean
+  readonly inverse?: string
+  readonly assignment?: 'non-overlapping'
+}
+
 /** A relationship whose target model is selected per value; targets are still checked by the Operations Engine. */
 export interface PolymorphicRelationshipField extends FieldBase<'polymorphicRelationship'> {
   readonly targets: readonly string[]
@@ -377,6 +385,7 @@ export type Field =
   | ArrayField
   | BlocksField
   | RelationshipField
+  | UserReferenceField
   | PolymorphicRelationshipField
   | UnionField
   | ExternalReferenceField

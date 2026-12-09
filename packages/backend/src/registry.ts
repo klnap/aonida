@@ -210,7 +210,7 @@ export function registerBuiltinFields(registry: FieldRegistry): void {
     ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
     ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['externalReference', 'string'], ['number', 'number'], ['integer', 'number'], ['percentage', 'number'], ['slider', 'number'], ['rating', 'number'], ['bigInteger', 'bigInteger'], ['decimal', 'decimal'], ['money', 'json'], ['numberRange', 'json'], ['decimalRange', 'json'], ['checkbox', 'boolean'],
     ['select', 'string'], ['radioGroup', 'string'], ['segmentedControl', 'string'], ['buttonGroup', 'string'], ['cardSelect', 'string'], ['alignment', 'string'], ['multiSelect', 'json'], ['checkboxGroup', 'json'], ['primitiveList', 'json'], ['tags', 'json'], ['dictionary', 'json'], ['country', 'string'], ['language', 'string'], ['locale', 'string'], ['currency', 'string'], ['timezone', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['time', 'string'], ['duration', 'number'], ['dateRange', 'json'], ['dateTimeRange', 'json'], ['timeRange', 'json'], ['geolocation', 'json'], ['address', 'json'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
-    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['polymorphicRelationship', 'json'], ['union', 'json'],
+    ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'], ['userReference', 'relationship'], ['polymorphicRelationship', 'json'], ['union', 'json'],
   ] as const) registry.register({ type, dataType }, 'core')
 }
 
@@ -356,7 +356,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
-    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
+    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'], userReference: ['relationTo', 'hasMany', 'inverse', 'assignment'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
   }
@@ -460,8 +460,8 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if ('minSelections' in field && field.minSelections !== undefined && (!Number.isInteger(field.minSelections) || field.minSelections < 0) || 'maxSelections' in field && field.maxSelections !== undefined && (!Number.isInteger(field.maxSelections) || field.maxSelections < 1)) fail('INVALID_FIELD', `Selection limits at "${path}.${field.name}" must be non-negative integers.`)
     if ('minSelections' in field && 'maxSelections' in field && field.minSelections !== undefined && field.maxSelections !== undefined && field.minSelections > field.maxSelections) fail('INVALID_FIELD', `minSelections exceeds maxSelections at "${path}.${field.name}".`)
   }
-  if (isRelationshipField(field)) {
-    if (!field.relationTo.trim()) fail('INVALID_FIELD', `relationTo at "${path}.${field.name}" cannot be empty.`)
+  if (isRelationshipField(field) || field.type === 'userReference' && 'relationTo' in field) {
+    if (typeof field.relationTo !== 'string' || !field.relationTo.trim()) fail('INVALID_FIELD', `relationTo at "${path}.${field.name}" cannot be empty.`)
     if (field.hasMany !== undefined && typeof field.hasMany !== 'boolean') fail('INVALID_FIELD', `hasMany at "${path}.${field.name}" must be a boolean.`)
     if (field.hasMany && field.unique) fail('INVALID_FIELD', `A hasMany relationship cannot be unique at "${path}.${field.name}".`)
     if (field.inverse !== undefined && (typeof field.inverse !== 'string' || !/^[a-z][a-zA-Z0-9_]*$/.test(field.inverse))) fail('INVALID_FIELD', `inverse at "${path}.${field.name}" must be a field name.`)
@@ -595,7 +595,7 @@ function isSelectField(field: Field): field is SelectField | import('./types.js'
 function cloneOptionsFrom(value: import('./types.js').DynamicOptionsSource): import('./types.js').DynamicOptionsSource {
   return { field: value.field, choices: Object.fromEntries(Object.entries(value.choices).map(([key, options]) => [key, options.map(option => ({ ...option }))])) }
 }
-function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
+function isRelationshipField(field: Field): field is RelationshipField | import('./types.js').UserReferenceField { return (field.type === 'relationship' || field.type === 'userReference') && 'relationTo' in field }
 
 
 function cloneModel(model: Model): Model {

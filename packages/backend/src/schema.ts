@@ -319,7 +319,7 @@ function compileField(
   return {
     name: field.name,
     path,
-    type: field.type,
+    type: field.type === 'userReference' ? 'relationship' : field.type,
     dataType: definition.dataType,
     ...(definition.searchText ? { searchText: true } : {}),
     ...(fieldTypes.hasOpaqueReferences(field.type) ? { opaqueReferences: true } : {}),
@@ -532,7 +532,7 @@ function isGroupField(field: Field): field is GroupField { return field.type ===
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
 function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field }
-function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
+function isRelationshipField(field: Field): field is RelationshipField | import('./types.js').UserReferenceField { return (field.type === 'relationship' || field.type === 'userReference') && 'relationTo' in field }
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [field, ...(field.fields ? flattenFields(field.fields) : []), ...(field.blocks?.flatMap(block => flattenFields(block.fields)) ?? [])])
