@@ -17,8 +17,11 @@ export function playgroundDatabaseUrl(value = process.env.DATABASE_URL ?? playgr
   let url: URL
   try { url = new URL(value) }
   catch { throw new Error('Use a PostgreSQL URL for the local Aonida Playground.') }
+  // Keep the task-owned verification database on the same labeled local-only PostgreSQL container.
+  const taskDatabase = process.env.AONIDA_VERIFICATION_DATABASE === '1' && url.pathname === '/aonida_stabilization' &&
+    playgroundPostgresBinding() === 'true true 127.0.0.1:55432'
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash ||
-    !['localhost', host, '[::1]'].includes(url.hostname) || url.port !== String(port) || url.pathname !== `/${name}`) {
+    !['localhost', host, '[::1]'].includes(url.hostname) || url.port !== String(port) || (!taskDatabase && url.pathname !== `/${name}`)) {
     throw new Error(`The Playground uses the local database ${name} on ${host}:${port}.`)
   }
   return value
