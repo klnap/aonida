@@ -60,6 +60,15 @@ export type CommentMutation = { action: 'create'; anchor: CommentAnchor; content
   | { action: 'edit'; threadId: string; commentId: string; version: number; content: readonly CommentPart[] }
   | { action: 'resolve' | 'reopen'; threadId: string; version: number }
 
+export interface DashboardRedirectRule {
+  id: string; scopeId: string; scopeKey: string; scopeName: string; sourcePath: string; destinationPath: string; statusCode: 301 | 302; enabled: boolean
+  origin: 'manual' | 'automatic'; notes?: string; createdAt: string; updatedAt: string
+}
+export interface DashboardRedirectScope { id: string; key: string; name: string; description?: string; createdAt: string; updatedAt: string }
+export interface DashboardRedirectInput {
+  scopeKey: string; sourcePath: string; destinationPath: string; statusCode: 301 | 302; enabled: boolean; notes?: string
+}
+
 export interface AdministratorInput { readonly name: string; readonly email: string; readonly password: string }
 export interface AccountSession { readonly token: string; readonly current: boolean; readonly expiresAt: string; readonly userAgent: string | null; readonly ipAddress: string | null; readonly createdAt: string | null }
 
@@ -1009,6 +1018,52 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/revisions/${encodeURIComponent(revisionId)}/restore`, 'POST', input, isDocumentResult)
   }
 
+  listRedirects(input: { page: number; limit: number; scopeKey?: string; query?: string; statusCode?: 301 | 302; origin?: 'manual' | 'automatic'; enabled?: boolean; sort?: string }, signal?: AbortSignal) {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    for (const key of ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort'] as const) {
+      const value = input[key]
+      if (value !== undefined && value !== '') params.set(key, String(value))
+    }
+    return this.#request(`/management/v1/redirects?${params}`, signal, (value): value is { contractVersion: 1; items: DashboardRedirectRule[]; total: number; page: number; limit: number } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.items) && value.items.every(isDashboardRedirectRule) &&
+      Number.isInteger(value.total) && Number.isInteger(value.page) && Number.isInteger(value.limit))
+  }
+
+  createRedirect(input: DashboardRedirectInput): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
+    return this.#mutation('/management/v1/redirects', 'POST', input, isRedirectResponse)
+  }
+
+  updateRedirect(id: string, input: Omit<DashboardRedirectInput, 'scopeKey'> & { expectedUpdatedAt: string }): Promise<{ contractVersion: 1; redirect: DashboardRedirectRule }> {
+    return this.#mutation(`/management/v1/redirects/${encodeURIComponent(id)}`, 'PUT', input, isRedirectResponse)
+  }
+
+  deleteRedirect(id: string): Promise<{ contractVersion: 1; deleted: true; id: string }> {
+    return this.#mutation(`/management/v1/redirects/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { contractVersion: 1; deleted: true; id: string } =>
+      isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
+  }
+
+  listRedirectScopes(signal?: AbortSignal): Promise<{ contractVersion: 1; scopes: DashboardRedirectScope[] }> {
+    return this.#request('/management/v1/redirects/scopes', signal, (value): value is { contractVersion: 1; scopes: DashboardRedirectScope[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.scopes) && value.scopes.every(isDashboardRedirectScope))
+  }
+
+  createRedirectScope(input: { key: string; name: string; description?: string }): Promise<{ contractVersion: 1; scope: DashboardRedirectScope }> {
+    return this.#mutation('/management/v1/redirects/scopes', 'POST', input, isRedirectScopeResponse)
+  }
+
+  updateRedirectScope(id: string, input: { name: string; description?: string; expectedUpdatedAt: string }): Promise<{ contractVersion: 1; scope: DashboardRedirectScope }> {
+    return this.#mutation(`/management/v1/redirects/scopes/${encodeURIComponent(id)}`, 'PUT', input, isRedirectScopeResponse)
+  }
+
+  deleteRedirectScope(id: string): Promise<{ contractVersion: 1; deleted: true; id: string }> {
+    return this.#mutation(`/management/v1/redirects/scopes/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { contractVersion: 1; deleted: true; id: string } =>
+      isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
+  }
+
+  async #redirectMutation(path: string, method: 'POST' | 'PUT' | 'DELETE', body: unknown) {
+    return this.#mutation(path, method, body, isRedirectResponse)
+  }
+
   #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}): Promise<T> {
     return this.#request(path, undefined, isResponse, { method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
   }
@@ -1130,6 +1185,23 @@ function isOperationErrorReason(value: unknown): value is import('@aonida/backen
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+
+function isDashboardRedirectRule(value: unknown): value is DashboardRedirectRule {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.scopeId === 'string' && typeof value.scopeKey === 'string' && typeof value.scopeName === 'string' && typeof value.sourcePath === 'string' && typeof value.destinationPath === 'string' &&
+    (value.statusCode === 301 || value.statusCode === 302) && typeof value.enabled === 'boolean' &&
+    (value.origin === 'manual' || value.origin === 'automatic') && typeof value.createdAt === 'string' && typeof value.updatedAt === 'string' &&
+    (value.notes === undefined || typeof value.notes === 'string')
+}
+function isDashboardRedirectScope(value: unknown): value is DashboardRedirectScope {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.key === 'string' && typeof value.name === 'string' &&
+    (value.description === undefined || typeof value.description === 'string') && typeof value.createdAt === 'string' && typeof value.updatedAt === 'string'
+}
+function isRedirectResponse(value: unknown): value is { contractVersion: 1; redirect: DashboardRedirectRule } {
+  return isRecord(value) && value.contractVersion === 1 && isDashboardRedirectRule(value.redirect)
+}
+function isRedirectScopeResponse(value: unknown): value is { contractVersion: 1; scope: DashboardRedirectScope } {
+  return isRecord(value) && value.contractVersion === 1 && isDashboardRedirectScope(value.scope)
+}
 
 function isDashboardSearchResult(value: unknown): value is DashboardSearchResult {
   return isRecord(value) && isString(value.model) && isString(value.id) && isString(value.title) && isString(value.collection) &&

@@ -277,6 +277,8 @@ export const en = {
         configurationWrite: 'Apply configuration',
         teamsRead: 'Read teams',
         teamsWrite: 'Manage teams',
+        schedulingSettingsRead: 'Read scheduling settings',
+        schedulingSettingsWrite: 'Manage scheduling settings',
       },
     },
     apps: {

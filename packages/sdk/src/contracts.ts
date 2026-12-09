@@ -1,9 +1,21 @@
-export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
+export type ContentErrorCode = 'INVALID_REQUEST' | 'UNKNOWN_MODEL' | 'UNKNOWN_SCOPE' | 'NOT_PUBLIC' | 'INVALID_SELECTION' |
   'INVALID_FILTER' | 'INVALID_SORT' | 'INVALID_ORDER' | 'INVALID_LOCALE' | 'MODEL_LOCALE_UNAVAILABLE' | 'MODEL_LOCALE_REQUIRED' | 'INVALID_PAGINATION' | 'INVALID_CURSOR' |
   'DRAFT_UNAUTHORIZED' | 'CONTENT_KEY_FORBIDDEN' | 'FIND_ONE_MULTIPLE' | 'QUERY_LIMIT' | 'REQUEST_TOO_LARGE' | 'SEARCH_UNAVAILABLE' | 'SEARCH_INCOMPLETE' |
   'DATABASE_TIMEOUT' | 'INTERNAL_ERROR'
 
 export const CONTENT_QUERY_PATH = '/api/content/v1/query'
+export const CONTENT_REDIRECT_PATH = '/api/content/v1/redirects'
+export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
+
+export interface ContentRedirectResult {
+  readonly destinationPath: string
+  readonly statusCode: 301 | 302
+}
+
+export interface ContentRedirectRequest {
+  readonly scope: string
+  readonly path: string
+}
 
 export interface PublicQueryField {
   name: string

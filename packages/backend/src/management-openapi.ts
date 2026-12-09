@@ -68,6 +68,14 @@ const schemas: Record<string, Schema> = {
   OutboxStatusResponse: envelope({ outbox: obj({ pending: ref('BoundedCount'), claimed: ref('BoundedCount'), accepted: ref('BoundedCount'), skipped: ref('BoundedCount'), rejected: ref('BoundedCount'), exhausted: ref('BoundedCount'), oldestDueSeconds: { type: ['integer', 'null'] } }) }),
   OutboxFailuresResponse: envelope({ failures: list(obj({ eventId: str, target: str, status: { enum: ['rejected', 'exhausted'] }, attempts: int, eventType: { type: ['string', 'null'] }, subject: { type: ['string', 'null'] }, lastOutcome: { type: ['string', 'null'] }, lastErrorCode: { type: ['string', 'null'] }, lastHttpStatus: { type: ['integer', 'null'] }, finishedAt: { type: ['string', 'null'] } })), page: int, limit: int, hasMore: bool }),
   OutboxRetryResponse: envelope({ retried: { const: true }, eventId: str, target: str }),
+  RedirectRule: obj({ id: str, scopeId: str, scopeKey: str, scopeName: str, sourcePath: str, destinationPath: str, statusCode: { enum: [301, 302] }, enabled: bool, origin: { enum: ['manual', 'automatic'] }, notes: str, createdAt: str, updatedAt: str }, ['id', 'scopeId', 'scopeKey', 'scopeName', 'sourcePath', 'destinationPath', 'statusCode', 'enabled', 'origin', 'createdAt', 'updatedAt']),
+  RedirectScope: obj({ id: str, key: str, name: str, description: str, createdAt: str, updatedAt: str }, ['id', 'key', 'name', 'createdAt', 'updatedAt']),
+  RedirectListResponse: envelope({ items: list(ref('RedirectRule')), total: int, page: int, limit: int }),
+  RedirectResponse: envelope({ redirect: ref('RedirectRule') }),
+  RedirectDeleteResponse: envelope({ deleted: { const: true }, id: str }),
+  RedirectScopesResponse: envelope({ scopes: list(ref('RedirectScope')) }),
+  RedirectScopeResponse: envelope({ scope: ref('RedirectScope') }),
+  RedirectScopeDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   JobAttempt: obj({ attempt: int, startedAt: str, finishedAt: str, status: str, error: json }, ['attempt', 'startedAt', 'status']),
   JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, startedAt: str, completedAt: str, attempts: int, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
   JobsResponse: envelope({ jobs: list(ref('JobExecution')) }),
@@ -171,7 +179,7 @@ export function managementOpenApi(): Record<string, unknown> {
   for (const operation of managementOperations) {
     const parameters: unknown[] = [...operation.path.matchAll(/\{(\w+)\}/g)].map(match => {
       const name = match[1]!
-      return { name, in: 'path', required: true, schema: str, ...(name === 'model' ? { description: modelParam.description } : name === 'id' ? { description: idParam.description } : {}) }
+      return { name, in: 'path', required: true, schema: str, ...(operation.pathParameterDescriptions?.[name] ? { description: operation.pathParameterDescriptions[name] } : name === 'model' ? { description: modelParam.description } : name === 'id' ? { description: idParam.description } : {}) }
     })
     for (const parameter of operation.query ?? []) parameters.push({ name: parameter.name, in: 'query', required: parameter.required === true, schema: parameter.schema, ...(parameter.description ? { description: parameter.description } : {}) })
     const upload = operation.id === 'uploadMediaFile' || operation.id === 'createMediaRendition'

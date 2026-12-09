@@ -11,6 +11,7 @@ import { postgresSearch } from './search.js'
 import { postgresJobs } from './jobs.js'
 import { postgresPublicationSchedules } from './publication-schedules.js'
 import { postgresContentReleases } from './content-releases.js'
+import { postgresRedirects } from './redirects.js'
 export { postgresPublicSearchMatches } from './search.js'
 export type { PublicSearchMatchesInput } from './search.js'
 export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
@@ -107,6 +108,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
       ? outbox.append(query => transaction.execute(query), events)
       : Promise.resolve())), outbox?.source)
+  const redirects = postgresRedirects(observeQueries(db, options.onQuery))
   return {
     id: 'postgres',
     capabilities,
@@ -114,6 +116,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     documents,
     hierarchy,
     ordering,
+    redirects,
     localization,
     ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
     jobs,
@@ -182,6 +185,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              redirects: postgresRedirects(executor),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
               contentReleases: postgresContentReleases(query => executor.execute(query)),
               ...(outbox ? { outbox: {

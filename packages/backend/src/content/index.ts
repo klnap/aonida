@@ -14,6 +14,9 @@ import { createPublicProjection } from './projection.js'
 import { effectiveModelLocales } from '../localization.js'
 import { ContentError, CONTENT_QUERY_LIMITS } from './types.js'
 import type { ContentExecutionContext, ContentQueryRequest } from './types.js'
+import type { RedirectDatabaseOperations } from '../database/types.js'
+import type { ContentRedirectRequest, ContentRedirectResult } from '@aonida/sdk/contracts'
+import { redirectRequestKey } from '../redirects.js'
 
 export interface ContentAPI {
   readonly cursorAvailable?: boolean
@@ -22,10 +25,12 @@ export interface ContentAPI {
   /** Resolve one eligible asset for a deployment-owned public delivery route. */
   resolvePublicMedia(resource: { model: string; id: string }, signal?: AbortSignal): Promise<(ContentAssetRecord & { url: string }) | null>
   query(input: ContentQueryRequest, context?: ContentExecutionContext): Promise<JsonValue>
+  resolveRedirect?(request: string | ContentRedirectRequest, signal?: AbortSignal): Promise<ContentRedirectResult | null>
 }
 
 export function createContentAPI(schema: CompiledSchema, database: ContentDatabase | undefined, options: Config['contentAPI'],
-  features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations): ContentAPI {
+  features: readonly RichTextFeatureDefinition[], localization?: LocalizationDatabaseOperations, redirects?: RedirectDatabaseOperations,
+  redirectsEnabled = false): ContentAPI {
   for (const id of options?.publicMediaCollections ?? []) {
     if (!schema.models.some(model => model.id === id && model.upload)) {
       throw new OperationError('INVALID_CONFIG', 'Content API publicMediaCollections must list configured upload collections.')
@@ -69,6 +74,30 @@ export function createContentAPI(schema: CompiledSchema, database: ContentDataba
         requests--
       }
     },
+    ...(redirectsEnabled ? { async resolveRedirect(request: string | ContentRedirectRequest, signal?: AbortSignal): Promise<ContentRedirectResult | null> {
+      if (options?.redirectsPublic !== true) throw new ContentError(404, 'NOT_PUBLIC', 'Redirect lookup is not enabled for public Content API access.')
+      if (!redirects) throw new ContentError(503, 'INTERNAL_ERROR', 'Redirect lookup storage is unavailable.')
+      const scope = typeof request === 'string' ? 'default' : request.scope
+      const path = typeof request === 'string' ? request : request.path
+      if (typeof scope !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(scope)) throw new ContentError(400, 'INVALID_REQUEST', 'The redirect scope key is invalid.')
+      if (typeof path !== 'string' || [...path].length > 4096) throw new ContentError(400, 'INVALID_REQUEST', 'The redirect path is invalid or too long.')
+      let key: string
+      try { key = redirectRequestKey(path) }
+      catch { throw new ContentError(400, 'INVALID_REQUEST', 'The redirect path must be a valid site-relative path.') }
+      if (requests >= 8) throw new ContentError(503, 'QUERY_LIMIT', 'Too many Content API requests are in progress.', { limit: 8 })
+      requests++
+      try {
+        signal?.throwIfAborted()
+        const resolved = await redirects.resolve(scope, key)
+        if (!resolved.scopeFound) throw new ContentError(404, 'UNKNOWN_SCOPE', `Redirect scope "${scope}" was not found.`)
+        signal?.throwIfAborted()
+        return resolved.redirect
+      } catch (error) {
+        if (error instanceof ContentError) throw error
+        if (error instanceof OperationError && error.code === 'OPERATION_NOT_FOUND') throw new ContentError(404, 'UNKNOWN_SCOPE', error.message)
+        throw new ContentError(503, 'INTERNAL_ERROR', 'Redirect lookup is temporarily unavailable.', undefined, { cause: error })
+      } finally { requests-- }
+    } } : {}),
     async query(input, context = {}) {
       const deadline = Date.now() + CONTENT_QUERY_LIMITS.executionMs
       const draftGrant = context.draftGrant === undefined ? undefined : structuredClone(context.draftGrant)

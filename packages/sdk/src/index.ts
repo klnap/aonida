@@ -1,6 +1,7 @@
-import { createContentTransport } from './transport.js'
+import { createContentTransport, createRedirectTransport } from './transport.js'
 import type { ContentRequestOptions, ContentTransportOptions } from './transport.js'
 import type { CompositeInput, CompositeResult, ContentSchemaDefinition, Exact, QueryInput, QueryResult } from './types.js'
+import type { ContentRedirectRequest, ContentRedirectResult } from './contracts.js'
 
 export { pagination } from './pagination.js'
 export type { CursorPaginationOptions, PagePaginationOptions } from './pagination.js'
@@ -11,6 +12,8 @@ export type {
   QueryInput, QueryResult, RichTextData, RichTextDataWithToc, RichTextMark, RichTextNode, Select, Where,
 } from './types.js'
 export type { TableOfContentsItem } from './contracts.js'
+export type { ContentRedirectResult } from './contracts.js'
+export type { ContentRedirectRequest } from './contracts.js'
 
 export interface ContentClientOptions<S extends ContentSchemaDefinition> extends ContentTransportOptions {
   readonly locale?: string
@@ -28,10 +31,12 @@ export interface ContentClient<S extends ContentSchemaDefinition> {
   readonly singleton: Call<S, 'singleton'>
   readonly count: Call<S, 'count'>
   query<const Q extends CompositeInput<S> & Exact<Q, CompositeInput<S>>>(query: Q, options?: ContentRequestOptions): Promise<CompositeResult<S, Q>>
+  resolveRedirect(path: string | ContentRedirectRequest, options?: ContentRequestOptions): Promise<ContentRedirectResult | null>
 }
 
 export function createClient<S extends ContentSchemaDefinition>(config: ContentClientOptions<S>): ContentClient<S> {
   const transport = createContentTransport(config)
+  const redirectTransport = createRedirectTransport(config)
   const locale = config.locale
   const withLocale = <Q extends { readonly locale?: string }>(query: Q) =>
     query.locale === undefined && locale !== undefined ? { ...query, locale } : query
@@ -55,5 +60,6 @@ export function createClient<S extends ContentSchemaDefinition>(config: ContentC
     async query<const Q extends CompositeInput<S> & Exact<Q, CompositeInput<S>>>(query: Q, options?: ContentRequestOptions): Promise<CompositeResult<S, Q>> {
       return await transport(withLocale(query), options) as CompositeResult<S, Q>
     },
+    resolveRedirect(path, options) { return redirectTransport(path, options) },
   }
 }

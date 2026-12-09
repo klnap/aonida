@@ -137,8 +137,7 @@ export class ContentError extends Error {
   }
 }
 
-export { CONTENT_QUERY_PATH } from '@aonida/sdk/contracts'
-export const CONTENT_LOCALIZATION_PATH = '/api/content/v1/localization'
+export { CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, CONTENT_LOCALIZATION_PATH } from '@aonida/sdk/contracts'
 
 export const CONTENT_QUERY_LIMITS = Object.freeze({
   requestBytes: 64 * 1024,

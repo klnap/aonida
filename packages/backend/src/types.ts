@@ -351,6 +351,22 @@ export interface Module {
   readonly hooks?: readonly OperationHookRegistration[]
   /** Trusted server-side background handlers contributed by this module. */
   readonly jobs?: readonly JobDefinition[]
+  /** Configuration for the optional native Redirects module (module id must be `redirects`). */
+  readonly redirects?: RedirectsConfiguration
+}
+
+export type RedirectPathOptions<TDocument extends Record<string, unknown> = Record<string, unknown>> =
+  | { readonly path: string; readonly paths?: never; readonly getPath?: never; readonly localePrefixes?: Readonly<Record<string, string>> }
+  | { readonly path?: never; readonly paths: Readonly<Record<string, string>>; readonly getPath?: never; readonly localePrefixes?: Readonly<Record<string, string>> }
+  | { readonly path?: never; readonly paths?: never; readonly getPath: (context: { readonly document: TDocument; readonly locale?: string }) => string | null; readonly localePrefixes?: Readonly<Record<string, string>> }
+
+export type RedirectModelPathOptions = RedirectPathOptions | { readonly scopes: Readonly<Record<string, RedirectPathOptions>> }
+
+export interface RedirectsConfiguration {
+  /** Model and singleton IDs mapped to explicit scope paths. Legacy direct path options use the `default` scope. */
+  readonly paths?: Readonly<Record<string, RedirectModelPathOptions>>
+  /** @deprecated Put prefixes on each scope's path options; retained for legacy default-scope mappings. */
+  readonly localePrefixes?: Readonly<Record<string, string>>
 }
 
 /** A minimal runtime parser keeps job payload validation independent of a schema library. */
@@ -518,6 +534,8 @@ export interface ContentAPIOptions {
    */
   /** Optional public delivery URL. Returning a third-party URL opts the referenced bytes into that provider's access policy. */
   readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }, asset?: import('./content/database.js').ContentAssetDeliveryRecord) => string | undefined
+  /** Exposes enabled redirect resolution to the explicitly public Content API when the Redirects module is registered. */
+  readonly redirectsPublic?: boolean
 }
 
 export interface MediaUploadInput {

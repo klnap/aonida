@@ -43,6 +43,8 @@ export const managementCapabilities = [
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
+  'redirects.list', 'redirects.create', 'redirects.update', 'redirects.delete',
+  'redirects.scopes.list', 'redirects.scopes.create', 'redirects.scopes.update', 'redirects.scopes.delete',
 ] as const
 export type ManagementCapability = typeof managementCapabilities[number]
 
@@ -527,6 +529,10 @@ type ManagementInputMap = {
   mediaUpdate: ManagementMediaUpdateInput
   mediaDelete: Record<string, never>
   collectionChange: ManagementCollectionChangeInput
+  redirectCreate: Omit<import('./database/types.js').RedirectRecordInput, 'origin' | 'scopeId'> & { readonly scopeKey: string }
+  redirectUpdate: Omit<import('./database/types.js').RedirectRecordInput, 'origin' | 'scopeId'> & { readonly expectedUpdatedAt: string }
+  redirectScopeCreate: import('./database/types.js').RedirectScopeInput
+  redirectScopeUpdate: Omit<import('./database/types.js').RedirectScopeInput, 'key'> & { readonly expectedUpdatedAt: string }
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
   jobAction: Record<string, never>

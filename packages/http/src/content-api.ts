@@ -1,4 +1,4 @@
-import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from '@aonida/backend'
+import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, createContentRequestHandler } from '@aonida/backend'
 import type { Runtime } from '@aonida/backend'
 import { ContentError } from '@aonida/backend'
 import type { CompiledField, ContentDraftGrant, PublishableFieldGrant, PublishableModelGrant } from '@aonida/backend'
@@ -14,6 +14,14 @@ export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<Admi
     const resolved = await authentication.principal(request)
     if (resolved.status !== 'ok' || resolved.principal.type !== 'machine') return authError(401, 'UNAUTHENTICATED', 'Send a valid API key.')
     const principal = resolved.principal
+    if (new URL(request.url).pathname === CONTENT_REDIRECT_PATH) {
+      // Manual redirect records have no model or locale provenance. Limited content keys cannot enumerate them.
+      if (!runtime.permissions.has('redirects:resolve') || !principal.access.permissions.includes('redirects:resolve') ||
+          principal.access.models !== '*' || principal.access.locales !== '*') {
+        return authError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key is not granted project-wide redirect lookup.')
+      }
+      return createContentRequestHandler(runtime.content)(request)
+    }
     if (!principal.access.permissions.includes('content:read')) return authError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key is not granted Content API reads.')
     const models = principal.access.models
     const locales = principal.access.locales
@@ -43,6 +51,7 @@ export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<Admi
     return createContentRequestHandler(content)(request)
   }
   app.all(CONTENT_LOCALIZATION_PATH, context => handle(context.req.raw))
+  app.all(CONTENT_REDIRECT_PATH, context => handle(context.req.raw))
   app.all(CONTENT_QUERY_PATH, context => handle(context.req.raw))
   return app
 }

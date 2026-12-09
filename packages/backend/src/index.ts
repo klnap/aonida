@@ -33,6 +33,8 @@ import type { EmailService } from './email.js'
 import type { TranslationAPI } from './translation.js'
 import type { ConfigurationAPI } from './configuration.js'
 import { createJobsAPI } from './jobs-runtime.js'
+import { createRedirectAPI, redirectsModule, validateRedirectConfiguration } from './redirects.js'
+import type { RedirectAPI } from './redirects.js'
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from './configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from './translation.js'
 export { principalActor } from './principal.js'
@@ -61,7 +63,7 @@ import { OperationError } from './errors.js'
 import type { ProjectAPI } from './localization.js'
 
 export { ContentError, CONTENT_QUERY_LIMITS } from './content/types.js'
-export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, createContentRequestHandler } from './content/http.js'
+export { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, createContentRequestHandler } from './content/http.js'
 export { orderingChangedEvent } from './content/outbox.js'
 export type { ContentAPI } from './content/index.js'
 export type { ContentDraftGrant, ContentErrorCode, ContentExecutionContext, ContentOperation, ContentPagination, ContentQueryRequest, ContentSelect, ContentSubquery, ContentWhere } from './content/types.js'
@@ -92,6 +94,10 @@ export { BlockRegistry }
 export { compileLogicalSchema }
 export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails, PublicationScheduleDatabaseOperations, StoredPublicationSchedule } from './database/types.js'
+export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './database/types.js'
+export { redirectsModule, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS } from './redirects.js'
+export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from './redirects.js'
+export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from './types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
@@ -145,6 +151,7 @@ export interface Runtime {
   readonly contentReleases: ContentReleaseAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
+  readonly redirects?: RedirectAPI
   /** Application-supplied structured logger; silent when none was configured. */
   readonly logger: Logger
   /** Aborted as soon as `close()` begins. Pass it to `database.outbox.process({ signal })` so shutdown stops new deliveries. */
@@ -181,6 +188,10 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
+  for (const module of orderedModules) if (module.redirects !== undefined) {
+    if (module.id !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
+    validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
+  }
   const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
   return { orderedModules, permissions, fields, blocks, richText, models, schema, userFields }
 }
@@ -197,6 +208,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   let withTransaction: RunLocalTransaction
   let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
   let content: ContentAPI
+  let redirects: RedirectAPI | undefined
   let project: ProjectAPI & ConfigurationAPI
   try {
     database = config.database ? await config.database.initialize(schema) : undefined
@@ -224,7 +236,9 @@ export async function createRuntime(config: Config): Promise<Runtime> {
         if (unregistered) throw new OperationError('DATABASE_MIGRATION_ERROR', `Stored content uses locale "${unregistered}" which is not present in the runtime locale registry. Preserve the legacy locale identity and add it through the documented migration/backfill path before starting the CMS.`)
       }
     }
-    content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization)
+    const redirectsEnabled = orderedModules.some(module => module.id === 'redirects' && module.redirects !== undefined)
+    content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled)
+    redirects = database ? createRedirectAPI(database, redirectsEnabled, orderedModules.find(module => module.id === 'redirects')?.redirects) : undefined
     ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI, email))
   } catch (error) {
     await database?.close()
@@ -350,6 +364,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,
+    ...(redirects ? { redirects } : {}),
     hierarchy,
     ordering,
     ...(database ? { database } : {}),

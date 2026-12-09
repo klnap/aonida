@@ -111,3 +111,25 @@ describe('Content API key boundary', () => {
     expect(await response.json()).toEqual({ defaultLocale: 'fr', locales: [{ code: 'fr', label: 'French', direction: 'ltr' }], models: [{ model: 'articles', locales: ['fr'] }] })
   })
 })
+
+test('redirect lookup requires its own project-wide grant when a key is supplied', async () => {
+  const runtime = {
+    content: { resolveRedirect: async () => ({ destinationPath: '/target', statusCode: 301 }) },
+    permissions: { has: (permission: string) => permission === 'redirects:resolve' },
+  } as unknown as Runtime
+  for (const [permissions, locales, status] of [
+    [['content:read'], '*', 403],
+    [['redirects:resolve'], ['en'], 403],
+    [['redirects:resolve'], '*', 200],
+  ] as const) {
+    const principal = async () => ({ status: 'ok' as const, setCookies: [], principal: {
+      type: 'machine' as const, kind: 'publishable' as const, id: 'key:redirect', name: 'redirect',
+      access: { permissions, models: '*' as const, locales },
+    } })
+    const response = await createContentHTTPAPI(runtime, { principal }, false).request('/api/content/v1/redirects?path=%2Fold', {
+      headers: { 'x-api-key': 'fixture-key' },
+    })
+    expect(response.status).toBe(status)
+    if (status === 200) expect(await response.json()).toEqual({ destinationPath: '/target', statusCode: 301 })
+  }
+})

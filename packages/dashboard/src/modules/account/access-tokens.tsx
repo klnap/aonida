@@ -56,6 +56,17 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'teams:write': return t('account.tokens.permission.teamsWrite')
     case 'content:read': return t('account.tokens.permission.contentRead')
     case 'content:draft': return t('account.tokens.permission.contentDraft')
+    case 'scheduling-settings:read': return t('account.tokens.permission.schedulingSettingsRead')
+    case 'scheduling-settings:write': return t('account.tokens.permission.schedulingSettingsWrite')
+    case 'redirects:read': return t('modules.redirects.readPermission')
+    case 'redirects:create': return t('modules.redirects.createPermission')
+    case 'redirects:update': return t('modules.redirects.updatePermission')
+    case 'redirects:delete': return t('modules.redirects.deletePermission')
+    case 'redirects:resolve': return t('modules.redirects.resolvePermission')
+    case 'redirects:scopes-read': return t('modules.redirects.scopesReadPermission')
+    case 'redirects:scopes-create': return t('modules.redirects.scopesCreatePermission')
+    case 'redirects:scopes-update': return t('modules.redirects.scopesUpdatePermission')
+    case 'redirects:scopes-delete': return t('modules.redirects.scopesDeletePermission')
   }
 }
 
@@ -115,7 +126,7 @@ export function AccessTokens() {
   const [rotatingId, setRotatingId] = useState<string>()
   const modelIds = bootstrap?.models.filter(model => activeKind === 'publishable' ? model.contentPublic : true).map(model => model.id) ?? []
   const localeCodes = bootstrap?.locales ?? []
-  const complete = Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0) &&
+  const complete = (!granted.has('redirects:resolve') || models.all && locales.all) && Boolean(name.trim()) && granted.size > 0 && (models.all || models.selected.size > 0) && (locales.all || locales.selected.size > 0) &&
       (activeKind !== 'publishable' || contentMatrix.some(grant => grant.operations.length > 0 && grant.fields.some(field => field.read)))
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'credentials'] })
   const reset = () => { setOpen(false); setReviewing(false); setName(''); setDays('30'); setGranted(new Set()); setModels({ all: false, selected: new Set() }); setLocales({ all: false, selected: new Set() }); setEditing(undefined); setContentMatrix([]); setSecretMatrix([]); setError(undefined) }
@@ -206,7 +217,7 @@ export function AccessTokens() {
             <Select.Content>{['7', '30', '90', '365', 'never'].map(value => <Select.Item key={value} value={value}>{value === 'never' ? t('account.tokens.neverExpires') : t('account.tokens.days', { count: Number(value) })}</Select.Item>)}</Select.Content>
           </Select></Field>
         <fieldset className="grid gap-2"><legend className="text-foreground text-sm">{t('account.tokens.capabilities')}</legend>
-          {(activeKind === 'publishable' ? ['content:read' as const] : permissions).map(permission => <div key={permission} className="flex items-center gap-2">
+          {(activeKind === 'publishable' ? permissions.filter(permission => permission === 'content:read' || permission === 'redirects:resolve') : permissions).map(permission => <div key={permission} className="flex items-center gap-2">
             <Checkbox id={`perm-${permission}`} checked={granted.has(permission)} onCheckedChange={value => setGranted(current => {
               const next = new Set(current)
               if (value === true) { next.add(permission); if (permission === 'content:draft') next.add('content:read') }

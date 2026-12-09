@@ -24,7 +24,8 @@ const groups: Readonly<Record<string, string>> = {
 }
 
 /** Metadata for the existing stable Core permission identities. */
-export const corePermissions: readonly PermissionDefinition[] = permissions.map(id => {
+const moduleOwnedPermissions = new Set(['redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve', 'redirects:scopes-read', 'redirects:scopes-create', 'redirects:scopes-update', 'redirects:scopes-delete'])
+export const corePermissions: readonly PermissionDefinition[] = permissions.filter(id => !moduleOwnedPermissions.has(id)).map(id => {
   const [resource, action] = id.split(':') as [string, string]
   return { id, resource, action, label: labels[id]!, group: groups[resource]!, ...(id === 'configuration:write' ? { protected: true } : {}) }
 })
