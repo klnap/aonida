@@ -1,4 +1,4 @@
-import { contentTransferModule, localStorage } from '@aonida/cms'
+import { contentTransferModule, deterministicTranslationProvider, localStorage, redirectsModule } from '@aonida/cms'
 import type { Config } from '@aonida/cms'
 import { Example } from '@aonida/example-module'
 import { Articles } from './models/articles.js'
@@ -24,7 +24,9 @@ const articles: typeof Articles = localDeliveryEnabled ? {
 
 export const config: Config = {
   models: [articles, Categories, Products, Pages, Settings, Assets, Downloads],
-  modules: [Example, contentTransferModule],
-  storage: [localStorage({ id: 'content-transfer', directory: './data/transfer-artifacts', durable: true })],
+  modules: [Example, contentTransferModule, redirectsModule()],
+  translation: { provider: deterministicTranslationProvider() },
+  defaultStorage: 'local',
+  storage: [localStorage(), localStorage({ id: 'content-transfer', directory: './data/transfer-artifacts', durable: true })],
   ...(cursorSecret ? { contentAPI: { cursorSecret } } : {}),
 }
