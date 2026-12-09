@@ -637,6 +637,8 @@ function isDashboardField(value: unknown): boolean {
   return isRecord(value) && isString(value.name) && isString(value.path) && isString(value.type) && isString(value.dataType) &&
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
+    (value.defaultFrom === undefined || isString(value.defaultFrom)) &&
+    (value.variants === undefined || Array.isArray(value.variants) && value.variants.every(variant => isRecord(variant) && isString(variant.id) && isLocalizedText(variant.label) && ['string', 'number', 'boolean'].includes(String(variant.valueType)))) &&
     (value.admin === undefined || isDashboardFieldAdmin(value.admin)) &&
     (value.richTextFeatures === undefined || Array.isArray(value.richTextFeatures) && value.richTextFeatures.every(isString)) &&
     (value.excludedRichTextFeatures === undefined || Array.isArray(value.excludedRichTextFeatures) && value.excludedRichTextFeatures.every(item => item === 'table' || item === 'taskList')) &&
@@ -646,8 +648,9 @@ function isDashboardField(value: unknown): boolean {
       (block.summary === undefined || Array.isArray(block.summary) && block.summary.every(isString)) && Array.isArray(block.fields) && block.fields.every(isDashboardField)))
 }
 function isDashboardFieldAdmin(value: unknown): boolean {
-  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section'].includes(key)) ||
+  if (!isRecord(value) || Object.keys(value).some(key => !['condition', 'conditionDescription', 'order', 'section', 'readOnly', 'hidden'].includes(key)) ||
     value.order !== undefined && (!isNumber(value.order) || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000) ||
+    value.readOnly !== undefined && typeof value.readOnly !== 'boolean' || value.hidden !== undefined && typeof value.hidden !== 'boolean' ||
     value.conditionDescription !== undefined && !isString(value.conditionDescription)) return false
   if (value.section !== undefined && (!isRecord(value.section) || Object.keys(value.section).some(key => !['id', 'label', 'description', 'dashboardText'].includes(key)) ||
       !isString(value.section.id) || !/^[a-z][a-z0-9-]{0,62}$/.test(value.section.id) || !isString(value.section.label) ||
