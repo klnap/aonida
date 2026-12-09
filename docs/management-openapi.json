@@ -19,7 +19,7 @@
     "/api/admin/management/v1/redirects": {
       "get": {
         "operationId": "listRedirects",
-        "summary": "Search and filter native redirect rules.",
+        "summary": "Search and filter native redirect rules by scope.",
         "description": "Credential or grant permission: redirects:read.",
         "security": [
           {
@@ -34,6 +34,15 @@
           "redirects"
         ],
         "parameters": [
+          {
+            "name": "scopeKey",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            }
+          },
           {
             "name": "query",
             "in": "query",
@@ -336,6 +345,286 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RedirectDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/redirects/scopes": {
+      "get": {
+        "operationId": "listRedirectScopes",
+        "summary": "List configured redirect scopes.",
+        "description": "Credential or grant permission: redirects:scopes-read.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "redirects:scopes-read",
+        "tags": [
+          "redirects"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectScopesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "post": {
+        "operationId": "createRedirectScope",
+        "summary": "Create a stable redirect namespace.",
+        "description": "Credential or grant permission: redirects:scopes-create.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "redirects:scopes-create",
+        "tags": [
+          "redirects"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedirectScopeCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectScopeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/redirects/scopes/{id}": {
+      "put": {
+        "operationId": "updateRedirectScope",
+        "summary": "Update a redirect scope name or description without changing its key.",
+        "description": "Credential or grant permission: redirects:scopes-update.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "redirects:scopes-update",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Redirect scope identifier."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedirectScopeUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectScopeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      },
+      "delete": {
+        "operationId": "deleteRedirectScope",
+        "summary": "Delete an unused, unconfigured redirect scope.",
+        "description": "Credential or grant permission: redirects:scopes-delete.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "redirects:scopes-delete",
+        "tags": [
+          "redirects"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Redirect scope identifier."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectScopeDeleteResponse"
                 }
               }
             }
@@ -9057,6 +9346,15 @@
           "id": {
             "type": "string"
           },
+          "scopeId": {
+            "type": "string"
+          },
+          "scopeKey": {
+            "type": "string"
+          },
+          "scopeName": {
+            "type": "string"
+          },
           "sourcePath": {
             "type": "string"
           },
@@ -9090,11 +9388,45 @@
         },
         "required": [
           "id",
+          "scopeId",
+          "scopeKey",
+          "scopeName",
           "sourcePath",
           "destinationPath",
           "statusCode",
           "enabled",
           "origin",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScope": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
           "createdAt",
           "updatedAt"
         ],
@@ -9148,6 +9480,61 @@
         "additionalProperties": false
       },
       "RedirectDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "deleted": {
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "deleted",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScopesResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RedirectScope"
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "scopes"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScopeResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "scope": {
+            "$ref": "#/components/schemas/RedirectScope"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "scope"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScopeDeleteResponse": {
         "type": "object",
         "properties": {
           "contractVersion": {
@@ -12303,7 +12690,11 @@
                 "redirects:create",
                 "redirects:update",
                 "redirects:delete",
-                "redirects:resolve"
+                "redirects:resolve",
+                "redirects:scopes-read",
+                "redirects:scopes-create",
+                "redirects:scopes-update",
+                "redirects:scopes-delete"
               ]
             }
           },
@@ -12967,6 +13358,10 @@
       "RedirectCreateInput": {
         "type": "object",
         "properties": {
+          "scopeKey": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
           "sourcePath": {
             "type": "string",
             "minLength": 1,
@@ -12992,6 +13387,7 @@
           }
         },
         "required": [
+          "scopeKey",
           "sourcePath",
           "destinationPath",
           "statusCode",
@@ -13035,6 +13431,52 @@
           "destinationPath",
           "statusCode",
           "enabled",
+          "expectedUpdatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScopeCreateInput": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "RedirectScopeUpdateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "expectedUpdatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
           "expectedUpdatedAt"
         ],
         "additionalProperties": false

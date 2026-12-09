@@ -15,6 +15,8 @@ export type {
   RedirectListQuery,
   RedirectRecord,
   RedirectRecordInput,
+  RedirectScopeInput,
+  RedirectScopeRecord,
   JobsDatabaseOperations,
   StoredJobExecution,
   StoredJobAttempt,

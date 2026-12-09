@@ -335,14 +335,16 @@ export interface Module {
 }
 
 export type RedirectPathOptions<TDocument extends Record<string, unknown> = Record<string, unknown>> =
-  | { readonly path: string; readonly paths?: never; readonly getPath?: never }
-  | { readonly path?: never; readonly paths: Readonly<Record<string, string>>; readonly getPath?: never }
-  | { readonly path?: never; readonly paths?: never; readonly getPath: (context: { readonly document: TDocument; readonly locale?: string }) => string | null }
+  | { readonly path: string; readonly paths?: never; readonly getPath?: never; readonly localePrefixes?: Readonly<Record<string, string>> }
+  | { readonly path?: never; readonly paths: Readonly<Record<string, string>>; readonly getPath?: never; readonly localePrefixes?: Readonly<Record<string, string>> }
+  | { readonly path?: never; readonly paths?: never; readonly getPath: (context: { readonly document: TDocument; readonly locale?: string }) => string | null; readonly localePrefixes?: Readonly<Record<string, string>> }
+
+export type RedirectModelPathOptions = RedirectPathOptions | { readonly scopes: Readonly<Record<string, RedirectPathOptions>> }
 
 export interface RedirectsConfiguration {
-  /** Model and singleton IDs explicitly mapped to their complete public URL path. */
-  readonly paths?: Readonly<Record<string, RedirectPathOptions>>
-  /** Explicit prefixes per locale; omitted locales do not receive a generated redirect. */
+  /** Model and singleton IDs mapped to explicit scope paths. Legacy direct path options use the `default` scope. */
+  readonly paths?: Readonly<Record<string, RedirectModelPathOptions>>
+  /** @deprecated Put prefixes on each scope's path options; retained for legacy default-scope mappings. */
   readonly localePrefixes?: Readonly<Record<string, string>>
 }
 

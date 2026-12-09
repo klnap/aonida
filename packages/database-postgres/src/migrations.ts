@@ -13,7 +13,7 @@ import { databaseOf } from './orm/index.js'
 import { jobsSchemaStatements } from './jobs-schema.js'
 import { publicationSchedulesSchemaStatements } from './publication-schedules-schema.js'
 import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
-import { redirectsSchemaStatements } from './redirects-schema.js'
+import { redirectsSchemaStatements, redirectsScopeUpgradeStatements } from './redirects-schema.js'
 
 /**
  * Migration history. Every application owns a folder of immutable history:
@@ -262,10 +262,30 @@ export async function diffSchema(options: SchemaDiffOptions): Promise<readonly s
     }
     const [publicationTables] = await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_publication_schedule') IS NOT NULL AS schedules`)
     const publicationStatements = publicationTables?.schedules ? [] : publicationSchedulesSchemaStatements
-    const [redirectTables] = options.schema.redirects
-      ? await databaseOf(orm.em).execute(sql`SELECT to_regclass('public.cms_redirect_rule') IS NOT NULL AS rules`)
-      : [undefined]
-    const redirectStatements = options.schema.redirects && !redirectTables?.rules ? redirectsSchemaStatements : []
+    let redirectStatements: readonly string[] = []
+    if (options.schema.redirects) {
+      const [redirectTables] = await databaseOf(orm.em).execute(sql`SELECT
+        to_regclass('public.cms_redirect_rule') IS NOT NULL AS rules,
+        to_regclass('public.cms_redirect_scope') IS NOT NULL AS scopes`)
+      if (!redirectTables?.rules && !redirectTables?.scopes) redirectStatements = redirectsSchemaStatements
+      else if (redirectTables?.rules && !redirectTables?.scopes) {
+        const columns = await databaseOf(orm.em).execute(sql`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'cms_redirect_rule'`)
+        if (columns.some(row => row.column_name === 'scope_id')) throw new MigrationHistoryError('Redirect rules have a scope_id column but the scope registry is missing. Review the migration history before continuing.')
+        redirectStatements = redirectsScopeUpgradeStatements
+      }
+      else if (redirectTables?.rules && redirectTables?.scopes) {
+        const [scopeColumn] = await databaseOf(orm.em).execute(sql`SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'cms_redirect_rule' AND column_name = 'scope_id'`)
+        const constraints = await databaseOf(orm.em).execute(sql`SELECT conname FROM pg_constraint WHERE conrelid = 'public.cms_redirect_rule'::regclass`)
+        const indexes = await databaseOf(orm.em).execute(sql`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'cms_redirect_rule'`)
+        const constraintNames = new Set(constraints.map(row => String(row.conname)))
+        const indexNames = new Set(indexes.map(row => String(row.indexname)))
+        if (scopeColumn?.is_nullable !== 'NO' || !constraintNames.has('cms_redirect_scope_source_unique') || !constraintNames.has('cms_redirect_scope_fk') ||
+            !indexNames.has('cms_redirect_scope_updated_idx') || !indexNames.has('cms_redirect_scope_status_idx') ||
+            !indexNames.has('cms_redirect_scope_origin_idx') || !indexNames.has('cms_redirect_scope_enabled_idx')) {
+          throw new MigrationHistoryError('Redirect scope storage is partially installed. Review the migration history before continuing.')
+        }
+      } else throw new MigrationHistoryError('Redirect scope storage exists without its rule table. Review the migration history before continuing.')
+    }
     if (!hierarchical.length) return [...split(diff.up), ...jobStatements, ...jobUpgradeStatements, ...publicationStatements, ...redirectStatements]
     const db = databaseOf(orm.em)
     const [existing] = await db.execute(sql`SELECT

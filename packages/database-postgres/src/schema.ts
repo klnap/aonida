@@ -47,7 +47,7 @@ export interface PostgresSchema {
 
 export function compilePostgresSchema(schema: CompiledSchema): PostgresSchema {
   const tableNames = new Set<string>(['editorial_comment_threads', 'editorial_comments', 'content_trash', 'tbd_search', 'cms_hierarchy_settings', 'cms_hierarchy_nodes'])
-  if (schema.redirects) tableNames.add('cms_redirect_rule')
+  if (schema.redirects) { tableNames.add('cms_redirect_scope'); tableNames.add('cms_redirect_rule') }
   if (schema.models.some(model => model.upload)) {
     for (const table of ['media_references', 'media_objects', 'media_renditions', 'media_index_state']) tableNames.add(table)
   }

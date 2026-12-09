@@ -12,6 +12,7 @@ export const permissions = [
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
   'translation:generate', 'configuration:read', 'configuration:write', 'scheduling-settings:read', 'scheduling-settings:write',
   'redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve',
+  'redirects:scopes-read', 'redirects:scopes-create', 'redirects:scopes-update', 'redirects:scopes-delete',
 ] as const
 export type Permission = typeof permissions[number]
 

@@ -871,7 +871,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     context.header('Cache-Control', 'private, no-store')
     try {
       if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
-      const params = requireSearch(context.req.url, ['query', 'statusCode', 'origin', 'enabled', 'sort', 'page', 'limit'])
+      const params = requireSearch(context.req.url, ['scopeKey', 'query', 'statusCode', 'origin', 'enabled', 'sort', 'page', 'limit'])
+      const scopeKey = params.get('scopeKey')
+      if (scopeKey !== null && !/^[a-z][a-z0-9-]{0,62}$/.test(scopeKey)) throw new OperationError('INVALID_OPERATION', 'scopeKey must be a stable redirect scope key.')
+      const scopes = scopeKey ? await runtime.redirects.scopes.list() : undefined
+      const selectedScope = scopeKey ? scopes?.find(scope => scope.key === scopeKey) : undefined
+      if (scopeKey && !selectedScope) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', `Redirect scope "${scopeKey}" was not found.`)
       const status = params.get('statusCode')
       const origin = params.get('origin')
       const enabled = params.get('enabled')
@@ -883,6 +888,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = optionalQueryInt(params, 'page') ?? 1
       const limit = optionalQueryInt(params, 'limit') ?? 20
       const result = await runtime.redirects.list({ page, limit,
+        ...(selectedScope ? { scopeId: selectedScope.id } : {}),
         ...(params.get('query') ? { query: params.get('query')! } : {}),
         ...(status ? { statusCode: Number(status) as 301 | 302 } : {}),
         ...(origin ? { origin: origin as 'manual' | 'automatic' } : {}),
@@ -919,6 +925,46 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const id = context.req.param('id')
       const deleted = await runtime.redirects.delete(id)
       if (!deleted) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The redirect rule was not found.')
+      return context.json({ contractVersion: 1, deleted: true, id })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.get('/api/admin/management/v1/redirects/scopes', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
+      const scopes = await runtime.redirects.scopes.list()
+      return context.json({ contractVersion: 1, scopes })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.post('/api/admin/management/v1/redirects/scopes', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
+      const input = await managementBody(context.req.raw, 'redirectScopeCreate')
+      const scope = await runtime.redirects.scopes.create(input)
+      return context.json({ contractVersion: 1, scope }, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.put('/api/admin/management/v1/redirects/scopes/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
+      const input = await managementBody(context.req.raw, 'redirectScopeUpdate')
+      const scope = await runtime.redirects.scopes.update(context.req.param('id'), input)
+      return context.json({ contractVersion: 1, scope })
+    } catch (error) { return handleError(context, error) }
+  })
+
+  app.delete('/api/admin/management/v1/redirects/scopes/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      if (!runtime.redirects) return errorResponse(context, 404, 'NOT_FOUND', 'The Redirects module is not enabled.')
+      const id = context.req.param('id')
+      const deleted = await runtime.redirects.scopes.delete(id)
+      if (!deleted) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The redirect scope was not found.')
       return context.json({ contractVersion: 1, deleted: true, id })
     } catch (error) { return handleError(context, error) }
   })

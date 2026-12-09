@@ -30,11 +30,13 @@ export function createContentRequestHandler(content: Pick<ContentAPI, 'query'> &
       if (url.pathname === CONTENT_REDIRECT_PATH) {
         if (request.method !== 'GET') return problem(405, 'METHOD_NOT_ALLOWED', 'This endpoint accepts GET requests.', undefined, 'GET')
         if (!content.resolveRedirect) return problem(404, 'NOT_PUBLIC', 'Redirect lookup is not enabled.')
-        if ([...url.searchParams.keys()].some(key => key !== 'path') || url.searchParams.getAll('path').length !== 1) {
-          return problem(400, 'INVALID_REQUEST', 'Redirect lookup requires exactly one path parameter.')
+        if ([...url.searchParams.keys()].some(key => key !== 'path' && key !== 'scope') || url.searchParams.getAll('path').length !== 1 || url.searchParams.getAll('scope').length > 1) {
+          return problem(400, 'INVALID_REQUEST', 'Redirect lookup requires one path parameter and at most one scope parameter.')
         }
         signal.throwIfAborted()
-        const result = await untilAbort(content.resolveRedirect(url.searchParams.get('path')!, signal), signal)
+        const path = url.searchParams.get('path')!
+        const scope = url.searchParams.get('scope')
+        const result = await untilAbort(content.resolveRedirect(scope === null ? path : { scope, path }, signal), signal)
         signal.throwIfAborted()
         return Response.json(result, { headers })
       }

@@ -1,7 +1,7 @@
 import { createContentTransport, createRedirectTransport } from './transport.js'
 import type { ContentRequestOptions, ContentTransportOptions } from './transport.js'
 import type { CompositeInput, CompositeResult, ContentSchemaDefinition, Exact, QueryInput, QueryResult } from './types.js'
-import type { ContentRedirectResult } from './contracts.js'
+import type { ContentRedirectRequest, ContentRedirectResult } from './contracts.js'
 
 export { pagination } from './pagination.js'
 export type { CursorPaginationOptions, PagePaginationOptions } from './pagination.js'
@@ -13,6 +13,7 @@ export type {
 } from './types.js'
 export type { TableOfContentsItem } from './contracts.js'
 export type { ContentRedirectResult } from './contracts.js'
+export type { ContentRedirectRequest } from './contracts.js'
 
 export interface ContentClientOptions<S extends ContentSchemaDefinition> extends ContentTransportOptions {
   readonly locale?: string
@@ -30,7 +31,7 @@ export interface ContentClient<S extends ContentSchemaDefinition> {
   readonly singleton: Call<S, 'singleton'>
   readonly count: Call<S, 'count'>
   query<const Q extends CompositeInput<S> & Exact<Q, CompositeInput<S>>>(query: Q, options?: ContentRequestOptions): Promise<CompositeResult<S, Q>>
-  resolveRedirect(path: string, options?: ContentRequestOptions): Promise<ContentRedirectResult | null>
+  resolveRedirect(path: string | ContentRedirectRequest, options?: ContentRequestOptions): Promise<ContentRedirectResult | null>
 }
 
 export function createClient<S extends ContentSchemaDefinition>(config: ContentClientOptions<S>): ContentClient<S> {

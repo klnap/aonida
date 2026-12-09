@@ -1,22 +1,33 @@
 import { describe, expect, it } from 'bun:test'
 import { createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
-import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput } from './database/types.js'
+import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput, RedirectScopeRecord } from './database/types.js'
+import type { RedirectsConfiguration } from './types.js'
 import { PermissionRegistry } from './permissions.js'
 
-function fixture() {
+function fixture(configuration: RedirectsConfiguration = {}) {
   const rows = new Map<string, RedirectRecord>()
+  const scopes = new Map<string, RedirectScopeRecord>()
+  const makeScope = (key: string, name = key): RedirectScopeRecord => ({ id: key === 'default' ? 'scope-default' : crypto.randomUUID(), key, name, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })
+  scopes.set('default', makeScope('default', 'Default'))
   const store: RedirectDatabaseOperations = {
     lockGraph: async () => {}, isReadCommitted: async () => true,
-    findBySource: async source => [...rows.values()].find(row => row.sourcePath === source) ?? null,
+    findScopeByKey: async key => scopes.get(key) ?? null,
+    findScopeById: async id => [...scopes.values()].find(scope => scope.id === id) ?? null,
+    listScopes: async () => [...scopes.values()],
+    createScope: async input => { const scope = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; scopes.set(scope.key, scope); return scope },
+    updateScope: async (id, input) => { const old = [...scopes.values()].find(scope => scope.id === id); if (!old) return null; const scope = { ...old, ...input, updatedAt: new Date().toISOString() }; scopes.set(scope.key, scope); return scope },
+    deleteScope: async id => { const scope = [...scopes.values()].find(item => item.id === id); return scope ? scopes.delete(scope.key) : false },
+    countScopeRules: async id => [...rows.values()].filter(row => row.scopeId === id).length,
+    findBySource: async (scopeId, source) => [...rows.values()].find(row => row.scopeId === scopeId && row.sourcePath === source) ?? null,
     findById: async id => rows.get(id) ?? null,
-    resolve: async source => { const row = [...rows.values()].find(item => item.sourcePath === source && item.enabled); return row ? { destinationPath: row.destinationPath, statusCode: row.statusCode } : null },
+    resolve: async (scopeKey, source) => { const scope = scopes.get(scopeKey); const row = scope ? [...rows.values()].find(item => item.scopeId === scope.id && item.sourcePath === source && item.enabled) : null; return { scopeFound: Boolean(scope), redirect: row ? { destinationPath: row.destinationPath, statusCode: row.statusCode } : null } },
     list: async () => ({ items: [...rows.values()], total: rows.size }),
-    create: async input => { const row = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(row.id, row); return row },
+    create: async input => { const scope = [...scopes.values()].find(item => item.id === input.scopeId)!; const row = { ...input, scopeKey: scope.key, scopeName: scope.name, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(row.id, row); return row },
     update: async (id, input) => { const old = rows.get(id); if (!old) return null; const row = { ...old, ...input, updatedAt: new Date().toISOString() }; rows.set(id, row); return row },
     delete: async id => rows.delete(id),
   }
-  const api = createRedirectAPI({ redirects: store, transaction: async callback => callback({ redirects: store }) }, true)!
-  return { api, rows }
+  const api = createRedirectAPI({ redirects: store, transaction: async callback => callback({ redirects: store }) }, true, configuration)!
+  return { api, rows, scopes, store }
 }
 
 describe('redirect URL contract (ported from payload-redirect)', () => {
@@ -49,7 +60,7 @@ describe('redirect graph integrity', () => {
     const { api: bounded, rows } = fixture()
     const now = new Date().toISOString()
     for (let index = 0; index <= MAX_REDIRECT_CHAIN_HOPS; index++) {
-      const row: RedirectRecord = { id: String(index), sourcePath: `/n${index}`, destinationPath: `/n${index + 1}`, statusCode: 301, enabled: true, origin: 'manual', createdAt: now, updatedAt: now }
+      const row: RedirectRecord = { id: String(index), scopeId: 'scope-default', scopeKey: 'default', scopeName: 'Default', sourcePath: `/n${index}`, destinationPath: `/n${index + 1}`, statusCode: 301, enabled: true, origin: 'manual', createdAt: now, updatedAt: now }
       rows.set(row.id, row)
     }
     await expect(bounded.create({ sourcePath: '/entry', destinationPath: '/n0', statusCode: 301, enabled: true })).rejects.toThrow(/cannot be verified/i)
@@ -75,22 +86,53 @@ describe('redirect graph integrity', () => {
     expect(await api.resolve('/old')).toEqual({ destinationPath: '/new', statusCode: 302 })
   })
 
+  it('isolates uniqueness, graphs, ownership and lookup between scopes', async () => {
+    const { api } = fixture()
+    const guide = await api.scopes.create({ key: 'guide', name: 'Guide' })
+    await api.create({ scopeKey: 'default', sourcePath: '/about', destinationPath: '/about-us', statusCode: 301, enabled: true })
+    await api.create({ scopeKey: 'guide', sourcePath: '/about', destinationPath: '/introduction', statusCode: 301, enabled: true })
+    await expect(api.create({ scopeKey: 'guide', sourcePath: '/about/', destinationPath: '/other', statusCode: 302, enabled: false })).rejects.toThrow(/already exists/i)
+    await api.create({ scopeKey: 'default', sourcePath: '/introduction', destinationPath: '/about', statusCode: 301, enabled: true })
+    expect(await api.resolve({ scope: 'default', path: '/about' })).toEqual({ destinationPath: '/about-us', statusCode: 301 })
+    expect(await api.resolve({ scope: 'guide', path: '/about' })).toEqual({ destinationPath: '/introduction', statusCode: 301 })
+    expect(await api.resolve('/about')).toEqual({ destinationPath: '/about-us', statusCode: 301 })
+    await expect(api.resolve({ scope: 'missing', path: '/about' })).rejects.toThrow(/scope "missing" was not found/i)
+    await expect(api.scopes.delete(guide.id)).rejects.toThrow(/still contains rules/i)
+  })
+
+  it('protects configured scopes and preserves stable keys when renaming scope labels', async () => {
+    const config: RedirectsConfiguration = { paths: { article: { scopes: { website: { path: '/articles/[slug]' } } } } }
+    const { api } = fixture(config)
+    const scope = await api.scopes.create({ key: 'website', name: 'Website' })
+    await expect(api.scopes.delete(scope.id)).rejects.toThrow(/configured for automatic content paths/i)
+    const renamed = await api.scopes.update(scope.id, { name: 'Public site', description: 'Main website', expectedUpdatedAt: scope.updatedAt })
+    expect(renamed.key).toBe('website')
+    expect(renamed.name).toBe('Public site')
+    await expect(api.scopes.delete((await api.scopes.list()).find(item => item.key === 'default')!.id)).rejects.toThrow(/default redirect scope cannot be deleted/i)
+    const unused = await api.scopes.create({ key: 'unused', name: 'Unused' })
+    expect(await api.scopes.delete(unused.id)).toBe(true)
+    await expect(api.scopes.create({ key: 'website', name: 'Duplicate' })).rejects.toThrow(/already in use/i)
+  })
+
   it('preserves manual ownership and updates only automatic rules', async () => {
-    const { api, rows } = fixture()
+    const { api, rows, store } = fixture()
     const manual = await api.create({ sourcePath: '/manual-source', destinationPath: '/editorial-target', statusCode: 302, enabled: true })
+    const guide = await api.scopes.create({ key: 'guide', name: 'Guide' })
+    expect(await persistAutomaticRedirect(store, guide.id, '/manual-source', '/guide-target')).toBe('created')
+    expect([...rows.values()].find(row => row.scopeId === guide.id)?.origin).toBe('automatic')
     const manualStore = {
-      lockGraph: async () => {}, findBySource: async (source: string) => [...rows.values()].find(row => row.sourcePath === source) ?? null,
-      create: async (input: RedirectRecordInput) => { const record: RedirectRecord = { ...input, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(record.id, record); return record },
+      lockGraph: async () => {}, findBySource: async (scopeId: string, source: string) => [...rows.values()].find(row => row.scopeId === scopeId && row.sourcePath === source) ?? null,
+      create: async (input: RedirectRecordInput) => { const record: RedirectRecord = { ...input, scopeKey: 'default', scopeName: 'Default', id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(record.id, record); return record },
       update: async (id: string, input: RedirectRecordInput) => { const old = rows.get(id)!; const record = { ...old, ...input, updatedAt: new Date().toISOString() }; rows.set(id, record); return record },
     }
-    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, '/manual-source', '/automatic-target')).toBe('skipped')
+    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, 'scope-default', '/manual-source', '/automatic-target')).toBe('skipped')
     expect(rows.get(manual.id)?.destinationPath).toBe('/editorial-target')
-    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, '/old-auto', '/first')).toBe('created')
-    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, '/old-auto', '/second')).toBe('updated')
+    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, 'scope-default', '/old-auto', '/first')).toBe('created')
+    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, 'scope-default', '/old-auto', '/second')).toBe('updated')
     const automatic = [...rows.values()].find(row => row.sourcePath === '/old-auto')!
     await api.update(automatic.id, { sourcePath: automatic.sourcePath, destinationPath: '/editorial-choice', statusCode: 302, enabled: false, expectedUpdatedAt: automatic.updatedAt })
     expect(rows.get(automatic.id)?.origin).toBe('manual')
-    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, '/old-auto', '/third')).toBe('skipped')
+    expect(await persistAutomaticRedirect(manualStore as RedirectDatabaseOperations, 'scope-default', '/old-auto', '/third')).toBe('skipped')
   })
 })
 
@@ -109,6 +151,20 @@ describe('configured published paths', () => {
       new Map([['static', { publishing: true, localization: 'none', fields: [{ path: 'slug' }] }]]),
     )).toThrow(/localized model/i)
   })
+
+  it('validates multiple explicit scope associations with scope-specific locale templates', () => {
+    const config: RedirectsConfiguration = { paths: { article: { scopes: {
+      website: { path: '/articles/[slug]', localePrefixes: { en: '', fr: '/fr' } },
+      guide: { paths: { en: '/guide/[slug]', fr: '/guide/[slug]' } },
+    } } } }
+    validateRedirectConfiguration(config, new Map([['article', { publishing: true, localization: 'document', fields: [{ path: 'slug' }] }]]))
+    expect(resolveConfiguredPath(config.paths!.article && 'scopes' in config.paths!.article ? config.paths!.article.scopes.website : undefined,
+      { slug: { en: 'start', fr: 'demarrer' } }, 'fr', { fr: '/fr' })).toBe('/fr/articles/demarrer')
+    expect(() => validateRedirectConfiguration(
+      { paths: { article: { scopes: { 'Bad Scope': { path: '/[slug]' } } } } },
+      new Map([['article', { publishing: true, fields: [{ path: 'slug' }] }]]),
+    )).toThrow(/scope key/i)
+  })
 })
 
 describe('optional permission registration', () => {
@@ -117,5 +173,6 @@ describe('optional permission registration', () => {
     const active = new PermissionRegistry([redirectsModule()])
     expect(active.has('redirects:read')).toBe(true)
     expect(active.has('redirects:resolve')).toBe(true)
+    expect(active.has('redirects:scopes-delete')).toBe(true)
   })
 })

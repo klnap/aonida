@@ -50,8 +50,8 @@ export interface RedirectChangedEvent {
   readonly subject: `redirect/${string}`
   readonly data: {
     readonly change: 'created' | 'updated' | 'removed'
-    readonly before: { readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
-    readonly after: { readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
+    readonly before: { readonly scopeId: string; readonly scopeKey: string; readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
+    readonly after: { readonly scopeId: string; readonly scopeKey: string; readonly sourcePath: string; readonly destinationPath: string; readonly statusCode: 301 | 302; readonly enabled: boolean; readonly origin: 'manual' | 'automatic' } | null
   }
 }
 

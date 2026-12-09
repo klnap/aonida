@@ -84,10 +84,10 @@ export { BlockRegistry }
 export { compileLogicalSchema }
 export type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 export type { DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseFindResult, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabasePredicateGroup, DatabaseSort, DatabaseTransaction, DatabaseValue, DocumentData, DocumentReference, LocalizedDocumentReference, QueryOperator, StoredDocument, StoredDocumentResult, StoredLocalizedDocument, StoredTranslationCount, StoredTranslationDetails, PublicationScheduleDatabaseOperations, StoredPublicationSchedule } from './database/types.js'
-export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput } from './database/types.js'
+export type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './database/types.js'
 export { redirectsModule, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey, MAX_REDIRECT_CHAIN_HOPS } from './redirects.js'
-export type { RedirectAPI, RedirectResolveResult } from './redirects.js'
-export type { RedirectPathOptions, RedirectsConfiguration } from './types.js'
+export type { RedirectAPI, RedirectResolveResult, RedirectScopeAPI } from './redirects.js'
+export type { RedirectPathOptions, RedirectModelPathOptions, RedirectsConfiguration } from './types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './database/types.js'
 export type { ContentLocale, LocalizationDatabaseOperations, ModelLocalePolicy, PersistedModelLocaleSelection, ProjectLocalizationState } from './database/types.js'
 export { canonicalLocaleCode, defaultLocaleLabel, effectiveModelLocales, inferDirection, modelLocalePolicy, prepareContentLocale } from './localization.js'
@@ -167,7 +167,7 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
-  for (const module of orderedModules) if (module.redirects) {
+  for (const module of orderedModules) if (module.redirects !== undefined) {
     if (module.id !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
   }
@@ -215,7 +215,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     }
     const redirectsEnabled = orderedModules.some(module => module.id === 'redirects' && module.redirects !== undefined)
     content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled)
-    redirects = database ? createRedirectAPI(database, redirectsEnabled) : undefined
+    redirects = database ? createRedirectAPI(database, redirectsEnabled, orderedModules.find(module => module.id === 'redirects')?.redirects) : undefined
     ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI))
   } catch (error) {
     await database?.close()

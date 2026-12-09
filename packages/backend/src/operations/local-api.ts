@@ -11,7 +11,7 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import { createJobTransactionAPI } from '../jobs-runtime.js'
-import { persistAutomaticRedirect, resolveConfiguredPath, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey } from '../redirects.js'
+import { modelPathEntries, persistAutomaticRedirect, resolveConfiguredPath, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, redirectRequestKey } from '../redirects.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
@@ -212,18 +212,24 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const deleting = action.endsWith('.delete') || action.endsWith('.deleteLocale')
     const afterDocument = action === 'content.delete' ? null : await read(resourceId)
     const afterPublished = action === 'content.publish' || action === 'content.unpublish' ? await read(resourceId, 'published') : null
-    if (action === 'content.publish' && redirectsConfiguration?.paths?.[model.id] && beforePublished && afterPublished) {
+    const automaticPaths = redirectsConfiguration?.paths?.[model.id]
+    if (action === 'content.publish' && automaticPaths) {
       const store = db.redirects
       if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
       if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
-      const pathOptions = redirectsConfiguration.paths[model.id]!
-      const previousPath = resolveConfiguredPath(pathOptions, contentData(model, beforePublished) as Record<string, unknown>, locale, redirectsConfiguration.localePrefixes)
-      const publishedPath = resolveConfiguredPath(pathOptions, contentData(model, afterPublished) as Record<string, unknown>, locale, redirectsConfiguration.localePrefixes)
-      if (previousPath && publishedPath) {
-        const from = normalizeRedirectSourcePath(previousPath)
-        const to = normalizeRelativeRedirectPath(publishedPath)
-        if (redirectRequestKey(from) !== redirectRequestKey(to)) {
-          await persistAutomaticRedirect(store, from, to, db.outbox)
+      for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
+        const scope = await store.findScopeByKey(scopeKey)
+        if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model.id}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
+        if (beforePublished && afterPublished) {
+          const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? redirectsConfiguration?.localePrefixes : undefined)
+          const previousPath = resolveConfiguredPath(pathOptions, contentData(model, beforePublished) as Record<string, unknown>, locale, prefixes)
+          const publishedPath = resolveConfiguredPath(pathOptions, contentData(model, afterPublished) as Record<string, unknown>, locale, prefixes)
+          if (!previousPath || !publishedPath) continue
+          const from = normalizeRedirectSourcePath(previousPath)
+          const to = normalizeRelativeRedirectPath(publishedPath)
+          if (redirectRequestKey(from) !== redirectRequestKey(to)) {
+            await persistAutomaticRedirect(store, scope.id, from, to, db.outbox)
+          }
         }
       }
     }

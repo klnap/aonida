@@ -54,6 +54,10 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'redirects:update': return t('modules.redirects.updatePermission')
     case 'redirects:delete': return t('modules.redirects.deletePermission')
     case 'redirects:resolve': return t('modules.redirects.resolvePermission')
+    case 'redirects:scopes-read': return t('modules.redirects.scopesReadPermission')
+    case 'redirects:scopes-create': return t('modules.redirects.scopesCreatePermission')
+    case 'redirects:scopes-update': return t('modules.redirects.scopesUpdatePermission')
+    case 'redirects:scopes-delete': return t('modules.redirects.scopesDeletePermission')
   }
 }
 

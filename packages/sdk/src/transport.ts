@@ -1,5 +1,5 @@
 import { CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH } from './contracts.js'
-import type { ContentRedirectResult } from './contracts.js'
+import type { ContentRedirectRequest, ContentRedirectResult } from './contracts.js'
 import type { ContentErrorCode } from './contracts.js'
 
 export type ContentProblemCode = ContentErrorCode | 'JSON_REQUIRED' | 'CONTENT_ENCODING_UNSUPPORTED' | 'METHOD_NOT_ALLOWED' | 'INVALID_JSON'
@@ -86,9 +86,11 @@ export function createRedirectTransport(options: ContentTransportOptions) {
   }
   const send = options.fetch ?? globalThis.fetch
   const defaults = new Headers(options.headers)
-  return async (path: string, request: ContentRequestOptions = {}): Promise<ContentRedirectResult | null> => {
+  return async (input: string | ContentRedirectRequest, request: ContentRequestOptions = {}): Promise<ContentRedirectResult | null> => {
+    const path = typeof input === 'string' ? input : input.path
     const url = new URL(endpoint)
     url.searchParams.set('path', path)
+    if (typeof input !== 'string') url.searchParams.set('scope', input.scope)
     const headers = new Headers(defaults)
     new Headers(request.headers).forEach((value, key) => headers.set(key, value))
     headers.set('Accept', 'application/json, application/problem+json')

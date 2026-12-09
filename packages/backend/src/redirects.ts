@@ -1,5 +1,5 @@
 import { OperationError } from './errors.js'
-import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput } from './database/types.js'
+import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './database/types.js'
 import type { Module, RedirectPathOptions, RedirectsConfiguration } from './types.js'
 
 export const MAX_REDIRECT_CHAIN_HOPS = 1000
@@ -86,7 +86,7 @@ function requireStore(store: RedirectDatabaseOperations | undefined): RedirectDa
   return store
 }
 
-async function assertGraph(store: RedirectDatabaseOperations, source: string, destination: string, enabled: boolean, excludeId?: string): Promise<void> {
+async function assertGraph(store: RedirectDatabaseOperations, scopeId: string, source: string, destination: string, enabled: boolean, excludeId?: string): Promise<void> {
   if (!enabled) return
   const sourceKey = redirectRequestKey(source)
   let current = redirectRequestKey(destination)
@@ -97,7 +97,7 @@ async function assertGraph(store: RedirectDatabaseOperations, source: string, de
     if (hops > MAX_REDIRECT_CHAIN_HOPS) throw new RedirectValidationError(`Redirect chain cannot be verified beyond ${MAX_REDIRECT_CHAIN_HOPS} hops.`)
     if (visited.has(current)) throw new RedirectValidationError('The destination already enters a cyclic redirect chain.')
     visited.add(current)
-    const rule = await store.findBySource(current)
+    const rule = await store.findBySource(scopeId, current)
     if (!rule || !rule.enabled || rule.id === excludeId) return
     const next = redirectRequestKey(rule.destinationPath)
     if (next === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.')
@@ -110,23 +110,38 @@ function asRecordInput(input: Omit<RedirectRecordInput, 'sourcePath' | 'destinat
   const path = validateInput(input)
   const notes = input.notes?.trim()
   if (notes !== undefined && [...notes].length > 2000) throw new RedirectValidationError('Editorial notes must be 2,000 characters or fewer.')
-  return { ...path, enabled: input.enabled, origin: input.origin, ...(notes ? { notes } : {}) }
+  return { ...path, scopeId: input.scopeId, enabled: input.enabled, origin: input.origin, ...(notes ? { notes } : {}) }
 }
 
 export interface RedirectResolveResult { readonly destinationPath: string; readonly statusCode: 301 | 302 }
+export interface RedirectScopeAPI {
+  list(): Promise<readonly RedirectScopeRecord[]>
+  create(input: RedirectScopeInput): Promise<RedirectScopeRecord>
+  update(id: string, input: Omit<RedirectScopeInput, 'key'> & { readonly expectedUpdatedAt: string }): Promise<RedirectScopeRecord>
+  delete(id: string): Promise<boolean>
+}
 export interface RedirectAPI {
   list(input: RedirectListQuery): Promise<{ readonly items: readonly RedirectRecord[]; readonly total: number }>
+  readonly scopes: RedirectScopeAPI
   resolve(path: string): Promise<RedirectResolveResult | null>
-  create(input: Omit<RedirectRecordInput, 'origin'>): Promise<RedirectRecord>
-  update(id: string, input: Omit<RedirectRecordInput, 'origin'> & { readonly expectedUpdatedAt: string }): Promise<RedirectRecord>
+  resolve(input: { readonly scope: string; readonly path: string }): Promise<RedirectResolveResult | null>
+  create(input: Omit<RedirectRecordInput, 'origin' | 'scopeId'> & { readonly scopeKey?: string }): Promise<RedirectRecord>
+  update(id: string, input: Omit<RedirectRecordInput, 'origin' | 'scopeId'> & { readonly expectedUpdatedAt: string }): Promise<RedirectRecord>
   delete(id: string): Promise<boolean>
 }
 
-export function createRedirectAPI(database: { transaction<T>(callback: (tx: { redirects?: RedirectDatabaseOperations; outbox?: import('./content/outbox.js').TransactionalOutbox }) => Promise<T>): Promise<T>; redirects?: RedirectDatabaseOperations }, enabled: boolean): RedirectAPI | undefined {
+export function createRedirectAPI(database: { transaction<T>(callback: (tx: { redirects?: RedirectDatabaseOperations; outbox?: import('./content/outbox.js').TransactionalOutbox }) => Promise<T>): Promise<T>; redirects?: RedirectDatabaseOperations }, enabled: boolean, configuration: RedirectsConfiguration = {}): RedirectAPI | undefined {
   if (!enabled) return undefined
   const list = (input: RedirectListQuery) => requireStore(database.redirects).list(input)
-  const resolve = async (path: string): Promise<RedirectResolveResult | null> => {
-    try { return await requireStore(database.redirects).resolve(redirectRequestKey(path)) }
+  const configuredScopes = new Set(Object.values(configuration.paths ?? {}).flatMap(paths => modelPathEntries(paths).map(([key]) => key)))
+  const resolve = async (input: string | { readonly scope: string; readonly path: string }): Promise<RedirectResolveResult | null> => {
+    const scope = typeof input === 'string' ? 'default' : input.scope
+    const path = typeof input === 'string' ? input : input.path
+    try {
+      const result = await requireStore(database.redirects).resolve(scope, redirectRequestKey(path))
+      if (!result.scopeFound) throw new OperationError('OPERATION_NOT_FOUND', `Redirect scope "${scope}" was not found.`)
+      return result.redirect
+    }
     catch (error) { return asRedirectFailure(error) }
   }
   const mutate = <T>(work: (store: RedirectDatabaseOperations, tx: { redirects?: RedirectDatabaseOperations; outbox?: import('./content/outbox.js').TransactionalOutbox }) => Promise<T>) => database.transaction(async tx => {
@@ -138,13 +153,52 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
   return {
     list,
     resolve,
+    scopes: {
+      list: () => requireStore(database.redirects).listScopes(),
+      async create(input) {
+        try {
+          validateScopeInput(input)
+          return await mutate(async store => {
+            if (await store.findScopeByKey(input.key)) throw new RedirectValidationError(`Redirect scope key "${input.key}" is already in use.`)
+            return store.createScope({ key: input.key, name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}) })
+          })
+        } catch (error) { return asRedirectFailure(error) }
+      },
+      async update(id, input) {
+        try {
+          validateScopeDetails(input)
+          return await mutate(async store => {
+            const current = await store.findScopeById(id)
+            if (!current) throw new OperationError('OPERATION_NOT_FOUND', `Redirect scope "${id}" was not found.`)
+            if (current.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect scope changed. Reload it before saving.')
+            const saved = await store.updateScope(id, { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}) }, input.expectedUpdatedAt)
+            if (!saved) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect scope changed. Reload it before saving.')
+            return saved
+          })
+        } catch (error) { return asRedirectFailure(error) }
+      },
+      async delete(id) {
+        return mutate(async store => {
+          const scope = await store.findScopeById(id)
+          if (!scope) return false
+          if (scope.key === 'default') throw new OperationError('INVALID_OPERATION', 'The default redirect scope cannot be deleted because it preserves the legacy unscoped lookup contract.', { presentation: { key: 'modules.redirects.scopeDefault' } })
+          if (configuredScopes.has(scope.key)) throw new OperationError('INVALID_OPERATION', `Redirect scope "${scope.key}" is configured for automatic content paths. Remove that path configuration before deleting the scope.`, { presentation: { key: 'modules.redirects.scopeConfigured' } })
+          if (await store.countScopeRules(id)) throw new OperationError('INVALID_OPERATION', `Redirect scope "${scope.key}" still contains rules. Delete or move those rules before deleting the scope.`, { presentation: { key: 'modules.redirects.scopeHasRules' } })
+          return store.deleteScope(id)
+        })
+      },
+    },
     async create(input) {
       try {
-        const normalized = asRecordInput({ ...input, origin: 'manual' })
+        const scopeKey = input.scopeKey ?? 'default'
+        const normalized = asRecordInput({ ...input, origin: 'manual', scopeId: '' })
         return await mutate(async (store, tx) => {
-          if (await store.findBySource(normalized.sourcePath)) throw new RedirectValidationError('A redirect already exists for this source path.')
-          await assertGraph(store, normalized.sourcePath, normalized.destinationPath, normalized.enabled)
-          const created = await store.create(normalized)
+          const scope = await store.findScopeByKey(scopeKey)
+          if (!scope) throw new OperationError('OPERATION_NOT_FOUND', `Redirect scope "${scopeKey}" was not found.`)
+          const scoped = { ...normalized, scopeId: scope.id }
+          if (await store.findBySource(scope.id, scoped.sourcePath)) throw new RedirectValidationError('A redirect already exists for this source path in this scope.')
+          await assertGraph(store, scope.id, scoped.sourcePath, scoped.destinationPath, scoped.enabled)
+          const created = await store.create(scoped)
           await emitRedirectChange(tx.outbox, created, null, created)
           return created
         })
@@ -152,15 +206,15 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
     },
     async update(id, input) {
       try {
-        const normalized = asRecordInput({ ...input, origin: 'manual' })
+        const normalized = asRecordInput({ ...input, origin: 'manual', scopeId: '' })
         return await mutate(async (store, tx) => {
-          const current = await store.findBySource(normalized.sourcePath)
-          if (current && current.id !== id) throw new RedirectValidationError('A redirect already exists for this source path.')
           const currentRecord = await store.findById(id)
           if (!currentRecord) throw new OperationError('OPERATION_NOT_FOUND', `Redirect "${id}" was not found.`)
-          await assertGraph(store, normalized.sourcePath, normalized.destinationPath, normalized.enabled, id)
+          const current = await store.findBySource(currentRecord.scopeId, normalized.sourcePath)
+          if (current && current.id !== id) throw new RedirectValidationError('A redirect already exists for this source path.')
+          await assertGraph(store, currentRecord.scopeId, normalized.sourcePath, normalized.destinationPath, normalized.enabled, id)
           if (currentRecord.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect changed. Reload it before saving.')
-          const saved = await store.update(id, normalized, input.expectedUpdatedAt)
+          const saved = await store.update(id, { ...normalized, scopeId: currentRecord.scopeId }, input.expectedUpdatedAt)
           if (!saved) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect changed. Reload it before saving.')
           await emitRedirectChange(tx.outbox, saved, currentRecord, saved)
           return saved
@@ -186,6 +240,10 @@ export function redirectsModule(configuration: RedirectsConfiguration = {}): Mod
     { id: 'redirects:update', resource: 'redirects', action: 'update', label: 'Update redirects', group: 'redirects' },
     { id: 'redirects:delete', resource: 'redirects', action: 'delete', label: 'Delete redirects', group: 'redirects' },
     { id: 'redirects:resolve', resource: 'redirects', action: 'resolve', label: 'Resolve redirects', group: 'redirects' },
+    { id: 'redirects:scopes-read', resource: 'redirects', action: 'scopes-read', label: 'Read redirect scopes', group: 'redirects' },
+    { id: 'redirects:scopes-create', resource: 'redirects', action: 'scopes-create', label: 'Create redirect scopes', group: 'redirects' },
+    { id: 'redirects:scopes-update', resource: 'redirects', action: 'scopes-update', label: 'Update redirect scopes', group: 'redirects' },
+    { id: 'redirects:scopes-delete', resource: 'redirects', action: 'scopes-delete', label: 'Delete redirect scopes', group: 'redirects' },
   ], dashboardTranslations: { en: {
     title: 'Redirects', create: 'Create redirect', edit: 'Edit redirect', source: 'Source path', destination: 'Destination path',
     status: 'Status', origin: 'Origin', enabled: 'Enabled', updated: 'Updated', actions: 'Actions', save: 'Save redirect', cancel: 'Cancel',
@@ -199,36 +257,75 @@ export function redirectsModule(configuration: RedirectsConfiguration = {}): Mod
     previewEmpty: 'Enter both paths to preview the redirect.', originLabel: 'Origin: {{origin}}', disabled: 'Disabled', yes: 'Yes',
     of: 'of', results: 'redirects', pages: 'pages', previous: 'Previous', next: 'Next',
     readPermission: 'Read redirect rules', createPermission: 'Create manual redirects', updatePermission: 'Update redirects',
-    deletePermission: 'Delete redirects', resolvePermission: 'Resolve redirects',
+    deletePermission: 'Delete redirects', resolvePermission: 'Resolve redirects', scopes: 'Scopes', allScopes: 'All scopes',
+    scopesReadPermission: 'Read redirect scopes', scopesCreatePermission: 'Create redirect scopes', scopesUpdatePermission: 'Update redirect scopes', scopesDeletePermission: 'Delete redirect scopes',
+    scope: 'Scope', scopeKey: 'Stable key', scopeName: 'Scope name', scopeDescription: 'Description',
+    scopeKeyPlaceholder: 'website',
+    createScope: 'Create scope', editScope: 'Edit scope', deleteScope: 'Delete scope', deleteScopeTitle: 'Delete redirect scope?',
+    scopeKeyHelp: 'Keys are stable identifiers used by applications and configuration; they cannot be edited later.',
+    scopeDefault: 'The default scope cannot be deleted because legacy lookups use it.',
+    scopeConfigured: 'Remove this scope’s automatic path mappings from developer configuration before deleting it.',
+    scopeHasRules: 'Delete or move this scope’s redirect rules before deleting the scope.',
   } } }
 }
 
 export function validateRedirectConfiguration(configuration: RedirectsConfiguration, modelMap: ReadonlyMap<string, { readonly publishing: boolean; readonly localization?: string; readonly fields?: readonly { readonly path: string }[] }>): void {
-  for (const [model, pathOptions] of Object.entries(configuration.paths ?? {})) {
+  if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration)) throw new OperationError('INVALID_CONFIG', 'Redirects configuration must be an object.')
+  if (configuration.paths !== undefined && (!configuration.paths || typeof configuration.paths !== 'object' || Array.isArray(configuration.paths))) throw new OperationError('INVALID_CONFIG', 'Redirects paths must be an object keyed by model ID.')
+  for (const [model, pathDefinition] of Object.entries(configuration.paths ?? {})) {
     const entry = modelMap.get(model)
     if (!entry || !entry.publishing) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model}" require a registered publishing model.`)
-    validatePathOptions(pathOptions, `redirects.paths.${model}`, entry.fields ? collectPathFields(entry.fields) : undefined, entry.localization !== 'none')
+    for (const [scope, pathOptions] of modelPathEntries(pathDefinition)) {
+      if (!/^[a-z][a-z0-9-]{0,62}$/.test(scope)) throw new OperationError('INVALID_CONFIG', `Invalid redirect scope key "${scope}" at redirects.paths.${model}.`)
+      validatePathOptions(pathOptions, `redirects.paths.${model}.${scope}`, entry.fields ? collectPathFields(entry.fields) : undefined, entry.localization !== 'none')
+      validatePrefixes(pathOptions.localePrefixes, `redirects.paths.${model}.${scope}.localePrefixes`)
+    }
   }
-  for (const [locale, prefix] of Object.entries(configuration.localePrefixes ?? {})) {
-    if (!/^[A-Za-z0-9-]{2,64}$/.test(locale) || (prefix !== '' && (!prefix.startsWith('/') || prefix.startsWith('//') || /[?#\\\x00-\x1f\x7f]/.test(prefix)))) {
-      throw new OperationError('INVALID_CONFIG', `Invalid locale prefix for "${locale}".`)
+  validatePrefixes(configuration.localePrefixes, 'redirects.localePrefixes')
+}
+
+export function modelPathEntries(definition: import('./types.js').RedirectModelPathOptions): readonly (readonly [string, RedirectPathOptions])[] {
+  if (!definition || typeof definition !== 'object' || Array.isArray(definition)) throw new OperationError('INVALID_CONFIG', 'A redirect path definition must be an object.')
+  if ('scopes' in definition) {
+    if (['path', 'paths', 'getPath', 'localePrefixes'].some(key => Object.hasOwn(definition, key))) throw new OperationError('INVALID_CONFIG', 'A scoped redirect path definition can contain only a scopes map.')
+    if (!definition.scopes || typeof definition.scopes !== 'object' || Array.isArray(definition.scopes) || Object.keys(definition.scopes).length === 0) {
+      throw new OperationError('INVALID_CONFIG', 'Scoped redirect paths must name at least one scope.')
+    }
+    return Object.entries(definition.scopes)
+  }
+  return [['default', definition]]
+}
+
+function validatePrefixes(prefixes: Readonly<Record<string, string>> | undefined, path: string): void {
+  if (prefixes !== undefined && (!prefixes || typeof prefixes !== 'object' || Array.isArray(prefixes))) throw new OperationError('INVALID_CONFIG', `Locale prefixes at ${path} must be an object.`)
+  for (const [locale, prefix] of Object.entries(prefixes ?? {})) {
+    if (!/^[A-Za-z0-9-]{2,64}$/.test(locale) || typeof prefix !== 'string' || (prefix !== '' && (!prefix.startsWith('/') || prefix.startsWith('//') || /[?#\\\x00-\x1f\x7f]/.test(prefix)))) {
+      throw new OperationError('INVALID_CONFIG', `Invalid locale prefix at ${path} for "${locale}".`)
     }
   }
 }
 
 function validatePathOptions(options: RedirectPathOptions, path: string, fieldPaths?: readonly string[], localizable = true): void {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new OperationError('INVALID_CONFIG', `Invalid redirect path options at ${path}.`)
+  const modes = ['path', 'paths', 'getPath'].filter(key => Object.hasOwn(options, key) && (options as unknown as Record<string, unknown>)[key] !== undefined)
+  if (modes.length !== 1) throw new OperationError('INVALID_CONFIG', `Exactly one path, paths, or getPath option is required at ${path}.`)
+  if ('paths' in options && (!options.paths || typeof options.paths !== 'object' || Array.isArray(options.paths) || !Object.keys(options.paths).length)) {
+    throw new OperationError('INVALID_CONFIG', `Locale path mappings at ${path}.paths must not be empty.`)
+  }
   const templates = 'path' in options ? [options.path] : 'paths' in options ? Object.entries(options.paths).map(([locale, value]) => {
     if (!/^[A-Za-z0-9-]{2,64}$/.test(locale)) throw new OperationError('INVALID_CONFIG', `Invalid locale at ${path}.paths.`)
+    if (typeof value !== 'string') throw new OperationError('INVALID_CONFIG', `Invalid locale path at ${path}.paths.${locale}.`)
     return value
   }) : []
   for (const template of templates) {
-    if (!isValidTemplate(template)) throw new OperationError('INVALID_CONFIG', `Invalid site-relative path template at ${path}.`)
+    if (typeof template !== 'string' || !isValidTemplate(template)) throw new OperationError('INVALID_CONFIG', `Invalid site-relative path template at ${path}.`)
     if (fieldPaths && [...template.matchAll(/\[([A-Za-z_][A-Za-z0-9_.]*)\]/g)].some(([, field]) => !fieldPaths.includes(field!))) {
       throw new OperationError('INVALID_CONFIG', `Path template at ${path} references a field path that is not registered on its model.`)
     }
   }
   if ('paths' in options && !localizable) throw new OperationError('INVALID_CONFIG', `${path}.paths requires a localized model.`)
   if ('getPath' in options && typeof options.getPath !== 'function') throw new OperationError('INVALID_CONFIG', `${path}.getPath must be a function.`)
+  validatePrefixes(options.localePrefixes, `${path}.localePrefixes`)
 }
 
 type PathField = { readonly path: string; readonly type?: string; readonly fields?: readonly PathField[] }
@@ -273,22 +370,22 @@ export function resolveConfiguredPath(options: RedirectPathOptions | undefined, 
 }
 
 /** Automatic ownership semantics from payload-redirect: manual rules are immutable to the publisher. */
-export async function persistAutomaticRedirect(store: RedirectDatabaseOperations, sourcePath: string, destinationPath: string, outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<'created' | 'skipped' | 'updated'> {
+export async function persistAutomaticRedirect(store: RedirectDatabaseOperations, scopeId: string, sourcePath: string, destinationPath: string, outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<'created' | 'skipped' | 'updated'> {
   try {
     const source = normalizeRedirectSourcePath(sourcePath)
     const destination = normalizeRelativeRedirectPath(destinationPath)
     await store.lockGraph()
-    const existing = await store.findBySource(source)
+    const existing = await store.findBySource(scopeId, source)
     if (existing) {
       const identical = existing.origin === 'automatic' && existing.destinationPath === destination && existing.statusCode === 301 && existing.enabled
       if (identical || existing.origin === 'manual') return 'skipped'
-      await assertGraph(store, source, destination, true, existing.id)
-      const updated = await store.update(existing.id, { sourcePath: source, destinationPath: destination, statusCode: 301, enabled: true, origin: 'automatic' })
+      await assertGraph(store, scopeId, source, destination, true, existing.id)
+      const updated = await store.update(existing.id, { scopeId, sourcePath: source, destinationPath: destination, statusCode: 301, enabled: true, origin: 'automatic' })
       if (updated) await emitRedirectChange(outbox, updated, existing, updated)
       return 'updated'
     }
-    await assertGraph(store, source, destination, true)
-    const created = await store.create({ sourcePath: source, destinationPath: destination, statusCode: 301, enabled: true, origin: 'automatic' })
+    await assertGraph(store, scopeId, source, destination, true)
+    const created = await store.create({ scopeId, sourcePath: source, destinationPath: destination, statusCode: 301, enabled: true, origin: 'automatic' })
     await emitRedirectChange(outbox, created, null, created)
     return 'created'
   } catch (error) {
@@ -298,8 +395,18 @@ export async function persistAutomaticRedirect(store: RedirectDatabaseOperations
 
 export async function emitRedirectChange(outbox: import('./content/outbox.js').TransactionalOutbox | undefined, identity: RedirectRecord, before: RedirectRecord | null, after: RedirectRecord | null): Promise<void> {
   if (!outbox) return
-  const project = (record: RedirectRecord | null) => record ? ({ sourcePath: record.sourcePath, destinationPath: record.destinationPath, statusCode: record.statusCode, enabled: record.enabled, origin: record.origin }) : null
+  const project = (record: RedirectRecord | null) => record ? ({ scopeId: record.scopeId, scopeKey: record.scopeKey, sourcePath: record.sourcePath, destinationPath: record.destinationPath, statusCode: record.statusCode, enabled: record.enabled, origin: record.origin }) : null
   await outbox.append([{ specversion: '1.0', id: crypto.randomUUID(), source: outbox.source, type: 'tbd.cms.redirect.changed.v1',
     time: new Date().toISOString(), subject: `redirect/${identity.id}`,
     data: { change: before === null ? 'created' : after === null ? 'removed' : 'updated', before: project(before), after: project(after) } }])
+}
+
+function validateScopeInput(input: RedirectScopeInput, includeKey = true): void {
+  if (includeKey && (typeof input.key !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(input.key))) throw new RedirectValidationError('Scope keys must start with a lowercase letter and contain only lowercase letters, digits, or hyphens (63 characters maximum).')
+  validateScopeDetails(input)
+}
+
+function validateScopeDetails(input: Pick<RedirectScopeInput, 'name' | 'description'>): void {
+  if (typeof input.name !== 'string' || !input.name.trim() || [...input.name.trim()].length > 120) throw new RedirectValidationError('Scope names are required and limited to 120 characters.')
+  if (input.description !== undefined && (typeof input.description !== 'string' || [...input.description.trim()].length > 500)) throw new RedirectValidationError('Scope descriptions are limited to 500 characters.')
 }
