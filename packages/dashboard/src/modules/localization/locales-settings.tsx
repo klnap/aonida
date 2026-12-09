@@ -194,6 +194,7 @@ export function LocalesSettings() {
 
   const localeTable = useDataTable({
     ...localePage,
+    perspectives: { id: 'settings.locales' },
     getRowId: localeRowId,
     isLoading: query.isPending,
     columns: [
@@ -213,7 +214,7 @@ export function LocalesSettings() {
         cell: ({ getValue }) => <code dir="ltr">{getValue()}</code>,
       }),
       localeColumn.display({
-        id: 'actions', size: 96,
+        id: 'actions', size: 96, enableHiding: false,
         header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
         cell: ({ row: { original: locale } }) => {
           if (!canEdit) return null
@@ -244,6 +245,7 @@ export function LocalesSettings() {
 
   const modelTable = useDataTable({
     ...modelPage,
+    perspectives: { id: 'settings.model-locales' },
     getRowId: modelRowId,
     isLoading: bootstrap.isPending,
     columns: [
@@ -272,7 +274,7 @@ export function LocalesSettings() {
           )} locales={localeByCode} />,
       }),
       modelColumn.display({
-        id: 'actions', size: 96,
+        id: 'actions', size: 96, enableHiding: false,
         header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
         cell: ({ row: { original: model } }) => {
           if (!canEdit) return null
@@ -451,8 +453,8 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   const { t } = useTranslation('dashboard')
   return <DataTable.Surface aria-busy={instance.options.isLoading}>
     <DataTable instance={instance}>
-      <div className="flex px-6 py-4">
-        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div>
+      <div className="flex justify-between gap-2 px-6 py-4">
+        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} /></div><DataTable.Perspectives />
       </div>
       <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
       {!instance.options.isLoading && <DataTable.Pagination translations={{

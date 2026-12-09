@@ -1,6 +1,8 @@
 import type { Pool } from 'pg'
 import { parseLayoutPreference } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
+import { parseTablePerspectives } from '@aonida/backend/dashboard-contract'
+import type { StoredTablePerspectives, TablePerspectives } from '@aonida/backend/dashboard-contract'
 
 export type LayoutSaveResult = StoredLayoutPreference | 'conflict'
 
@@ -12,6 +14,24 @@ export function createLayoutPreferences(pool: Pool) {
     return preference && row ? { preference, revision: row.revision } : undefined
   }
   return {
+    /** Personal DataGrid perspectives share the existing authenticated preference row and user FK. */
+    async getTable(scope: string, userId: string): Promise<StoredTablePerspectives> {
+      const { rows } = await pool.query<{ payload: unknown; revision: number }>('SELECT payload, revision FROM layout_preference WHERE scope = $1 AND "userId" = $2', [`grid.${scope}`, userId])
+      const row = rows[0]
+      return { preference: parseTablePerspectives(row?.payload) ?? { version: 1, items: [] }, revision: row?.revision ?? null }
+    },
+    async saveTable(scope: string, userId: string, value: TablePerspectives, expectedRevision: number | null): Promise<StoredTablePerspectives | 'conflict'> {
+      const params = [`grid.${scope}`, userId, JSON.stringify(value)]
+      const result = expectedRevision === null
+        ? await pool.query<{ revision: number }>(
+          `INSERT INTO layout_preference (scope, "userId", payload, "updatedBy") VALUES ($1, $2, $3::jsonb, $2)
+           ON CONFLICT (scope, "userId") WHERE "userId" IS NOT NULL DO NOTHING RETURNING revision`, params)
+        : await pool.query<{ revision: number }>(
+          `UPDATE layout_preference SET payload = $3::jsonb, revision = revision + 1, "updatedAt" = clock_timestamp(), "updatedBy" = $2
+           WHERE scope = $1 AND "userId" = $2 AND revision = $4 RETURNING revision`, [...params, expectedRevision])
+      const row = result.rows[0]
+      return row ? { preference: value, revision: row.revision } : 'conflict'
+    },
     async get(scope: string, userId: string): Promise<LayoutPreferenceState> {
       const { rows } = await pool.query<{ userId: string | null; payload: unknown; revision: number }>(
         'SELECT "userId", payload, revision FROM layout_preference WHERE scope = $1 AND ("userId" = $2 OR "userId" IS NULL)', [scope, userId])

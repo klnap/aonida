@@ -290,6 +290,7 @@ export function MediaWorkspace(props: Props) {
         showRecord={library} onDelete={library && canDeleteAsset(activeResolved) ? () => setPendingDeletion([activeResolved]) : undefined} />
   const toolbar = <CollectionToolbar searchLabel={t('media.search')} tableMode={table}
     views={<>
+      {library && table && <DataTable.Perspectives />}
       {!table && <Select size="small" value={state.sort ?? '-createdAt'}
         items={Object.fromEntries(sorts.map(([value, name]) => [value, t(`media.sortOptions.${name}`)]))}
         onValueChange={value => update('sort', value as MediaSort)}>
@@ -403,7 +404,7 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
   const { t, i18n } = useTranslation('dashboard')
   const helper = createDataTableColumnHelper<MediaCatalogEntry>()
   const columns = [
-    helper.display({ id: 'selection', header: '', size: 48, cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
+    helper.display({ id: 'selection', enableHiding: false, header: '', size: 48, cell: ({ row }) => <Checkbox aria-label={t('media.selectAsset', { filename: row.original.filename })}
       disabled={!selectable(row.original)} checked={selection.has(mediaKey(row.original))} onCheckedChange={value => toggle(row.original, value === true)} /> }),
     helper.display({ id: 'thumb', header: '', cell: ({ row }) => <MediaThumbnail asset={row.original} client={client} compact /> }),
     helper.accessor('filename', { header: t('media.filename'), enableSorting: true, cell: ({ row }) =>
@@ -414,10 +415,11 @@ function useMediaTable({ docs, client, models, state, selection, activate, toggl
     helper.display({ id: 'dimensions', header: t('media.dimensions'), cell: ({ row }) => row.original.file?.width && row.original.file.height ? t('media.pixelDimensions', { width: row.original.file.width, height: row.original.file.height }) : t('common.actions.blank') }),
     helper.accessor(row => row.file?.size, { id: 'size', header: t('media.size'), enableSorting: true, cell: ({ getValue }) => <span className="block text-end tabular-nums">{getValue() === undefined ? t('common.actions.blank') : formatFileSize(getValue()!, i18n.language)}</span> }),
     helper.accessor('createdAt', { header: t('media.created'), enableSorting: true, cell: ({ getValue }) => new Intl.DateTimeFormat(i18n.language).format(new Date(getValue())) }),
-    ...(library ? [helper.display({ id: 'actions', header: '', size: 52, cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete && canDelete(row.original) ? () => onDelete(row.original) : undefined} /> })] : []),
+    ...(library ? [helper.display({ id: 'actions', enableHiding: false, header: '', size: 52, cell: ({ row }) => rowsCurrent && <MediaRowActions asset={row.original} activate={activate} onDelete={onDelete && canDelete(row.original) ? () => onDelete(row.original) : undefined} /> })] : []),
   ]
   const sort = state.sort ?? '-createdAt'
   return useDataTable({
+    perspectives: { id: 'dashboard.media.catalog' },
     data: [...docs], columns, getRowId: mediaKey,
     isRowSelected: asset => selection.has(mediaKey(asset)),
     search: { state: state.q ?? '', onSearchChange: onSearch, debounce: 260 },

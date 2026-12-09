@@ -1,14 +1,17 @@
+import { DropdownMenu } from './ui/dropdown-menu.js'
+import { Input } from './ui/input.js'
 import { Icon } from './ui/icon.js'
 import type { DashboardActionIcon } from '../core/extensions/dashboard-actions.js'
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react'
 import {
-  columnOrderingFeature, columnSizingFeature, columnVisibilityFeature,
+  columnOrderingFeature, columnResizingFeature, columnSizingFeature, columnVisibilityFeature,
   createColumnHelper, flexRender, functionalUpdate, rowPaginationFeature, rowSelectionFeature,
   rowSortingFeature, tableFeatures, useTable,
 } from '@tanstack/react-table'
 import type { ColumnDef, ColumnSort, PaginationState, RowData } from '@tanstack/react-table'
+import type { ColumnSizingState } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { cn } from 'cn'
 import { icons } from './icons.js'
@@ -24,9 +27,17 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty.js'
 import { ButtonGroup } from './ui/button-group.js'
 import { Pagination as PaginationNav, PaginationContent, PaginationItem } from './ui/pagination.js'
 import { Table as SemanticTable, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table.js'
+import { Drawer } from './ui/drawer.js'
+import { Switch } from './ui/switch.js'
+import { Label } from './ui/label.js'
+import type { TablePerspective, TablePerspectives } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { useBootstrap, useDashboardClient } from '../core/api/dashboard-queries.js'
+import { clampTableColumnWidth, resolveInitialTablePerspective, resolveTablePerspective } from '../core/layout/resolve-table-perspective.js'
+import { useDashboardPrompt } from './dashboard-prompt.js'
 
 const features = tableFeatures({
-  columnOrderingFeature, columnSizingFeature, columnVisibilityFeature,
+  columnOrderingFeature, columnResizingFeature, columnSizingFeature, columnVisibilityFeature,
   rowPaginationFeature, rowSelectionFeature, rowSortingFeature,
 })
 type Features = typeof features
@@ -68,7 +79,7 @@ function SelectionBox({ page, checked, mixed, disabled, onChange }: { page?: boo
     checked={checked} indeterminate={mixed ?? false} disabled={disabled} onCheckedChange={value => onChange(value === true)} />
 }
 
-interface Options<T extends RowData> {
+export interface DataTableOptions<T extends RowData> {
   data: T[]
   columns: ColumnDef<Features,T,any>[]
   getRowId?: (row: T) => string
@@ -80,16 +91,29 @@ interface Options<T extends RowData> {
   filters?: DataTableFilter[]
   commands?: DataTableCommand[]
   rowSelection?: { state: DataTableRowSelectionState; onRowSelectionChange(state: DataTableRowSelectionState): void; enableRowSelection?: boolean | ((row: import('@tanstack/react-table').Row<Features,T>) => boolean) }
-  sorting?: { state: ColumnSort | null; onSortingChange(state: ColumnSort): void }
+  sorting?: { state: ColumnSort | null; onSortingChange(state: ColumnSort | null): void }
   filtering?: { state: DataTableFilteringState; expression?: FilterExpression; onFilteringChange(state: DataTableFilteringState, expression: FilterExpression): void; validate?(state: DataTableFilteringState): string | undefined }
+  onPerspectiveColumnsChange?(columns: TablePerspective['columns']): void
+  onPerspectiveQueryChange?(filters: DataTableFilteringState, sort: ColumnSort | null, expression: FilterExpression): void
   search?: { state: string; onSearchChange(state: string): void; debounce?: number }
   pagination?: { state: PaginationState; onPaginationChange(state: PaginationState): void }
   columnVisibility?: { state: Record<string, boolean>; onColumnVisibilityChange(state: Record<string, boolean>): void }
   columnOrder?: { state: string[]; onColumnOrderChange(state: string[]): void }
+  columnSizing?: { state: ColumnSizingState; onColumnSizingChange(state: ColumnSizingState): void }
+  /** Enables personal views for this stable table identity. Column defaults remain in the declared columns/state. */
+  perspectives?: { readonly id: string }
 }
 
-export function useDataTable<T extends RowData>(options: Options<T>) {
-  const { data, columns, getRowId, pagination, sorting, rowSelection, columnVisibility, columnOrder, filtering, search } = options
+export function useDataTable<T extends RowData>(options: DataTableOptions<T>) {
+  const { data, columns, getRowId, pagination, sorting, rowSelection, columnVisibility, columnOrder, columnSizing, filtering, search } = options
+  const columnKey = columns.map((column, index) => column.id ?? `column-${index}`).join('\u001f')
+  const sizingKey = options.perspectives?.id ? `${options.perspectives.id}\u001e${columnKey}` : columnKey
+  const [localSizing, setLocalSizing] = useState<{ key: string; value: ColumnSizingState }>({ key: sizingKey, value: columnSizing?.state ?? {} })
+  const sizing = columnSizing?.state ?? (localSizing.key === sizingKey ? localSizing.value : {})
+  const [localVisibility, setLocalVisibility] = useState<{ key: string; value: Record<string, boolean> }>({ key: sizingKey, value: columnVisibility?.state ?? {} })
+  const visibility = columnVisibility?.state ?? (localVisibility.key === sizingKey ? localVisibility.value : {})
+  const [localOrder, setLocalOrder] = useState<{ key: string; value: string[] }>({ key: sizingKey, value: columnOrder?.state ?? [] })
+  const order = columnOrder?.state ?? (localOrder.key === sizingKey ? localOrder.value : [])
   const explicitSort = sorting?.state ? [sorting.state] : []
   const selection = Object.fromEntries(Object.entries(rowSelection?.state ?? {}).filter((entry): entry is [string, true] => entry[1] === true))
   const reset = () => {
@@ -99,18 +123,29 @@ export function useDataTable<T extends RowData>(options: Options<T>) {
   }
   const table = useTable({
     features, data, columns, ...(getRowId ? {getRowId} : {}),
-    defaultColumn, manualSorting: true, manualPagination: true, autoResetPageIndex: false, enableSorting: Boolean(sorting),
+    defaultColumn: { ...defaultColumn, minSize: 32, maxSize: 1200 }, columnResizeMode: 'onChange', enableColumnResizing: Boolean(options.perspectives),
+    manualSorting: true, manualPagination: true, autoResetPageIndex: false, enableSorting: Boolean(sorting),
     enableSortingRemoval: false, enableMultiSort: false, enableRowSelection: rowSelection?.enableRowSelection ?? Boolean(rowSelection),
     rowCount: options.rowCount ?? data.length,
-    state: { rowSelection: selection, columnVisibility: columnVisibility?.state ?? {},
-      columnOrder: columnOrder?.state ?? [], sorting: explicitSort, ...(pagination ? { pagination: pagination.state } : {}) },
+    state: { rowSelection: selection, columnVisibility: visibility,
+      columnOrder: order, columnSizing: sizing, sorting: explicitSort, ...(pagination ? { pagination: pagination.state } : {}) },
     onRowSelectionChange: next => rowSelection?.onRowSelectionChange(functionalUpdate(next,selection)),
-    onColumnVisibilityChange: next => columnVisibility?.onColumnVisibilityChange(functionalUpdate(next,columnVisibility.state)),
-    onColumnOrderChange: next => columnOrder?.onColumnOrderChange(functionalUpdate(next,columnOrder.state)),
+    onColumnVisibilityChange: next => {
+      if (columnVisibility) columnVisibility.onColumnVisibilityChange(functionalUpdate(next, columnVisibility.state))
+      else setLocalVisibility(previous => ({ key: sizingKey, value: functionalUpdate(next, previous.key === sizingKey ? previous.value : {}) }))
+    },
+    onColumnOrderChange: next => {
+      if (columnOrder) columnOrder.onColumnOrderChange(functionalUpdate(next, columnOrder.state))
+      else setLocalOrder(previous => ({ key: sizingKey, value: functionalUpdate(next, previous.key === sizingKey ? previous.value : []) }))
+    },
+    onColumnSizingChange: next => {
+      if (columnSizing) columnSizing.onColumnSizingChange(functionalUpdate(next, columnSizing.state))
+      else setLocalSizing(previous => ({ key: sizingKey, value: functionalUpdate(next, previous.key === sizingKey ? previous.value : {}) }))
+    },
     onPaginationChange: next => pagination?.onPaginationChange(functionalUpdate(next,pagination.state)),
     onSortingChange: next => {
-      const current = functionalUpdate(next,explicitSort)[0]
-      if (current && sorting) { reset(); sorting.onSortingChange(current) }
+      const current = functionalUpdate(next,explicitSort)[0] ?? null
+      if (sorting) { reset(); sorting.onSortingChange(current) }
     },
   })
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -140,12 +175,17 @@ export function useDataTable<T extends RowData>(options: Options<T>) {
     },
     getFiltering: () => filtering?.state ?? {},
     changeFilters,
-    setSorting: (sort: ColumnSort) => table.setSorting([sort]),
+    getFilters: () => options.filters ?? [],
     getCommands: () => options.commands ?? [],
     getRowSelection: () => rowSelection?.state ?? {},
     getAllColumns: table.getAllColumns,
+    getColumnOrder: () => order,
     setColumnVisibility: table.setColumnVisibility,
     setColumnOrder: table.setColumnOrder,
+    setColumnSizing: table.setColumnSizing,
+    getSorting: () => sorting?.state ?? null,
+    setFiltering: (state: DataTableFilteringState, expression: FilterExpression = []) => changeFilters(state, expression),
+    setSorting: (state: ColumnSort | null) => { if (sorting) { reset(); sorting.onSortingChange(state) } },
   }
 }
 export type UseDataTableReturn<T extends RowData> = ReturnType<typeof useDataTable<T>>
@@ -161,6 +201,232 @@ function Root<T extends RowData>({ instance, children, className }: { instance: 
 }
 function Surface({ className, ...props }: ComponentProps<typeof Container>) {
   return <Container className={cn('w-full overflow-clip bg-background p-0 shadow-table-card ring-0', className)} {...props} />
+}
+
+function Perspectives({ className }: { className?: string }) {
+  const instance = useInstance()
+  const bootstrap = useBootstrap().data
+  const tableId = instance.options.perspectives?.id
+  if (!tableId) return null
+  const actor = bootstrap?.workspaceIdentity ?? bootstrap?.authentication?.account?.email ?? bootstrap?.recoveryIdentity ?? 'signed-out'
+  const schema = instance.getAllColumns().map(column => column.id).join('\u001f')
+  return <PerspectivesControl key={`${tableId}:${actor}:${schema}`} tableId={tableId} {...(className ? { className } : {})} />
+}
+function PerspectivesControl({ tableId, className }: { tableId: string; className?: string }) {
+  const { t } = useTranslation('dashboard')
+  const instance = useInstance()
+  const client = useDashboardClient()
+  const ask = useDashboardPrompt()
+  const [stored, setStored] = useState<TablePerspectives>({ version: 1, items: [] })
+  const [revision, setRevision] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [saveError, setSaveError] = useState<'failed' | 'conflict' | false>(false)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [name, setName] = useState('')
+  const [draftColumns, setDraftColumns] = useState<{ order: string[]; visibility: Record<string, boolean>; widths: Record<string, number> }>()
+  const [dragged, setDragged] = useState<string>()
+  const [dropTarget, setDropTarget] = useState<string>()
+  const columns = instance.getAllColumns().filter(column => column.id !== 'select' && column.id !== 'manual-order' && hasStableDataTableColumnId(column.columnDef))
+  const columnIds = columns.map(column => column.id)
+  const currentColumns = () => { const order = instance.getColumnOrder(); return ({ order: [...order.filter(id => columnIds.includes(id)), ...columnIds.filter(id => !order.includes(id))], visibility: Object.fromEntries(columns.map(column => [column.id, column.getIsVisible()])), widths: Object.fromEntries(columns.map(column => [column.id, column.getSize()])) }) }
+  const savedFilters = () => Object.fromEntries(Object.entries(instance.getFiltering()).filter(([id, value]) => {
+    const filter = instance.getFilters().find(entry => entry.id === id)
+    if (!filter || !isSupportedFilterValue(filter, value) || value === null || value === undefined || value === '') return false
+    if (Array.isArray(value)) return value.length > 0
+    if (typeof value === 'object') return Object.keys(value).length > 0
+    return true
+  }))
+  const current = () => ({ columns: currentColumns(), filters: savedFilters(), ...(instance.options.filtering?.expression?.length ? { filterExpression: instance.options.filtering.expression } : {}), sorting: instance.getSorting() ?? { id: '', desc: false } })
+  const developerDefaults = useRef(current())
+  const beforeEdit = useRef<ReturnType<typeof current> | undefined>(undefined)
+  const beforeStored = useRef<TablePerspectives | undefined>(undefined)
+  const normalize = (value: Pick<TablePerspective, 'columns' | 'filters' | 'sorting' | 'filterExpression'>) => {
+    const resolved = resolveTablePerspective(value, developerDefaults.current, columns.map(column => ({
+      id: column.id,
+      required: column.columnDef.enableHiding === false,
+      defaultVisible: developerDefaults.current.columns.visibility[column.id] ?? true,
+      defaultWidth: developerDefaults.current.columns.widths[column.id] ?? column.columnDef.size ?? column.getSize(),
+      minWidth: columnWidthBounds(column)[0],
+      maxWidth: columnWidthBounds(column)[1],
+      sortable: column.getCanSort(),
+    })), (id, filterValue) => {
+      const filter = instance.getFilters().find(entry => entry.id === id)
+      return filter !== undefined && isSupportedFilterValue(filter, filterValue)
+    })
+    const expression = value.filterExpression
+    return { ...resolved, ...(expression?.length && expression.every(condition => {
+      const field = instance.getFilters().find(entry => entry.id === condition.field && !entry.appliedOnly)
+      return field !== undefined && (field.validateCondition?.(condition) ?? field.operators?.includes(condition.operator) ?? field.operator === condition.operator)
+    }) ? { filterExpression: expression } : {}) }
+  }
+  const apply = (value: Pick<TablePerspective, 'columns' | 'filters' | 'sorting' | 'filterExpression'>) => {
+    const normalized = normalize(value)
+    if (instance.options.onPerspectiveColumnsChange) instance.options.onPerspectiveColumnsChange(normalized.columns)
+    else {
+      instance.setColumnOrder(normalized.columns.order)
+      instance.setColumnVisibility(normalized.columns.visibility)
+    }
+    instance.setColumnSizing(normalized.columns.widths)
+    const sort = normalized.sorting.id ? normalized.sorting : null
+    if (instance.options.onPerspectiveQueryChange) {
+      instance.options.onPerspectiveQueryChange(normalized.filters, sort, normalized.filterExpression ?? [])
+    } else {
+      instance.setFiltering(normalized.filters, normalized.filterExpression ?? [])
+      instance.setSorting(sort)
+    }
+  }
+  useEffect(() => {
+    if (!draftColumns) return
+    const resolved = normalize({ columns: draftColumns, filters: {}, sorting: { id: '', desc: false } })
+    if (instance.options.onPerspectiveColumnsChange) instance.options.onPerspectiveColumnsChange(resolved.columns)
+    else {
+      instance.setColumnOrder(resolved.columns.order)
+      instance.setColumnVisibility(resolved.columns.visibility)
+    }
+    instance.setColumnSizing(resolved.columns.widths)
+  // The drawer previews only table presentation; filters and sorting stay owned by the existing controls.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftColumns])
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setLoadError(false)
+    void client.getTablePerspectives(tableId, controller.signal).then(value => { setStored(value.preference.defaultId ? { ...value.preference, activeId: value.preference.defaultId } : value.preference); setRevision(value.revision) }).catch(() => { if (!controller.signal.aborted) setLoadError(true) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [client, tableId])
+  useEffect(() => {
+    if (loading) return
+    const selected = resolveInitialTablePerspective(stored)
+    if (selected) apply(selected)
+  // The stored default is applied once when this stable table is opened.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, tableId])
+  const persist = async (value: TablePerspectives) => {
+    if (savingRef.current) return false
+    savingRef.current = true
+    setSaving(true)
+    try { const saved = await client.saveTablePerspectives(tableId, value, revision); setStored(saved.preference); setRevision(saved.revision); setSaveError(false); return true }
+    catch (error) { setSaveError(error instanceof DashboardRequestError && error.status === 409 ? 'conflict' : 'failed'); return false }
+    finally { savingRef.current = false; setSaving(false) }
+  }
+  const persistImmediate = async (value: TablePerspectives) => {
+    if (!await persist(value)) return false
+    beforeStored.current = value
+    return true
+  }
+  const begin = () => { beforeEdit.current = current(); beforeStored.current = stored; setDraftColumns(currentColumns()); setSearch(''); setName(stored.items.find(item => item.id === stored.activeId)?.name ?? ''); setOpen(true) }
+  const updateOrder = (order: string[]) => { if (!draftColumns) return; setDraftColumns({ ...draftColumns, order }) }
+  const move = (id: string, offset: -1 | 1) => {
+    if (!draftColumns) return
+    const from = draftColumns.order.indexOf(id), to = from + offset
+    if (from < 0 || to < 0 || to >= draftColumns.order.length) return
+    const order = [...draftColumns.order]; [order[from], order[to]] = [order[to]!, order[from]!]; updateOrder(order)
+  }
+  const isDraftVisible = (column: typeof columns[number]) => column.columnDef.enableHiding === false || (draftColumns?.visibility[column.id] ?? developerDefaults.current.columns.visibility[column.id] ?? true)
+  const visible = columns.filter(isDraftVisible)
+  const hidden = columns.filter(column => !isDraftVisible(column))
+  const inOrder = (items: typeof columns) => [...items].sort((a, b) => draftColumns?.order.indexOf(a.id)! - draftColumns?.order.indexOf(b.id)!)
+  const visibleMatches = inOrder(visible).filter(column => column.id.toLowerCase().includes(search.toLowerCase()) || (typeof column.columnDef.header === 'string' ? column.columnDef.header : '').toLowerCase().includes(search.toLowerCase()))
+  const hiddenMatches = inOrder(hidden).filter(column => column.id.toLowerCase().includes(search.toLowerCase()) || (typeof column.columnDef.header === 'string' ? column.columnDef.header : '').toLowerCase().includes(search.toLowerCase()))
+  const activeItem = stored.items.find(entry => entry.id === stored.activeId)
+  const savedBaseline = activeItem ? normalize(activeItem) : beforeEdit.current
+  const hasUnsavedChanges = Boolean(draftColumns && ((savedBaseline && JSON.stringify(current()) !== JSON.stringify(savedBaseline)) || name.trim() !== (activeItem?.name ?? '')))
+  const save = async () => {
+    if (!draftColumns) return
+    const filters = savedFilters()
+    const sorting = instance.getSorting() ?? { id: '', desc: false }
+    const existing = stored.items.find(item => item.id === stored.activeId)
+    const id = existing?.id ?? crypto.randomUUID()
+    const item: TablePerspective = { ...current(), id, name: name.trim() || existing?.name || 'My perspective', columns: draftColumns, filters, sorting }
+    const next = { version: 1 as const, items: [...stored.items.filter(entry => entry.id !== id), item], activeId: id, ...(stored.defaultId ? { defaultId: stored.defaultId } : {}) }
+    if (!await persist(next)) return
+    beforeEdit.current = undefined; beforeStored.current = undefined; setOpen(false)
+  }
+  const applyAndSelect = async (item: TablePerspective) => {
+    if (hasUnsavedChanges && !await ask(t => ({ title: t('collections.perspectives.switchTitle'), description: t('collections.perspectives.switchDescription'), confirmText: t('collections.perspectives.switchConfirm'), cancelText: t('collections.perspectives.cancel') }))) return
+    apply(item)
+    const next = { ...stored, activeId: item.id }
+    const resolved = normalize(item)
+    setDraftColumns({ ...resolved.columns, order: [...resolved.columns.order], visibility: { ...resolved.columns.visibility }, widths: { ...resolved.columns.widths } })
+    setName(item.name)
+    if (stored.activeId === item.id) {
+      beforeEdit.current = normalize(item)
+      return
+    }
+    if (await persistImmediate(next)) {
+      beforeEdit.current = normalize(item)
+      beforeStored.current = next
+    }
+  }
+  const duplicate = async (item: TablePerspective) => {
+    if (hasUnsavedChanges && !await ask(t => ({ title: t('collections.perspectives.switchTitle'), description: t('collections.perspectives.switchDescription'), confirmText: t('collections.perspectives.switchConfirm'), cancelText: t('collections.perspectives.cancel') }))) return
+    const copy = { ...item, ...normalize(item), id: crypto.randomUUID(), name: `${item.name.slice(0, 74)} copy` }
+    const next = { ...stored, items: [...stored.items, copy], activeId: copy.id }
+    if (!await persistImmediate(next)) return
+    apply(copy)
+    setStored(next)
+    setDraftColumns({ ...copy.columns, order: [...copy.columns.order], visibility: { ...copy.columns.visibility }, widths: { ...copy.columns.widths } })
+    setName(copy.name)
+    beforeEdit.current = normalize(copy)
+  }
+  return <>
+    <Button type="button" size="sm" variant="outline" disabled={loading || saving} {...(className ? { className } : {})} onClick={begin}>{t('collections.perspectives.title')}</Button>
+    <Drawer open={open} onOpenChange={next => { if (!next && saving) return; if (!next) { if (beforeEdit.current) apply(beforeEdit.current); if (beforeStored.current) setStored(beforeStored.current); beforeEdit.current = undefined; beforeStored.current = undefined; setDraftColumns(undefined) } else if (!open) { beforeEdit.current = current(); beforeStored.current = stored } setOpen(next) }}>
+      <Drawer.Content>
+        <Drawer.Header><Drawer.Title>{t('collections.perspectives.title')}</Drawer.Title><Drawer.Description>{t('collections.perspectives.description')}</Drawer.Description></Drawer.Header>
+        <Drawer.Body className="min-h-0 grid content-start gap-6">
+          {hasUnsavedChanges && <p role="status" className="text-sm text-muted-foreground">{t('collections.perspectives.unsavedChanges')}</p>}
+          <section className="grid gap-2"><div className="flex items-center justify-between"><h3 className="font-medium">{t('collections.perspectives.saved')}</h3><Button size="sm" variant="secondary" disabled={loading || loadError || saving} onClick={() => { const { activeId: _activeId, ...withoutActive } = stored; setStored(withoutActive); setDraftColumns(currentColumns()); setName('') }}>{t('collections.perspectives.new')}</Button></div>
+            {loadError ? <p role="alert" className="text-sm text-destructive">{t('collections.perspectives.loadError')}</p> : loading ? <p className="text-sm text-muted-foreground">{t('common.status.loading')}</p> : stored.items.map(item => <div key={item.id} className="flex items-center gap-2 rounded-md border p-2"><Button variant="ghost" disabled={saving} className="min-w-0 flex-1 justify-start truncate" onClick={() => void applyAndSelect(item)}>{item.name}{stored.activeId === item.id ? ` · ${t('collections.perspectives.active')}` : ''}</Button>
+              <Button size="sm" variant="ghost" disabled={saving} onClick={() => { const { defaultId: _defaultId, ...withoutDefault } = stored; void persistImmediate(stored.defaultId === item.id ? withoutDefault : { ...stored, defaultId: item.id }) }}>{stored.defaultId === item.id ? t('collections.perspectives.clearDefault') : t('collections.perspectives.setDefault')}</Button>
+                <DropdownMenu><DropdownMenu.Trigger render={<Button size="sm" variant="ghost" disabled={saving} aria-label={t('collections.perspectives.actions', { name: item.name })}>⋯</Button>} /><DropdownMenu.Content>
+                <DropdownMenu.Item disabled={saving} onSelect={() => { void applyAndSelect(item) }}>{t('collections.perspectives.edit')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={saving} onSelect={() => { void duplicate(item) }}>{t('collections.perspectives.duplicate')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={saving} onSelect={() => void (async () => {
+                  if (!await ask(t => ({ title: t('collections.perspectives.deleteTitle', { name: item.name }), description: t('collections.perspectives.deleteDescription'), confirmText: t('collections.perspectives.delete'), cancelText: t('collections.perspectives.cancel'), variant: 'danger' }))) return
+                  const remaining = stored.items.filter(entry => entry.id !== item.id)
+                  const next = { version: 1 as const, items: remaining, ...(stored.activeId === item.id ? {} : stored.activeId ? { activeId: stored.activeId } : {}), ...(stored.defaultId === item.id ? {} : stored.defaultId ? { defaultId: stored.defaultId } : {}) }
+                  if (await persist(next)) {
+                    beforeStored.current = next
+                    if (stored.activeId === item.id) { apply(developerDefaults.current); beforeEdit.current = developerDefaults.current }
+                  }
+                })()}>{t('collections.perspectives.delete')}</DropdownMenu.Item>
+              </DropdownMenu.Content></DropdownMenu></div>)}
+          </section>
+          <section className="grid gap-3"><div className="flex items-center justify-between"><h3 className="font-medium">{t('collections.perspectives.columns')}</h3><span className="text-sm text-muted-foreground">{t('collections.perspectives.visibleCount', { count: visible.length })}</span></div>
+            <Input type="search" aria-label={t('collections.perspectives.search')} placeholder={t('collections.perspectives.search')} value={search} onChange={event => setSearch(event.currentTarget.value)} />
+            <div className="flex gap-2"><Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraftColumns({ ...draftColumns!, visibility: Object.fromEntries(columns.map(column => [column.id, true])) })}>{t('collections.perspectives.showAll')}</Button><Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraftColumns({ ...draftColumns!, visibility: Object.fromEntries(columns.map(column => [column.id, column.columnDef.enableHiding === false])) })}>{t('collections.perspectives.hideAll')}</Button><Button size="sm" variant="ghost" disabled={saving} onClick={() => { const defaults = developerDefaults.current; setDraftColumns(defaults.columns); apply(defaults) }}>{t('collections.perspectives.reset')}</Button></div>
+            {[['visible', visibleMatches], ['hidden', hiddenMatches]].map(([section, entries]) => <div key={String(section)} className="grid gap-1"><h4 className="text-xs font-medium uppercase text-muted-foreground">{t(`collections.perspectives.${section}`)}</h4>{(entries as typeof columns).map(column => <div key={column.id} draggable={!saving} onDragStart={event => { if (saving) { event.preventDefault(); return }; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', column.id); setDragged(column.id) }} onDragEnd={() => { setDragged(undefined); setDropTarget(undefined) }} onDragOver={event => { event.preventDefault(); if (dropTarget !== column.id) setDropTarget(column.id) }} onDrop={() => { if (saving || !dragged || dragged === column.id || !draftColumns) return; const order = draftColumns.order.filter(id => id !== dragged); order.splice(Math.max(0, order.indexOf(column.id)), 0, dragged); updateOrder(order); setDragged(undefined); setDropTarget(undefined) }} className="flex items-center gap-2 rounded-md border px-2 py-2 data-[drop-target=true]:border-primary data-[drop-target=true]:ring-2" data-drop-target={dropTarget === column.id}><span aria-hidden="true" className="cursor-grab">⠿</span><span className="min-w-0 flex-1 truncate">{String(column.columnDef.header ?? column.id)}</span><Button size="icon-sm" variant="ghost" disabled={saving || draftColumns!.order.indexOf(column.id) === 0} aria-label={t('collections.perspectives.moveUp', { column: String(column.columnDef.header ?? column.id) })} onClick={() => move(column.id, -1)}>↑</Button><Button size="icon-sm" variant="ghost" disabled={saving || draftColumns!.order.indexOf(column.id) === draftColumns!.order.length - 1} aria-label={t('collections.perspectives.moveDown', { column: String(column.columnDef.header ?? column.id) })} onClick={() => move(column.id, 1)}>↓</Button><Label className="sr-only" htmlFor={`perspective-${tableId}-${column.id}`}>{String(column.columnDef.header ?? column.id)}</Label><Switch id={`perspective-${tableId}-${column.id}`} checked={isDraftVisible(column)} disabled={saving || column.columnDef.enableHiding === false} onCheckedChange={checked => setDraftColumns({ ...draftColumns!, visibility: { ...draftColumns!.visibility, [column.id]: checked } })} /><Input aria-label={t('collections.perspectives.width', { column: String(column.columnDef.header ?? column.id) })} type="number" min={columnWidthBounds(column)[0]} max={columnWidthBounds(column)[1]} disabled={saving} className="w-20" value={draftColumns?.widths[column.id] ?? developerDefaults.current.columns.widths[column.id] ?? column.getSize()} onChange={event => setDraftColumns({ ...draftColumns!, widths: { ...draftColumns!.widths, [column.id]: event.currentTarget.value === '' ? Number.NaN : Number(event.currentTarget.value) } })} /></div>)}</div>)}
+          </section>
+          {saveError && <p role="alert" className="text-sm text-destructive">{t(saveError === 'conflict' ? 'collections.perspectives.conflictError' : 'collections.perspectives.saveError')}</p>}
+          <Input aria-label={t('collections.perspectives.name')} placeholder={t('collections.perspectives.namePlaceholder')} maxLength={80} required={!stored.activeId} disabled={saving} value={name} onChange={event => setName(event.currentTarget.value)} />
+        </Drawer.Body>
+        <Drawer.Footer><Button variant="ghost" disabled={saving} onClick={() => { setDraftColumns(developerDefaults.current.columns); apply(developerDefaults.current) }}>{t('collections.perspectives.reset')}</Button><Button variant="secondary" disabled={saving} onClick={() => setOpen(false)}>{t('collections.perspectives.cancel')}</Button><Button loading={saving} disabled={loadError || loading || saving || !hasUnsavedChanges || !columns.every(column => { const width = draftColumns?.widths[column.id] ?? column.getSize(); const [min, max] = columnWidthBounds(column); return Number.isFinite(width) && width >= min && width <= max }) || !stored.activeId && !name.trim()} onClick={() => void save()}>{t('collections.perspectives.save')}</Button></Drawer.Footer>
+      </Drawer.Content>
+    </Drawer>
+  </>
+}
+function isSupportedFilterValue(filter: DataTableFilter, value: unknown): boolean {
+  if ('options' in filter && filter.type === 'multiselect') return Array.isArray(value) && value.every(item => typeof item === 'string' && filter.options.some(option => option.value === item))
+  if ('options' in filter) return typeof value === 'string' && filter.options.some(option => option.value === value)
+  if (filter.type === 'number') {
+    if (typeof value === 'number') return Number.isFinite(value)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    const entries = Object.entries(value)
+    return entries.length === 1 && ['$eq', '$lt', '$lte', '$gt', '$gte'].includes(entries[0]![0]) && typeof entries[0]![1] === 'number' && Number.isFinite(entries[0]![1])
+  }
+  return typeof value === 'string'
+}
+function hasStableDataTableColumnId(column: ColumnDef<Features, any, any>): boolean {
+  return typeof column.id === 'string' && column.id.length > 0 || 'accessorKey' in column && typeof column.accessorKey === 'string' && column.accessorKey.length > 0
+}
+function columnWidthBounds(column: { columnDef: { minSize?: number; maxSize?: number } }): [number, number] {
+  const min = clampTableColumnWidth(column.columnDef.minSize ?? 32)
+  return [min, Math.max(min, Math.min(1200, column.columnDef.maxSize ?? 1200))]
 }
 function Search({ compact = true, ...props }: Pick<ComponentProps<typeof SearchInput>, 'aria-label'> & { compact?: boolean }) {
   const instance = useInstance()
@@ -181,7 +447,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
   emptyState?: { empty: EmptyTable; filtered: EmptyTable }; appearance?: 'table' | 'grid'; contextRowId?: string | undefined
 }) {
   const { t } = useTranslation('dashboard')
-  const { table, options, query, getFiltering } = useInstance()
+  const { table, options, query, getFiltering, setColumnSizing } = useInstance()
   const rows = table.getRowModel().rows
   const empty = query || (Object.keys(getFiltering()).length || options.filtering?.expression?.length) ? emptyState?.filtered : emptyState?.empty
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
@@ -195,13 +461,29 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
           const label = flexRender(header.column.columnDef.header,header.getContext())
           const SortIcon = sorted === 'asc' ? icons.control.up : sorted === 'desc' ? icons.control.down : icons.control.sort
           return <TableHead key={header.id} colSpan={header.colSpan}
-            className={grid ? 'h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}
-            style={{ minWidth: header.column.columnDef.minSize, width: header.column.columnDef.size }}
+            className={cn('group relative', grid ? 'h-12 px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing)}
+            style={{ minWidth: header.column.columnDef.minSize, width: header.column.getSize() }}
             aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined}>
-            {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()}
-              className={grid ? '-ms-2' : 'max-w-full gap-1 px-0 text-[13px] leading-5 hover:bg-transparent'}>
-              {grid ? label : <span className="min-w-0 max-w-64 truncate">{label}</span>}<Icon icon={SortIcon} />
-            </Button> : grid || header.column.id === 'select' ? label : <div className="max-w-64 truncate">{label}</div>}
+            {header.column.getCanSort() ? <Button variant="ghost" size="sm" onClick={header.column.getToggleSortingHandler()} className="-ms-2">
+              {label}<Icon icon={SortIcon} />
+            </Button> : label}
+            {header.column.getCanResize() && <div role="separator" aria-orientation="vertical" tabIndex={0}
+              aria-label={t('collections.columns.resize', { column: String(header.column.columnDef.header ?? header.column.id) })}
+              aria-valuenow={Math.round(header.column.getSize())} aria-valuemin={columnWidthBounds(header.column)[0]}
+              aria-valuemax={columnWidthBounds(header.column)[1]} data-resizing={header.column.getIsResizing()}
+              className="absolute inset-y-0 end-[-3px] z-10 w-2 touch-none cursor-col-resize bg-transparent transition-colors hover:bg-primary/60 focus-visible:bg-primary data-[resizing=true]:bg-primary"
+              onMouseDown={event => header.getResizeHandler()(event)} onTouchStart={event => header.getResizeHandler()(event)}
+              onKeyDown={event => {
+                const column = header.column
+                const step = event.shiftKey ? 24 : 8
+                const current = column.getSize()
+                const [min, max] = columnWidthBounds(column)
+                const next = event.key === 'ArrowLeft' ? current - step : event.key === 'ArrowRight' ? current + step
+                  : event.key === 'Home' ? min : event.key === 'End' ? max : undefined
+                if (next === undefined) return
+                event.preventDefault()
+                setColumnSizing(previous => ({ ...previous, [column.id]: clampTableColumnWidth(next, min, max) }))
+              }} />}
           </TableHead>
         })}
       </TableRow>)}
@@ -221,7 +503,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
         if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"], [data-table-row-control]')) return
         options.onRowClick?.(event,row.original)
       } : undefined}>
-      {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
+      {row.getVisibleCells().map(cell => <TableCell key={cell.id} style={options.perspectives ? { width: cell.column.getSize() } : undefined} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
     </TableRow>) : <TableRow><TableCell colSpan={columnCount} className="p-0 text-muted-foreground first:ps-0">
       {options.isLoading ? <div className="px-4 py-8"><Skeleton className="mx-auto h-4 w-32" /></div> :
         <Empty className="min-h-32 gap-2 rounded-none border-0 p-6">
@@ -278,4 +560,4 @@ function Filters({ triggerRef }: { triggerRef?: Ref<HTMLButtonElement> | undefin
     {...(options.filtering.validate ? { validate: options.filtering.validate } : {})} triggerRef={triggerRef} />
 }
 
-export const DataTable = Object.assign(Root,{ Surface, Search, Thumbnail, Table, Filters, Pagination, PaginationFooter })
+export const DataTable = Object.assign(Root,{ Surface, Search, Thumbnail, Table, Filters, Pagination, PaginationFooter, Perspectives })

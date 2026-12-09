@@ -7,6 +7,8 @@ import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as Job
 import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/backend/dashboard-contract'
 import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
+import type { TablePerspectives } from '@aonida/backend/dashboard-contract'
+import type { StoredTablePerspectives } from '@aonida/backend/dashboard-contract'
 import type { QueryPlaygroundData, PresetLibrary } from '@aonida/backend/browser'
 import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@aonida/backend/browser'
 import type { Dependency } from '@aonida/backend/browser'
@@ -539,6 +541,16 @@ export class DashboardClient {
   }
   resetProjectLayout(scope: string, expectedRevision: number): Promise<unknown> {
     return this.#mutation(`/layouts/${encodeURIComponent(scope)}/project?expectedRevision=${expectedRevision}`, 'DELETE', {}, (value): value is { removed: true } => isRecord(value) && value.removed === true)
+  }
+  getTablePerspectives(scope: string, signal?: AbortSignal): Promise<StoredTablePerspectives> {
+    return this.#request(`/perspectives/${encodeURIComponent(scope)}`, signal, (value): value is { perspectives: StoredTablePerspectives } =>
+      isRecord(value) && isRecord(value.perspectives) && isRecord(value.perspectives.preference) && value.perspectives.preference.version === 1 &&
+      Array.isArray(value.perspectives.preference.items) && (value.perspectives.revision === null || Number.isSafeInteger(value.perspectives.revision) && Number(value.perspectives.revision) > 0)).then(result => result.perspectives)
+  }
+  saveTablePerspectives(scope: string, perspectives: TablePerspectives, expectedRevision: number | null): Promise<StoredTablePerspectives> {
+    return this.#mutation(`/perspectives/${encodeURIComponent(scope)}`, 'PUT', { perspectives, expectedRevision },
+      (value): value is { saved: StoredTablePerspectives } => isRecord(value) && isRecord(value.saved) && isRecord(value.saved.preference) &&
+      value.saved.preference.version === 1 && Array.isArray(value.saved.preference.items) && Number.isSafeInteger(value.saved.revision) && Number(value.saved.revision) > 0).then(result => result.saved)
   }
   /** The server verifies the signed query; nothing in it is trusted by the browser. */
   getAuthorization(oauthQuery: string): Promise<OAuthAuthorizationView> {

@@ -87,7 +87,7 @@ export function RedirectsRoute() {
   const instance = useDataTable({ data, columns: defs, getRowId: row => row.id, rowCount: result.data?.total ?? 0,
     isLoading: result.isPending, rowSelection: { state: selection, onRowSelectionChange: setSelection },
     search: { state: query, onSearchChange: value => changeFilters(() => setQuery(value)) },
-    sorting: { state: { id: sort.id, desc: sort.desc }, onSortingChange: value => { if (value.id === 'sourcePath' || value.id === 'updatedAt') { setPage(1); setSort({ id: value.id, desc: value.desc }) } } },
+    sorting: { state: { id: sort.id, desc: sort.desc }, onSortingChange: value => { if (value && (value.id === 'sourcePath' || value.id === 'updatedAt')) { setPage(1); setSort({ id: value.id, desc: value.desc }) } } },
     pagination: { state: { pageIndex: page - 1, pageSize: 20 }, onPaginationChange: state => setPage(state.pageIndex + 1) },
   })
   const selectedIds = Object.keys(selection).filter(id => selection[id])

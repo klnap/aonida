@@ -1,3 +1,5 @@
+import { useWorkspacePreferences } from '../../core/workspace/workspace-preferences.js'
+import { SavedViews, legacySavedViewKey } from './saved-views.js'
 import { Icon } from '../../components/ui/icon.js'
 import type { FilterCondition } from '@aonida/backend/dashboard-contract'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../../core/workspace/collection-field-renames.js'
@@ -32,8 +34,6 @@ import type { CollectionNavigation, SearchState } from '../../core/api/dashboard
 import { CollectionOperations, collectionEditable } from './collection-editing.js'
 import { canFilterCollectionField, canSortCollectionField, collectionBatchLimit, collectionFilterWhere, collectionSortFields, filterOperators, legacyFilterCondition, prependFilterConditions, replaceableText, supportsTrash } from '@aonida/backend/dashboard-contract'
 import type { CollectionChange, CollectionChangeRecord } from '@aonida/backend/dashboard-contract'
-import { legacySavedViewKey, SavedViews } from './saved-views.js'
-import { useWorkspacePreferences } from '../../core/workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import { DocumentStatus, getDocumentTitle, PageHeading } from './editorial-components.js'
 import { CollectionLayout, CollectionSkeleton, CollectionToolbar } from './collection-surface.js'
@@ -86,10 +86,7 @@ function RelationshipFilterValue({ client, model, stage, locale, fieldLabel, lab
 const collectionToolbarLayout = {
   id: 'content.collection.toolbar',
   zones: [{ id: 'main' }],
-  entries: [
-    { id: 'views', zone: 'main', required: true },
-    { id: 'columns', zone: 'main', required: true },
-  ],
+  entries: [{ id: 'views', zone: 'main' }, { id: 'perspectives', zone: 'main', required: true }],
 } as const
 
 export function translationFilter(value: unknown): TranslationFilter | undefined {
@@ -278,68 +275,6 @@ function RowActionsCell({ document, title }: { document: DashboardDocument; titl
   </DropdownMenu></div>
 }
 
-function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrder, onRestoreDefaults }: {
-  columns: readonly { readonly id: string; readonly label: string; readonly hideable: boolean }[]
-  visibility: Readonly<Record<string, boolean>>
-  order: readonly string[]
-  onVisibility(id: string, visible: boolean): void
-  onOrder(order: readonly string[]): void
-  onRestoreDefaults(): void
-}) {
-  const { t } = useTranslation('dashboard')
-  const move = (id: string, offset: -1 | 1) => {
-    const current = [...order]
-    const index = current.indexOf(id)
-    const destination = index + offset
-    if (index < 0 || destination < 0 || destination >= current.length) return
-    ;[current[index], current[destination]] = [current[destination]!, current[index]!]
-    onOrder(current)
-  }
-  return <DropdownMenu>
-    <Tooltip content={t('collections.columns.configure')}>
-      <DropdownMenu.Trigger asChild>
-        <Button type="button" size="sm" variant="ghost">
-          <Icon icon={icons.navigation.settings} />
-          {t('navigation.settings')}
-        </Button>
-      </DropdownMenu.Trigger>
-    </Tooltip>
-    <DropdownMenu.Content align="end" className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
-      <DropdownMenu.Group>
-        <DropdownMenu.Label className="px-2 py-1 text-muted-foreground">{t('collections.columns.show')}</DropdownMenu.Label>
-        {columns.map(column => <DropdownMenu.CheckboxItem key={column.id} checked={visibility[column.id] !== false}
-          disabled={!column.hideable} onCheckedChange={checked => onVisibility(column.id, checked === true)}>
-          {visibility[column.id] === false ? <Icon icon={icons.control.hide} /> : <Icon icon={icons.action.preview} />}
-          <span className="max-w-56 truncate">{column.label}</span>
-        </DropdownMenu.CheckboxItem>)}
-      </DropdownMenu.Group>
-      <DropdownMenu.Separator />
-      <DropdownMenu.SubMenu>
-        <DropdownMenu.SubMenuTrigger><Icon icon={icons.control.sort} />{t('collections.columns.reorder')}</DropdownMenu.SubMenuTrigger>
-        <DropdownMenu.SubMenuContent className="max-h-[var(--available-height)] overflow-y-auto p-1.5 [&_[role^=menuitem]]:min-h-9">
-          {order.map((id, index) => {
-            const column = columns.find(item => item.id === id)
-            if (!column) return null
-            return <DropdownMenu.SubMenu key={id}>
-              <DropdownMenu.SubMenuTrigger><Icon icon={icons.control.columns} /><span className="max-w-48 truncate">{column.label}</span></DropdownMenu.SubMenuTrigger>
-              <DropdownMenu.SubMenuContent className="p-1.5 [&_[role^=menuitem]]:min-h-9">
-                <DropdownMenu.Item disabled={index === 0} onSelect={() => move(id, -1)}>
-                  <Icon icon={icons.control.moveUp} />{t('collections.columns.moveUp', { column: column.label })}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={index === order.length - 1} onSelect={() => move(id, 1)}>
-                  <Icon icon={icons.control.moveDown} />{t('collections.columns.moveDown', { column: column.label })}
-                </DropdownMenu.Item>
-              </DropdownMenu.SubMenuContent>
-            </DropdownMenu.SubMenu>
-          })}
-        </DropdownMenu.SubMenuContent>
-      </DropdownMenu.SubMenu>
-      <DropdownMenu.Separator />
-      <DropdownMenu.Item onSelect={onRestoreDefaults}><Icon icon={icons.action.restore} />{t('collections.columns.restoreDefaults')}</DropdownMenu.Item>
-    </DropdownMenu.Content>
-  </DropdownMenu>
-}
-
 function CollectionTable({ allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
   model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean; mutationsAllowed: boolean
@@ -355,7 +290,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
 }): UI {
   const { t, i18n } = useTranslation('dashboard')
   const collectionLayout = useDashboardLayout(collectionToolbarLayout, workspaceIdentity, actorIdentity,
-  entry => t(entry.id === 'views' ? 'collections.views.title' : 'collections.columns.configure'))
+  entry => t(entry.id === 'views' ? 'collections.views.title' : entry.id === 'columns' ? 'collections.columns.configure' : 'collections.perspectives.title'))
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const hierarchyView = model.hierarchy === true && searchState.view === 'tree'
@@ -489,9 +424,8 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
   const updateColumnPreference = (next: typeof storedColumns) => {
     const visibility = { ...defaultColumnVisibility, ...next.visibility, [titleField]: true }
     const order = [...new Set([...next.order.filter(id => columnIds.includes(id)), ...columnIds])]
-    const normalized = { visibility, order }
-    setColumnOverride(normalized)
-    preferences.setCollectionColumnPreference(model.id, normalized)
+    setColumnOverride({ visibility, order })
+    preferences.setCollectionColumnPreference(model.id, { visibility, order })
   }
   const rowData = useMemo(() => [...result.docs], [result.docs])
   const cells = {
@@ -543,6 +477,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     const titleLabel = titleConfig?.label ?? (model.titleField ? title?.label ?? humanize(titleField) : t('collections.table.document'))
     const width = (value: 'compact' | 'standard' | 'wide' | undefined) => value === 'compact' ? 96 : value === 'wide' ? 288 : 160
     const primary = helper.accessor(titleField, { header: titleLabel, size: width(titleConfig?.width), minSize: width(titleConfig?.width),
+      enableHiding: false,
       enableSorting: !title || canSortCollectionField(title),
       cell: ({ row }) => <CollectionCell document={row.original} field={title} title thumbnail={titleConfig?.thumbnail} />,
     })
@@ -666,6 +601,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       shortcut: action.commandBarShortcut, icon: action.icon, action: command(action.run) }]
   })
   const instance = useDataTable<DashboardDocument>({
+    perspectives: { id: `content.collection.${model.id}` },
     commands: selectionCommands,
     autoResetPageIndex: false,
     ...(writable ? { rowSelection: { state: selection, onRowSelectionChange: changeSelection,
@@ -687,6 +623,12 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       onQueryChange({ filters: Object.keys(fields).length ? fields : undefined,
         filterExpression: conditions.length ? conditions : undefined, translation: undefined, publication: undefined })
     } },
+    onPerspectiveColumnsChange: columns => updateColumnPreference({ visibility: { ...columns.visibility }, order: [...columns.order] }),
+    onPerspectiveQueryChange: (next, ordering, conditions) => {
+      const fields = Object.fromEntries(Object.entries(next).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+      onQueryChange({ filters: Object.keys(fields).length ? fields : undefined, filterExpression: conditions.length ? conditions : undefined,
+        sort: ordering ? ordering.desc ? `-${ordering.id}` : ordering.id : '-updatedAt', translation: undefined, publication: undefined, savedView: undefined })
+    },
     filters: filterable,
   })
   const spreadsheetColumns = useMemo(() => {
@@ -720,19 +662,6 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       onQueryChange({ q: view.q, filters: view.filters, filterExpression: view.filterExpression, sort: view.sort, translation: view.translation,
         publication: model.publishing ? view.publication : undefined, savedView })
     }} /> : null
-  const columnLabels = [
-    { id: titleField, label: configuredColumns.get(titleField)?.label ?? (model.titleField
-      ? model.fields.find(field => field.name === titleField)?.label ?? humanize(titleField) : t('collections.table.document')), hideable: false },
-    ...fields.map(field => ({ id: field.name, label: configuredColumns.get(field.name)?.label ?? field.label ?? humanize(field.name), hideable: true })),
-    ...(model.localization !== 'none' ? [{ id: 'translations', label: t('collections.table.translations'), hideable: true }] : []),
-    ...(model.publishing && !allLocales ? [{ id: 'publication-status', label: t('collections.table.status'), hideable: true }] : []),
-    { id: 'updatedAt', label: t('collections.table.updated'), hideable: true },
-  ]
-  const columnMenu = <CollectionColumnsMenu columns={columnLabels} visibility={columnPreference.visibility} order={orderedColumnIds}
-    onVisibility={(id, visible) => instance.setColumnVisibility({ ...columnPreference.visibility, [id]: visible, [titleField]: true })}
-    onOrder={order => instance.setColumnOrder([...(writable ? ['select'] : []), ...order.filter(id => id !== 'updatedAt'),
-      ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : []), rowActionsColumnId])}
-    onRestoreDefaults={() => updateColumnPreference({ visibility: defaultColumnVisibility, order: columnIds })} />
   const viewSwitcher = model.hierarchy && <ToggleGroup size="sm" variant="outline" spacing={0}
     value={[hierarchyView ? 'tree' : 'table']} aria-label={t('hierarchy.viewMode')} onValueChange={([view]) => {
       if (view === 'tree' || view === 'table') onViewChange(view === 'tree' ? view : undefined)
@@ -745,7 +674,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
     disabled={Boolean(model.hierarchy && (!hierarchy || needsHierarchyLocale))}><Icon icon={icons.action.configure} />{organizeLabel}</Button>
   const toolbarControls = new Map<string, ReactNode>([
     ['views', <span key="views">{savedViews}</span>],
-    ['columns', <span key="columns">{columnMenu}</span>],
+    ['perspectives', <DataTable.Perspectives key="perspectives" />],
   ])
   const orderedToolbarControls = collectionLayout.resolved.zones.main?.map(entry => toolbarControls.get(entry.id))
   const visibleSorts = new Set(instance.getAllColumns().filter(column => column.getIsVisible() && column.getCanSort()).map(column => column.id))

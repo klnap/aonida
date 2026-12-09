@@ -21,3 +21,5 @@ export { redirectsDashboardExtension } from './modules/redirects/redirects-route
 export { Icon } from './components/ui/icon.js'
 export type { IconProps } from './components/ui/icon.js'
 export { icons } from './components/icons.js'
+export { DataTable, createDataTableColumnHelper, useDataTable } from './components/data-table.js'
+export type { DataTableCommand, DataTableFilter, DataTableFilteringState, DataTableOptions, DataTableRowData, DataTableRowSelectionState, UseDataTableReturn } from './components/data-table.js'

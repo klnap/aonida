@@ -333,3 +333,28 @@ describe('native access-control persistence', () => {
     } finally { await migrations.dispose() }
   }, 180_000)
 })
+
+test('personal table perspectives isolate identities and enforce revisions', async () => {
+  const migrations = await migrationFolder(undefined, true)
+  try {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: migrations.folder })
+      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+        ('perspective-one', 'First Editor', 'perspective-one@example.test', false),
+        ('perspective-two', 'Second Editor', 'perspective-two@example.test', false)`
+      const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4173', trustedOrigins: ['http://127.0.0.1:4173'], production: false, logger: () => {} })
+      try {
+        const scope = 'content.collection.articles'
+        const preference = { version: 1, items: [{ id: 'my-view', name: 'My view',
+          columns: { order: ['title'], visibility: { title: true }, widths: { title: 220 } },
+          filters: {}, filterExpression: [{ field: 'title', operator: 'contains', value: 'A' },
+            { field: 'title', operator: 'contains', value: 'B', join: 'or' }], sorting: { id: 'title', desc: false },
+        }] } as const
+        expect(await auth.layouts.saveTable(scope, 'perspective-one', preference, null)).toEqual({ revision: 1, preference })
+        expect(await auth.layouts.getTable(scope, 'perspective-one')).toEqual({ revision: 1, preference })
+        expect(await auth.layouts.getTable(scope, 'perspective-two')).toEqual({ revision: null, preference: { version: 1, items: [] } })
+        expect(await auth.layouts.saveTable(scope, 'perspective-one', preference, null)).toBe('conflict')
+      } finally { await auth.close() }
+    })
+  } finally { await migrations.dispose() }
+}, 180_000)
