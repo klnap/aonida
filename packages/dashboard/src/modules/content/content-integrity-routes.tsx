@@ -7,7 +7,7 @@ import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { icons } from '../../components/icons.js'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
@@ -189,8 +189,15 @@ export function TrashRoute() {
   const collectionPicker = useRef<HTMLButtonElement>(null)
   const page = search.page ?? 1
   const working = search.stage !== 'published'
-  const collections = bootstrap?.models.filter(supportsTrash) ?? []
-  const eligibleScope = collections.length > 0 && (!search.model || collections.some(model => model.id === search.model))
+  const collections = bootstrap?.models.filter(model => supportsTrash(model) && model.access?.trash !== false) ?? []
+  useEffect(() => {
+    if (bootstrap?.administrator === false && !search.model && collections[0]) {
+      void navigate({ search: (previous: typeof search) => ({ ...previous, model: collections[0]!.id, page: 1 }), replace: true })
+    }
+  }, [bootstrap?.administrator, collections, navigate, search.model])
+  const eligibleScope = collections.length > 0 && (search.model
+    ? collections.some(model => model.id === search.model)
+    : bootstrap?.administrator !== false)
   const result = useQuery({ queryKey: ['dashboard', 'trash', search.model, search.q, page], enabled: working && eligibleScope,
     queryFn: ({ signal }) => client.listTrash({ model: search.model, q: search.q, page }, signal) })
   const data = working && eligibleScope && result.isSuccess ? result.data : undefined

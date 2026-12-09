@@ -13,7 +13,7 @@ export function workspaceAccess(models: readonly DashboardModel[], stage: 'draft
     models: available,
     media: available.some(model => model.upload),
     health: !roleScoped && available.some(model => !model.upload),
-    trash: !roleScoped && stage === 'draft' && available.some(supportsTrash),
+    trash: stage === 'draft' && available.some(model => model.access ? model.access.trash : supportsTrash(model)),
   }
 }
 

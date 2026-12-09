@@ -424,7 +424,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/')) && authentication.sessionIdentity) {
+      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
       if (identity.status === 'ok') {
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
@@ -433,11 +433,22 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
             administrator: false, permissions: effective.permissions,
           }
-          const rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
+          let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
-          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/')
-            ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: context.req.method } }
+            .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
+          let roleMethod = context.req.method
+          if (requestUrl.pathname === '/api/admin/trash') rolePath = '/api/admin/management/v1/trash'
+          if (requestUrl.pathname.endsWith('/integrity') && requestUrl.searchParams.get('view') === 'impact') rolePath = rolePath.replace(/\/integrity$/, '/impact')
+          if (roleMethod === 'DELETE' && /\/documents\/[^/]+$/.test(requestUrl.pathname)) {
+            const body = await readBoundedJson(context.req.raw, 1_048_576)
+            if (isRecord(body) && body.includeTrashReceipt === true) {
+              rolePath = `${rolePath}/trash`
+              roleMethod = 'POST'
+            }
+          }
+          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname === '/api/admin/trash'
+            ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
           const decision = await authorizeRoleManagement(roleContext, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
@@ -2749,8 +2760,10 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
       create: (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:create`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       update: canUpdate,
       // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
-      // Keep Trash actions out of this Dashboard projection until that endpoint can scope the complete response.
-      trash: false,
+      // The Dashboard scopes ordinary-user Trash to one authorized model at a time.
+      trash: grants.includes('trash:read') && grants.includes('trash:write') &&
+        grants.includes(`model.${modelSegment}:delete`) && grants.includes(`model.${modelSegment}:update`) &&
+        roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       publication: canPublish,
       published: canPublish,
       revisions: Boolean(model.publishing && grants.includes('revisions:read')),
