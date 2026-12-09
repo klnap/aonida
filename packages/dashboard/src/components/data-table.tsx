@@ -230,9 +230,9 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const [draftColumns, setDraftColumns] = useState<{ order: string[]; visibility: Record<string, boolean>; widths: Record<string, number> }>()
   const [dragged, setDragged] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
-  const columns = instance.getAllColumns().filter(column => column.id !== 'select' && column.id !== 'manual-order' && hasStableDataTableColumnId(column.columnDef))
+  const columns = instance.getAllColumns().filter(column => column.id !== 'select' && column.id !== 'manual-order' && column.id !== '$actions' && hasStableDataTableColumnId(column.columnDef))
   const columnIds = columns.map(column => column.id)
-  const currentColumns = () => { const order = instance.getColumnOrder(); return ({ order: [...order.filter(id => columnIds.includes(id)), ...columnIds.filter(id => !order.includes(id))], visibility: Object.fromEntries(columns.map(column => [column.id, column.getIsVisible()])), widths: Object.fromEntries(columns.map(column => [column.id, column.getSize()])) }) }
+  const currentColumns = () => { const order = instance.getColumnOrder().filter(id => columnIds.includes(id)); return ({ order: [...order, ...columnIds.filter(id => !order.includes(id))], visibility: Object.fromEntries(columns.map(column => [column.id, column.getIsVisible()])), widths: Object.fromEntries(columns.map(column => [column.id, column.getSize()])) }) }
   const savedFilters = () => Object.fromEntries(Object.entries(instance.getFiltering()).filter(([id, value]) => {
     const filter = instance.getFilters().find(entry => entry.id === id)
     if (!filter || !isSupportedFilterValue(filter, value) || value === null || value === undefined || value === '') return false
