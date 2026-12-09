@@ -2572,11 +2572,24 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
           {field.options?.map(option => <Select.Item key={option.value} value={`option:${option.value}`}>{option.label}</Select.Item>)}
         </Select.Content>
       </Select>
-    }} /> : field.type === 'datetime' ? <Controller control={control} name={name} render={({ field: input }) =>
-      <Input {...a11y} type="datetime-local" ref={input.ref} onBlur={input.onBlur} disabled={disabled}
-        value={typeof input.value === 'string' ? toLocalDateTime(input.value) : ''}
-        onChange={event => input.onChange(event.target.value ? new Date(event.target.value).toISOString() : null)} />}
-    /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
+    }} /> : field.type === 'datetime' || field.type === 'date' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      const localValue = field.type === 'datetime' ? toLocalDateTime(current) : current
+      const setNow = () => {
+        const now = new Date()
+        const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString()
+        input.onChange(field.type === 'date' ? local.slice(0, 10) : now.toISOString())
+      }
+      return <div className="flex flex-wrap items-center gap-2">
+        <Input {...a11y} type={field.type === 'datetime' ? 'datetime-local' : 'date'} step={field.type === 'datetime' ? 60 : undefined}
+          ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={localValue}
+          onChange={event => input.onChange(field.type === 'datetime' ? event.target.value ? new Date(event.target.value).toISOString() : null : event.target.value || null)} />
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={setNow}>{field.type === 'date' ? t('editor.fields.today') : t('editor.fields.now')}</Button>
+          {!field.required && <Button type="button" variant="ghost" size="sm" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+        </div>
+      </div>
+    }} /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
       type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
       disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}

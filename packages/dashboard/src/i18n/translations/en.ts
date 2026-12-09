@@ -926,6 +926,9 @@ export const en = {
       required: 'Required',
       loadingRichText: 'Loading rich text editor…',
       selectPlaceholder: 'Choose a value…',
+      today: 'Today',
+      now: 'Now',
+      clearDate: 'Clear',
       array: {
         actions: 'Actions',
         pasteNew: 'Paste as new items',
