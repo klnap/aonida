@@ -256,7 +256,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       return { allowed: true }
     }
-    if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument', 'getSingleton', 'saveSingleton',
+    if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument',
       'getDocumentLocalization', 'getDocumentQuality', 'getDocumentLifecycle', 'listDocumentRevisions',
       'getDocumentRevision', 'restoreDocumentRevision', 'publishDocument', 'publishAllDocumentLocales',
       'unpublishDocument', 'discardDocumentDraft', 'trashDocument', 'restoreTrashedDocument', 'previewDocumentImpact',
