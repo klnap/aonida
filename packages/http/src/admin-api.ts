@@ -948,7 +948,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       ...(administrator && queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(administrator && (originPolicy || !production) ? {
       workspaceIdentity: principal.id, dashboardModules: runtime.modules.ordered.map(module => module.id),
     } : !administrator ? { workspaceIdentity: principal.id, dashboardModules: [] as string[] } : {}),
-      mutationsAllowed: options.allowLocalMutations === true, ...(administrator && options.allowLocalMutations === true && runtime.translation.status().available ? { translationAvailable: true } : {}),
+      mutationsAllowed: options.allowLocalMutations === true,
+      ...(options.allowLocalMutations === true && runtime.translation.status().available &&
+        authorizeHumanPermissions(principal, ['translation:generate', 'documents:read', 'documents:write']).allowed ? { translationAvailable: true } : {}),
       ...(administrator ? { permanentDeletionAllowed: canPurgeTrash() } : {}), ...(comments ? { comments: true } : {}),
       ...(administrator && options.allowLocalMutations ? { recoveryIdentity: principal.id } : {}) })
   })

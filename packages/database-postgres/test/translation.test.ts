@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import { createRuntime, createTableRowId, deterministicTranslationProvider, table } from '@aonida/backend'
 import type { OperationContext, TranslationProvider } from '@aonida/backend'
+import { createAdminAPI } from '../../http/src/admin-api.js'
+import type { AdminAuthentication } from '../src/authentication.js'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
 import { playgroundMigrations, withDatabase } from './support.js'
@@ -10,6 +12,11 @@ test('translation authorizes both locale snapshots and reviews selected structur
     await migrate({ url, folder: playgroundMigrations })
     await sql`ALTER TABLE categories_locales ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
     await sql`ALTER TABLE categories_locales_published ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
+    for (const id of ['translator', 'translation-owner']) {
+      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
+      await sql`INSERT INTO cms_users (user_id) VALUES (${id})`
+    }
+    await sql`INSERT INTO cms_administrators (user_id, origin) VALUES ('translation-owner', 'first-administrator')`
     const deterministic = deterministicTranslationProvider()
     const requests: string[][] = []
     let duringCall: (() => Promise<void>) | undefined
@@ -31,6 +38,11 @@ test('translation authorizes both locale snapshots and reviews selected structur
         { name: 'details', type: 'group', localized: true, fields: [{ name: 'subtitle', type: 'text' }] },
         table({ name: 'specs', localized: true, columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', label: 'Quantity' }] }),
         { name: 'body', type: 'richText', localized: true },
+      ] }],
+      modules: [{ id: 'translation-fixture', permissions: [
+        { resource: 'read', action: 'en', id: 'read:en', label: 'Read English', group: 'fixture' },
+        { resource: 'read', action: 'pl', id: 'read:pl', label: 'Read Polish', group: 'fixture' },
+        { resource: 'write', action: 'pl', id: 'write:pl', label: 'Write Polish', group: 'fixture' },
       ] }],
       translation: { provider },
       database: postgres({ url, maxConnections: 2 }),
@@ -72,6 +84,30 @@ test('translation authorizes both locale snapshots and reviews selected structur
       expect(saved).toMatchObject({ identifier: 'shared', specs: suggestion.values.specs })
       const review = await runtime.translation.translateField({ ...target, context: allowed, field: 'body', overwrite: true })
       expect(review.fields[0]?.current).toEqual(saved.body)
+
+      const permissions = ['translation:generate', 'documents:read', 'documents:write', 'model.categories:read',
+        'model.categories:update', 'read:en', 'read:pl', 'write:pl', 'field.categories.details:read', 'field.categories.details:write']
+      const actorId = 'translation-owner'
+      const role = await runtime.accessManagement.createRole({ name: 'Selected translation', permissions, actorId })
+      await runtime.accessManagement.assignRoles({ userId: 'translator', roleIds: [role.id], actorId })
+      const authentication = {
+        principal: async () => ({ status: 'forbidden' }),
+        sessionIdentity: async () => ({ status: 'ok', user: { id: 'translator', name: 'Translator', email: 'translator@example.test' }, setCookies: [] }),
+      } as AdminAuthentication
+      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true })
+      const translate = (field: string) => app.request(`http://localhost/api/admin/management/v1/models/categories/documents/${document.id}/translation/field`, {
+        method: 'POST', headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json' },
+        body: JSON.stringify({ field, sourceLocale: 'en', targetLocale: 'pl', overwrite: true }),
+      })
+      const providerCalls = requests.length
+      expect((await translate('details')).status).toBe(403)
+      expect(requests).toHaveLength(providerCalls)
+      await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: role.version,
+        permissions: [...permissions, 'field.categories.details.subtitle:read', 'field.categories.details.subtitle:write'], actorId })
+      const selected = await translate('details')
+      expect(selected.status).toBe(200)
+      expect(await selected.json()).toMatchObject({ suggestion: { values: { details: { subtitle: '[pl] Subtitle' } } } })
+      expect((await translate('body')).status).toBe(403)
 
       duringCall = async () => {
         await runtime.api.update({ model: 'categories', id: document.id, scope: 'shared', data: { identifier: 'newly-private' }, expectedVersion: saved.version, context: owner })
