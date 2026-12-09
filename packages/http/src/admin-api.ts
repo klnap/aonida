@@ -273,7 +273,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const modelId = matched.params.model
     const model = runtime.schema.models.find(candidate => candidate.id === modelId)
     if (!model || model.upload || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
-      return { allowed: false, reason: 'Role-based content requires supported scalar or structured fields with no relationships, hierarchy, or upload behavior.' }
+      return { allowed: false, reason: 'Role-based content requires supported scalar or structured fields without hierarchy or upload behavior.' }
+    }
+    if (!roleCanReadRelationshipTargets(model.fields, runtime.schema.models, principal.permissions)) {
+      return { allowed: false, reason: 'Relationship access requires read grants for every referenced model and its fields.' }
     }
     const hasModelGrant = (action: string, corePermission: string) => authorizeHumanPermissions(principal, [corePermission, `model.${permissionSegment(model.id)}:${action}`], true)
     const requireAllFields = (action: 'read' | 'write') => roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, action)
@@ -2731,7 +2734,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
   const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
   return schema.models.flatMap(model => {
     if (model.singleton || model.upload || model.hierarchy ||
-      model.fields.some(field => !isRoleSupportedField(field))) return []
+      model.fields.some(field => !isRoleSupportedField(field)) || !roleCanReadRelationshipTargets(model.fields, schema.models, grants)) return []
     const modelSegment = permissionSegment(model.id)
     const canRead = (grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
       roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
@@ -3334,9 +3337,27 @@ const roleScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'sele
 
 function isRoleSupportedField(field: CompiledField): boolean {
   if (roleScalarTypes.has(field.type)) return true
+  if (field.type === 'relationship') return Boolean(field.relationTo && field.path === field.name)
   if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
   if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
   return false
+}
+
+function roleCanReadRelationshipTargets(fields: readonly CompiledField[], models: readonly CompiledModel[], grants: readonly string[]): boolean {
+  const targets = new Set<string>()
+  const collect = (field: CompiledField) => {
+    if (field.type === 'relationship' && field.relationTo) targets.add(field.relationTo)
+    for (const child of field.fields ?? []) collect(child)
+    for (const block of field.blocks ?? []) for (const child of block.fields) collect(child)
+  }
+  fields.forEach(collect)
+  return [...targets].every(id => {
+    const target = models.find(candidate => candidate.id === id)
+    const segment = permissionSegment(id)
+    return Boolean(target && !target.singleton && !target.upload && !target.hierarchy && target.fields.every(isRoleSupportedField) &&
+      (grants.includes('documents:read') || grants.includes(`model.${segment}:read`)) &&
+      roleHasEveryFieldGrant(id, target.fields, grants, 'read'))
+  })
 }
 
 function roleReadableFields(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): string[] {
