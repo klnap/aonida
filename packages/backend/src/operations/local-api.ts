@@ -342,7 +342,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (afterDocument && !['content.publish', 'content.unpublish'].includes(action)) {
       const old = new Set(analyze(model, before ? contentData(model, before) : {}).references.map(referenceKey))
       const next = analyze(model, contentData(model, afterDocument)).references.filter(ref => !old.has(referenceKey(ref)))
-      if (next.length) await enforceReferences(db, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+      if (next.length) {
+        await assertRelationshipTargetsVisible(db, next, context)
+        await enforceReferences(db, model, resourceId, { references: next, unsupported: [] }, 'draft', locale)
+      }
     }
     await db.media?.syncDocument({ model: model.id, id: resourceId })
     if (publicBefore) await enqueuePublicChanges(db, model.id, resourceId, publicBefore, await publicSnapshot(db, model, resourceId))
@@ -1338,6 +1341,20 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     stage: 'draft' | 'published', locale?: string, selfPublished?: ReadonlySet<string>, scope?: 'shared' | 'localized'): Promise<void> {
     const issues = await referenceIssues(db, schema, model, id, analysis, { stage, lock: true, ...(locale ? { locale } : {}), ...(selfPublished ? { selfPublished } : {}), ...(scope ? { scope } : {}) })
     if (issues.length) throw new OperationError(stage === 'published' ? 'PUBLICATION_VALIDATION_ERROR' : 'RELATIONSHIP_CONFLICT', issues[0]!.message, { issues, errorReason: stage === 'published' ? 'publicationValidation' : 'referenceIntegrityBlocked' })
+  }
+
+  async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('./references.js').ContentReference[], context: OperationContext): Promise<void> {
+    if (context.actor?.type !== 'user' || context.authorization?.owner) return
+    const permissions = new Set(context.authorization?.permissions ?? [])
+    for (const reference of references) {
+      const target = resolveModel(reference.model)
+      let segment = target.id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+      if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
+      if (!permissions.has(`model.${segment}:read`)) {
+        throw new OperationError('RECORD_ACCESS_DENIED', 'Relationship targets must be readable before they can be assigned.')
+      }
+      await assertRecordAccess({ operation: 'read', model: target.id, id: reference.id, context }, db)
+    }
   }
 
   function assertImpact(impact: ImpactResult, token?: string) {

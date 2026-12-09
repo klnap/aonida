@@ -132,6 +132,33 @@ describe('native record access', () => {
     await expect(api.previewImpact({ ...target, operation: 'restore' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 
+  it('rejects relationship assignment when the target is not readable', async () => {
+    const targetId = 'doc_01arz3ndektsv4rrffq69g5faw'
+    const article = { ...model, fields: model.fields.map(field => field.name === 'assignee' ? { ...field, relationTo: 'users' } : field) }
+    const users: CompiledModel = { ...model, id: 'users', fields: [model.fields[0]!], access: { read: ({ user }) => user ? { owner: { eq: user.id } } : false } }
+    const relatedSchema = { version: 1, models: [article, users] }
+    let data: Record<string, unknown> = { owner: 'alice', status: 'draft', assignee: null }
+    const record = () => ({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
+    const connection = {
+      async lockDocument() {}, async getDocument() { return record() },
+      async updateDocument(input: { data: Record<string, unknown> }) { data = { ...data, ...input.data }; return record() },
+      async findDocuments() { return { records: [], totalDocs: 0 } }, async insertOperationRecord() {},
+      integrity: { async lock() {} },
+      localization: { async read() { return { initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' as const }] } } },
+    }
+    const database = { documents: connection, transaction: async (run: (tx: typeof connection) => Promise<unknown>) => {
+      const before = data
+      try { return await run(connection) } catch (error) { data = before; throw error }
+    } } as unknown as DatabaseAdapter
+    const api = createLocalAPI(relatedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const withoutTargetGrant = { ...context, authorization: { ...context.authorization, permissions: ['model.articles:update'] } }
+    await expect(api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: withoutTargetGrant })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(data.assignee).toBeNull()
+    const targetReadButUnmatched = { ...context, authorization: { ...context.authorization, permissions: ['model.articles:update', 'model.users:read'] } }
+    await expect(api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { assignee: targetId }, context: targetReadButUnmatched })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(data.assignee).toBeNull()
+  })
+
   it('preserves the protected Owner bypass for model record conditions', () => {
     expect(resolveRecordAccessRule(false, { operation: 'delete', model: 'articles', user: {
       id: 'owner', roles: [], permissions: [], owner: true,
