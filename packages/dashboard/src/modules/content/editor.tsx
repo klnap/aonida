@@ -3412,6 +3412,10 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
   const { field: input } = useController({ control, name: field.name })
   const model = field.relationTo
   if (!model) return null
+  const filterPath = field.filter ? [...field.name.split('.').slice(0, -1), field.filter.sourceField].join('.') as Path<FieldValues> : undefined
+  const filterValue = useWatch({ control, name: filterPath ?? field.name, disabled: !filterPath })
+  const filters = field.filter && filterValue !== undefined && filterValue !== null && filterValue !== '' ? { [field.filter.targetField]: String(filterValue) } : undefined
+  const canBrowse = !field.filter || filters !== undefined
   const transferScope = field.name.split('.').some(segment => /^\d+$/.test(segment)) ? undefined
     : editorial?.workspace ? field.name.split('.').slice(0, field.localized ? 2 : 1).join('.')
     : field.localized ? 'localized' : 'shared'
@@ -3419,7 +3423,7 @@ function RelationshipEditor({ field, client, locale, disabled, describedBy, inva
     locale={locale} multiple={field.hasMany} ordered={field.hasMany} disabled={disabled} value={input.value}
     getCurrent={() => getValues(field.name)} onChange={input.onChange} renderSurface={renderSurface}
     fieldName={field.name} transferScope={transferScope} {...(field.assignment ? { assignment: field.assignment } : {})} canWrite={() => !hasUnparsedField({ field: getFieldState(field.name).error })}
-    onCreate={id => input.onChange(id)} />
+    onCreate={id => input.onChange(id)} filters={filters} canBrowse={canBrowse} />
 }
 
 function PolymorphicRelationshipEditor({ field, client, locale, disabled, describedBy, invalid, renderSurface }: {

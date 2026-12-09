@@ -2266,6 +2266,7 @@ function projectField(field: CompiledField): DashboardField {
     ...(field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),
     ...(field.hasMany ? { hasMany: field.hasMany } : {}),
     ...(field.assignment ? { assignment: field.assignment } : {}),
+    ...(field.filter ? { filter: { ...field.filter } } : {}),
     ...(field.min !== undefined ? { min: field.min } : {}),
     ...(field.max !== undefined ? { max: field.max } : {}),
     ...(field.step !== undefined ? { step: field.step } : {}),

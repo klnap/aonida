@@ -232,6 +232,7 @@ export interface ManagementFieldSchema {
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
+  readonly filter?: import('./types.js').RelationshipFilter
   readonly targets?: readonly string[]
   readonly variants?: readonly { readonly id: string; readonly label: LocalizedDashboardText; readonly valueType: 'string' | 'number' | 'boolean' }[]
   readonly allowedHosts?: readonly string[]
@@ -744,6 +745,7 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.optionsFrom ? { optionsFrom: field.optionsFrom } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
+    ...(field.filter ? { filter: { ...field.filter } } : {}),
     ...(field.targets ? { targets: [...field.targets], cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.variants ? { variants: field.variants.map(variant => ({ ...variant })) } : {}),
     ...(field.allowedHosts ? { allowedHosts: [...field.allowedHosts] } : {}),

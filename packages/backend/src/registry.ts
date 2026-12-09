@@ -356,7 +356,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     group: ['fields'],
     array: ['fields', 'minRows', 'maxRows'],
     blocks: ['blocks', 'minRows', 'maxRows'],
-    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment'], userReference: ['relationTo', 'hasMany', 'inverse', 'assignment'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
+    relationship: ['relationTo', 'hasMany', 'inverse', 'assignment', 'filter'], userReference: ['relationTo', 'hasMany', 'inverse', 'assignment', 'filter'], polymorphicRelationship: ['targets', 'hasMany'], union: ['variants'],
     assetUsage: ['relationTo'],
     richText: ['editor'],
   }
@@ -466,6 +466,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     if (field.hasMany && field.unique) fail('INVALID_FIELD', `A hasMany relationship cannot be unique at "${path}.${field.name}".`)
     if (field.inverse !== undefined && (typeof field.inverse !== 'string' || !/^[a-z][a-zA-Z0-9_]*$/.test(field.inverse))) fail('INVALID_FIELD', `inverse at "${path}.${field.name}" must be a field name.`)
     if (field.assignment !== undefined && (field.assignment !== 'non-overlapping' || field.hasMany !== true)) fail('INVALID_FIELD', `assignment at "${path}.${field.name}" only supports "non-overlapping" on hasMany relationships.`)
+    if (field.filter !== undefined && (!isObject(field.filter) || Object.keys(field.filter).some(key => key !== 'sourceField' && key !== 'targetField') || typeof field.filter.sourceField !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.filter.sourceField) || typeof field.filter.targetField !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.filter.targetField))) fail('INVALID_FIELD', `Relationship filter at "${path}.${field.name}" must name root scalar fields on the source and target models.`)
   }
   if (field.type === 'polymorphicRelationship' && (!Array.isArray(field.targets) || field.targets.length === 0 || field.targets.length > 32 || field.targets.some(target => typeof target !== 'string' || !/^[a-z][a-zA-Z0-9_-]*$/.test(target)) || new Set(field.targets).size !== field.targets.length || field.hasMany !== undefined && typeof field.hasMany !== 'boolean')) fail('INVALID_FIELD', `Polymorphic relationship targets at "${path}.${field.name}" must be a non-empty list of unique model IDs.`)
   if (field.type === 'union' && (!Array.isArray(field.variants) || field.variants.length < 2 || field.variants.length > 32 || field.variants.some(variant => !isObject(variant) || Object.keys(variant).some(key => !['id', 'label', 'valueType'].includes(key)) || typeof variant.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(variant.id) || !['string', 'number', 'boolean'].includes(String(variant.valueType))) || new Set(field.variants.map(variant => variant.id)).size !== field.variants.length)) fail('INVALID_FIELD', `Union variants at "${path}.${field.name}" must contain 2 to 32 uniquely named primitive alternatives.`)

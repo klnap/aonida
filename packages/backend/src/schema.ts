@@ -67,6 +67,7 @@ export interface CompiledField {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: import('./types.js').RelationshipFilter
   readonly richTextFeatures?: readonly string[]
   readonly excludedRichTextFeatures?: readonly string[]
   readonly fields?: readonly CompiledField[]
@@ -199,6 +200,15 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
     if (field.type === 'polymorphicRelationship') for (const target of field.targets ?? []) if (!modelIds.has(target)) fail('INVALID_FIELD', `Polymorphic relationship "${model.id}.${field.path}" targets unknown model "${target}".`)
     if (field.type === 'relationship' && field.assignment === 'non-overlapping' && !compiledModels.some(target => target.id === field.relationTo && target.hierarchy)) {
       fail('INVALID_FIELD', `Non-overlapping relationship "${model.id}.${field.path}" must target a hierarchy-enabled collection.`)
+    }
+    if (field.type === 'relationship' && field.filter) {
+      const source = model.fields.find(candidate => candidate.name === field.filter!.sourceField)
+      const target = compiledModels.find(candidate => candidate.id === field.relationTo)
+      const targetField = target?.fields.find(candidate => candidate.name === field.filter!.targetField)
+      const scalarTypes = new Set(['string', 'number', 'bigInteger', 'decimal', 'boolean', 'date', 'datetime'])
+      if (field.path.includes('.') || field.path.includes('[') || !source || source.localized !== field.localized || !scalarTypes.has(source.dataType) || !targetField || !scalarTypes.has(targetField.dataType) || source.dataType !== targetField.dataType) {
+        fail('INVALID_FIELD', `Relationship filter "${model.id}.${field.path}" must connect same-scope root scalar fields of the same type.`)
+      }
     }
   }
   for (const model of compiledModels) validateFieldDefaults(model.fields, model.id)
@@ -381,6 +391,7 @@ function compileField(
       hasMany: field.hasMany === true,
       ...(field.inverse ? { inverse: field.inverse } : {}),
       ...(field.assignment ? { assignment: field.assignment } : {}),
+      ...(field.filter ? { filter: { ...field.filter } } : {}),
     } : field.type === 'assetUsage' && 'relationTo' in field ? { relationTo: field.relationTo } : {}),
     ...(field.type === 'polymorphicRelationship' && 'targets' in field ? { targets: [...field.targets], hasMany: field.hasMany === true } : {}),
     ...(field.type === 'union' && 'variants' in field ? { variants: field.variants.map(variant => ({ ...variant, label: normalizeDashboardText(variant.label, `${modelId}.${path}.${variant.id}.label`) })) } : {}),

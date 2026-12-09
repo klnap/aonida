@@ -264,6 +264,14 @@ export interface RelationshipField extends FieldBase<'relationship'> {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
+}
+
+export interface RelationshipFilter {
+  /** Root scalar field on the target model to match. */
+  readonly targetField: string
+  /** Same-scope scalar sibling on the source model. */
+  readonly sourceField: string
 }
 
 /** A CMS-managed user/profile reference stored and authorized as a normal relationship. */
@@ -272,6 +280,7 @@ export interface UserReferenceField extends FieldBase<'userReference'> {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
 }
 
 /** A relationship whose target model is selected per value; targets are still checked by the Operations Engine. */
@@ -328,6 +337,7 @@ export interface CustomField extends FieldBase {
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'
+  readonly filter?: RelationshipFilter
   readonly variants?: UnionField['variants']
   readonly allowedHosts?: ExternalReferenceField['allowedHosts']
 }

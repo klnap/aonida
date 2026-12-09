@@ -40,6 +40,7 @@ export interface DashboardField {
   readonly allowedHosts?: readonly string[]
   readonly hasMany?: boolean
   readonly assignment?: 'non-overlapping'
+  readonly filter?: import('../types.js').RelationshipFilter
   readonly min?: number
   readonly max?: number
   readonly step?: number

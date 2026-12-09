@@ -638,6 +638,7 @@ function isDashboardField(value: unknown): boolean {
     (value.rendererModule === undefined || isString(value.rendererModule)) && typeof value.localized === 'boolean' && typeof value.required === 'boolean' &&
     (value.trackChanges === undefined || typeof value.trackChanges === 'boolean') &&
     (value.defaultFrom === undefined || isString(value.defaultFrom)) &&
+    (value.filter === undefined || isRecord(value.filter) && isString(value.filter.sourceField) && isString(value.filter.targetField)) &&
     (value.variants === undefined || Array.isArray(value.variants) && value.variants.every(variant => isRecord(variant) && isString(variant.id) && isLocalizedText(variant.label) && ['string', 'number', 'boolean'].includes(String(variant.valueType)))) &&
     (value.admin === undefined || isDashboardFieldAdmin(value.admin)) &&
     (value.richTextFeatures === undefined || Array.isArray(value.richTextFeatures) && value.richTextFeatures.every(isString)) &&
