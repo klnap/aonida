@@ -99,6 +99,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const principal = principals.getStore()
     if (!principal) throw new Error('An authenticated principal is required.')
     return principalActor(principal)
+  }, get authorization() {
+    const principal = principals.getStore()
+    if (!principal) throw new Error('An authenticated principal is required.')
+    return principal.type === 'user' ? {
+      roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator,
+    } : { roles: [], permissions: [], owner: false }
   } }
 
   const canPurgeTrash = () => !production && options.allowLocalMutations === true &&
@@ -527,7 +533,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         if (effective?.status === 'active') {
           const rolePrincipal: HumanPrincipal = {
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
-            administrator: false, permissions: effective.permissions,
+            administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id),
           }
           let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
@@ -636,7 +642,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
         if (effective?.status === 'active' && !effective.owner) {
           const rolePrincipal: HumanPrincipal = { type: 'user', id: `user:${identity.user.id}`, name: identity.user.name,
-            email: identity.user.email, administrator: false, permissions: effective.permissions }
+            email: identity.user.email, administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id) }
           roleModels = roleDashboardModels(projectSchema(runtime.schema, project), runtime.schema, rolePrincipal.permissions)
           if (roleModels.length) {
             principal = rolePrincipal
@@ -1175,7 +1181,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const result = await runtime.media.list(mediaCatalogQuery(context.req.url))
+      const result = await runtime.media.list({ ...mediaCatalogQuery(context.req.url), context: dashboardContext })
       const response: ManagementMediaListResponse = { contractVersion: 1, result }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1184,7 +1190,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media/:model/:id/metadata', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
       const response: ManagementMediaMetadataResponse = { contractVersion: 1, metadata }
       return context.json(response)
@@ -1198,7 +1204,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = optionalQueryInt(query, 'page')
       const limit = optionalQueryInt(query, 'limit')
       const usage = await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
-        ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }) })
+        ...(page === undefined ? {} : { page }), ...(limit === undefined ? {} : { limit }), context: dashboardContext })
       const response: ManagementMediaUsageResponse = { contractVersion: 1, usage }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1207,7 +1213,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/media/:model/:id/renditions', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const renditions = await runtime.media.renditions({ model: context.req.param('model'), id: context.req.param('id') })
+      const renditions = await runtime.media.renditions({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       const response: ManagementMediaRenditionsResponse = { contractVersion: 1, renditions }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1224,7 +1230,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Rendition body is required.')
       const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
-        ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body })
+        ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body, context: dashboardContext })
       const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
       return context.json(response, 201)
     } catch (error) { return handleError(context, error) }
@@ -1238,12 +1244,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (download !== null && download !== '1' && download !== '0') throw new OperationError('QUERY_VALIDATION_ERROR', 'download must be 1 or 0.')
       const identity = { model: context.req.param('model'), id: context.req.param('id') }
       const renditionId = query.get('rendition') ?? undefined
-      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}) })
+      const metadata = await runtime.media.stat({ ...identity, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, download === '1') })
-      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ ...identity, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
       if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, download === '1') })
     } catch (error) { return handleError(context, error) }
@@ -1333,7 +1339,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const result = await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), ...(where ? { where } : {}),
-        stage, sort: sort ?? ['-updatedAt'], page, limit })
+        stage, sort: sort ?? ['-updatedAt'], page, limit, context: dashboardContext })
       const projectionFields = selectedFields ?? roleReadFields
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const items: readonly ManagementDocumentListItem[] = roleReadFields ? result.docs.map(document =>
@@ -1365,7 +1371,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
       const readPrincipal = principals.getStore()
       const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
@@ -1387,7 +1393,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['locale', 'stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}) })
+      const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}), context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
       return context.json({ contractVersion: 1, document } satisfies ManagementDocumentResponse)
     } catch (error) { return handleError(context, error) }
@@ -1415,7 +1421,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', 'This model does not have localized content.')
       const params = requireSearch(context.req.url, ['stage'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
-      const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage })
+      const workspace = await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext })
       if (!workspace) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document is unavailable.')
       return context.json({ contractVersion: 1, workspace } satisfies ManagementDocumentLocalizationResponse)
     } catch (error) { return handleError(context, error) }
@@ -1439,7 +1445,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have publication state.`)
       const params = requireSearch(context.req.url, ['locale'])
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
-      const [lifecycle] = await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) })
+      const [lifecycle] = await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext })
       if (!lifecycle) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
       const response: ManagementDocumentLifecycleResponse = { contractVersion: 1, lifecycle }
       return context.json(response)
@@ -1491,7 +1497,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = parseInteger(params.get('page'), 1, 'page')
       const limit = parseInteger(params.get('limit'), 20, 'limit')
       if (page > 1_000_000 || limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000 and limit must be at most 100.')
-      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true })
+      const result = await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext })
       return context.json({ contractVersion: 1, result })
     } catch (error) { return handleError(context, error) }
   })
@@ -1501,7 +1507,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Model "${model.id}" does not have revision history.`)
-      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), context: dashboardContext })
       if (!revision) return errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
       return context.json({ contractVersion: 1, revision })
     } catch (error) { return handleError(context, error) }
@@ -1533,7 +1539,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'q must be at most 120 characters.')
       const page = parseInteger(params.get('page'), 1, 'page')
       if (page > 1_000_000) throw new OperationError('QUERY_VALIDATION_ERROR', 'page must be at most 1000000.')
-      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page })
+      const result = await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page, context: dashboardContext })
       const response: ManagementTrashResponse = { contractVersion: 1, ...result, page }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1964,10 +1970,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           }
           const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedForReference, runtime)
           const document = allLocales && model.localization !== 'none'
-            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1 })).docs[0] ?? null
+            ? (await runtime.api.find({ model: model.id, ...(locale ? { locale } : {}), allLocales: true, stage, where: { id: { eq: ref.id } }, page: 1, limit: 1, context: dashboardContext })).docs[0] ?? null
             : model.singleton
-              ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-              : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage })
+              ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+              : await runtime.api.findById({ model: model.id, id: ref.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
           if (!document || document.id !== ref.id) return unavailableSearchReference(ref.model, ref.id, stage, locale)
           const titleValue = model.titleField ? document[model.titleField] : undefined
           const reference: DashboardSearchReference = { model: model.id, id: document.id,
@@ -2033,7 +2039,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const severity = params.get('severity')
       if (severity !== null && severity !== 'blocking' && severity !== 'warning') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown issue severity.')
       const result = await runtime.api.find({ model: model.id, stage, page, limit: 10, ...(locale ? { locale } : {}), ...(allLocales ? { allLocales } : {}),
-        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}) })
+        ...(search && model.titleField ? { where: { [model.titleField]: { contains: search } } } : {}), context: dashboardContext })
       const rows: { id: string; title: string; issues: readonly IntegrityIssue[]; unavailable?: true }[] = []
       for (const document of result.docs) {
         const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
@@ -2059,7 +2065,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (model) requireModel(models, model)
       const query = params.get('q')
       if (query && query.length > 120) throw new OperationError('QUERY_VALIDATION_ERROR', 'Search must be at most 120 characters.')
-      return context.json(await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page') }))
+      return context.json(await runtime.api.listTrash({ ...(model ? { model } : {}), ...(query ? { query } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2099,7 +2105,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
 
   app.get('/api/admin/media', async context => {
     try {
-      return context.json(await runtime.media.list(mediaCatalogQuery(context.req.url)))
+      return context.json(await runtime.media.list({ ...mediaCatalogQuery(context.req.url), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2109,7 +2115,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const page = optionalQueryInt(query, 'page')
       const limit = optionalQueryInt(query, 'limit')
       return context.json(await runtime.media.usage({ model: context.req.param('model'), id: context.req.param('id'),
-        ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}) }))
+        ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2125,7 +2131,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         assertKeys(asset, ['model', 'id'])
         return { model: requiredString(asset.model, 'model'), id: requiredString(asset.id, 'id') }
       })
-      return context.json({ results: await runtime.media.deleteMany(assets, { source: 'studio' }) })
+      return context.json({ results: await runtime.media.deleteMany(assets, dashboardContext) })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2141,7 +2147,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         (kind !== null && kind !== 'image' && kind !== 'video')) {
         return errorResponse(context, 400, 'INVALID_QUERY', 'Invalid asset search.')
       }
-      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}) })
+      const result = await runtime.media.listVisual({ model: model.id, page, search: q, ...(kind ? { kind } : {}), context: dashboardContext })
       return context.json({ ...result, docs: result.docs.map(item => ({ ...item, metadata: dashboardMediaMetadata(item.metadata) })) })
     } catch (error) { return handleError(context, error) }
   })
@@ -2158,14 +2164,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!filename) return errorResponse(context, 400, 'INVALID_FILENAME', 'A filename query parameter is required.')
       const body = context.req.raw.body
       if (!body) return errorResponse(context, 400, 'BODY_REQUIRED', 'Upload body is required.')
-      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: { source: 'studio' } })
+      const uploaded = await runtime.media.upload({ model: model.id, filename, contentType: context.req.header('content-type') ?? 'application/octet-stream', body, data: {}, ...(kind ? { kind } : {}), ...(kinds ? { kinds } : {}), context: dashboardContext })
       return context.json(await readDocumentResult(runtime, model, uploaded.document.id, undefined, 'draft'), 201)
     } catch (error) { return handleError(context, error) }
   })
 
   app.get('/api/admin/models/:model/assets/:id/metadata', async context => {
     try {
-      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id') })
+      const metadata = await runtime.media.stat({ model: context.req.param('model'), id: context.req.param('id'), context: dashboardContext })
       return metadata ? context.json(dashboardMediaMetadata(metadata)) : errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
     } catch (error) { return handleError(context, error) }
   })
@@ -2175,7 +2181,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       if (!model.upload) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist.')
       const id = context.req.param('id')
-      const metadata = await runtime.media.stat({ model: model.id, id })
+      const metadata = await runtime.media.stat({ model: model.id, id, context: dashboardContext })
       if (!metadata || metadata.kind !== 'image' || !metadata.width || !metadata.height) {
         return errorResponse(context, 404, 'ASSET_THUMBNAIL_UNAVAILABLE', 'An image thumbnail is unavailable for this asset.')
       }
@@ -2184,7 +2190,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const key = JSON.stringify([model.id, id, metadata.createdAt, metadata.size, metadata.contentType, metadata.width, metadata.height])
       const thumbnail = await getCachedThumbnail(key, () => withThumbnailProcessingSlot(async () => {
-        const file = await runtime.media.get({ model: model.id, id })
+        const file = await runtime.media.get({ model: model.id, id, context: dashboardContext })
         if (!file) throw new OperationError('OPERATION_NOT_FOUND', 'Asset file is unavailable.')
         const source = await readBlobWithinLimit(file.body, 25 * 1024 * 1024)
         return createImageThumbnail(source)
@@ -2206,14 +2212,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       const id = context.req.param('id')
       const renditionId = context.req.query('rendition')
-      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}) })
+      const metadata = await runtime.media.stat({ model: model.id, id, ...(renditionId ? { renditionId } : {}), context: dashboardContext })
       if (!metadata) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset does not exist or its file is unavailable.')
       const range = parseByteRange(context.req.header('range'), metadata.size)
       if (range === false) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${metadata.size}`, 'accept-ranges': 'bytes' } })
       if (context.req.method === 'HEAD') {
         return new Response(null, { status: range ? 206 : 200, headers: mediaHeaders(metadata, range, context.req.query('download') === '1') })
       }
-      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}) })
+      const file = await runtime.media.get({ model: model.id, id, ...(renditionId ? { renditionId } : {}), ...(range ? { start: range.start, end: range.end } : {}), context: dashboardContext })
       if (!file) return errorResponse(context, 404, 'ASSET_NOT_FOUND', 'Asset file is unavailable.')
       return new Response(file.body, { status: range ? 206 : 200, headers: mediaHeaders(file, range, context.req.query('download') === '1') })
     } catch (error) { return handleError(context, error) }
@@ -2334,7 +2340,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (ids.length === 0) return context.json({ docs: [], totalDocs: 0, page, limit, totalPages: 0, translations: {} })
       const result = await runtime.api.find({
         model: source.id, ...(sourceLocale ? { locale: sourceLocale } : {}), stage: source.publishing ? stage : 'draft',
-        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit,
+        where: { id: { in: ids } }, sort: ['-updatedAt'], page, limit, context: dashboardContext,
       })
       return context.json({ ...result, translations: {} })
     } catch (error) { return handleError(context, error) }
@@ -2386,6 +2392,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         sort: [query.sort ?? '-updatedAt'],
         page: query.page,
         limit: query.limit,
+        context: dashboardContext,
       })
       if (query.selection) {
         const docs = result.docs.map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }))
@@ -2397,8 +2404,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const ids = result.docs.map(document => document.id)
       const [counts, lifecycle] = await Promise.all([
-        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage }),
-        stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}) }) : [],
+        model.localization === 'none' ? [] : runtime.api.getTranslationCounts({ model: model.id, ids, stage, context: dashboardContext }),
+        stage === 'draft' && model.publishing ? runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}), context: dashboardContext }) : [],
       ])
       return context.json({
         ...result,
@@ -2415,7 +2422,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       if (model.localization === 'none') return errorResponse(context, 400, 'LOCALIZATION_DISABLED', `Model "${model.id}" is not localized.`)
       const stage = resolveStage(model, context.req.query('stage'))
-      const result = await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage })
+      const result = await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext })
       if (!result) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
       return context.json(result)
     } catch (error) {
@@ -2463,11 +2470,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
       const translations = model.localization === 'none'
         ? []
-        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage }))?.translations
+        : (await runtime.api.getTranslations({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }))?.translations
       if (model.localization !== 'none' && translations === undefined) return errorResponse(context, 404, 'DOCUMENT_NOT_FOUND', `Document does not exist in model "${model.id}".`)
-      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage })
-      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}) }))[0] : undefined
-      const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage }) : null
+      const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [context.req.param('id')], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
+      const workspace = model.localization !== 'none' ? await runtime.api.getLocalization({ model: model.id, id: context.req.param('id'), stage, context: dashboardContext }) : null
       return context.json({ document, translations: translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
     } catch (error) {
       return handleError(context, error)
@@ -2483,23 +2490,23 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         ? undefined : await resolveLocale(model, context.req.query('locale'), runtime)
       const stage = resolveStage(model, context.req.query('stage'))
       if (allLocalesWorkspace) {
-        const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+        const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage, context: dashboardContext })
         return context.json(identity ? await readLocalization(runtime, model, identity.id, stage) : { document: null, translations: [] })
       }
       if (model.localization === 'none') {
-        const document = await runtime.api.get({ model: model.id, stage })
-        const lifecycle = stage === 'draft' && model.publishing && document ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [document.id] }))[0] : undefined
+        const document = await runtime.api.get({ model: model.id, stage, context: dashboardContext })
+        const lifecycle = stage === 'draft' && model.publishing && document ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [document.id], context: dashboardContext }))[0] : undefined
         return context.json({ document, translations: [], ...(lifecycle ? { lifecycle } : {}) })
       }
       const baseLocale = (await runtime.project.get()).defaultLocale
       if (!baseLocale) return errorResponse(context, 500, 'INVALID_SCHEMA', 'The localized Singleton has no registered default locale.')
-      const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage })
+      const identity = await runtime.api.getSingletonIdentity({ model: model.id, stage, context: dashboardContext })
       if (!identity) return context.json({ document: null, translations: [] })
       const summary = await runtime.api.getTranslations({ model: model.id, id: identity.id, stage })
       // Resolve identity independently so a singleton first created in a non-default
       // locale remains addressable, and always read content from the requested stage.
-      const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [identity.id], ...(locale ? { locale } : {}) }))[0] : undefined
+      const document = await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context: dashboardContext })
+      const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [identity.id], ...(locale ? { locale } : {}), context: dashboardContext }))[0] : undefined
       const workspace = await runtime.api.getLocalization({ model: model.id, id: identity.id, stage })
       return context.json({ document, translations: summary?.translations ?? [], ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) })
     } catch (error) {
@@ -2644,7 +2651,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
       if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be no greater than 100.')
       const locale = await resolveLocale(model, context.req.query('locale'), runtime)
-      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true }))
+      return context.json(await runtime.api.findRevisions({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), page, limit, includeSummaries: true, context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2652,7 +2659,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
-      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') })
+      const revision = await runtime.api.findRevision({ model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId'), context: dashboardContext })
       return revision ? context.json(revision) : errorResponse(context, 404, 'REVISION_NOT_FOUND', 'Revision does not exist for this document.')
     } catch (error) { return handleError(context, error) }
   })
@@ -2675,7 +2682,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!pointPattern.test(left) || !pointPattern.test(right) || left === right) throw new OperationError('QUERY_VALIDATION_ERROR', 'Comparison sides must be distinct current perspectives or revision IDs.')
       const resolvePoint = async (point: string) => {
         if (point.startsWith('revision:')) {
-          const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length) })
+          const revision = await runtime.api.findRevision({ model: model.id, id, revisionId: point.slice('revision:'.length), context: dashboardContext })
           if (!revision) throw new OperationError('INVALID_REVISION', 'A selected revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
           if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', 'A selected revision belongs to a different locale.', { errorReason: 'revisionLocaleMismatch' })
           return { label: `${humanize(revision.operation.replace(/^content\./, ''))} · v${revision.version} · ${revision.createdAt}${revision.scope === 'shared' ? ' · Shared' : revision.locale ? ` · ${revision.locale.toUpperCase()}` : ''}`, snapshot: revision.operation === 'unpublish' ? null : safeHistorySnapshot(compiled.fields, revision.snapshot ?? {}), revision, stage: undefined as 'draft' | 'published' | undefined }
@@ -2705,7 +2712,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (context.req.query('stage') === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Revision tools require the working perspective.')
       const model = requireModel(models, context.req.param('model'))
       const revision = { model: model.id, id: context.req.param('id'), revisionId: context.req.param('revisionId') }
-      if (context.req.method === 'GET') return context.json({ checkpoint: await runtime.api.getRevisionCheckpoint(revision) })
+      if (context.req.method === 'GET') return context.json({ checkpoint: await runtime.api.getRevisionCheckpoint({ ...revision, context: dashboardContext }) })
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['name'])
       if (body.name !== null && typeof body.name !== 'string') throw new OperationError('INVALID_OPERATION', 'Checkpoint name must be text or null.', { errorReason: 'checkpointNameInvalid' })
@@ -3005,7 +3012,7 @@ function workspaceRequested(value: string | undefined): boolean {
 }
 
 async function readLocalization(runtime: Runtime, model: DashboardModel, id: string, stage: 'draft' | 'published') {
-  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage })
+  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage, context: activeDashboardContext() })
   if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'Document does not exist.')
   return { document: null, translations: [], workspace }
 }
@@ -3039,13 +3046,26 @@ function resolveStage(model: DashboardModel, requested: string | undefined): 'dr
 }
 
 async function readDocumentResult(runtime: Runtime, model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
+  const context = activeDashboardContext()
   const document = model.singleton
-    ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage })
-    : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage })
-  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage }))?.translations ?? []
-  const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}) }))[0] : undefined
-  const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false })
+    ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context })
+    : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context })
+  const translations = model.localization === 'none' ? [] : (await runtime.api.getTranslations({ model: model.id, id, stage, context }))?.translations ?? []
+  const lifecycle = stage === 'draft' && model.publishing ? (await runtime.api.getLifecycleMetadata({ model: model.id, ids: [id], ...(locale ? { locale } : {}), context }))[0] : undefined
+  const workspace = model.localization === 'none' ? null : await runtime.api.getLocalization({ model: model.id, id, stage, includeReviews: false, context })
   return { document, translations, ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) }
+}
+
+function activeDashboardContext() {
+  const principal = principals.getStore()
+  if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required for Dashboard operations.')
+  return {
+    source: 'studio' as const,
+    actor: principalActor(principal),
+    authorization: principal.type === 'user'
+      ? { roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator }
+      : { roles: [], permissions: [], owner: false },
+  }
 }
 
 async function managementBody<K extends ManagementInputName>(request: Request, name: K) {
@@ -3312,7 +3332,7 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
   const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR' || error.code === 'TRANSLATION_UNAVAILABLE'
-  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
+  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' || error.code === 'RECORD_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
   const database = error.code.startsWith('DATABASE_')
   if (status >= 500) logDashboardFailure(error.code, error)
   return context.json({ error: operationErrorBody(error, database) }, status)

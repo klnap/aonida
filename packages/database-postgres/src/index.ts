@@ -477,6 +477,24 @@ function errorCode(error: unknown): string | undefined {
   return isRecord(error.cause) && typeof error.cause.code === 'string' ? error.cause.code : undefined
 }
 
+function trashRecordPredicateSql(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  if ('predicates' in predicate) {
+    if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
+    return sql`(${sql.join(predicate.predicates.map(child => trashRecordPredicateSql(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+  }
+  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in Trash queries.')
+  const fieldPath = predicate.path.join('.')
+  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+    ? 'id'
+    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+      ? 'created_at'
+      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+        ? 'updated_at'
+        : model.document.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
+  if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${fieldPath}".`)
+  return filterConditionSql(sql`candidate.${sql.identifier(column)}`, predicate.operator, predicate.value)
+}
+
 function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic): DatabaseConnectionContext {
   const localization = makeLocalization(executor, models)
   const media = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(executor, models, extractData) : undefined
@@ -507,6 +525,18 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         const conditions: SQL[] = [sql`TRUE`]
         if (input.model) conditions.push(sql`model = ${input.model}`)
         if (input.id) conditions.push(sql`document_id = ${input.id}`)
+        for (const access of input.recordWhereByModel ?? []) {
+          if (access.deny) {
+            conditions.push(sql`model <> ${access.model}`)
+            continue
+          }
+          if (!access.where) continue
+          const source = models.get(access.model)
+          if (!source) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization model "${access.model}".`)
+          conditions.push(sql`(model <> ${access.model} OR EXISTS (
+            SELECT 1 FROM ${sql.identifier(source.document.name)} candidate
+            WHERE candidate.id = content_trash.document_id AND ${trashRecordPredicateSql(access.where, source)}))`)
+        }
         if (input.query) {
           const term = input.query
           const matches = [sql`strpos(lower(document_id), lower(${term})) > 0`]
@@ -613,6 +643,13 @@ function makeOperations(executor: Executor, models: ReadonlyMap<string, Postgres
         const model = stageModel(getModel(models, input.model), input.stage)
         const row = firstRow(await executor.execute(sql`SELECT p.* FROM ${sql.identifier(model.document.name)} p WHERE p.id = ${input.id} AND ${activeContent(input.model, sql`p.id`)} LIMIT 1`))
         return row ? storedDocument(executor, input.model, model, model.document, row) : null
+      })
+    },
+    async lockDocument(input) {
+      await safeOperation('lock document for authorization', async () => {
+        assertTypeId(input.id, 'doc')
+        const model = getModel(models, input.model)
+        await executor.execute(sql`SELECT id FROM ${sql.identifier(model.document.name)} WHERE id = ${input.id} FOR UPDATE`)
       })
     },
     async updateDocument(input) {

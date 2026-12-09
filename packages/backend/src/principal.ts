@@ -14,6 +14,8 @@ export interface HumanPrincipal {
   readonly administrator: boolean
   /** Current role permissions loaded from persistence for this request. Never accepted from a caller. */
   readonly permissions: readonly string[]
+  /** Current assigned role identifiers, loaded with the permissions for this request. */
+  readonly roles?: readonly string[]
 }
 
 /**

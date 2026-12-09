@@ -200,6 +200,8 @@ export type Field =
 
 export interface BaseModel {
   readonly id: string
+  /** Optional native record conditions. Omit a rule to retain unrestricted model grants. */
+  readonly access?: import('./record-access.js').ModelRecordAccess
   readonly search?: import('./search.js').ModelSearch | false
   readonly fields: readonly Field[]
   readonly localization?: LocalizationMode
@@ -455,17 +457,17 @@ export interface MediaReconcileReport {
 
 export interface MediaAPI {
   list(input?: import('./media/catalog.js').MediaCatalogQuery): Promise<import('./media/catalog.js').MediaCatalogPage>
-  usage(input: import('./media/catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number }): Promise<import('./media/catalog.js').MediaUsagePage>
+  usage(input: import('./media/catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./media/catalog.js').MediaUsagePage>
   deleteMany(input: readonly import('./media/catalog.js').MediaIdentity[], context?: import('./operations/types.js').OperationContext): Promise<readonly import('./media/catalog.js').MediaDeleteResult[]>
-  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video' }): Promise<{
+  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('./operations/types.js').OperationContext }): Promise<{
     readonly docs: readonly { readonly document: import('./operations/types.js').LocalDocument; readonly metadata: import('./media/api.js').MediaMetadata }[]
     readonly hasNext: boolean
   }>
   delete(input: { readonly model: string; readonly id: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<boolean>
   reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
-  renditions(input: import('./media/catalog.js').MediaIdentity): Promise<readonly import('./media/rendition.js').MediaRendition[]>
+  renditions(input: import('./media/catalog.js').MediaIdentity & { readonly context?: import('./operations/types.js').OperationContext }): Promise<readonly import('./media/rendition.js').MediaRendition[]>
   createRendition(input: import('./media/rendition.js').MediaRenditionInput): Promise<import('./media/rendition.js').MediaRendition>
   upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
-  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
-  stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string }): Promise<import('./media/api.js').MediaMetadata | null>
+  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('./operations/types.js').OperationContext }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
+  stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./media/api.js').MediaMetadata | null>
 }

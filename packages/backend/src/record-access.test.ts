@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'bun:test'
+import { compileWhere } from './operations/query.js'
+import { matchesRecordCondition, mergeRecordPatch, resolveRecordAccessRule } from './record-access.js'
+import { createLocalAPI } from './operations/local-api.js'
+import type { CompiledModel, CompiledSchema } from './schema.js'
+import type { DatabaseAdapter, DatabaseFindResult, DatabaseOperations } from './database/types.js'
+import type { HumanPrincipal } from './principal.js'
+import type { EmailService } from './email.js'
+import { FieldRegistry, registerBuiltinFields } from './registry.js'
+
+const model: CompiledModel = {
+  id: 'articles', singleton: false, publishing: false, contentPublic: false, localization: 'none',
+  fields: [
+    { name: 'owner', path: 'owner', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true },
+    { name: 'status', path: 'status', type: 'text', dataType: 'string', localized: false, required: true, unique: false, trackChanges: true },
+    { name: 'assignee', path: 'assignee', type: 'relationship', dataType: 'relationship', relationTo: 'users', localized: false, required: false, unique: false, trackChanges: true },
+  ],
+  access: {
+    read: ({ user }) => user ? { owner: { eq: user.id } } : false,
+    update: ({ user }) => user ? { owner: { eq: user.id } } : false,
+    delete: false,
+  },
+}
+const schema: CompiledSchema = { version: 1, models: [model] }
+const principal: HumanPrincipal = { type: 'user', id: 'user:alice', name: 'Alice', email: 'alice@example.test', administrator: false,
+  roles: ['editors'], permissions: ['documents:read'] }
+const context = { actor: { type: 'user' as const, id: principal.id }, authorization: { owner: false, roles: ['editors'], permissions: principal.permissions } }
+const fields = () => { const registry = new FieldRegistry(); registerBuiltinFields(registry); return registry }
+
+describe('native record access', () => {
+  it('composes user and relationship assignment rules as typed query conditions', () => {
+    const assigned = resolveRecordAccessRule(({ user }) => user ? {
+      or: [{ owner: { eq: user.id } }, { assignee: { eq: 'doc_01arz3ndektsv4rrffq69g5fav' } }],
+    } : false, { operation: 'read', model: 'articles', user: { id: 'alice', roles: ['editors'], permissions: ['documents:read'], owner: false } })
+    expect(assigned).not.toBe(false)
+    const predicate = compileWhere(model as never, assigned as never)
+    expect(predicate).toEqual({ kind: 'or', predicates: [
+      { kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'alice' },
+      { kind: 'condition', path: ['assignee'], localized: false, operator: 'eq', value: 'doc_01arz3ndektsv4rrffq69g5fav' },
+    ] })
+    expect(matchesRecordCondition({ owner: 'bob', assignee: 'doc_01arz3ndektsv4rrffq69g5fav' }, assigned as never)).toBe(true)
+    expect(matchesRecordCondition({ owner: 'bob', assignee: 'doc_01arz3ndektsv4rrffq69g5faw' }, assigned as never)).toBe(false)
+  })
+
+  it('prevents update escalation by checking both saved and proposed ownership', () => {
+    const current = { owner: 'alice', nested: { state: 'draft' } }
+    const proposed = mergeRecordPatch(current, { owner: 'bob', nested: { state: 'review' } })
+    const ownerCondition = { owner: { eq: 'alice' } }
+    expect(matchesRecordCondition(current, ownerCondition)).toBe(true)
+    expect(matchesRecordCondition(proposed, ownerCondition)).toBe(false)
+    expect(proposed.nested).toEqual({ state: 'review' })
+  })
+
+  it('rejects ownership reassignment before persistence and allows an authorized record update', async () => {
+    let data: Record<string, unknown> = { owner: 'alice', status: 'draft' }
+    const stored = () => ({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' })
+    const operations = {
+      async lockDocument() {},
+      async getDocument() { return stored() },
+      async updateDocument(input: { data: Record<string, unknown> }) { data = { ...data, ...input.data }; return stored() },
+      async insertOperationRecord() {},
+    }
+    const localization = { read: async () => ({ initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' as const }] }) }
+    const connection = { ...operations, localization, integrity: { lock: async () => {} } }
+    const database = { documents: connection, localization, transaction: async (run: (connection: typeof operations) => Promise<unknown>) => run(connection) } as unknown as DatabaseAdapter
+    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const denied = await api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { owner: 'bob' }, context }).catch(error => error)
+    expect(denied).toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(data.owner).toBe('alice')
+    await api.update({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: { status: 'review' }, context })
+    expect(data).toEqual({ owner: 'alice', status: 'review' })
+    const deleteDeniedSchema = { version: 1, models: [{ ...model, access: { ...model.access, delete: false } }] } as CompiledSchema
+    expect(deleteDeniedSchema.models[0]!.access?.delete).toBe(false)
+    const deleteApi = createLocalAPI(deleteDeniedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    await expect(deleteApi.delete({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    expect(data).toEqual({ owner: 'alice', status: 'review' })
+  })
+
+  it('passes record conditions to the database before pagination and count', async () => {
+    const queries: Parameters<DatabaseOperations['findDocuments']>[0][] = []
+    const result: DatabaseFindResult = { records: [], totalDocs: 0 }
+    const documents = { findDocuments: async (query: Parameters<DatabaseOperations['findDocuments']>[0]) => { queries.push(query); return result } }
+    const database = { documents } as unknown as DatabaseAdapter
+    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const list = await api.find({ model: 'articles', context, where: { status: { eq: 'draft' } }, page: 2, limit: 1 })
+    expect(list.totalDocs).toBe(0)
+    expect(queries[0]).toMatchObject({ offset: 1, limit: 1, where: { kind: 'and' } })
+    expect(queries[0]!.where).toEqual({ kind: 'and', predicates: [
+      { kind: 'condition', path: ['status'], localized: false, operator: 'eq', value: 'draft' },
+      { kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'alice' },
+    ] })
+    await api.count({ model: 'articles', context })
+    expect(queries[1]!.where).toEqual({ kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'alice' })
+    const before = queries.length
+    await api.find({ model: 'articles', context: { actor: { type: 'user', id: 'user:bob' }, authorization: { owner: false, roles: [], permissions: [] } } })
+    expect(queries).toHaveLength(before + 1)
+    expect(queries[2]!.where).toEqual({ kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'bob' })
+  })
+
+  it('fails closed without a trusted user and preserves unrestricted models', async () => {
+    const deniedModel = { ...model, access: { read: false } }
+    let queries = 0
+    const database = { documents: { findDocuments: async () => { queries++; return { records: [], totalDocs: 0 } } } } as unknown as DatabaseAdapter
+    const denied = createLocalAPI({ version: 1, models: [deniedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    expect(await denied.count({ model: 'articles', context })).toBe(0)
+    expect(queries).toBe(0)
+    const unrestricted = { ...model, access: undefined }
+    const open = createLocalAPI({ version: 1, models: [unrestricted] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    await open.count({ model: 'articles', context })
+    expect(queries).toBe(1)
+  })
+
+  it('preserves the protected Owner bypass for model record conditions', () => {
+    expect(resolveRecordAccessRule(false, { operation: 'delete', model: 'articles', user: {
+      id: 'owner', roles: [], permissions: [], owner: true,
+    } })).toBe(true)
+  })
+})

@@ -3,7 +3,7 @@ import { filterConditionSql } from './filter-condition.js'
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
 import { filterGroups, mediaFilterComparison } from '@aonida/backend/database'
-import type { DatabaseMediaOperations, DatabasePredicateCondition, MediaCatalogEntry, MediaReferenceEntry } from '@aonida/backend/database'
+import type { DatabaseMediaOperations, DatabasePredicate, DatabasePredicateCondition, MediaCatalogEntry, MediaReferenceEntry } from '@aonida/backend/database'
 import type { PhysicalTable, PostgresModelSchema } from './schema.js'
 
 type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
@@ -17,11 +17,18 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       if (input.models.length === 0) return { page, limit, total: 0, docs: [] }
       const sources = input.models.map(id => {
         const entry = models.get(id)!
+        const recordWhere = input.recordWhereByModel?.find(item => item.model === id)?.where
+        const recordConstraint = recordWhere ? sql`AND ${recordPredicateSql(recordWhere, entry)}` : sql``
         const title = titleColumn(entry, entry.document)
         const framing = presentation(entry, 'framing')
         const target = entry.model.fields.find(field => field.name === 'poster' && field.type === 'relationship' &&
           field.trackChanges !== false && !field.hasMany)?.relationTo ?? null
         const posterId = presentation(entry, 'poster')
+        const posterEntry = target && input.models.includes(target) ? models.get(target) : undefined
+        const posterWhere = input.recordWhereByModel?.find(item => item.model === target)?.where
+        const posterDocumentJoin = posterEntry
+          ? sql`LEFT JOIN ${sql.identifier(posterEntry.document.name)} poster_asset ON poster_asset.id = ${posterId} ${posterWhere ? sql`AND ${recordPredicateSql(posterWhere, posterEntry, 'poster_asset')}` : sql``}`
+          : sql``
         const posterFraming = presentation(entry, 'posterFraming')
         return sql`
           SELECT ${id}::text AS model, asset.id, asset.created_at,
@@ -31,8 +38,10 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
             ${target}::text AS poster_model, ${posterId} AS poster_id, poster.file AS poster_file, ${posterFraming} AS poster_framing
           FROM ${sql.identifier(entry.document.name)} asset
           LEFT JOIN media_objects object ON object.model = ${id} AND object.id = asset.id AND object.state = 'ready'
+          ${posterDocumentJoin}
           LEFT JOIN media_objects poster ON poster.model = ${target} AND poster.id = ${posterId}
-            AND poster.state = 'ready' AND poster.kind = 'image'
+            AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
+          WHERE asset.id IS NOT NULL ${recordConstraint}
         `
       })
       const conditions: SQL[] = []
@@ -83,6 +92,26 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       const assetPoster = uploadModels.length
         ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
         : sql`false`
+      const ownerAccess: SQL[] = []
+      for (const access of input.recordWhereByModel ?? []) {
+        if (access.deny) {
+          ownerAccess.push(sql`owner_model <> ${access.model}`)
+          continue
+        }
+        if (!access.where) continue
+        const entry = models.get(access.model)
+        if (!entry) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization model "${access.model}".`)
+        const workingPredicate = recordPredicateSql(access.where, entry, 'owner')
+        const working = sql`(scope = 'working' AND EXISTS (
+          SELECT 1 FROM ${sql.identifier(entry.document.name)} owner
+          WHERE owner.id = media_references.owner_id AND ${workingPredicate}))`
+        const published = entry.publishedDocument
+          ? sql`(scope = 'published' AND EXISTS (
+              SELECT 1 FROM ${sql.identifier(entry.publishedDocument.name)} owner
+              WHERE owner.id = media_references.owner_id AND ${recordPredicateSql(access.where, entry, 'owner')}))`
+          : sql`false`
+        ownerAccess.push(sql`(owner_model <> ${access.model} OR ${working} OR ${published})`)
+      }
       const titleBranches: SQL[] = []
       for (const [model, entry] of models) {
         for (const scope of ['working', 'published', 'revision'] as const) {
@@ -104,6 +133,7 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
         WITH refs AS (
           SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
           FROM media_references WHERE asset_model = ${input.model} AND asset_id = ${input.id}
+            ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
         ), page AS (
           SELECT *, row_number() OVER (ORDER BY scope, owner_model, owner_id, locale, record_id, path) AS position
           FROM refs ORDER BY scope, owner_model, owner_id, locale, record_id, path
@@ -128,6 +158,24 @@ export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, P
       }
     },
   }
+}
+
+function recordPredicateSql(predicate: DatabasePredicate, model: PostgresModelSchema, alias = 'asset'): SQL {
+  if ('predicates' in predicate) {
+    if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
+    return sql`(${sql.join(predicate.predicates.map(child => recordPredicateSql(child, model, alias)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+  }
+  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in the Media catalog.')
+  const fieldPath = predicate.path.join('.')
+  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+    ? 'id'
+    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+      ? 'created_at'
+      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+        ? 'updated_at'
+        : model.document.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
+  if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${fieldPath}".`)
+  return filterConditionSql(sql`${sql.identifier(alias)}.${sql.identifier(column)}`, predicate.operator, predicate.value)
 }
 
 function titleField(entry: PostgresModelSchema) {

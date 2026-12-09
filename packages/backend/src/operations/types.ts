@@ -22,6 +22,8 @@ export interface OperationContext {
   readonly correlationId?: string
   readonly source?: 'studio' | 'local-api' | 'system'
   readonly actor?: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
+  /** Server-derived identity attributes used only by native record access rules. */
+  readonly authorization?: { readonly roles: readonly string[]; readonly permissions: readonly string[]; readonly owner: boolean }
 }
 
 export type LifecycleStatus = 'draft' | 'published' | 'modified' | 'missing'
@@ -124,6 +126,7 @@ export interface FindInput {
   readonly publication?: 'draft' | 'published' | 'modified'
   readonly allLocales?: boolean
   readonly translation?: TranslationFilter
+  readonly context?: OperationContext
 }
 
 export interface FindResult {
@@ -233,6 +236,7 @@ export interface RevisionQueryInput {
   readonly page?: number
   readonly limit?: number
   readonly includeSummaries?: boolean
+  readonly context?: OperationContext
 }
 
 export interface RevisionCheckpoint {
@@ -245,6 +249,7 @@ export interface RevisionReference {
   readonly model: string
   readonly id: string
   readonly revisionId: string
+  readonly context?: OperationContext
 }
 
 export interface RevisionDocument {
@@ -337,11 +342,23 @@ export interface DeleteLocaleInput {
   readonly context?: OperationContext
 }
 
+export interface RecordAccessCheckInput {
+  readonly operation: import('../record-access.js').RecordAccessOperation
+  readonly model: string
+  readonly id?: string
+  readonly locale?: string
+  readonly stage?: 'draft' | 'published'
+  readonly data?: Readonly<Record<string, JsonValue>>
+  readonly context?: OperationContext
+}
+
 export interface LocalTransactionAPI {
+  /** Apply the same authoritative record condition used by Local API operations; use inside transactions for module mutations. */
+  assertRecordAccess(input: RecordAccessCheckInput): Promise<void>
   previewImpact(input: ImpactInput): Promise<ImpactResult>
   inspectDependencies(input: IntegrityTarget & { readonly stage: 'draft' | 'published'; readonly direction: 'incoming' | 'outgoing'; readonly page?: number }): Promise<{ readonly entries: readonly Dependency[]; readonly complete: boolean; readonly unsupported: boolean; readonly hasMore: boolean }>
   inspectQuality(input: IntegrityTarget & { readonly allLocales?: boolean; readonly stage: 'draft' | 'published' }): Promise<readonly IntegrityIssue[]>
-  listTrash(input: { readonly model?: string; readonly query?: string; readonly page?: number }): Promise<{ readonly entries: readonly TrashEntry[]; readonly total: number }>
+  listTrash(input: { readonly model?: string; readonly query?: string; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly TrashEntry[]; readonly total: number }>
   restoreTrash(input: RestoreTrashInput): Promise<boolean>
   purgeTrash(input: PurgeTrashInput): Promise<PurgeTrashResult>
 
@@ -354,13 +371,13 @@ export interface LocalTransactionAPI {
   delete(input: FindByIdInput): Promise<boolean>
   deleteLocale(input: DeleteLocaleInput): Promise<boolean>
   count(input: Omit<FindInput, 'sort' | 'page' | 'limit'>): Promise<number>
-  get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<LocalDocument | null>
-  getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published' }): Promise<{ readonly id: string; readonly version?: number } | null>
-  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly TranslationCounts[]>
-  getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean }): Promise<LocalizationWorkspace | null>
+  get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
+  getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>
+  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
+  getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean; readonly context?: OperationContext }): Promise<LocalizationWorkspace | null>
   reviewTranslation(input: TranslationReviewInput): Promise<void>
-  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<TranslationDetails | null>
-  getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean }): Promise<readonly LifecycleMetadata[]>
+  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<TranslationDetails | null>
+  getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean; readonly context?: OperationContext }): Promise<readonly LifecycleMetadata[]>
   publish(input: LifecycleInput): Promise<LocalDocument>
   publishAll(input: PublishAllInput): Promise<PublishAllResult>
   unpublish(input: LifecycleInput): Promise<boolean>

@@ -57,6 +57,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
+  readonly access?: import('./record-access.js').ModelRecordAccess
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
   readonly hierarchy?: true
@@ -265,6 +266,7 @@ function localizedModelsAndNone(models: ModelRegistry, fields: FieldRegistry, bl
     }
     return {
       id: model.id,
+      ...(model.access !== undefined ? { access: model.access } : {}),
       singleton: model.singleton === true,
       publishing: model.publishing === true,
       contentPublic: model.content?.public === true,

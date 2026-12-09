@@ -33,6 +33,8 @@ export interface MediaCatalogEntry extends MediaIdentity {
   readonly poster?: MediaIdentity & { readonly file: MediaFileDetails; readonly framing?: MediaFraming }
 }
 export interface MediaCatalogQuery {
+  /** Trusted server context; never parsed from URL or request body. */
+  readonly context?: import('../operations/types.js').OperationContext
   readonly filterExpression?: FilterExpression
   readonly models?: readonly string[]
   readonly kinds?: readonly MediaKind[]

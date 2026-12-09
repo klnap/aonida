@@ -8,11 +8,12 @@ import { extractMediaReferences } from '../media/references.js'
 import { OperationError, isValidOperationMessage } from '../errors.js'
 import { createDocumentId, createLocalizedDocumentId, createOperationId, createOperationRecordId, createRevisionId, isDocumentId } from '../identity.js'
 import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
-import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
+import type { DatabaseAdapter, DatabaseOperations, DatabasePredicate, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
+import { matchesRecordCondition, mergeRecordPatch, recordAccessContext, resolveRecordAccessRule } from '../record-access.js'
 import { diffContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
@@ -58,6 +59,135 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(id)
     if (!model.publishing) throw new OperationError('PUBLISHING_DISABLED', `Publishing and revisions are not enabled for model "${id}".`)
     return model
+  }
+
+  const lockForRecordPolicy = async (connection: DatabaseTransaction, model: CompiledModel, id: string, operation: import('../record-access.js').RecordAccessOperation): Promise<void> => {
+    if (model.access?.[operation] === undefined || model.publishing) return
+    if (!connection.lockDocument) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This adapter cannot lock records for conditional authorization.')
+    await connection.lockDocument({ model: model.id, id })
+  }
+
+  const requireRecordAccess = (model: CompiledModel, operation: import('../record-access.js').RecordAccessOperation,
+    context: OperationContext | undefined, document?: Readonly<Record<string, unknown>>, data?: Readonly<Record<string, unknown>>, locale?: string,
+    stage: 'draft' | 'published' = 'draft', candidate = false): void => {
+    const rule = model.access?.[operation]
+    if (rule === undefined) return
+    const accessContext = recordAccessContext({ operation, model: model.id, context, locale, stage, document, data })
+    const result = resolveRecordAccessRule(rule, accessContext)
+    if (result === false) throw new OperationError('RECORD_ACCESS_DENIED', `Record ${operation} is not permitted for this model.`)
+    if (typeof result === 'object') compileWhere(model, result, stage)
+    if (typeof result === 'object' && !matchesRecordCondition(candidate && data ? data : document ?? data ?? {}, result)) {
+      throw new OperationError('RECORD_ACCESS_DENIED', `The record does not satisfy the ${operation} access condition.`)
+    }
+  }
+
+  const requireUpdateRecordAccess = (model: CompiledModel, context: OperationContext | undefined, current: Readonly<Record<string, unknown>>,
+    proposed: Readonly<Record<string, unknown>>, locale?: string): void => {
+    const rule = model.access?.update
+    if (rule === undefined) return
+    const savedContext = recordAccessContext({ operation: 'update', model: model.id, context, locale, document: current, data: proposed })
+    const savedResult = resolveRecordAccessRule(rule, savedContext)
+    if (typeof savedResult === 'object') compileWhere(model, savedResult)
+    if (savedResult === false || typeof savedResult === 'object' && !matchesRecordCondition(current, savedResult)) {
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The existing record does not satisfy the update access condition.')
+    }
+    const proposedContext = recordAccessContext({ operation: 'update', model: model.id, context, locale, document: proposed, data: proposed })
+    const proposedResult = resolveRecordAccessRule(rule, proposedContext)
+    if (typeof proposedResult === 'object') compileWhere(model, proposedResult)
+    if (proposedResult === false || typeof proposedResult === 'object' && !matchesRecordCondition(proposed, proposedResult)) {
+      throw new OperationError('RECORD_ACCESS_DENIED', 'The proposed record does not satisfy the update access condition.')
+    }
+  }
+
+  const requireRevisionRecordAccess = async (connection: DatabaseOperations, model: CompiledModel, id: string,
+    context: OperationContext | undefined, requestedLocale?: string): Promise<void> => {
+    const rule = model.access?.revision
+    if (rule === undefined) return
+    const record = resolveRecordAccessRule(rule, recordAccessContext({ operation: 'revision', model: model.id, context }))
+    if (record === false) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
+    const locale = await resolveLocale(model, requestedLocale, connection)
+    const byId = compileWhere(model, { id: { eq: id } })
+    const condition = typeof record === 'boolean' ? undefined : compileWhere(model, record)
+    const where = combinePredicates(byId, condition)
+    const visible = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), where: where!, sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+    if (!visible.records.length) throw new OperationError('RECORD_ACCESS_DENIED', 'Revision access is not permitted for this record.')
+  }
+
+  const readableLocaleCodes = async (connection: DatabaseOperations, model: CompiledModel, id: string,
+    context: OperationContext | undefined, stage: 'draft' | 'published'): Promise<Set<string>> => {
+    const locales = await modelLocales(model, connection)
+    if (model.access?.read === undefined) return new Set(locales)
+    const readable = new Set<string>()
+    const byId = compileWhere(model, { id: { eq: id } }, stage)
+    for (const code of locales) {
+      const locale = await resolveLocale(model, code, connection)
+      const rule = resolveRecordAccessRule(model.access.read, recordAccessContext({ operation: 'read', model: model.id, context, locale, stage }))
+      if (rule === false) continue
+      const condition = typeof rule === 'boolean' ? undefined : compileWhere(model, rule, stage)
+      const where = combinePredicates(byId, condition)
+      const match = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage,
+        ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+      if (match.records.length) readable.add(code)
+    }
+    return readable
+  }
+
+  const assertRecordAccess = async (input: import('./types.js').RecordAccessCheckInput, transaction?: DatabaseTransaction): Promise<void> => {
+    const model = resolveModel(input.model)
+    const rule = model.access?.[input.operation]
+    if (rule === undefined) return
+    const connection = transaction ?? requireDatabase().documents
+    const locale = await resolveLocale(model, input.locale, connection)
+    const stage = resolveStage(model, input.stage)
+    if (!input.id) {
+      requireRecordAccess(model, input.operation, input.context, undefined, input.data, locale, stage, true)
+      return
+    }
+    assertTypeId(input.id, 'doc')
+    const result = resolveRecordAccessRule(rule, recordAccessContext({ operation: input.operation, model: model.id, context: input.context, locale, stage, data: input.data }))
+    if (result === false) throw new OperationError('RECORD_ACCESS_DENIED', `Record ${input.operation} is not permitted for this model.`)
+    const byId = compileWhere(model, { id: { eq: input.id } }, stage)
+    const condition = typeof result === 'boolean' ? undefined : compileWhere(model, result, stage)
+    const where = combinePredicates(byId, condition)
+    const matches = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage,
+      ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+    const current = matches.records[0]
+    if (!current) throw new OperationError('RECORD_ACCESS_DENIED', `Record ${input.operation} is not permitted for this record.`)
+    if (input.operation === 'update' && input.data) {
+      const currentData = contentData(model, composeDocument(model, current))
+      requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, input.data), locale)
+    } else if (input.data) {
+      requireRecordAccess(model, input.operation, input.context, current.document.data, input.data, locale, stage, true)
+    }
+  }
+
+  const getAuthorizedLifecycleMetadata = async (input: Parameters<LocalAPI['getLifecycleMetadata']>[0], transaction?: DatabaseTransaction): Promise<readonly LifecycleMetadata[]> => {
+    const model = resolveModel(input.model)
+    if (model.access?.read === undefined) return getLifecycleMetadata(input, transaction)
+    const connection = transaction ?? requireDatabase().documents
+    const accessible = new Map<string, Set<string> | true | null>()
+    for (const id of [...new Set(input.ids)]) {
+      assertTypeId(id, 'doc')
+      if (model.localization === 'none') {
+        const rule = resolveRecordAccessRule(model.access.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale: input.locale }))
+        if (rule === false) { accessible.set(id, null); continue }
+        const byId = compileWhere(model, { id: { eq: id } })
+        const condition = typeof rule === 'boolean' ? undefined : compileWhere(model, rule)
+        const where = combinePredicates(byId, condition)
+        const match = await connection.findDocuments({ model: model.id, ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+        accessible.set(id, match.records.length ? true : null)
+      } else {
+        const locales = await readableLocaleCodes(connection, model, id, input.context, 'draft')
+        accessible.set(id, locales.size ? locales : null)
+      }
+    }
+    const ids = [...accessible].filter(([, locales]) => locales !== null).map(([id]) => id)
+    if (!ids.length) return []
+    const rows = await getLifecycleMetadata({ ...input, ids }, transaction)
+    return rows.map(row => {
+      const locales = accessible.get(row.id)
+      return locales && locales !== true ? { ...row, locales: row.locales.filter(locale => locales.has(locale.locale)) } : row
+    })
   }
 
   const hierarchyFor = (model: CompiledModel, connection: DatabaseOperations) => {
@@ -292,6 +422,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
     const split = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
+    requireRecordAccess(model, 'create', input.context, undefined, { ...split.document, ...localized }, locale, 'draft', true)
     await connection.createDocument({ model: model.id, id, data: split.document })
     if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
     await hierarchy?.place({ model: model.id, id, parentId: input.parentId ?? null, ...(placementLocale ? { locale: placementLocale } : {}) })
@@ -313,9 +444,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not support locales.`, { errorReason: 'localeNotSupported' })
     const locale = (await resolveLocale(model, input.locale, connection))!
     assertTypeId(input.id, 'doc')
+    await lockForRecordPolicy(connection, model, input.id, 'create')
     const version = model.publishing ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const parent = await connection.getDocument({ model: model.id, id: input.id })
     if (!parent) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist in model "${model.id}".`)
+    requireRecordAccess(model, 'read', input.context, parent.data)
     if (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })) {
       throw new OperationError('DUPLICATE_DOCUMENT_LOCALE', `Document "${input.id}" already has locale "${locale}".`)
     }
@@ -325,6 +458,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (input.explicitOnly && !hasLocalizedContent(model.fields, split.locale)) {
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
+    requireRecordAccess(model, 'create', input.context, undefined, split.locale, locale, 'draft', true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: split.locale })
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -343,6 +477,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       return updateSingletonInternal(connection, after, input)
     }
     assertTypeId(input.id, 'doc')
+    await lockForRecordPolicy(connection, model, input.id, 'update')
     const scope = input.scope
     if (scope && (model.localization === 'none' || (scope === 'shared' && input.locale !== undefined) || (scope === 'localized' && input.locale === undefined))) {
       throw new OperationError('INVALID_LOCALIZATION', 'Pass a registered locale for localized writes and omit it for shared writes.')
@@ -366,6 +501,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const split = splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, richText, validateCustomField })
     assertExistingStructureIds(model.fields, hooked, current, model)
     const currentData = contentData(model, composeDocument(model, current))
+    requireUpdateRecordAccess(model, input.context, currentData, mergeRecordPatch(currentData, hooked), locale)
     if (model.publishing && isPatchNoop(currentData, hooked)) return composeDocument(model, current, version)
     if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
     if (Object.keys(split.locale).length) {
@@ -394,6 +530,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
       const split = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, generateIdentifiers: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
+      requireRecordAccess(model, 'create', input.context, undefined, { ...split.document, ...localized }, locale, 'draft', true)
       const id = createDocumentId()
       await connection.createDocument({ model: model.id, id, data: split.document })
       if (locale) await connection.createLocalizedDocument({ model: model.id, parentId: id, id: createLocalizedDocumentId(), locale, data: localized })
@@ -417,9 +554,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
     if (input.locale !== undefined) await resolveLocale(model, input.locale, connection)
+    await lockForRecordPolicy(connection, model, input.id, 'delete')
     const version = model.publishing ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const current = await connection.getDocument({ model: model.id, id: input.id })
     if (!current) return false
+    requireRecordAccess(model, 'delete', input.context, current.data, undefined, input.locale, 'draft')
     if (model.singleton) throw new OperationError('INVALID_OPERATION', 'Singletons cannot be moved to Trash.', { errorReason: 'singletonTrashUnsupported' })
     const identity = { model: model.id, id: input.id }
     if (model.publishing && (await connection.listPublishedLocales(identity)).length) {
@@ -461,10 +600,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not support locales.`)
     const locale = (await resolveLocale(model, input.locale, connection))!
     assertTypeId(input.id, 'doc')
+    await lockForRecordPolicy(connection, model, input.id, 'delete')
     const version = model.publishing ? await lockVersion(connection, model.id, input.id, input.expectedVersion) : undefined
     const current = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
     if (!current?.localeDocument) return false
     const data = contentData(model, composeDocument(model, current))
+    requireRecordAccess(model, 'delete', input.context, data, undefined, locale)
     await runHooks(model.id, 'delete', 'before', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data }, connection)
     const wasPublished = model.publishing && (await connection.listPublishedLocales({ model: model.id, id: input.id })).includes(locale)
     if (wasPublished) throw new OperationError('RELATIONSHIP_CONFLICT', 'Unpublish this translation before deleting it.', { errorReason: 'translationUnpublishRequired' })
@@ -512,6 +653,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       : localized
     const candidate = composeWithData(model, publishedShared, effectiveLocalized, input.id, locale ?? '')
     const candidateData = contentData(model, candidate)
+    requireRecordAccess(model, 'publish', input.context, candidateData, undefined, locale, 'published')
     const policySnapshot = locale && model.publicationCompleteness
       ? (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0] : undefined
     validatePublicationCandidate(model, input.id, locale, candidateData, effectiveLocalized, publishedShared, policySnapshot,
@@ -619,6 +761,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const publishedLocales = await connection.listPublishedLocales({ model: model.id, id: input.id })
     const exists = locale ? publishedLocales.includes(locale) : publishedLocales.length > 0
     if (!exists) return false
+    const publishedRecord = locale
+      ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage: 'published' })
+      : await connection.getDocument({ model: model.id, id: input.id, stage: 'published' }).then(document => document ? { document } : null)
+    requireRecordAccess(model, 'unpublish', input.context, publishedRecord ? contentData(model, composeDocument(model, publishedRecord)) : undefined,
+      undefined, locale, 'published')
     const impact = await previewImpact({ model: model.id, id: input.id, operation: 'unpublish', ...(locale ? { locale } : {}) }, connection)
     assertImpact(impact, input.impactToken)
     await hierarchyFor(model, connection)?.unpublish({ model: model.id, id: input.id, ...(locale ? { locale } : {}) })
@@ -663,6 +810,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertRevisionId(input.revisionId)
     const locale = await resolveLocale(model, input.locale, connection)
     const version = await lockVersion(connection, model.id, input.id, input.expectedVersion)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, locale)
     const revision = await connection.getRevision({ model: model.id, id: input.id, revisionId: input.revisionId })
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', `Revision "${input.revisionId}" does not belong to "${input.model}/${input.id}".`)
     if (revision.scope === 'locale' && revision.locale !== locale) throw new OperationError('INVALID_REVISION', `Revision "${revision.id}" belongs to locale "${revision.locale}", not "${locale}".`, { errorReason: 'revisionLocaleMismatch' })
@@ -674,12 +822,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!parent) throw new OperationError('OPERATION_NOT_FOUND', `Document "${input.id}" does not exist.`)
     const currentLocale = isLocale && locale ? (await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale }))?.localeDocument : undefined
     if (isLocale && !currentLocale) throw new OperationError('OPERATION_NOT_FOUND', `Locale "${locale}" does not exist for document "${input.id}".`)
+    const currentRecord = contentData(model, currentLocale
+      ? composeDocument(model, { document: parent, localeDocument: currentLocale })
+      : composeDocument(model, { document: parent }))
+    requireRecordAccess(model, 'restore', input.context, currentRecord, undefined, locale)
     // A snapshot predating a field leaves that current value intact. An explicitly
     // stored null or empty list in the snapshot still replaces the current value.
     const split = splitAndValidateDocument(model.fields, revision.snapshot, {
       complete: false, defaults: false, richText, validateCustomField, normalizeRichTextIds: false, normalizeRichTextAnchors: true, scopes: [isLocale ? 'localized' : 'document'],
     })
     const restored = isLocale ? split.locale : split.document
+    requireUpdateRecordAccess(model, input.context, currentRecord, mergeRecordPatch(currentRecord, restored), locale)
     await enforceReferences(connection, model, input.id, analyze(model, restored), 'draft', isLocale ? locale : undefined,
       undefined, isLocale ? 'localized' : 'shared')
     const savedScope = currentLocale && locale
@@ -730,6 +883,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }, connection, queue)
 
   const makeAPI = (connection?: DatabaseTransaction, after?: AfterCommit[]): LocalTransactionAPI => ({
+    assertRecordAccess: input => assertRecordAccess(input, connection),
     previewImpact: input => previewImpact(input, connection),
     inspectDependencies: input => inspectDependencies(input, connection),
     inspectQuality: input => inspectQuality(input, connection),
@@ -761,7 +915,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     getTranslations: input => getTranslations(input, connection),
     getLocalization: input => getLocalization(input, connection),
     reviewTranslation: input => runMutation(db => reviewTranslation(db, input), connection, after),
-    getLifecycleMetadata: input => getLifecycleMetadata(input, connection),
+    getLifecycleMetadata: input => getAuthorizedLifecycleMetadata(input, connection),
     publish: input => runTrackedMutation('content.publish', input, (db, queue, tracked) => publishInternal(db, queue, tracked), connection, after),
     publishAll: input => {
       if (connection && !connection.savepoint) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Publish all inside a transaction requires database savepoint support.')
@@ -796,7 +950,11 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     validateFindInput(model, input)
     const locale = await resolveLocale(model, input.locale, connection)
     const { page, limit, offset } = validatePage(input.page, input.limit)
-    const where = compileWhere(model, input.where, input.stage)
+    const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
+    if (access === false) return { docs: [], totalDocs: 0, page, limit, totalPages: 0 }
+    const callerWhere = compileWhere(model, input.where, input.stage)
+    const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
+    const where = combinePredicates(callerWhere, accessWhere)
     const sort = compileSort(model, input.sort)
     const stage = resolveStage(model, input.stage)
     const result = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort, limit, offset })
@@ -819,7 +977,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     assertTypeId(input.id, 'doc')
     const locale = await resolveLocale(model, input.locale, connection)
     const stage = resolveStage(model, input.stage)
-    const result: StoredDocumentResult | null = locale
+    const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage }))
+    if (access === false) return null
+    let result: StoredDocumentResult | null
+    if (model.access?.read !== undefined) {
+      const byId = compileWhere(model, { id: { eq: input.id } }, stage)
+      const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, stage)
+      const where = combinePredicates(byId, accessWhere)
+      const matches = await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage,
+        ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })
+      result = matches.records[0] ?? null
+    } else result = locale
       ? await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale, stage })
       : await connection.getDocument({ model: model.id, id: input.id, stage }).then(document => document ? { document } : null)
     if (!result || (model.localization !== 'none' && !result.localeDocument)) return null
@@ -835,18 +1003,29 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     validateFindInput(model, input)
     const locale = await resolveLocale(model, input.locale, connection)
-    const where = compileWhere(model, input.where, input.stage)
+    const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage: input.stage }))
+    if (access === false) return 0
+    const callerWhere = compileWhere(model, input.where, input.stage)
+    const accessWhere = typeof access === 'boolean' ? undefined : compileWhere(model, access, input.stage)
+    const where = combinePredicates(callerWhere, accessWhere)
     const stage = resolveStage(model, input.stage)
     return (await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage, ...(input.allLocales ? { allLocales: true } : {}), ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(where ? { where } : {}), sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })).totalDocs
   }
 
-  async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
+  async function getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalDocument | null> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     if (!model.singleton) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not a singleton.`)
     const locale = await resolveLocale(model, input.locale, connection)
     const stage = resolveStage(model, input.stage)
-    const result = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}), stage })
+    const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context, locale, stage }))
+    if (access === false) return null
+    const singletonWhere = typeof access !== 'boolean' ? compileWhere(model, access, stage) : undefined
+    const result = model.access?.read !== undefined
+      ? (await connection.findDocuments({ model: model.id, ...(locale ? { locale } : {}), stage,
+          ...(singletonWhere ? { where: singletonWhere } : {}),
+          sort: [{ path: ['id'], localized: false, direction: 'asc' }], limit: 1, offset: 0 })).records[0] ?? null
+      : await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}), stage })
     if (!result || (model.localization !== 'none' && !result.localeDocument)) return null
     const document = composeDocument(model, result)
     if (stage === 'published') return publicDocument(model, document)
@@ -855,35 +1034,36 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return applyLifecycleMetadata(document, metadata[0])
   }
 
-  async function getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published' }, transaction?: DatabaseTransaction): Promise<{ readonly id: string; readonly version?: number } | null> {
-    const connection = transaction ?? requireDatabase().documents
-    const model = resolveModel(input.model)
-    if (!model.singleton) throw new OperationError('INVALID_OPERATION', `Model "${model.id}" is not a singleton.`)
-    const locale = model.localization === 'none' ? undefined : await resolveLocale(model, undefined, connection)
-    const stage = resolveStage(model, input.stage)
-    const result = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}), stage })
-    if (!result) return null
-    return { id: result.document.id, ...(stage === 'draft' && result.document.version !== undefined ? { version: result.document.version } : {}) }
+  async function getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<{ readonly id: string; readonly version?: number } | null> {
+    const document = await getSingleton(input, transaction)
+    return document ? { id: document.id, ...(document.version === undefined ? {} : { version: document.version }) } : null
   }
 
-  async function getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }, transaction?: DatabaseTransaction): Promise<readonly TranslationCounts[]> {
+  async function getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<readonly TranslationCounts[]> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     if (model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not support translations.`)
     const ids = [...new Set(input.ids)]
     for (const id of ids) assertTypeId(id, 'doc')
-    const stored = await connection.getTranslationCounts({ model: model.id, ids, stage: resolveStage(model, input.stage) })
+    const stage = resolveStage(model, input.stage)
+    if (model.access?.read !== undefined) {
+      return Promise.all(ids.map(async id => ({ id, available: (await readableLocaleCodes(connection, model, id, input.context, stage)).size })))
+    }
+    const stored = await connection.getTranslationCounts({ model: model.id, ids, stage })
     const byId = new Map(stored.map(summary => [summary.id, summary.count]))
     return ids.map(id => ({ id, available: byId.get(id) ?? 0 }))
   }
 
-  async function getLocalization(input: { model: string; id: string; stage?: 'draft' | 'published'; includeReviews?: boolean }, transaction?: DatabaseTransaction): Promise<LocalizationWorkspace | null> {
+  async function getLocalization(input: { model: string; id: string; stage?: 'draft' | 'published'; includeReviews?: boolean; context?: OperationContext }, transaction?: DatabaseTransaction): Promise<LocalizationWorkspace | null> {
     const model = resolveModel(input.model)
     const connection = transaction ?? requireDatabase().documents
     assertTypeId(input.id, 'doc')
     if (model.localization === 'none') throw new OperationError('INVALID_LOCALIZATION', 'This model does not use localization.')
     const stage = resolveStage(model, input.stage)
     const identity = { model: model.id, id: input.id }
+    const readableLocales = model.access?.read === undefined ? undefined
+      : await readableLocaleCodes(connection, model, input.id, input.context, stage)
+    if (readableLocales && !readableLocales.size) return null
     let snapshot: LifecycleDocumentSnapshot | undefined
     for (let attempt = 0; attempt < 3; attempt++) {
       const current = (await connection.getLifecycleSnapshots({ model: model.id, ids: [input.id] }))[0]
@@ -894,6 +1074,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       }
     }
     if (!snapshot) throw new OperationError('CONCURRENCY_CONFLICT', 'The document changed while translations were being loaded. Retry the request.')
+    if (readableLocales) snapshot = { ...snapshot, locales: snapshot.locales.filter(item => readableLocales!.has(item.locale)) }
     const localeCodes = await modelLocales(model, connection)
     const hasPublishedLocale = snapshot.locales.some(item => item.published && localeCodes.includes(item.locale))
     const parent = stage === 'published' ? (hasPublishedLocale ? snapshot.published : undefined) : snapshot.working
@@ -995,16 +1176,19 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }, db, [])
   }
 
-  async function getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }, transaction?: DatabaseTransaction): Promise<TranslationDetails | null> {
+  async function getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }, transaction?: DatabaseTransaction): Promise<TranslationDetails | null> {
     const connection = transaction ?? requireDatabase().documents
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
     const stage = resolveStage(model, input.stage)
-    if (!await connection.getDocument({ model: model.id, id: input.id, stage })) return null
     if (model.localization === 'none') throw new OperationError('INVALID_OPERATION', `Model "${model.id}" does not support translations.`)
+    const readable = model.access?.read === undefined ? undefined : await readableLocaleCodes(connection, model, input.id, input.context, stage)
+    if (readable && !readable.size) return null
+    if (!readable && !await connection.getDocument({ model: model.id, id: input.id, stage })) return null
     const details = await connection.getTranslations({ model: model.id, id: input.id, stage })
     const lifecycle = stage === 'draft' && model.publishing ? (await getLifecycleMetadata({ model: model.id, ids: [input.id] }, transaction))[0] : undefined
-    return { id: details.id, translations: details.locales, ...(lifecycle ? { lifecycle } : {}) }
+    return { id: details.id, translations: readable ? details.locales.filter(item => readable.has(item.locale)) : details.locales,
+      ...(lifecycle ? { lifecycle: readable ? { ...lifecycle, locales: lifecycle.locales.filter(item => readable.has(item.locale)) } : lifecycle } : {}) }
   }
 
   function validatePublicationCandidate(model: CompiledModel, id: string, locale: string | undefined,
@@ -1447,7 +1631,20 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const db = tx ?? requireDatabase().documents
     const integrity = requireIntegrity(db)
     const projectState = await projectLocalization(db)
-    const result = await integrity.listTrash({ ...(input.model ? { model: input.model } : {}), ...(input.query ? { query: input.query.slice(0, 120) } : {}), limit: 25, offset: (page - 1) * 25 })
+    const recordWhereByModel: { model: string; where?: DatabasePredicate; deny?: boolean }[] = []
+    for (const model of schema.models) {
+      if (input.model && input.model !== model.id) continue
+      const rule = model.access?.read
+      if (rule === undefined) continue
+      const access = resolveRecordAccessRule(rule, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
+      if (access === false) {
+        recordWhereByModel.push({ model: model.id, deny: true })
+      } else if (typeof access === 'object') {
+        const where = compileWhere(model, access)
+        if (where) recordWhereByModel.push(hasLocalizedPredicate(where) ? { model: model.id, deny: true } : { model: model.id, where })
+      } else recordWhereByModel.push({ model: model.id })
+    }
+    const result = await integrity.listTrash({ ...(input.model ? { model: input.model } : {}), ...(input.query ? { query: input.query.slice(0, 120) } : {}), recordWhereByModel, limit: 25, offset: (page - 1) * 25 })
     const entries: TrashEntry[] = []
     for (const entry of result.entries) {
       const model = modelMap.get(entry.model)
@@ -1510,6 +1707,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
+    requireRecordAccess(model, 'restore', input.context, snapshot.working.data)
     const version = snapshot.working.version
     if (model.publishing && (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion)) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
@@ -1569,9 +1767,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   async function findRevisions(input: RevisionQueryInput, transaction?: DatabaseTransaction): Promise<RevisionFindResult> {
     const connection = transaction ?? requireDatabase().documents
-    requirePublishing(input.model)
+    const model = requirePublishing(input.model)
     assertTypeId(input.id, 'doc')
     if (input.locale !== undefined) await resolveLocale(resolveModel(input.model), input.locale, connection)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context, input.locale)
     const { page, limit, offset } = validatePage(input.page, input.limit)
     const result = await connection.listRevisions({ model: input.model, id: input.id, ...(input.locale ? { locale: input.locale } : {}), ...(input.scope ? { scope: input.scope } : {}), limit, offset })
     const summaries = result.docs.map(revisionSummary)
@@ -1605,11 +1804,12 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return { docs, totalDocs: result.totalDocs, page, limit, totalPages: Math.ceil(result.totalDocs / limit) }
   }
 
-  async function findRevision(input: { readonly model: string; readonly id: string; readonly revisionId: string }, transaction?: DatabaseTransaction): Promise<RevisionDocument | null> {
+  async function findRevision(input: RevisionReference, transaction?: DatabaseTransaction): Promise<RevisionDocument | null> {
     const connection = transaction ?? requireDatabase().documents
     const model = requirePublishing(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context)
     const revision = await connection.getRevision(input)
     return revision ? {
       ...revisionDetail({ ...revision, snapshot: redactHistorySnapshot(model.fields, revision.snapshot, revision.scope) }),
@@ -1618,9 +1818,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function requireCheckpointRevision(connection: DatabaseTransaction, input: RevisionReference) {
-    requirePublishing(input.model)
+    const model = requirePublishing(input.model)
     assertTypeId(input.id, 'doc')
     assertRevisionId(input.revisionId)
+    await requireRevisionRecordAccess(connection, model, input.id, input.context)
     const revision = await connection.getRevision(input)
     if (!revision) throw new OperationError('REVISION_NOT_FOUND', 'Revision does not belong to this document.', { errorReason: 'revisionUnavailable' })
     if (revision.operation === 'unpublish') throw new OperationError('INVALID_REVISION', 'Only saved content revisions can be named.', { errorReason: 'revisionCannotBeNamed' })
@@ -1980,4 +2181,15 @@ function integrityPage(value = 1): number {
 
 function uniqueIssues<T extends import('../errors.js').FieldIssue>(issues: readonly T[]): T[] {
   return [...new Map(issues.map(issue => [JSON.stringify([issue.scope, issue.locale, issue.field, issue.code, issue.message, 'ruleId' in issue ? issue.ruleId : null]), issue])).values()]
+}
+
+function combinePredicates(...predicates: readonly (DatabasePredicate | undefined)[]): DatabasePredicate | undefined {
+  const present = predicates.filter((predicate): predicate is DatabasePredicate => predicate !== undefined)
+  if (present.length === 0) return undefined
+  if (present.length === 1) return present[0]
+  return { kind: 'and', predicates: present }
+}
+
+function hasLocalizedPredicate(predicate: DatabasePredicate): boolean {
+  return predicate.kind === 'condition' ? predicate.localized : predicate.predicates.some(hasLocalizedPredicate)
 }

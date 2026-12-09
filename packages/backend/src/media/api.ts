@@ -16,6 +16,8 @@ import type { ContentAPIOptions, MediaAPI, MediaReconcileReport, MediaUploadInpu
 import type { DatabaseAdapter, DatabaseTransaction, MediaObjectRecord } from '../database/types.js'
 import type { RunLocalTransaction } from '../operations/local-api.js'
 import type { LocalAPI, LocalDocument } from '../operations/types.js'
+import { compileWhere } from '../operations/query.js'
+import { resolveRecordAccessRule, recordAccessContext } from '../record-access.js'
 import type { StorageAdapter, StorageObjectMetadata } from '../storage/types.js'
 
 export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
@@ -34,14 +36,14 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
   }
   const publiclyDelivered = (model: import('../schema.js').CompiledModel, id: string) => Boolean(contentOptions?.publicMediaUrl &&
     allowsPublicMedia(model, contentOptions) && resolvePublicMediaUrl(contentOptions.publicMediaUrl, { model: model.id, id }))
-  const assertDocument = async (model: string, id: string): Promise<LocalDocument | null> => api.findById({ model, id })
+  const assertDocument = async (model: string, id: string, context?: import('../operations/types.js').OperationContext): Promise<LocalDocument | null> => api.findById({ model, id, ...(context ? { context } : {}) })
   const deliveryAdapter = async (model: string, id: string, fallback: StorageAdapter) => {
     const object = await database?.documents.media?.findObject({ model, id })
     return object ? (object.state === 'ready' ? adapters.get(object.storage) : undefined) : fallback
   }
-  const stat = async (modelId: string, id: string, renditionId?: string): Promise<MediaMetadata | null> => {
+  const stat = async (modelId: string, id: string, renditionId?: string, context?: import('../operations/types.js').OperationContext): Promise<MediaMetadata | null> => {
     const { model, adapter } = modelFor(modelId)
-    if (!await assertDocument(model.id, id)) return null
+    if (!await assertDocument(model.id, id, context)) return null
     if (renditionId !== undefined) {
       const rendition = await queryMedia().findRendition({ model: model.id, id, renditionId })
       if (!rendition || rendition.state !== 'ready') return null
@@ -96,8 +98,18 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
   }
   const media: MediaAPI = {
     async list(input = {}) {
-      const modelsToQuery = input.models ?? schema.models.filter(model => model.upload).map(model => model.id)
-      for (const model of modelsToQuery) modelFor(model)
+      const requestedModels = input.models ?? schema.models.filter(model => model.upload).map(model => model.id)
+      for (const id of requestedModels) modelFor(id)
+      const recordWhereByModel: { model: string; where?: import('../database/types.js').DatabasePredicate }[] = []
+      const modelsToQuery = requestedModels.filter(id => {
+        const model = models.get(id)
+        if (!model) return false
+        const result = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: id, context: input.context }))
+        if (result === false) return false
+        const where = typeof result === 'boolean' ? undefined : compileWhere(model, result)
+        recordWhereByModel.push({ model: id, ...(where ? { where } : {}) })
+        return true
+      })
       const page = mediaInteger(input.page ?? 1, 1, 10000)
       const limit = mediaInteger(input.limit ?? 24, 1, 100)
       if (input.kinds?.some(kind => !mediaKinds.includes(kind)) ||
@@ -117,15 +129,28 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       if (minBytes !== undefined && maxBytes !== undefined && minBytes > maxBytes) throw new OperationError('INVALID_OPERATION', 'Invalid media size range.', { errorReason: 'mediaSizeRangeInvalid' })
       if (!modelsToQuery.length) return { docs: [], total: 0, page, limit }
       return queryMedia().listCatalog({
-        ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit, models: [...new Set(modelsToQuery)],
+        ...input, ...(filterExpression?.length ? { filterExpression } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), page, limit,
+        models: [...new Set(modelsToQuery)], recordWhereByModel,
       })
     },
     async usage(input) {
       checkIdentity(input)
-      if (!await assertDocument(input.model, input.id)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+      if (!await assertDocument(input.model, input.id, input.context)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
       const limit = mediaInteger(input.limit ?? 10, 1, 50)
       const page = mediaInteger(input.page ?? 1, 1, 10000)
-      const result = await queryMedia().listUsage({ model: input.model, id: input.id, limit, offset: (page - 1) * limit })
+      const recordWhereByModel: { model: string; where?: import('../database/types.js').DatabasePredicate; deny?: boolean }[] = []
+      for (const source of schema.models) {
+        const access = resolveRecordAccessRule(source.access?.read, recordAccessContext({ operation: 'read', model: source.id, context: input.context }))
+        if (access === false) recordWhereByModel.push({ model: source.id, deny: true })
+        else if (typeof access === 'object') {
+          const where = compileWhere(source, access)
+          if (where) {
+            const localized = (predicate: import('../database/types.js').DatabasePredicate): boolean => predicate.kind === 'condition' ? predicate.localized : predicate.predicates.some(localized)
+            recordWhereByModel.push(localized(where) ? { model: source.id, deny: true } : { model: source.id, where })
+          }
+        }
+      }
+      const result = await queryMedia().listUsage({ model: input.model, id: input.id, limit, offset: (page - 1) * limit, recordWhereByModel })
       return { ...result, docs: result.docs.map(ref => {
         const path = ref.path.replace(/\[[^\]]*\]|\{[^}]*\}/g, '')
         const fields = models.get(ref.model)?.fields
@@ -134,7 +159,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     },
     async renditions(input): Promise<readonly MediaRendition[]> {
       checkIdentity(input)
-      if (!await assertDocument(input.model, input.id)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
+      if (!await assertDocument(input.model, input.id, input.context)) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
       return (await queryMedia().listRenditions(input)).filter((entry): entry is typeof entry & { file: MediaFileDetails } => entry.state === 'ready' && !!entry.file)
         .map(entry => publicRendition(entry))
     },
@@ -142,7 +167,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       checkIdentity(input)
       const { model, adapter: fallback } = modelFor(input.model)
       const recipe = validateMediaRecipe(input.recipe)
-      const originalDocument = await assertDocument(model.id, input.id)
+      await api.assertRecordAccess({ operation: 'update', model: model.id, id: input.id, ...(input.context ? { context: input.context } : {}) })
+      const originalDocument = await assertDocument(model.id, input.id, input.context)
       if (!originalDocument) throw new OperationError('OPERATION_NOT_FOUND', 'Asset no longer exists.', { errorReason: 'mediaAssetUnavailable' })
       const renditionId = createDocumentId()
       const reservation: import('../database/types.js').MediaRenditionRecord = {
@@ -230,15 +256,19 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
         throw new OperationError('INVALID_OPERATION', 'Invalid asset search.', { errorReason: 'mediaSearchInvalid' })
       }
       const title = model.fields.find(field => field.name === 'name' && field.dataType === 'string') ?? model.fields.find(field => field.dataType === 'string')
+      const access = resolveRecordAccessRule(model.access?.read, recordAccessContext({ operation: 'read', model: model.id, context: input.context }))
+      if (access === false) return { docs: [], hasNext: false }
+      const where = typeof access === 'boolean' ? undefined : compileWhere(model, access)
       const limit = 12
       const ids = await database?.documents.media?.findVisualAssetIds({
         model: model.id, limit: limit + 1, offset: (page - 1) * limit,
+        ...(where ? { where } : {}),
         ...(title ? { titleField: title.name } : {}),
         ...(input.search ? { search: input.search } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
       }) ?? []
       const docs = await Promise.all(ids.slice(0, limit).map(async id => {
-        const [document, metadata] = await Promise.all([assertDocument(model.id, id), stat(model.id, id)])
+        const [document, metadata] = await Promise.all([assertDocument(model.id, id, input.context), stat(model.id, id, undefined, input.context)])
         return document && metadata ? { document, metadata } : null
       }))
       return { docs: docs.filter(entry => entry !== null), hasNext: ids.length > limit }
@@ -417,7 +447,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     },
     async get(input) {
       const { model, adapter: fallback } = modelFor(input.model)
-      if (!await assertDocument(model.id, input.id)) return null
+      if (!await assertDocument(model.id, input.id, input.context)) return null
       if (input.renditionId !== undefined) {
         const rendition = await queryMedia().findRendition({ model: model.id, id: input.id, renditionId: input.renditionId })
         if (!rendition || rendition.state !== 'ready') return null
@@ -439,7 +469,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const { key: _key, ...safeObject } = stored
       return safeObject
     },
-    stat: ({ model, id, renditionId }) => stat(model, id, renditionId),
+    stat: ({ model, id, renditionId, context }) => stat(model, id, renditionId, context),
   }
   return { media, cleanup: async (model: string, id: string) => { await cleanup(model, id).catch(() => undefined) } }
 }

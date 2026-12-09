@@ -156,7 +156,7 @@ export interface StoredTrashEntry extends DocumentReference {
 export interface DatabaseContentIntegrity {
   lock(input: DocumentReference, exclusive: boolean): Promise<void>
   pageIds(input: { readonly model: string; readonly after?: string; readonly limit: number; readonly includeTrash?: boolean }): Promise<readonly string[]>
-  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
+  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
   markTrash(input: StoredTrashEntry): Promise<void>
   clearTrash(input: DocumentReference): Promise<void>
   readTrashed(input: DocumentReference): Promise<LifecycleDocumentSnapshot | null>
@@ -176,6 +176,8 @@ export interface DatabaseOperations {
   readonly integrity?: DatabaseContentIntegrity
   createDocument(input: { readonly model: string; readonly id: string; readonly data: DocumentData }): Promise<DocumentReference>
   getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
+  /** Lock the logical record for policy-checked mutations in the active transaction. */
+  lockDocument?(input: DocumentReference): Promise<void>
   updateDocument(input: DocumentReference & { readonly data: DocumentData }): Promise<StoredDocument>
   createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
   getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
@@ -486,8 +488,8 @@ export interface MediaRenditionRecord extends DocumentReference {
 
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
-  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number }): Promise<import('../media/catalog.js').MediaCatalogPage>
-  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number }): Promise<import('../media/catalog.js').MediaUsagePage>
+  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<import('../media/catalog.js').MediaCatalogPage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<import('../media/catalog.js').MediaUsagePage>
   invalidateIndex(): Promise<void>
   lockIndex(): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>
@@ -505,6 +507,6 @@ export interface DatabaseMediaOperations {
   listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
   listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
   removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
-  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; limit: number; offset: number }): Promise<readonly string[]>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
   listAssets(): Promise<readonly DocumentReference[]>
 }
