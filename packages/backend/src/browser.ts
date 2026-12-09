@@ -44,6 +44,7 @@ export { validateRichText } from './rich-text/index.js'
 export { formatContentLink, isSafeRichTextUrl, parseContentLink } from './rich-text/url.js'
 export type { CompiledField } from './schema.js'
 export type { TranslationSuggestion } from './translation.js'
+export type { ImportItemResult, ImportResult, TransferFieldMapping, TransferFormat, TransferInspection, TransferIssue, TransferLimits, TransferMode, TransferValidationResult } from './content-transfer.js'
 export type { BlockIcon, JsonValue, LogicalDataType, RichTextFeatureDefinition, TableColumnType } from './types.js'
 
 export { mediaFilterComparison, mediaFilterOperators, parseMediaFilterExpression } from './media/catalog.js'

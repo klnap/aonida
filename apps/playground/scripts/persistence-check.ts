@@ -1,6 +1,6 @@
 import { SQL } from 'bun'
 import { createCMS, createRuntime, createTableColumnId, localStorage, OperationError } from '@aonida/cms'
-import { diffContent } from '@aonida/cms/browser'
+import { diffContent, equalContent as equalValue } from '@aonida/cms/browser'
 import type { JsonValue } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'
 import { config } from '../aonida.config.js'
@@ -121,6 +121,21 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const persistedTables = await sql.unsafe(`SELECT p.specifications, l.size_chart FROM products p JOIN products_locales l ON l.parent_id = p.id WHERE p.id = $1 AND l.locale = 'pl'`, [tableDocument.id]) as { size_chart: unknown; specifications: unknown }[]
     assert((persistedTables[0]?.size_chart as { rows: unknown[] }).rows.length === 1 && (persistedTables[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'PostgreSQL stores the shared dynamic table and localized fixed table in their native JSONB scopes')
+    const transfer = cms.transfer
+    if (!transfer) throw new Error('Content Transfer did not register in the Playground.')
+    const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }
+    for (const format of ['json', 'csv', 'xlsx'] as const) {
+      const file = await transfer.exportFile({ model: 'products', locale: 'pl', format, ids: [tableDocument.id],
+        fields: ['specifications', 'sizeChart'], authorization })
+      const before = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
+      const result = await transfer.importFile({ bytes: file.bytes, filename: file.filename, model: 'products', mode: 'update',
+        ...(format === 'json' ? {} : { mapping: [{ column: 'specifications', field: 'specifications' }, { column: 'sizeChart', field: 'sizeChart' }],
+          idColumn: 'id', localeColumn: 'locale' }), authorization })
+      const after = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
+      assert(result.updated === 1 && equalValue(before?.sizeChart, after?.sizeChart) && equalValue(before?.specifications, after?.specifications),
+        `native fixed and dynamic table values and stable identities round-trip through ${format}`)
+    }
+    tableValue = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
     await expectRejected(() => cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: tableValue!.version!,
       data: { specifications: {
         ...specifications,

@@ -168,5 +168,16 @@ export const managementInputSchemas = {
   redirectUpdate: { type: 'object', properties: { sourcePath: { type: 'string', minLength: 1, maxLength: 4096 }, destinationPath: { type: 'string', minLength: 1, maxLength: 4096 }, statusCode: { enum: [301, 302] }, enabled: { type: 'boolean' }, notes: { type: 'string', maxLength: 2000 }, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['sourcePath', 'destinationPath', 'statusCode', 'enabled', 'expectedUpdatedAt'], additionalProperties: false },
   redirectScopeCreate: { type: 'object', properties: { key: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,62}$' }, name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 500 } }, required: ['key', 'name'], additionalProperties: false },
   redirectScopeUpdate: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 500 }, expectedUpdatedAt: { type: 'string', format: 'date-time' } }, required: ['name', 'expectedUpdatedAt'], additionalProperties: false },
+  transferImport: { type: 'object', properties: {
+    worksheet: { type: 'string', maxLength: 128 }, mode: { enum: ['create', 'update', 'upsert'] },
+    mapping: { type: 'array', maxItems: 200, items: { type: 'object', properties: { column: { type: 'string', minLength: 1, maxLength: 256 }, field: { anyOf: [{ type: 'string', minLength: 1, maxLength: 256 }, { type: 'null' }] } }, required: ['column', 'field'], additionalProperties: false } },
+    idColumn: { type: 'string', maxLength: 256 }, localeColumn: { type: 'string', maxLength: 256 }, locale: localeCodeSchema, matchField: { type: 'string', maxLength: 256 }, emptyCell: { enum: ['omit', 'empty-string', 'null'] },
+  }, required: ['mode'], additionalProperties: false },
+  transferExport: { type: 'object', properties: {
+    format: { enum: ['json', 'csv', 'xlsx'] }, scope: { enum: ['all', 'filtered', 'selected'] },
+    ids: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    locale: localeCodeSchema, locales: { type: 'array', maxItems: 50, uniqueItems: true, items: localeCodeSchema }, stage: { enum: ['draft', 'published'] }, publication: { enum: ['draft', 'published', 'modified'] }, translation: { enum: ['missing', 'exists', 'published', 'unpublished'] },
+    fields: { type: 'array', maxItems: 200, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } }, where: { type: 'object', additionalProperties: true }, sort: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 128 } },
+  }, required: ['format', 'scope'], additionalProperties: false },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, unknown>>>>
 

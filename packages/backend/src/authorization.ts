@@ -14,6 +14,7 @@ export const permissions = [
   'teams:read', 'teams:write', 'scheduling-settings:read', 'scheduling-settings:write',
   'redirects:read', 'redirects:create', 'redirects:update', 'redirects:delete', 'redirects:resolve',
   'redirects:scopes-read', 'redirects:scopes-create', 'redirects:scopes-update', 'redirects:scopes-delete',
+  'transfer:import', 'transfer:export',
 ] as const
 export type Permission = typeof permissions[number]
 

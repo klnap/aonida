@@ -67,6 +67,8 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'redirects:scopes-create': return t('modules.redirects.scopesCreatePermission')
     case 'redirects:scopes-update': return t('modules.redirects.scopesUpdatePermission')
     case 'redirects:scopes-delete': return t('modules.redirects.scopesDeletePermission')
+    case 'transfer:import': return t('account.tokens.permission.transferImport')
+    case 'transfer:export': return t('account.tokens.permission.transferExport')
   }
 }
 

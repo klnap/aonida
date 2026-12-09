@@ -31,6 +31,8 @@ import type { Logger } from './logging.js'
 import { createEmailService } from './email.js'
 import type { EmailService } from './email.js'
 import type { TranslationAPI } from './translation.js'
+import { createContentTransferAPI } from './content-transfer.js'
+import type { ContentTransferAPI } from './content-transfer.js'
 import type { ConfigurationAPI } from './configuration.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import { createRedirectAPI, redirectsModule, validateRedirectConfiguration } from './redirects.js'
@@ -107,6 +109,8 @@ export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResul
 export type { ActivityFindResult, ActivityQueryInput, ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FieldCondition, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LifecycleStatus, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordAccessCheckInput, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, SingletonUpdateInput, LocalizationWorkspace, LocalizationVariant, TranslationReviewState, TranslationReviewInput, TranslationFilter, TranslationCounts, TranslationDetails, UpdateInput, Where } from './operations/types.js'
 export { diffContent } from './operations/diff.js'
 export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from './operations/diff.js'
+export { contentTransferModule, executeContentImport, exportContentTransfer, parseContentTransferJson, parseTransferCsv, serializeContentTransferJson, serializeTransferCsv } from './content-transfer.js'
+export type { ContentTransferAPI, ContentTransferDocument, ContentTransferFile, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferIssue, TransferLimits, TransferMode } from './content-transfer.js'
 export { RichTextFeatureRegistry } from './rich-text/features.js'
 export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './storage/types.js'
 export { localStorage } from './storage/local.js'
@@ -150,6 +154,8 @@ export interface Runtime {
   readonly jobs: import('./jobs.js').JobsAPI
   readonly publicationSchedules: PublicationScheduleAPI
   readonly contentReleases: ContentReleaseAPI
+  /** Available only when the optional `content-transfer` module is registered. Bounded synchronous JSON transfer service. */
+  readonly transfer?: ContentTransferAPI
   readonly api: LocalAPI
   readonly media: MediaAPI
   readonly redirects?: RedirectAPI
@@ -362,6 +368,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     jobs,
     publicationSchedules: publicationScheduling.api,
     contentReleases: contentReleases.api,
+    ...(orderedModules.some(module => module.id === 'content-transfer') ? { transfer: createContentTransferAPI(api, schema, { richText, locales: async model => effectiveModelLocales(model, await project.get()), validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }) } : {}),
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,

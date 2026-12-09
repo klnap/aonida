@@ -1,3 +1,4 @@
+import { contentTransferModule } from '@aonida/cms'
 import type { Config } from '@aonida/cms'
 import { Example } from '@aonida/example-module'
 import { Articles } from './models/articles.js'
@@ -23,6 +24,6 @@ const articles: typeof Articles = localDeliveryEnabled ? {
 
 export const config: Config = {
   models: [articles, Categories, Products, Pages, Settings, Assets, Downloads],
-  modules: [Example],
+  modules: [Example, contentTransferModule],
   ...(cursorSecret ? { contentAPI: { cursorSecret } } : {}),
 }

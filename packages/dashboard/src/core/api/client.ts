@@ -610,6 +610,45 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'DELETE', { expectedPolicy }, isModelLocalePolicyResult)
   }
 
+  inspectContentTransfer(model: string, file: File, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').TransferInspection> {
+    const form = new FormData(); form.set('file', file, file.name)
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/inspect${query}`, signal,
+      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').TransferInspection => isRecord(value) && value.contractVersion === 1 && isString(value.format) && isNumber(value.items) && Array.isArray(value.preview),
+      { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
+  }
+
+  validateContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').TransferValidationResult> {
+    const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/validate${query}`, signal,
+      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').TransferValidationResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.valid) && isNumber(value.invalid) && Array.isArray(value.issues),
+      { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
+  }
+
+  importContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').ImportResult> {
+    const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import${query}`, signal,
+      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && isNumber(value.unknown) && Array.isArray(value.items),
+      { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
+  }
+
+  async exportContentTransfer(model: string, input: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    let response: Response
+    try { response = await this.fetcher(`${this.#baseUrl}/management/v1/models/${encodeURIComponent(model)}/content-transfer/export${query}`, { method: 'POST', headers: { accept: '*/*', 'content-type': 'application/json' }, body: JSON.stringify(input), ...(signal ? { signal } : {}) }) }
+    catch (error) { if (signal?.aborted) throw error; throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => undefined)
+      const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
+      throw new DashboardRequestError(response.status, payload.code, payload.message)
+    }
+    const disposition = response.headers.get('content-disposition') ?? ''
+    const filename = /filename="([^"]{1,160})"/i.exec(disposition)?.[1] ?? `${model}-content.${input.format === 'xlsx' ? 'xlsx' : input.format === 'csv' ? 'csv' : 'json'}`
+    return { blob: await response.blob(), filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
+  }
+
   listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/backend/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
     const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
     if (params.locale) query.set('locale', params.locale)

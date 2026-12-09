@@ -314,6 +314,7 @@ export interface ManagementFieldSchema {
   readonly localized: boolean
   readonly required: boolean
   readonly unique: boolean
+  readonly readOnly?: true
   readonly min?: number
   readonly max?: number
   readonly step?: number
@@ -599,6 +600,8 @@ type ManagementInputMap = {
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
+  transferImport: { readonly worksheet?: string; readonly mode: 'create' | 'update' | 'upsert'; readonly mapping?: readonly { readonly column: string; readonly field: string | null }[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null' }
+  transferExport: { readonly format: 'json' | 'csv' | 'xlsx'; readonly scope: 'all' | 'filtered' | 'selected'; readonly ids?: readonly string[]; readonly locale?: string; readonly locales?: readonly string[]; readonly stage?: 'draft' | 'published'; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('./operations/types.js').TranslationFilter; readonly fields?: readonly string[]; readonly where?: import('./operations/types.js').Where; readonly sort?: readonly string[] }
 }
 export type ManagementInputName = keyof ManagementInputMap
 
@@ -874,6 +877,7 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     localized: field.localized,
     required: field.required,
     unique: field.unique,
+    ...(field.readOnly ? { readOnly: true } : {}),
     ...(field.min === undefined ? {} : { min: field.min }),
     ...(field.max === undefined ? {} : { max: field.max }),
     ...(field.step === undefined ? {} : { step: field.step }),
