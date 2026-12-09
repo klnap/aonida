@@ -31,5 +31,7 @@ export const publicationSchedulesSchemaStatements = [
   )`,
   `CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_upcoming ON cms_publication_schedule (starts_at, id) WHERE status = 'scheduled'`,
   `CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_active_end ON cms_publication_schedule (ends_at, id) WHERE status = 'active'`,
+  `CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_calendar_start ON cms_publication_schedule (starts_at, id)`,
+  `CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_calendar_end ON cms_publication_schedule (ends_at, id)`,
   `CREATE INDEX IF NOT EXISTS ix_cms_publication_schedule_history ON cms_publication_schedule (created_at DESC, id)`,
 ] as const

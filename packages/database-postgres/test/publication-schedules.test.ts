@@ -82,6 +82,12 @@ describe('PostgreSQL publication schedules', () => {
         expect((await schedules.listRange({ from, to, limit: 10 })).map(schedule => schedule.id)).toContain(id)
         expect((await schedules.listRange({ from: new Date(Date.now() + 110_000).toISOString(), to: new Date(Date.now() + 130_000).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
         expect(await schedules.listRange({ from: to, to: new Date(Date.now() + 110_000).toISOString(), limit: 10 })).toHaveLength(0)
+        const rescheduledAt = updated!.startsAt, windowEndsAt = updated!.endsAt!
+        expect((await schedules.listRange({ from: new Date(Date.parse(rescheduledAt) - 1).toISOString(), to: rescheduledAt, limit: 10 })).map(schedule => schedule.id)).not.toContain(id)
+        expect((await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(rescheduledAt) + 1).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
+        const spanning = await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(windowEndsAt) + 1).toISOString(), limit: 10 })
+        expect(spanning.filter(schedule => schedule.id === id)).toHaveLength(1)
+        expect((await schedules.listRange({ from: windowEndsAt, to: new Date(Date.parse(windowEndsAt) + 1).toISOString(), limit: 10 })).map(schedule => schedule.id)).toContain(id)
         const claimed = await schedules.claim({ id, phase: 'publish', executionId: nextExecutionId, now: new Date(Date.now() + 100_000).toISOString() })
         expect(claimed?.status).toBe('publishing')
         // A recovered invocation can reclaim its own schedule phase after a lease expires.
@@ -90,6 +96,9 @@ describe('PostgreSQL publication schedules', () => {
         const endImpactTokens = [{ locale: 'en', token: 'en-unpublish-impact' }, { locale: 'pl', token: 'pl-unpublish-impact' }]
         const active = await schedules.update({ id, expectedVersion: recovered!.version, status: 'active', endImpactTokens })
         expect(active).toMatchObject({ status: 'active', endImpactTokens })
+        const cancelled = await schedules.update({ id, expectedVersion: active!.version, status: 'cancelled' })
+        expect(cancelled).toMatchObject({ status: 'cancelled' })
+        expect((await schedules.listRange({ from: rescheduledAt, to: new Date(Date.parse(rescheduledAt) + 1).toISOString(), limit: 10 })).find(schedule => schedule.id === id)?.status).toBe('cancelled')
       } finally { await orm.close() }
     })
   })
