@@ -1,6 +1,7 @@
 import { lazy } from 'react'
 import { IconDownload as ArrowDownTray, IconBook2 as BookOpen, IconSettings as CogSixTooth, IconFileText as DocumentText, IconLibraryPhoto as Images, IconNews as Newspaper, IconLibraryPlus as SquaresPlus, IconTag as Tag, IconPackage as Package } from '@tabler/icons-react'
 import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from '@aonida/cms/dashboard'
+import { redirectsDashboardExtension } from '@aonida/cms/dashboard'
 
 const modelIcons = {
   articles: Newspaper,
@@ -23,7 +24,7 @@ const pages = [
   { id: 'workspace-guide', path: '/workspace-guide', label: 'Workspace guide', icon: BookOpen, component: WorkspaceGuide },
 ] satisfies readonly DashboardPage[]
 
-const extensions = [{
+const extensions = [redirectsDashboardExtension, {
   id: 'example',
   routes: [{ id: 'reference', label: 'modules.example.navigation.reference', component: ModuleReference }],
 }] satisfies readonly DashboardExtension[]

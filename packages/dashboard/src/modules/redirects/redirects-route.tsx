@@ -104,7 +104,7 @@ export function RedirectsRoute() {
     setBulkPending(false)
     await queryClient.invalidateQueries({ queryKey: ['dashboard', 'redirects'] })
   }
-  return <Page>
+  return <DataTable instance={instance}><Page>
     <PageHeading title={t('modules.redirects.title')} actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setScopeManagerOpen(true)}>{t('modules.redirects.scopes')}</Button><Button onClick={() => { setSelected(undefined); setOpen(true) }}>{t('modules.redirects.create')}</Button></div>} />
     <div className="mb-3 flex flex-wrap items-center gap-2">
       {scopes.length > 1 && <select aria-label={t('modules.redirects.scope')} className="h-8 rounded-md border border-border bg-background px-2 text-sm" value={scopeFilter} onChange={event => changeFilters(() => setScopeFilter(event.target.value))}><option value="all">{t('modules.redirects.allScopes')}</option>{scopes.map(scope => <option key={scope.id} value={scope.key}>{scope.name}</option>)}</select>}
@@ -122,11 +122,11 @@ export function RedirectsRoute() {
     </div>
     {scopesQuery.isError && <p role="alert" className="mb-3 text-sm text-destructive">{dashboardErrorMessage(t, scopesQuery.error)}</p>}
     {bulkResults.length > 0 && <p role="status" className="mb-3 text-sm text-muted-foreground">{t('modules.redirects.bulkOutcome', { deleted: bulkResults.filter(item => item.outcome === 'deleted').length, unknown: bulkResults.filter(item => item.outcome === 'unknown').length })}</p>}
-    <DataTable.Surface><DataTable instance={instance}><DataTable.Table emptyState={{ empty: { heading: t('modules.redirects.noRules') }, filtered: { heading: t('modules.redirects.noMatches') } }} /><DataTable.Pagination translations={{ of: t('modules.redirects.of'), results: t('modules.redirects.results'), pages: t('modules.redirects.pages'), prev: t('modules.redirects.previous'), next: t('modules.redirects.next') }} /></DataTable></DataTable.Surface>
+    <DataTable.Surface><DataTable.Table emptyState={{ empty: { heading: t('modules.redirects.noRules') }, filtered: { heading: t('modules.redirects.noMatches') } }} /><DataTable.Pagination translations={{ of: t('modules.redirects.of'), results: t('modules.redirects.results'), pages: t('modules.redirects.pages'), prev: t('modules.redirects.previous'), next: t('modules.redirects.next') }} /></DataTable.Surface>
     {(result.isError || remove.isError || toggle.isError) && <p role="alert" className="mt-3 text-sm text-destructive">{dashboardErrorMessage(t, toggle.error ?? remove.error ?? result.error)}</p>}
     <RedirectEditor key={`${selected?.id ?? (open ? 'new' : 'closed')}:${activeScope ?? ''}`} open={open} selected={selected} scopes={scopes} defaultScopeKey={activeScope ?? 'default'} onOpenChange={value => { setOpen(value); if (!value) setSelected(undefined) }} />
     <ScopeManager open={scopeManagerOpen} scopes={scopes} onOpenChange={setScopeManagerOpen} />
-  </Page>
+  </Page></DataTable>
 }
 
 function RedirectEditor({ open, selected, scopes, defaultScopeKey, onOpenChange }: { open: boolean; selected?: DashboardRedirectRule | undefined; scopes: readonly DashboardRedirectScope[]; defaultScopeKey: string; onOpenChange(value: boolean): void }) {
