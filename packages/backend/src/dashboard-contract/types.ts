@@ -22,6 +22,7 @@ export interface DashboardField {
   readonly required: boolean
   readonly trackChanges?: boolean
   readonly unique?: boolean
+  readonly readOnly?: boolean
   readonly defaultValue?: import('../types.js').JsonValue
   readonly defaultFrom?: string
   readonly label?: string

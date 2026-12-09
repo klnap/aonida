@@ -40,6 +40,8 @@ export function permissionLabel(t: TFunction<'dashboard'>, permission: Permissio
     case 'translation:generate': return t('account.tokens.permission.translate')
     case 'configuration:read': return t('account.tokens.permission.configurationRead')
     case 'configuration:write': return t('account.tokens.permission.configurationWrite')
+    case 'transfer:import': return t('account.tokens.permission.transferImport')
+    case 'transfer:export': return t('account.tokens.permission.transferExport')
   }
 }
 

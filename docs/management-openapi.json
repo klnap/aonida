@@ -3025,6 +3025,377 @@
         "x-mutates": true
       }
     },
+    "/api/admin/management/v1/models/{model}/content-transfer/inspect": {
+      "post": {
+        "operationId": "inspectContentTransfer",
+        "summary": "Inspect a bounded JSON, CSV or XLSX file without changing content.",
+        "description": "Accepts one multipart file up to 16 MiB. XLSX worksheet selection is returned for the caller to choose. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "transfer:import",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferInspectionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/models/{model}/content-transfer/validate": {
+      "post": {
+        "operationId": "validateContentTransfer",
+        "summary": "Validate a content transfer configuration without writing documents.",
+        "description": "The result reflects content and authorization state at validation time; execution revalidates native invariants. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "transfer:import",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/TransferImportInput"
+                  }
+                },
+                "required": [
+                  "file",
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferValidationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/models/{model}/content-transfer/import": {
+      "post": {
+        "operationId": "executeContentTransfer",
+        "summary": "Import documents through native document operations.",
+        "description": "Bounded synchronous import; per document native transaction, no publication, no deletion. Partial failures are reported per input item. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "transfer:import",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "config": {
+                    "$ref": "#/components/schemas/TransferImportInput"
+                  }
+                },
+                "required": [
+                  "file",
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferImportResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/models/{model}/content-transfer/export": {
+      "post": {
+        "operationId": "exportContentTransfer",
+        "summary": "Export an authoritative server-side document selection.",
+        "description": "Exports are bounded to 2,000 documents and 32 MiB. Requires both transfer:export and documents:read permissions. Credential or grant permission: transfer:export; the model must be included; the locale must be named and included.",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-permission": "transfer:export",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Model ID from GET /models."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferExportInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/models/{model}/documents/{id}": {
       "get": {
         "operationId": "getDocument",
@@ -5702,6 +6073,171 @@
         ],
         "additionalProperties": false
       },
+      "TransferInspectionResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "format": {
+            "enum": [
+              "json",
+              "csv",
+              "xlsx"
+            ]
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "worksheets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "type": "integer"
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "format",
+          "items",
+          "preview"
+        ],
+        "additionalProperties": false
+      },
+      "TransferIssue": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "item",
+          "code",
+          "severity",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "TransferValidationResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "total": {
+            "type": "integer"
+          },
+          "valid": {
+            "type": "integer"
+          },
+          "invalid": {
+            "type": "integer"
+          },
+          "warnings": {
+            "type": "integer"
+          },
+          "creates": {
+            "type": "integer"
+          },
+          "updates": {
+            "type": "integer"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferIssue"
+            }
+          },
+          "schemaFingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "total",
+          "valid",
+          "invalid",
+          "warnings",
+          "creates",
+          "updates",
+          "issues",
+          "schemaFingerprint"
+        ],
+        "additionalProperties": false
+      },
+      "TransferImportResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "total": {
+            "type": "integer"
+          },
+          "processed": {
+            "type": "integer"
+          },
+          "created": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "cancelled": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "contractVersion",
+          "total",
+          "processed",
+          "created",
+          "updated",
+          "failed",
+          "cancelled",
+          "items"
+        ],
+        "additionalProperties": false
+      },
       "LocalesResponse": {
         "type": "object",
         "properties": {
@@ -8202,7 +8738,9 @@
                 "media:delete",
                 "translation:generate",
                 "configuration:read",
-                "configuration:write"
+                "configuration:write",
+                "transfer:import",
+                "transfer:export"
               ]
             }
           },
@@ -8350,6 +8888,173 @@
         "required": [
           "ids",
           "change"
+        ],
+        "additionalProperties": false
+      },
+      "TransferImportInput": {
+        "type": "object",
+        "properties": {
+          "worksheet": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "mode": {
+            "enum": [
+              "create",
+              "update",
+              "upsert"
+            ]
+          },
+          "mapping": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "field": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "column",
+                "field"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "idColumn": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "localeColumn": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "locale": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 128
+          },
+          "matchField": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "emptyCell": {
+            "enum": [
+              "omit",
+              "empty-string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "TransferExportInput": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "enum": [
+              "json",
+              "csv",
+              "xlsx"
+            ]
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "filtered",
+              "selected"
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "maxItems": 2000,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "locale": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 128
+          },
+          "locales": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 128
+            }
+          },
+          "stage": {
+            "enum": [
+              "draft",
+              "published"
+            ]
+          },
+          "publication": {
+            "enum": [
+              "draft",
+              "published",
+              "modified"
+            ]
+          },
+          "translation": {
+            "enum": [
+              "missing",
+              "exists",
+              "published",
+              "unpublished"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "where": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "sort": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        },
+        "required": [
+          "format",
+          "scope"
         ],
         "additionalProperties": false
       }

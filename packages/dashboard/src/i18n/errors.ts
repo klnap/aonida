@@ -28,6 +28,7 @@ const messages = {
   DATABASE_MIGRATION_ERROR: 'errors.database',
   COMMENT_ACCESS_DENIED: 'errors.accessDenied',
   MUTATIONS_DISABLED: 'errors.accessDenied',
+  TRANSFER_ACCESS_DENIED: 'errors.accessDenied',
   PERSPECTIVE_READ_ONLY: 'errors.readOnly',
   OPERATION_NOT_FOUND: 'errors.notFound',
   CONCURRENCY_CONFLICT: 'errors.versionConflict',

@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -133,11 +133,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path))
+      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import)$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
-      if (contentLengthHeader !== undefined && (!/^\d+$/.test(contentLengthHeader) || Number(contentLengthHeader) > (uploadRequest ? 100 * 1024 * 1024 : 1_048_576))) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
+      const transferUpload = /\/content-transfer\/(inspect|validate|import)$/.test(path)
+      if (contentLengthHeader !== undefined && (!/^\d+$/.test(contentLengthHeader) || Number(contentLengthHeader) > (transferUpload ? 17 * 1024 * 1024 : uploadRequest ? 100 * 1024 * 1024 : 1_048_576))) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
     }
     if (origin) {
       try {
@@ -1049,6 +1050,44 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       // Same reviewed-token flow as the Dashboard: execute only accepts the token issued by its own preview.
       const result = await changeCollection(model, body as unknown as Record<string, unknown>, step === 'execute')
       return context.json({ contractVersion: 1, ...result } satisfies ManagementCollectionChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+
+  for (const action of ['inspect', 'validate', 'import'] as const) {
+    app.post(`/api/admin/management/v1/models/:model/content-transfer/${action}`, async context => {
+      try {
+        if (!runtime.transfer) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Content Transfer is not enabled.')
+        const model = requireModel(models, context.req.param('model'))
+        const form = await boundedTransferForm(context.req.raw, 17 * 1024 * 1024)
+        const file = form.get('file')
+        if (!(file instanceof File)) throw new OperationError('INVALID_OPERATION', 'Choose one transfer file.')
+        const locale = canonicalLocaleCode(context.req.query('locale'))
+        const config = action === 'inspect' ? undefined : parseTransferConfig(form.get('config'))
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const authorization = transferAuthorization(principals.getStore(), model.id, locale)
+        if (action === 'inspect') return context.json({ contractVersion: 1, ...await runtime.transfer.inspect({ bytes, filename: file.name }) })
+        const request = { bytes, filename: file.name, model: model.id, ...(config?.worksheet ? { worksheet: config.worksheet } : {}), ...(config?.mapping ? { mapping: config.mapping } : {}), ...(config?.idColumn ? { idColumn: config.idColumn } : {}), ...(config?.localeColumn ? { localeColumn: config.localeColumn } : {}), ...((config?.locale ?? locale) ? { locale: config?.locale ?? locale } : {}), mode: config!.mode, ...(config?.matchField ? { matchField: config.matchField } : {}), ...(config?.emptyCell ? { emptyCell: config.emptyCell } : {}), authorization }
+        if (action === 'validate') return context.json({ contractVersion: 1, ...await runtime.transfer.validate(request) })
+        const result = await runtime.transfer.importFile({ ...request, context: { source: 'studio', actor: principalActor(principals.getStore()!) }, signal: context.req.raw.signal })
+        return context.json({ contractVersion: 1, ...result })
+      } catch (error) { return handleError(context, error) }
+    })
+  }
+  app.post('/api/admin/management/v1/models/:model/content-transfer/export', async context => {
+    try {
+      if (!runtime.transfer) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Content Transfer is not enabled.')
+      const model = requireModel(models, context.req.param('model'))
+      const input = await managementBody(context.req.raw, 'transferExport')
+      if (input.scope === 'selected' && !input.ids?.length) throw new OperationError('INVALID_OPERATION', 'Select one or more documents for selected export.')
+      if (input.scope !== 'selected' && input.ids) throw new OperationError('INVALID_OPERATION', 'Document IDs are only valid for selected export.')
+      const locale = input.locale ?? canonicalLocaleCode(context.req.query('locale'))
+      const authorization = transferAuthorization(principals.getStore(), model.id, locale)
+      const exported = await runtime.transfer.exportFile({ model: model.id, format: input.format, ...(locale ? { locale } : {}), ...(input.locales ? { locales: input.locales } : {}), stage: input.stage ?? 'draft', ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(input.scope === 'selected' ? { ids: input.ids } : {}), ...(input.scope === 'filtered' && input.where ? { where: input.where } : {}), ...(input.scope === 'filtered' && input.publication ? { publication: input.publication } : {}), ...(input.scope === 'filtered' && input.translation ? { translation: input.translation } : {}), ...(input.sort ? { sort: input.sort } : {}), ...(input.fields ? { fields: input.fields } : {}), authorization })
+      context.header('Content-Type', exported.contentType)
+      context.header('Content-Disposition', `attachment; filename="${exported.filename}"`)
+      context.header('Cache-Control', 'private, no-store')
+      context.header('X-Aonida-Exported-Count', String(exported.count))
+      return context.body(exported.bytes.slice().buffer as ArrayBuffer)
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2238,6 +2277,7 @@ function projectField(field: CompiledField): DashboardField {
     required: field.required,
     trackChanges: field.trackChanges,
     unique: field.unique,
+    ...(field.readOnly ? { readOnly: true } : {}),
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
     ...(field.defaultFrom ? { defaultFrom: field.defaultFrom } : {}),
     ...(label === undefined ? {} : { label }),
@@ -2629,6 +2669,50 @@ function humanize(value: string): string {
   return value.replace(/[-_]+/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
 }
 
+function transferAuthorization(principal: TrustedPrincipal | undefined, model: string, defaultLocale?: string): TransferAuthorization {
+  if (!principal) throw new OperationError('TRANSFER_ACCESS_DENIED', 'An authenticated principal is required for content transfer.')
+  const check = (permission: 'documents:read' | 'documents:write', locale: string | undefined, operation: string) => {
+    const selectedLocale = locale ?? defaultLocale
+    const decision = authorizeAccess(principal, { permission, model: true, locale: 'query' }, { model, ...(selectedLocale ? { locale: selectedLocale } : {}) })
+    if (!decision.allowed) throw new OperationError('TRANSFER_ACCESS_DENIED', decision.reason)
+    if (principal.type !== 'user') {
+      const transferPermission = permission === 'documents:read' ? 'transfer:export' : 'transfer:import'
+      if (!principal.access.permissions.includes(transferPermission)) throw new OperationError('TRANSFER_ACCESS_DENIED', `The credential lacks ${transferPermission}.`)
+    }
+    void operation
+  }
+  return {
+    assertModel: input => check(input.operation === 'read' ? 'documents:read' : 'documents:write', input.locale, input.operation),
+    assertDocument: input => check(input.operation === 'read' ? 'documents:read' : 'documents:write', input.locale, input.operation),
+    assertFields: input => check(input.operation === 'read' ? 'documents:read' : 'documents:write', input.locale, input.operation),
+  }
+}
+
+async function boundedTransferForm(request: Request, maxBytes: number): Promise<FormData> {
+  const reader = request.body?.getReader()
+  if (!reader) throw new OperationError('INVALID_OPERATION', 'Transfer request body is required.')
+  const chunks: Uint8Array[] = []; let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) { await reader.cancel(); throw new PayloadTooLargeError('Transfer upload exceeds the 16 MiB limit.') }
+      chunks.push(value)
+    }
+  } finally { reader.releaseLock() }
+  const bytes = new Uint8Array(size); let offset = 0
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+  return new Request(request.url, { method: 'POST', headers: request.headers, body: bytes }).formData()
+}
+
+function parseTransferConfig(value: FormDataEntryValue | null): ReturnType<typeof validateManagementInput<'transferImport'>> {
+  if (typeof value !== 'string') throw new OperationError('INVALID_OPERATION', 'Transfer configuration is required.')
+  let parsed: unknown
+  try { parsed = JSON.parse(value) } catch { throw new OperationError('INVALID_OPERATION', 'Transfer configuration must be valid JSON.') }
+  return validateManagementInput('transferImport', parsed)
+}
+
 function handleError(context: { json: (body: unknown, status?: number) => Response }, error: unknown): Response {
   if (error instanceof PayloadTooLargeError) return context.json({ error: { code: 'REQUEST_TOO_LARGE', message: error.message } }, 413)
   if (error instanceof OperationError && error.code === 'UPLOAD_TOO_LARGE') return context.json({ error: operationErrorBody(error) }, 413)
@@ -2639,7 +2723,7 @@ function handleError(context: { json: (body: unknown, status?: number) => Respon
   const conflict = ['UNIQUE_CONFLICT', 'RELATIONSHIP_CONFLICT', 'DUPLICATE_DOCUMENT_LOCALE', 'DUPLICATE_LOCALE', 'LOCALE_IN_USE', 'DEFAULT_LOCALE_REQUIRED', 'PROJECT_NOT_INITIALIZED', 'PROJECT_ALREADY_INITIALIZED', 'SINGLETON_CONFLICT', 'CONCURRENCY_CONFLICT', 'IMPACT_CHANGED', 'REFERENCE_BUSY'].includes(error.code)
   const notFound = error.code === 'OPERATION_NOT_FOUND'
   const unavailable = error.code === 'DATABASE_CONNECTION_ERROR' || error.code === 'DATABASE_ADAPTER_ERROR' || error.code === 'TRANSLATION_UNAVAILABLE'
-  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
+  const status = error.code === 'TRANSLATION_FAILED' ? 502 : error.code === 'COMMENT_ACCESS_DENIED' || error.code === 'TRANSFER_ACCESS_DENIED' ? 403 : conflict ? 409 : notFound ? 404 : unavailable ? 503 : error.code.startsWith('DATABASE_') ? 500 : 400
   const database = error.code.startsWith('DATABASE_')
   if (status >= 500) logDashboardFailure(error.code, error)
   return context.json({ error: operationErrorBody(error, database) }, status)

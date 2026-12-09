@@ -50,6 +50,7 @@ import { Page } from '../../layouts/page.js'
 import { useTranslation } from 'react-i18next'
 import { DashboardMessageError, message, messageText } from '../../i18n/errors.js'
 import { asUsage } from '../media/media-preview.js'
+import { ContentTransferDrawer } from './content-transfer-drawer.js'
 type UI = ReactNode
 
 const collectionToolbarLayout = {
@@ -63,6 +64,24 @@ const collectionToolbarLayout = {
 
 export function translationFilter(value: unknown): TranslationFilter | undefined {
   return value === 'missing' || value === 'exists' || value === 'published' || value === 'unpublished' ? value : undefined
+}
+
+function collectionWhere(model: DashboardModel, search: SearchState): Record<string, unknown> | undefined {
+  const clauses: Record<string, unknown>[] = []
+  const term = search.q?.trim()
+  if (term && model.titleField) clauses.push({ [model.titleField]: { containsInsensitive: term } })
+  for (const [name, raw] of Object.entries(search.filters ?? {})) {
+    const field = model.fields.find(candidate => candidate.name === name)
+    if (!field) continue
+    if (field.type === 'number') {
+      const filter = readNumericCollectionFilter(raw, field)
+      if (filter) clauses.push({ [name]: { [filter.operator]: filter.value } })
+    } else if (field.type === 'text' || field.type === 'textarea') clauses.push({ [name]: { contains: raw } })
+    else if (field.type === 'checkbox' && (raw === 'true' || raw === 'false')) clauses.push({ [name]: { eq: raw === 'true' } })
+    else clauses.push({ [name]: { eq: raw } })
+  }
+  if (!clauses.length) return undefined
+  return clauses.length === 1 ? clauses[0] : { and: clauses }
 }
 
 export function CollectionRoute(): UI {
@@ -170,6 +189,7 @@ export function CollectionRoute(): UI {
         refresh={refresh} openDocument={openDocument} storageScope={storageScope} savedViewKey={savedViewKey}
         workspaceIdentity={bootstrap.data?.workspaceIdentity} actorIdentity={bootstrap.data?.recoveryIdentity}
         selectedView={search.savedView ?? ''} createAction={createAction} creating={creating}
+        transferEnabled={bootstrap.data?.dashboardModules?.includes('content-transfer') === true} transferWhere={collectionWhere(model, listSearch)} transferPublication={listSearch.publication} transferTranslation={translation}
         createChild={createChild}
         onPage={page => setSearch({ page })} onSearch={q => setSearch({ q: q || undefined })}
         onSort={sort => setSearch({ sort })} onQueryChange={setSearch} />}
@@ -277,12 +297,12 @@ function CollectionColumnsMenu({ columns, visibility, order, onVisibility, onOrd
   </DropdownMenu>
 }
 
-function CollectionTable({ allLocales, model, locale, stage, writable, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating,
+function CollectionTable({ allLocales, model, locale, stage, writable, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, transferEnabled, transferWhere, transferPublication, transferTranslation,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
   model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
   refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; storageScope?: string | undefined; savedViewKey?: string | undefined; selectedView: string; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
-  createChild(id: string): void
+  createChild(id: string): void; transferEnabled: boolean; transferWhere?: Record<string, unknown> | undefined; transferPublication?: 'draft' | 'published' | 'modified' | undefined; transferTranslation?: TranslationFilter | undefined
   onPage(page: number): void; onSearch(query: string): void; onSort(sort: string): void
   selectionKey: string; persistSelection: boolean; searchState: SearchState; navigation: CollectionNavigation; locales: readonly string[]
   localeMetadata: DashboardBootstrap['localeMetadata']
@@ -318,6 +338,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
   const restoreFocus = () => actionsTrigger.current?.focus()
   const sheet = useSpreadsheet({ model, client, open: editing, onClose: () => setEditing(false), refresh })
   const [operation, setOperation] = useState<{ mode: 'bulk' | 'replace'; initialKind?: 'trash'; scope: 'selection' | 'matching'; ids: readonly string[] }>()
+  const [transfer, setTransfer] = useState<{ open: boolean; mode: 'import' | 'export' }>({ open: false, mode: 'export' })
   const [contextRowId, setContextRowId] = useState<string>()
   const [notice, setNotice] = useState<unknown>()
   const [dragged, setDragged] = useState<string>()
@@ -697,7 +718,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     ...collectionSortFields(model.fields),
   ].filter(field => !visibleSorts.has(field.id))
   const sortingByOtherField = otherSorts.some(field => field.id === sorting.id)
-  const hasCollectionActions = canEditCells || canReplace || showTrash || writable && model.manualOrderField || workspaceActions.length > 0 || otherSorts.length > 0
+  const hasCollectionActions = canEditCells || canReplace || showTrash || writable && model.manualOrderField || workspaceActions.length > 0 || otherSorts.length > 0 || transferEnabled
   const titleActions = hasCollectionActions && <DropdownMenu>
     <DropdownMenu.Trigger asChild>
       <IconButton ref={actionsTrigger} type="button" size="icon-sm" variant="ghost" aria-label={t('collections.actions.collection')}>
@@ -706,6 +727,10 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     </DropdownMenu.Trigger>
     <DropdownMenu.Content align="start" className="p-1.5 overflow-y-auto [&_[role^=menuitem]]:min-h-9 [&>[role=group]+[role=group]]:mt-2 [&_[role=separator]]:-mx-1.5 [&_[role=separator]]:my-1.5" onCloseAutoFocus={event => { if (editing) event.preventDefault() }}>
       <WorkspaceMenuItems actions={[...workspaceActions, ...(canEditCells ? [editCells!] : []), ...(canReplace ? [replaceMatching!] : [])]} disabled={actionBlocked} />
+      {transferEnabled && <><DropdownMenu.Separator />
+        {writable && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'import' })}>{t('collections.transfer.importTitle')}</DropdownMenu.Item>}
+        <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'export' })}>{t('collections.transfer.exportTitle')}</DropdownMenu.Item>
+      </>}
       {writable && model.manualOrderField && <DropdownMenu.Item disabled={actionBlocked}
         onSelect={() => onSort(manual ? '-updatedAt' : model.manualOrderField!)}>
         <BarsThree className="me-2 shrink-0" aria-hidden="true" /> {manual ? t('collections.actions.sortUpdated') : t('collections.actions.manualOrder')}
@@ -838,6 +863,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     {operation && <CollectionOperations model={model} client={client} mode={operation.mode} initialKind={operation.initialKind} ids={operation.ids} scope={operation.scope} locales={locales}
       activeLocale={allLocales ? undefined : locale} localeMetadata={localeMetadata}
       onClose={() => setOperation(undefined)} onResults={finish} openDocument={openDocument} restoreFocus={restoreFocus} />}
+    {transferEnabled && <ContentTransferDrawer client={client} model={model} stage={stage} allLocales={allLocales} ids={selectedIds} locales={locales} {...(!allLocales && locale ? { locale } : {})} where={transferWhere} publication={transferPublication} translation={transferTranslation} open={transfer.open} mode={transfer.mode} onOpenChange={open => setTransfer(current => ({ ...current, open }))} onImported={() => { void queryClient.invalidateQueries({ queryKey: ['dashboard', 'collection', model.id] }) }} />}
   </>
 }
 

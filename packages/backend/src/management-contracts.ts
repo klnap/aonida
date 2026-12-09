@@ -48,5 +48,16 @@ export const managementInputSchemas = {
   configurationPlan: { type: 'object', properties: { configuration: { type: 'object', additionalProperties: true } }, required: ['configuration'], additionalProperties: false },
   configurationApply: { type: 'object', properties: { plan: { type: 'object', additionalProperties: true } }, required: ['plan'], additionalProperties: false },
   collectionChange: { type: 'object', properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: { type: 'string', maxLength: 64 } }, change: { type: 'object', additionalProperties: true }, token: { type: 'string', maxLength: 512 }, confirmShared: { type: 'boolean' } }, required: ['ids', 'change'], additionalProperties: false },
+  transferImport: { type: 'object', properties: {
+    worksheet: { type: 'string', maxLength: 128 }, mode: { enum: ['create', 'update', 'upsert'] },
+    mapping: { type: 'array', maxItems: 200, items: { type: 'object', properties: { column: { type: 'string', minLength: 1, maxLength: 256 }, field: { anyOf: [{ type: 'string', minLength: 1, maxLength: 256 }, { type: 'null' }] } }, required: ['column', 'field'], additionalProperties: false } },
+    idColumn: { type: 'string', maxLength: 256 }, localeColumn: { type: 'string', maxLength: 256 }, locale: localeCodeSchema, matchField: { type: 'string', maxLength: 256 }, emptyCell: { enum: ['omit', 'empty-string', 'null'] },
+  }, required: ['mode'], additionalProperties: false },
+  transferExport: { type: 'object', properties: {
+    format: { enum: ['json', 'csv', 'xlsx'] }, scope: { enum: ['all', 'filtered', 'selected'] },
+    ids: { type: 'array', maxItems: 2000, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    locale: localeCodeSchema, locales: { type: 'array', maxItems: 50, uniqueItems: true, items: localeCodeSchema }, stage: { enum: ['draft', 'published'] }, publication: { enum: ['draft', 'published', 'modified'] }, translation: { enum: ['missing', 'exists', 'published', 'unpublished'] },
+    fields: { type: 'array', maxItems: 200, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 256 } }, where: { type: 'object', additionalProperties: true }, sort: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 128 } },
+  }, required: ['format', 'scope'], additionalProperties: false },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, unknown>>>>
 

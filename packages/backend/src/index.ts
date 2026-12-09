@@ -15,7 +15,7 @@ import { createContentSearch } from './search.js'
 import type { ContentSearchInput, ContentSearchResult } from './search.js'
 import { createContentAPI } from './content/index.js'
 import type { ContentAPI } from './content/index.js'
-import { backfillLegacyLocalization, createProjectAPI } from './localization.js'
+import { backfillLegacyLocalization, createProjectAPI, effectiveModelLocales } from './localization.js'
 import { createConfigurationAPI } from './configuration.js'
 import { createTranslationAPI } from './translation.js'
 import { checkReadiness, collectDiagnostics } from './health.js'
@@ -235,7 +235,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     api,
     project,
     translation: createTranslationAPI({ config: config.translation, schema, project, api }),
-    ...(orderedModules.some(module => module.id === 'content-transfer') ? { transfer: createContentTransferAPI(api, schema) } : {}),
+    ...(orderedModules.some(module => module.id === 'content-transfer') ? { transfer: createContentTransferAPI(api, schema, { richText, locales: async model => effectiveModelLocales(model, await project.get()), validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }) } : {}),
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
     media,

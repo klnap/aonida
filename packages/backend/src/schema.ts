@@ -23,6 +23,7 @@ export interface CompiledField {
   readonly localized: boolean
   readonly required: boolean
   readonly unique: boolean
+  readonly readOnly?: boolean
   readonly trackChanges: boolean
   readonly content?: import('./types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
@@ -344,6 +345,7 @@ function compileField(
     localized,
     required: field.required === true,
     unique: field.unique === true,
+    ...(field.admin?.readOnly === true ? { readOnly: true } : {}),
     trackChanges: field.trackChanges !== false,
     ...(field.content !== undefined ? { content: {
       ...field.content,

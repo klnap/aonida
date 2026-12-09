@@ -37,6 +37,10 @@ const schemas: Record<string, Schema> = {
   OutboxStatusResponse: envelope({ outbox: obj({ pending: ref('BoundedCount'), claimed: ref('BoundedCount'), accepted: ref('BoundedCount'), skipped: ref('BoundedCount'), rejected: ref('BoundedCount'), exhausted: ref('BoundedCount'), oldestDueSeconds: { type: ['integer', 'null'] } }) }),
   OutboxFailuresResponse: envelope({ failures: list(obj({ eventId: str, target: str, status: { enum: ['rejected', 'exhausted'] }, attempts: int, eventType: { type: ['string', 'null'] }, subject: { type: ['string', 'null'] }, lastOutcome: { type: ['string', 'null'] }, lastErrorCode: { type: ['string', 'null'] }, lastHttpStatus: { type: ['integer', 'null'] }, finishedAt: { type: ['string', 'null'] } })), page: int, limit: int, hasMore: bool }),
   OutboxRetryResponse: envelope({ retried: { const: true }, eventId: str, target: str }),
+  TransferInspectionResponse: envelope({ format: { enum: ['json', 'csv', 'xlsx'] }, headers: list(str), worksheets: list(str), items: int, preview: list({ type: 'object', additionalProperties: true }) }, ['contractVersion', 'format', 'items', 'preview']),
+  TransferIssue: obj({ item: int, path: str, code: str, severity: { enum: ['error', 'warning'] }, message: str }, ['item', 'code', 'severity', 'message']),
+  TransferValidationResponse: envelope({ total: int, valid: int, invalid: int, warnings: int, creates: int, updates: int, issues: list(ref('TransferIssue')), schemaFingerprint: str }),
+  TransferImportResponse: envelope({ total: int, processed: int, created: int, updated: int, failed: int, cancelled: bool, items: list({ type: 'object', additionalProperties: true }) }),
   LocalesResponse: envelope({ defaultLocale: str, locales: list(ref('ContentLocale')) }, ['contractVersion', 'locales']),
   LocaleResponse: envelope({ locale: ref('ContentLocale') }),
   LocaleDeleteResponse: envelope({ deleted: str }),
@@ -120,6 +124,10 @@ export function managementOpenApi(): Record<string, unknown> {
     for (const parameter of operation.query ?? []) parameters.push({ name: parameter.name, in: 'query', required: parameter.required === true, schema: parameter.schema, ...(parameter.description ? { description: parameter.description } : {}) })
     const upload = operation.id === 'uploadMediaFile'
     const status = String(operation.status ?? 200)
+    const requestBody = operation.multipartBody
+      ? { required: true, content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' }, ...(operation.input ? { config: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } : {}) }, required: ['file', ...(operation.input ? ['config'] : [])], additionalProperties: false } } } }
+      : operation.input ? { required: true, content: { 'application/json': { schema: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } } }
+      : upload ? { required: true, content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } : undefined
     const content = operation.response === 'binary'
       ? { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } }
       : { 'application/json': { schema: ref(operation.response) } }
@@ -134,8 +142,7 @@ export function managementOpenApi(): Record<string, unknown> {
         'x-permission': operation.access.permission,
         tags: [operation.path.split('/')[1] ?? 'project'],
         ...(parameters.length ? { parameters } : {}),
-        ...(operation.input ? { requestBody: { required: true, content: { 'application/json': { schema: ref(`${operation.input[0]!.toUpperCase()}${operation.input.slice(1)}Input`) } } } }
-          : upload ? { requestBody: { required: true, content: { '*/*': { schema: { type: 'string', contentEncoding: 'binary' } } } } } : {}),
+        ...(requestBody ? { requestBody } : {}),
         responses: {
           [status]: { description: 'Success.', content },
           ...(operation.id === 'downloadMediaFile' ? { 206: { description: 'Partial content for a Range request.', content }, 416: { description: 'Range not satisfiable.' } } : {}),
