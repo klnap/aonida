@@ -74,6 +74,17 @@ describe('native record access', () => {
     const deleteApi = createLocalAPI(deleteDeniedSchema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
     await expect(deleteApi.delete({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     expect(data).toEqual({ owner: 'alice', status: 'review' })
+
+    const trashedAt = '2025-01-02T00:00:00.000Z'
+    const restoreModel = { ...model, access: { ...model.access, restore: false } }
+    const restoreConnection = { integrity: {
+      async lock() {},
+      async listTrash() { return { entries: [{ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt }], total: 1 } },
+      async readTrashed() { return { id: 'doc_01arz3ndektsv4rrffq69g5fav', working: { ...stored(), data }, locales: [] } },
+    } }
+    const restoreDatabase = { documents: restoreConnection, transaction: async (run: (connection: typeof restoreConnection) => Promise<unknown>) => run(restoreConnection) } as unknown as DatabaseAdapter
+    const restoreApi = createLocalAPI({ version: 1, models: [restoreModel] }, [], restoreDatabase, undefined, undefined, fields(), undefined, {} as EmailService).api
+    await expect(restoreApi.restoreTrash({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
   })
 
   it('passes record conditions to the database before pagination and count', async () => {

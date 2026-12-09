@@ -458,7 +458,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (input.explicitOnly && !hasLocalizedContent(model.fields, split.locale)) {
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
     }
-    requireRecordAccess(model, 'create', input.context, undefined, split.locale, locale, 'draft', true)
+    requireRecordAccess(model, 'create', input.context, undefined, { ...parent.data, ...split.document, ...split.locale }, locale, 'draft', true)
     await connection.createLocalizedDocument({ model: model.id, parentId: input.id, id: createLocalizedDocumentId(), locale, data: split.locale })
     await hierarchyFor(model, connection)?.place({ model: model.id, id: input.id, parentId: null, locale })
     const result = await connection.getDocumentWithLocale({ model: model.id, id: input.id, locale })
@@ -1745,6 +1745,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
+    requireRecordAccess(model, 'restore', input.context, snapshot.working.data)
     assertImpact(await previewImpact({ ...identity, operation: 'restore' }, db), input.impactToken)
     const issues = await restorationIssues(db, model, snapshot, true)
     if (issues.length) throw new OperationError('RELATIONSHIP_CONFLICT', issues[0]!.message, { issues })
