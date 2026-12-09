@@ -76,6 +76,7 @@ import type { WorkspaceDestination, WorkspaceNavigationEntry } from '../core/wor
 import { workspacePreferenceScope } from '../core/workspace/workspace-preferences.js'
 import { AccountSettings } from '../modules/account/account-settings.js'
 import { AccessManagement } from '../modules/access/access-management.js'
+import { TeamsManagement } from '../modules/access/teams-management.js'
 import { AuthenticationFlow } from '../modules/authentication/authentication-screens.js'
 import { OAuthConsent } from '../modules/authentication/oauth-consent.js'
 import { LocalesSettings } from '../modules/localization/locales-settings.js'
@@ -259,6 +260,7 @@ const noModelIcons: Readonly<Record<string, DashboardActionIcon>> = {}
 const noPages: readonly DashboardPage[] = []
 const accountPage: DashboardPage = { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', icon: dashboardIcons.navigation.account, component: AccountSettings }
 const accessPage: DashboardPage = { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement }
+const teamsPage: DashboardPage = { id: 'access-teams', path: '/settings/access/teams', label: 'Teams', labelKey: 'settings.teams.title', icon: dashboardIcons.navigation.account, component: TeamsManagement, settings: { group: 'access', order: 20 } }
 const settingsPage: DashboardPage = {
   id: 'settings-locales', path: dashboardRoutes.settings, label: 'Localization', labelKey: 'settings.locales.title',
   icon: dashboardIcons.localization.language, component: LocalesSettings, settings: { group: 'general' },
@@ -323,8 +325,8 @@ function DashboardBootstrapView({ instance, documentLanguage }: { instance: i18n
   const configuration = useContext(DashboardConfigurationContext)
   const models = bootstrap.data?.models
   const pages = useMemo(() => bootstrap.data?.administrator === false
-    ? [accountPage]
-    : [...configuration.pages, settingsPage, accountPage, accessPage], [bootstrap.data?.administrator, configuration.pages])
+    ? [accountPage, ...(bootstrap.data.permissions?.includes('teams:read') ? [teamsPage] : [])]
+    : [...configuration.pages, settingsPage, accountPage, accessPage, teamsPage], [bootstrap.data?.administrator, bootstrap.data?.permissions, configuration.pages])
   const registry = useMemo(() => models ? compileDashboardNavigation({
     models, extensions, pages, home: configuration.home, navigation: configuration.navigation,
   }) : null, [models, extensions, pages, configuration.home, configuration.navigation])

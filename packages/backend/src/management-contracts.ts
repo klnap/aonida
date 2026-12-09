@@ -99,6 +99,16 @@ export const managementInputSchemas = {
     profile: { type: 'object', additionalProperties: true },
   }, required: ['expectedVersion', 'firstName', 'lastName', 'profile'], additionalProperties: false },
   userStatus: { type: 'object', properties: { expectedVersion: expectedVersionSchema, status: { enum: ['active', 'inactive'] } }, required: ['expectedVersion', 'status'], additionalProperties: false },
+  teamCreate: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 1000 } }, required: ['name'], additionalProperties: false },
+  teamUpdate: { type: 'object', properties: { name: { type: 'string', minLength: 1, maxLength: 120 }, description: { type: 'string', maxLength: 1000 }, expectedVersion: expectedVersionSchema }, required: ['name', 'description', 'expectedVersion'], additionalProperties: false },
+  teamMembershipChange: { type: 'object', properties: {
+    addUserIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeUserIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['addUserIds', 'removeUserIds'], additionalProperties: false },
+  userTeamMembershipChange: { type: 'object', properties: {
+    addTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['addTeamIds', 'removeTeamIds'], additionalProperties: false },
   invitationCreate: { type: 'object', properties: { email: { type: 'string', minLength: 3, maxLength: 254 }, roleIds: { type: 'array', minItems: 1, maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, expiresInDays: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['email', 'roleIds', 'expiresInDays'], additionalProperties: false },
   invitationAccept: { type: 'object', properties: { token: { type: 'string', pattern: '^[a-f0-9]{64}$' }, firstName: { type: 'string', minLength: 1, maxLength: 120 }, lastName: { type: 'string', minLength: 1, maxLength: 120 }, password: { type: 'string', minLength: 15, maxLength: 128 } }, required: ['token', 'firstName', 'lastName', 'password'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {

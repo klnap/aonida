@@ -9,8 +9,9 @@ import { Input } from '../../components/ui/input.js'
 import { Textarea } from '../../components/ui/textarea.js'
 import { createDataTableColumnHelper, DataTable, useDataTable } from '../../components/data-table.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
+import { Drawer } from '../../components/ui/drawer.js'
 import { Page, Section } from '../../layouts/page.js'
-import { useDashboardClient } from '../../core/api/dashboard-queries.js'
+import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 
 const pageSize = 20
 
@@ -59,7 +60,7 @@ export function AccessManagement() {
     } }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
   ], [t, selectedRoles, roles.data, pending, client])
   const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
 
@@ -95,6 +96,58 @@ export function AccessManagement() {
       </Page.Body>
     </Page>
   </div>
+}
+
+function UserTeams({ userId }: { userId: string }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const queryClient = useQueryClient()
+  const bootstrap = useBootstrap().data
+  const canRead = bootstrap?.permissions?.includes('teams:read') === true
+  const canWrite = bootstrap?.permissions?.includes('teams:write') === true
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedAdds, setSelectedAdds] = useState<Set<string>>(new Set())
+  const [selectedRemoves, setSelectedRemoves] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const teams = useQuery({ queryKey: ['dashboard', 'access', 'user-teams', userId, search, page], enabled: open && canRead, queryFn: () => client.listAccessUserTeams(userId, { ...(search ? { query: search } : {}), page, limit: 50 }) })
+  const candidates = useQuery({ queryKey: ['dashboard', 'access', 'teams', 'candidate', search], enabled: open && canWrite, queryFn: () => client.listAccessTeams({ ...(search ? { query: search } : {}), page: 1, limit: 100 }) })
+  const assigned = new Set((teams.data?.teams ?? []).map(team => team.id))
+  async function save() {
+    if (busy || !canWrite || selectedAdds.size + selectedRemoves.size === 0) return
+    setBusy(true); setError(false)
+    try {
+      await client.changeAccessUserTeams(userId, { addTeamIds: [...selectedAdds], removeTeamIds: [...selectedRemoves] })
+      setSelectedAdds(new Set()); setSelectedRemoves(new Set())
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'user-teams', userId] }), queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'teams'] })])
+    } catch { setError(true) } finally { setBusy(false) }
+  }
+  return <>
+    {canRead && <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>{t('settings.teams.userButton')}</Button>}
+    <Drawer.Root open={open} onOpenChange={setOpen}>
+      <Drawer.Content className="w-full sm:w-[min(90vw,36rem)]">
+        <Drawer.Header><Drawer.Title>{t('settings.teams.userTitle')}</Drawer.Title><Drawer.Description>{t('settings.teams.userDescription')}</Drawer.Description></Drawer.Header>
+        <Drawer.Body className="grid content-start gap-4">
+          <form className="flex gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}><Input aria-label={t('settings.teams.search')} value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /><Button size="sm" type="submit" variant="secondary">{t('access.searchAction')}</Button></form>
+          {teams.isError || candidates.isError ? <Alert variant="destructive">{t('settings.teams.loadFailed')}</Alert> : <>
+            <section className="grid gap-2"><h3 className="text-xs font-semibold text-foreground">{t('settings.teams.assigned')}</h3>
+              <ul className="grid gap-1">{(teams.data?.teams ?? []).map(team => <li key={team.id} className="flex items-center gap-2 rounded border border-border px-2 py-1.5 text-xs"><span className="min-w-0 flex-1 truncate">{team.name}</span><span className="text-muted-foreground">{t('settings.teams.memberCount', { count: team.memberCount })}</span>{canWrite && <label className="flex items-center gap-1"><input type="checkbox" disabled={busy} checked={selectedRemoves.has(team.id)} onChange={event => setSelectedRemoves(current => { const next = new Set(current); if (event.target.checked) next.add(team.id); else next.delete(team.id); return next })} />{t('settings.teams.remove')}</label>}</li>)}</ul>
+              {teams.data?.teams.length === 0 && <p className="text-xs text-muted-foreground">{t('settings.teams.noAssigned')}</p>}
+              {teams.data && teams.data.total > 50 && <div className="flex items-center justify-between text-xs"><span>{t('access.results', { count: teams.data.total, page, pages: Math.ceil(teams.data.total / 50) })}</span><div className="flex gap-1"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= Math.ceil(teams.data.total / 50)} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
+            </section>
+            {canWrite && <section className="grid gap-2 border-t border-border pt-3"><h3 className="text-xs font-semibold text-foreground">{t('settings.teams.addTeams')}</h3><ul className="grid max-h-52 gap-1 overflow-y-auto">
+              {(candidates.data?.teams ?? []).filter(team => !assigned.has(team.id)).map(team => <li key={team.id}><label className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-muted"><input type="checkbox" disabled={busy} checked={selectedAdds.has(team.id)} onChange={event => setSelectedAdds(current => { const next = new Set(current); if (event.target.checked) next.add(team.id); else next.delete(team.id); return next })} /><span className="min-w-0 flex-1 truncate">{team.name}</span><span className="text-muted-foreground">{t('settings.teams.memberCount', { count: team.memberCount })}</span></label></li>)}
+            </ul></section>}
+          </>}
+          {error && <Alert variant="destructive">{t('settings.teams.saveFailed')}</Alert>}
+        </Drawer.Body>
+        <Drawer.Footer><Drawer.Close render={<Button type="button" variant="secondary" />}>{t('common.actions.close')}</Drawer.Close>{canWrite && <Button type="button" disabled={busy || selectedAdds.size + selectedRemoves.size === 0} loading={busy} onClick={() => void save()}>{t('settings.teams.saveMemberships', { count: selectedAdds.size + selectedRemoves.size })}</Button>}</Drawer.Footer>
+      </Drawer.Content>
+    </Drawer.Root>
+  </>
 }
 
 function UserDetails({ user, fields }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; owner: boolean; version: number }; fields: readonly DashboardField[] }) {
@@ -156,6 +209,7 @@ function ProfileFieldList({ fields, value, disabled, onChange }: { fields: reado
 }
 
 function JsonProfileField({ field, value, disabled, onChange }: { field: DashboardField; value: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
+  const { t } = useTranslation('dashboard')
   const [draft, setDraft] = useState(() => field.type === 'textarea' ? (typeof value === 'string' ? value : '') : value === undefined ? '' : JSON.stringify(value, null, 2))
   const [invalid, setInvalid] = useState(false)
   const label = field.label ?? field.name
@@ -167,7 +221,7 @@ function JsonProfileField({ field, value, disabled, onChange }: { field: Dashboa
         if (field.type === 'textarea') { setInvalid(false); onChange(next); return }
         try { onChange(JSON.parse(next) as unknown); setInvalid(false) } catch { setInvalid(true) }
       }} />
-    {invalid && <span className="text-destructive">Enter valid JSON.</span>}
+    {invalid && <span className="text-destructive">{t('access.invalidJson')}</span>}
   </label>
 }
 

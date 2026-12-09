@@ -349,6 +349,37 @@ export interface AccessRoleMember {
   readonly email: string
 }
 
+export interface AccessTeamRecord {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly memberCount: number
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface AccessTeamMember {
+  readonly userId: string
+  readonly name: string
+  readonly email: string
+  readonly status: 'active' | 'inactive'
+}
+
+export interface AccessTeamListQuery {
+  readonly query?: string
+  readonly page: number
+  readonly limit: number
+}
+
+export interface AccessTeamMemberListQuery extends AccessTeamListQuery { readonly teamId: string }
+export interface AccessUserTeamListQuery extends AccessTeamListQuery { readonly userId: string }
+
+export interface AccessTeamListResult { readonly teams: readonly AccessTeamRecord[]; readonly total: number }
+export interface AccessTeamMemberListResult { readonly members: readonly AccessTeamMember[]; readonly total: number }
+
+export type AccessTeamMembershipResult = 'updated' | 'team-not-found' | 'user-not-found'
+
 export interface AccessUserState {
   readonly userId: string
   readonly status: 'active' | 'inactive'
@@ -417,6 +448,15 @@ export interface AccessControlDatabaseOperations {
   updateOwnUserProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }): Promise<AccessUserRecord | 'conflict' | 'not-found'>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
   replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
+  listTeams(query: AccessTeamListQuery): Promise<AccessTeamListResult>
+  createTeam(input: { readonly id: string; readonly name: string; readonly description: string }): Promise<AccessTeamRecord>
+  updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description: string }): Promise<AccessTeamRecord | 'conflict' | 'not-found'>
+  deleteTeam(id: string): Promise<'deleted' | 'not-found'>
+  listTeamMembers(query: AccessTeamMemberListQuery): Promise<AccessTeamMemberListResult>
+  listTeamCandidates(input: { readonly query?: string; readonly limit: number }): Promise<readonly AccessTeamMember[]>
+  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }): Promise<AccessTeamMembershipResult>
+  listUserTeams(query: AccessUserTeamListQuery): Promise<AccessTeamListResult | 'user-not-found'>
+  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }): Promise<AccessTeamMembershipResult>
 }
 
 export interface MigrationStatus {

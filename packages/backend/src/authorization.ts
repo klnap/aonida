@@ -10,6 +10,7 @@ export const permissions = [
   'publication:publish', 'publication:unpublish', 'revisions:read', 'revisions:restore',
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
   'translation:generate', 'configuration:read', 'configuration:write', 'content:read', 'content:draft',
+  'teams:read', 'teams:write',
 ] as const
 export type Permission = typeof permissions[number]
 

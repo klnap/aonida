@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, HumanPrincipal, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import type { AccessDecision, HumanPrincipal, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -400,6 +400,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const rule = matched.operation.access
     if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
+    if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAccessUserTeams' ||
+      matched.operation.id === 'createAccessTeam' || matched.operation.id === 'updateAccessTeam' || matched.operation.id === 'deleteAccessTeam' ||
+      matched.operation.id === 'changeAccessTeamMembers' || matched.operation.id === 'changeAccessUserTeams') {
+      return authorizeHumanPermissions(principal, [rule.permission])
+    }
     if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
       matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
       return authorizeHumanPermissions(principal, [rule.permission])
@@ -850,6 +855,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const schema = projectSchema(runtime.schema, project)
     return context.json({ ...schema, ...(administrator ? {} : { models: roleModels ?? [] }), project, projectInitialized: project.initialized,
       authentication: authenticationState, administrator, dashboardI18n,
+      permissions: administrator ? runtime.permissions.all().map(permission => permission.id) : principal.permissions,
       ...(administrator ? { dashboardSearch: canSearchDashboard(), dashboardEditorialFeed: Boolean(editorialFeed) } : {}),
       ...(administrator && queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(administrator && (originPolicy || !production) ? {
       workspaceIdentity: principal.id, dashboardModules: runtime.modules.ordered.map(module => module.id),
@@ -932,6 +938,78 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         return { ...user, roles: effective?.roles ?? [], permissions: effective?.permissions ?? [] }
       }))
       return context.json({ contractVersion: 1, users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listTeams({ ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/access/teams', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamCreate')
+      const team = await runtime.accessManagement.createTeam(input)
+      return context.json({ contractVersion: 1, team } satisfies ManagementAccessTeamResponse, 201)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamUpdate')
+      const team = await runtime.accessManagement.updateTeam({ ...input, id: context.req.param('id') })
+      return context.json({ contractVersion: 1, team } satisfies ManagementAccessTeamResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.delete('/api/admin/management/v1/access/teams/:id', async context => {
+    try {
+      const id = context.req.param('id')
+      await runtime.accessManagement.deleteTeam(id)
+      return context.json({ contractVersion: 1, deleted: true, id } satisfies ManagementAccessTeamDeleteResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/teams/:id/members', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listTeamMembers({ teamId: context.req.param('id'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamMembersResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/teams/:id/members', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'teamMembershipChange')
+      const teamId = context.req.param('id')
+      await runtime.accessManagement.changeTeamMembers({ teamId, ...input })
+      return context.json({ contractVersion: 1, teamId, updated: true } satisfies ManagementAccessTeamMembersChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/team-users', async context => {
+    try {
+      const query = context.req.query('q')
+      const limit = parseInteger(context.req.query('limit') ?? null, 50, 'limit')
+      const users = await runtime.accessManagement.listTeamCandidates({ ...(query ? { query } : {}), limit })
+      return context.json({ contractVersion: 1, users } satisfies ManagementAccessTeamCandidatesResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/access/users/:userId/teams', async context => {
+    try {
+      const page = parseInteger(context.req.query('page') ?? null, 1, 'page')
+      const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
+      const query = context.req.query('q')
+      const result = await runtime.accessManagement.listUserTeams({ userId: context.req.param('userId'), ...(query ? { query } : {}), page, limit })
+      return context.json({ contractVersion: 1, ...result, page, limit } satisfies ManagementAccessTeamListResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/:userId/teams', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'userTeamMembershipChange')
+      const userId = context.req.param('userId')
+      await runtime.accessManagement.changeUserTeams({ userId, ...input })
+      return context.json({ contractVersion: 1, userId, updated: true } satisfies ManagementAccessUserTeamsChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/invitations', async context => {

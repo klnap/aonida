@@ -99,6 +99,8 @@ export interface DashboardBootstrap {
   readonly authentication?: AuthenticationState
   /** True only when the authenticated human has the protected Owner grant. */
   readonly administrator?: boolean
+  /** Current native grants for this human, used only to present permission-gated Dashboard destinations. */
+  readonly permissions?: readonly string[]
   readonly dashboardSearch?: boolean
   readonly dashboardEditorialFeed?: boolean
   readonly queryPlayground?: boolean

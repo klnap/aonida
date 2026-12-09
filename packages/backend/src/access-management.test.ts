@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AccessControlDatabaseOperations, DatabaseAdapter } from './database/types.js'
 import { createAccessManagementAPI } from './access-management.js'
+import { matchManagementOperation } from './management-operations.js'
 import { PermissionRegistry } from './permissions.js'
 
 const roles = [
@@ -35,6 +36,15 @@ const store = {
     return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: id === 'owner' ? [] : roles }
   },
   async replaceUserRoles() { return 'updated' as const },
+  async listTeams() { return { teams: [], total: 0 } },
+  async createTeam(input: { id: string; name: string; description: string }) { return { ...input, memberCount: 0, version: 1, createdAt: '', updatedAt: '' } },
+  async updateTeam() { return 'not-found' as const },
+  async deleteTeam() { return 'not-found' as const },
+  async listTeamMembers() { return { members: [], total: 0 } },
+  async listTeamCandidates() { return [] },
+  async changeTeamMembers() { return 'updated' as const },
+  async listUserTeams() { return 'user-not-found' as const },
+  async changeUserTeams() { return 'updated' as const },
 } satisfies AccessControlDatabaseOperations
 
 describe('native access management', () => {
@@ -71,5 +81,32 @@ describe('native access management', () => {
     expect(updated.owner).toBe(true)
     await expect(api.updateOwnProfile({ userId: 'editor', actorId: 'owner', expectedVersion: 1, firstName: 'Other', lastName: 'User', profile: {} })).rejects.toThrow('only update their own profile')
     await expect(api.updateOwnProfile({ userId: 'inactive', actorId: 'inactive', expectedVersion: 1, firstName: 'Inactive', lastName: 'User', profile: {} })).rejects.toThrow('No active account')
+  })
+
+  test('teams are registered capabilities and team management validates input without touching roles', async () => {
+    expect(api.permissions.get('teams:read')).toMatchObject({ resource: 'teams', action: 'read', group: 'access' })
+    expect(api.permissions.get('teams:write')).toMatchObject({ resource: 'teams', action: 'write', group: 'access' })
+    expect(await api.listTeams({ page: 1, limit: 10 })).toEqual({ teams: [], total: 0 })
+    expect(await api.createTeam({ name: '  Editorial  ' })).toMatchObject({ name: 'Editorial', description: '', memberCount: 0 })
+    await expect(api.createTeam({ name: '  ' })).rejects.toThrow('Team names must contain')
+    await expect(api.changeTeamMembers({ teamId: 'team-one', addUserIds: ['user-one'], removeUserIds: ['user-one'] })).rejects.toThrow('without duplicates')
+    expect((await api.resolveUser('editor'))?.roles.map(role => role.id)).toEqual(['editor', 'publisher'])
+  })
+
+  test('every team Management route has the intended server-side permission classification', () => {
+    const routes = [
+      ['GET', '/api/admin/management/v1/access/teams', 'teams:read'],
+      ['POST', '/api/admin/management/v1/access/teams', 'teams:write'],
+      ['PUT', '/api/admin/management/v1/access/teams/team-id', 'teams:write'],
+      ['DELETE', '/api/admin/management/v1/access/teams/team-id', 'teams:write'],
+      ['GET', '/api/admin/management/v1/access/teams/team-id/members', 'teams:read'],
+      ['PUT', '/api/admin/management/v1/access/teams/team-id/members', 'teams:write'],
+      ['GET', '/api/admin/management/v1/access/team-users', 'teams:write'],
+      ['GET', '/api/admin/management/v1/access/users/user-id/teams', 'teams:read'],
+      ['PUT', '/api/admin/management/v1/access/users/user-id/teams', 'teams:write'],
+    ] as const
+    for (const [method, path, permission] of routes) {
+      expect(matchManagementOperation(method, path)?.operation.access.permission).toBe(permission)
+    }
   })
 })

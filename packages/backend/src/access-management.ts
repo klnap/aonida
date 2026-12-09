@@ -1,4 +1,4 @@
-import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
+import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
@@ -41,6 +41,15 @@ export interface AccessManagementAPI {
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
+  listTeams(query: AccessTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  createTeam(input: { readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
+  updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
+  deleteTeam(id: string): Promise<void>
+  listTeamMembers(query: AccessTeamMemberListQuery): Promise<{ readonly members: readonly AccessTeamMember[]; readonly total: number }>
+  listTeamCandidates(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly AccessTeamMember[]>
+  changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }): Promise<void>
+  listUserTeams(query: AccessUserTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
+  changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }): Promise<void>
 }
 
 /**
@@ -232,7 +241,86 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
       if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner role assignments cannot be replaced.')
     },
+    listTeams(query) {
+      const { page = 1, limit = 20 } = query
+      validateTeamList(page, limit, query.query)
+      return requireStore().listTeams({ ...query, page, limit })
+    },
+    async createTeam(input) {
+      const value = validateTeam(input)
+      try { return await requireStore().createTeam({ id: crypto.randomUUID(), ...value }) }
+      catch (error) { if (isUniqueViolation(error)) throw new OperationError('INVALID_OPERATION', 'A team with this name already exists.'); throw error }
+    },
+    async updateTeam(input) {
+      if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
+      const value = validateTeam(input)
+      let result: Awaited<ReturnType<NonNullable<DatabaseAdapter['accessControl']>['updateTeam']>>
+      try { result = await requireStore().updateTeam({ ...input, ...value }) }
+      catch (error) { if (isUniqueViolation(error)) throw new OperationError('INVALID_OPERATION', 'A team with this name already exists.'); throw error }
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
+      if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This team changed. Reload it and apply your changes again.')
+      return result
+    },
+    async deleteTeam(id) {
+      const result = await requireStore().deleteTeam(validateIdentity(id, 'team'))
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
+    },
+    listTeamMembers(query) {
+      const { page = 1, limit = 20 } = query
+      validateTeamList(page, limit, query.query)
+      return requireStore().listTeamMembers({ ...query, teamId: validateIdentity(query.teamId, 'team'), page, limit })
+    },
+    listTeamCandidates(input = {}) {
+      const { limit = 50 } = input
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 120)) {
+        throw new OperationError('INVALID_OPERATION', 'Team user search accepts at most 100 results and 120 search characters.')
+      }
+      return requireStore().listTeamCandidates({ ...(input.query === undefined ? {} : { query: input.query }), limit })
+    },
+    async changeTeamMembers(input) {
+      validateMembershipChange(input.addUserIds, input.removeUserIds, 'user')
+      const result = await requireStore().changeTeamMembers({ ...input, teamId: validateIdentity(input.teamId, 'team') })
+      handleMembershipResult(result)
+    },
+    async listUserTeams(query) {
+      const { page = 1, limit = 20 } = query
+      validateTeamList(page, limit, query.query)
+      const result = await requireStore().listUserTeams({ ...query, userId: validateIdentity(query.userId, 'user'), page, limit })
+      if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
+      return result
+    },
+    async changeUserTeams(input) {
+      validateMembershipChange(input.addTeamIds, input.removeTeamIds, 'team')
+      const result = await requireStore().changeUserTeams({ ...input, userId: validateIdentity(input.userId, 'user') })
+      handleMembershipResult(result)
+    },
   }
+}
+
+function validateTeamList(page: number, limit: number, query?: string): void {
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+    query !== undefined && (typeof query !== 'string' || query.length > 120)) throw new OperationError('INVALID_OPERATION', 'Team pagination or search is invalid.')
+}
+function validateTeam(input: { readonly name: string; readonly description?: string }): { name: string; description: string } {
+  const name = input.name.trim()
+  const description = input.description?.trim() ?? ''
+  if (!name || name.length > 120 || description.length > 1000) throw new OperationError('INVALID_OPERATION', 'Team names must contain 1 to 120 characters and descriptions at most 1000 characters.')
+  return { name, description }
+}
+function validateIdentity(value: string, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > 128) throw new OperationError('INVALID_OPERATION', `A valid ${label} id is required.`)
+  return value
+}
+function validateMembershipChange(add: readonly string[], remove: readonly string[], label: string): void {
+  const valid = (values: readonly string[]) => Array.isArray(values) && values.length <= 100 && new Set(values).size === values.length && values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 128)
+  if (!valid(add) || !valid(remove) || add.some(value => remove.includes(value))) throw new OperationError('INVALID_OPERATION', `Choose up to 100 unique ${label} ids to add or remove, without duplicates.`)
+}
+function handleMembershipResult(result: AccessTeamMembershipResult): void {
+  if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'A selected team no longer exists.')
+  if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'A selected CMS user no longer exists.')
+}
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: string }).code === '23505'
 }
 
 function validPersonName(value: string): boolean { return typeof value === 'string' && value.trim().length <= 120 && !/[\r\n]/.test(value) }

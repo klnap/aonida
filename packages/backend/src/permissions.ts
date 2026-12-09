@@ -11,10 +11,11 @@ const labels: Readonly<Record<string, string>> = {
   'trash:read': 'Read trash', 'trash:write': 'Manage trash', 'media:read': 'Read media', 'media:write': 'Manage media',
   'media:delete': 'Delete media', 'translation:generate': 'Generate translations',
   'configuration:read': 'Read configuration', 'configuration:write': 'Manage configuration',
+  'teams:read': 'Read teams', 'teams:write': 'Manage teams',
 }
 const groups: Readonly<Record<string, string>> = {
   schema: 'system', documents: 'content', publication: 'content', revisions: 'content', references: 'content',
-  trash: 'content', media: 'media', translation: 'content', configuration: 'system',
+  trash: 'content', media: 'media', translation: 'content', configuration: 'system', teams: 'access',
 }
 
 /** Metadata for the existing stable Core permission identities. */

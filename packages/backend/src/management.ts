@@ -81,6 +81,23 @@ export interface ManagementAccessUser {
   readonly updatedAt: string
 }
 export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeam {
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly memberCount: number
+  readonly version: number
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+export interface ManagementAccessTeamMember { readonly userId: string; readonly name: string; readonly email: string; readonly status: 'active' | 'inactive' }
+export interface ManagementAccessTeamListResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeamResponse { readonly contractVersion: 1; readonly team: ManagementAccessTeam }
+export interface ManagementAccessTeamDeleteResponse { readonly contractVersion: 1; readonly deleted: true; readonly id: string }
+export interface ManagementAccessTeamMembersResponse { readonly contractVersion: 1; readonly members: readonly ManagementAccessTeamMember[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessTeamCandidatesResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessTeamMember[] }
+export interface ManagementAccessTeamMembersChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
+export interface ManagementAccessUserTeamsChangeResponse { readonly contractVersion: 1; readonly userId: string; readonly updated: true }
 export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
 export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }
@@ -472,6 +489,10 @@ type ManagementInputMap = {
   userUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
   accountProfileUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
   userStatus: { readonly expectedVersion: number; readonly status: 'active' | 'inactive' }
+  teamCreate: { readonly name: string; readonly description?: string }
+  teamUpdate: { readonly name: string; readonly description: string; readonly expectedVersion: number }
+  teamMembershipChange: { readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }
+  userTeamMembershipChange: { readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }
   invitationCreate: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number }
   invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }
   applicationRegister: ManagementApplicationRegisterInput

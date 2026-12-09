@@ -6,6 +6,40 @@ import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from './support.js'
 
 describe('native access-control persistence', () => {
+  test('persists searchable team memberships independently of user roles and preserves users and roles on deletion', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async (url, sql) => {
+        await migrate({ url, folder: migrations.folder })
+        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
+          ('team-user-one', 'Avery One', 'avery@example.test', false),
+          ('team-user-two', 'Blair Two', 'blair@example.test', false)`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
+          ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two')`
+        const orm = await createOrm({ url, maxConnections: 1 })
+        try {
+          const access = postgresAccessControl(databaseOf(orm.em))
+          const role = await access.createRole({ id: 'team-independent-role', name: 'Editor', description: '', permissions: ['documents:read'], actorId: 'team-user-one' })
+          await access.replaceUserRoles({ userId: 'team-user-one', roleIds: [role.id], actorId: 'team-user-one' })
+          const created = await access.createTeam({ id: 'team-editors', name: 'Editors', description: 'Content review' })
+          expect(created).toMatchObject({ name: 'Editors', memberCount: 0, version: 1 })
+          expect(await access.changeTeamMembers({ teamId: created.id, addUserIds: ['team-user-one', 'team-user-two'], removeUserIds: [] })).toBe('updated')
+          expect(await access.listTeams({ query: 'review', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: created.id, memberCount: 2 }] })
+          expect(await access.listTeamMembers({ teamId: created.id, query: 'avery', page: 1, limit: 10 })).toMatchObject({ total: 1, members: [{ userId: 'team-user-one' }] })
+          expect(await access.listUserTeams({ userId: 'team-user-two', query: 'edit', page: 1, limit: 10 })).toMatchObject({ total: 1, teams: [{ id: created.id }] })
+          expect((await access.getUserAuthorization('team-user-two'))?.roles).toEqual([])
+          expect((await access.getUserAuthorization('team-user-one'))?.roles.map(item => item.id)).toEqual([role.id])
+          expect(await access.updateTeam({ id: created.id, expectedVersion: 1, name: 'Editorial', description: '' })).toMatchObject({ name: 'Editorial', memberCount: 2, version: 2 })
+          expect(await access.updateTeam({ id: created.id, expectedVersion: 1, name: 'Stale', description: '' })).toBe('conflict')
+          expect(await access.deleteTeam(created.id)).toBe('deleted')
+          expect(await access.getUserProfile('team-user-one')).toMatchObject({ userId: 'team-user-one', roles: [{ id: role.id }] })
+          expect(await access.getUserProfile('team-user-two')).toMatchObject({ userId: 'team-user-two', roles: [] })
+          expect(Number((await sql`SELECT count(*)::int AS count FROM public.cms_team_members WHERE team_id = ${created.id}`)[0]?.count)).toBe(0)
+        } finally { await orm.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
+
   test('persists scoped keys and enforces update, expiry, rotation, revocation and legacy compatibility', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {

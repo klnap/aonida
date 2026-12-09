@@ -240,6 +240,47 @@ export class DashboardClient {
     return this.#request('/management/v1/access/roles', signal, (value): value is { contractVersion: 1; roles: readonly AccessRole[] } =>
       isRecord(value) && value.contractVersion === 1 && Array.isArray(value.roles) && value.roles.every(isAccessRole)).then(result => result.roles)
   }
+  listAccessTeams(input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/teams?${params}`, signal, isAccessTeamList)
+  }
+  createAccessTeam(input: { name: string; description: string }): Promise<AccessTeam> {
+    return this.#mutation('/management/v1/access/teams', 'POST', input,
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+  }
+  updateAccessTeam(id: string, input: { name: string; description: string; expectedVersion: number }): Promise<AccessTeam> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'PUT', input,
+      (value): value is { contractVersion: 1; team: AccessTeam } => isRecord(value) && value.contractVersion === 1 && isAccessTeam(value.team)).then(result => result.team)
+  }
+  deleteAccessTeam(id: string): Promise<void> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}`, 'DELETE', {},
+      (value): value is { contractVersion: 1; deleted: true; id: string } => isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id).then(() => {})
+  }
+  listAccessTeamMembers(id: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamMemberList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/teams/${encodeURIComponent(id)}/members?${params}`, signal, isAccessTeamMemberList)
+  }
+  listAccessTeamCandidates(input: { query?: string; limit?: number } = {}, signal?: AbortSignal): Promise<readonly AccessTeamMember[]> {
+    const params = new URLSearchParams({ limit: String(input.limit ?? 50) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/team-users?${params}`, signal, (value): value is { contractVersion: 1; users: readonly AccessTeamMember[] } =>
+      isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessTeamMember)).then(result => result.users)
+  }
+  changeAccessTeamMembers(id: string, input: { addUserIds: readonly string[]; removeUserIds: readonly string[] }): Promise<void> {
+    return this.#mutation(`/management/v1/access/teams/${encodeURIComponent(id)}/members`, 'PUT', input,
+      (value): value is { contractVersion: 1; teamId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.teamId === id && value.updated === true).then(() => {})
+  }
+  listAccessUserTeams(userId: string, input: { query?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessTeamList> {
+    const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
+    if (input.query) params.set('q', input.query)
+    return this.#request(`/management/v1/access/users/${encodeURIComponent(userId)}/teams?${params}`, signal, isAccessTeamList)
+  }
+  changeAccessUserTeams(userId: string, input: { addTeamIds: readonly string[]; removeTeamIds: readonly string[] }): Promise<void> {
+    return this.#mutation(`/management/v1/access/users/${encodeURIComponent(userId)}/teams`, 'PUT', input,
+      (value): value is { contractVersion: 1; userId: string; updated: true } => isRecord(value) && value.contractVersion === 1 && value.userId === userId && value.updated === true).then(() => {})
+  }
   listAccessPermissions(signal?: AbortSignal): Promise<readonly AccessPermission[]> {
     return this.#request('/management/v1/access/permissions', signal, (value): value is { contractVersion: 1; permissions: readonly AccessPermission[] } =>
       isRecord(value) && value.contractVersion === 1 && Array.isArray(value.permissions) && value.permissions.every(isAccessPermission)).then(result => result.permissions)
@@ -664,6 +705,10 @@ export class DashboardClient {
 }
 
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccessTeam { id: string; name: string; description: string; memberCount: number; version: number; createdAt: string; updatedAt: string }
+interface AccessTeamMember { userId: string; name: string; email: string; status: 'active' | 'inactive' }
+interface AccessTeamList { contractVersion: 1; teams: readonly AccessTeam[]; total: number; page: number; limit: number }
+interface AccessTeamMemberList { contractVersion: 1; members: readonly AccessTeamMember[]; total: number; page: number; limit: number }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccountProfile { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; version: number }
 interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
@@ -687,6 +732,19 @@ function isAccessPermission(value: unknown): value is AccessPermission {
 }
 function isAccessRole(value: unknown): value is AccessRole {
   return isRecord(value) && isString(value.id) && isString(value.name) && isString(value.description) && Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessTeam(value: unknown): value is AccessTeam {
+  return isRecord(value) && isString(value.id) && isString(value.name) && isString(value.description) && isNumber(value.memberCount) &&
+    isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccessTeamMember(value: unknown): value is AccessTeamMember {
+  return isRecord(value) && isString(value.userId) && isString(value.name) && isString(value.email) && (value.status === 'active' || value.status === 'inactive')
+}
+function isAccessTeamList(value: unknown): value is AccessTeamList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.teams) && value.teams.every(isAccessTeam) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+}
+function isAccessTeamMemberList(value: unknown): value is AccessTeamMemberList {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.members) && value.members.every(isAccessTeamMember) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
 }
 function isAccessUser(value: unknown): value is AccessUser {
   return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&

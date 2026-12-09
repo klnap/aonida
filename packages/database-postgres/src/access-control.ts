@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessUserRecord } from '@aonida/backend/database'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessUserRecord } from '@aonida/backend/database'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 
@@ -27,6 +27,21 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
     acceptedAt: row.accepted_at === null || row.accepted_at === undefined ? null : asIso(row.accepted_at),
   })
+  const team = (row: Record<string, unknown>): AccessTeamRecord => ({
+    id: String(row.id), name: String(row.name), description: String(row.description ?? ''),
+    memberCount: Number(row.member_count ?? 0), version: Number(row.version),
+    createdAt: asIso(row.created_at), updatedAt: asIso(row.updated_at),
+  })
+  const teamMember = (row: Record<string, unknown>): AccessTeamMember => ({
+    userId: String(row.user_id), name: String(row.name), email: String(row.email), status: row.status === 'active' ? 'active' : 'inactive',
+  })
+  const teamWhere = (query: { readonly query?: string; readonly userId?: string }) => {
+    const conditions = [sql`true`]
+    const search = query.query?.trim()
+    if (search) { const pattern = `%${search}%`; conditions.push(sql`(t.name ILIKE ${pattern} OR t.description ILIKE ${pattern})`) }
+    if (query.userId) conditions.push(sql`EXISTS (SELECT 1 FROM public.cms_team_members tm WHERE tm.team_id = t.id AND tm.user_id = ${query.userId})`)
+    return sql.join(conditions, sql` AND `)
+  }
   const rolesFor = async (tx: Database, userIds: readonly string[]) => {
     if (!userIds.length) return new Map<string, AccessRoleRecord[]>()
     const rows = await tx.execute(sql`SELECT ur.user_id, r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
@@ -117,7 +132,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const conditions = [sql`true`]
         if (query.status) conditions.push(sql`c.status = ${query.status}`)
         if (query.roleId) conditions.push(sql`EXISTS (SELECT 1 FROM public.cms_user_roles ur WHERE ur.user_id = u.id AND ur.role_id = ${query.roleId})`)
-        const search = query.query?.trim()
+        const search = query.query?.trim() || null
         if (search) {
           const pattern = `%${search}%`
           conditions.push(sql`(u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})`)
@@ -282,6 +297,101 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         await tx.execute(sql`DELETE FROM public.cms_user_roles WHERE user_id = ${input.userId}`)
         for (const id of ids) await tx.execute(sql`INSERT INTO public.cms_user_roles (user_id, role_id, granted_by)
           VALUES (${input.userId}, ${id}, ${input.actorId})`)
+        return 'updated'
+      })
+    },
+    async listTeams(query) {
+      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid team list bounds.')
+      return db.transaction(async tx => {
+        const where = teamWhere(query)
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM public.cms_teams t WHERE ${where}`)
+        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM public.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
+          FROM public.cms_teams t WHERE ${where} ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async createTeam(input) {
+      const [row] = await db.execute(sql`INSERT INTO public.cms_teams (id, name, description)
+        VALUES (${input.id}, ${input.name}, ${input.description})
+        RETURNING id, name, description, version, created_at, updated_at, 0::int AS member_count`)
+      return team(row!)
+    },
+    async updateTeam(input) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`UPDATE public.cms_teams SET name = ${input.name}, description = ${input.description},
+          version = version + 1, updated_at = clock_timestamp() WHERE id = ${input.id} AND version = ${input.expectedVersion}
+          RETURNING id, name, description, version, created_at, updated_at`)
+        if (row) {
+          const [count] = await tx.execute(sql`SELECT count(*)::int AS member_count FROM public.cms_team_members WHERE team_id = ${input.id}`)
+          return team({ ...row, member_count: count?.member_count ?? 0 })
+        }
+        const [existing] = await tx.execute(sql`SELECT 1 FROM public.cms_teams WHERE id = ${input.id}`)
+        return existing ? 'conflict' : 'not-found'
+      })
+    },
+    async deleteTeam(id) {
+      const result = await db.execute(sql`DELETE FROM public.cms_teams WHERE id = ${id} RETURNING id`)
+      return result.length ? 'deleted' : 'not-found'
+    },
+    async listTeamMembers(query) {
+      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid team member list bounds.')
+      return db.transaction(async tx => {
+        const search = query.query?.trim()
+        const pattern = search ? `%${search}%` : null
+        const where = sql`tm.team_id = ${query.teamId} AND (${search ?? null}::text IS NULL OR u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})`
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM public.cms_team_members tm
+          JOIN public.cms_users c ON c.user_id = tm.user_id JOIN auth."user" u ON u.id = tm.user_id WHERE ${where}`)
+        const rows = await tx.execute(sql`SELECT u.id AS user_id, u.name, u.email, c.status FROM public.cms_team_members tm
+          JOIN public.cms_users c ON c.user_id = tm.user_id JOIN auth."user" u ON u.id = tm.user_id WHERE ${where}
+          ORDER BY lower(u.name), u.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        return { members: rows.map(teamMember), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async listTeamCandidates(input) {
+      if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) throw new TypeError('Invalid team user lookup bounds.')
+      const search = input.query?.trim() || null
+      const pattern = search ? `%${search}%` : null
+      const rows = await db.execute(sql`SELECT u.id AS user_id, u.name, u.email, c.status FROM auth."user" u
+        JOIN public.cms_users c ON c.user_id = u.id
+        WHERE (${search ?? null}::text IS NULL OR u.email ILIKE ${pattern} OR u.name ILIKE ${pattern} OR c.first_name ILIKE ${pattern} OR c.last_name ILIKE ${pattern})
+        ORDER BY lower(u.name), u.id LIMIT ${input.limit}`)
+      return rows.map(teamMember)
+    },
+    async changeTeamMembers(input) {
+      return db.transaction(async tx => {
+        const [teamRow] = await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id = ${input.teamId} FOR UPDATE`)
+        if (!teamRow) return 'team-not-found'
+        const userIds = [...new Set([...input.addUserIds, ...input.removeUserIds])]
+        const users = userIds.length ? await tx.execute(sql`SELECT user_id FROM public.cms_users WHERE user_id IN (${sql.join(userIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
+        if (users.length !== userIds.length) return 'user-not-found'
+        if (input.removeUserIds.length) await tx.execute(sql`DELETE FROM public.cms_team_members WHERE team_id = ${input.teamId} AND user_id IN (${sql.join(input.removeUserIds.map(id => sql`${id}`))})`)
+        for (const userId of input.addUserIds) await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${input.teamId}, ${userId}) ON CONFLICT DO NOTHING`)
+        return 'updated'
+      })
+    },
+    async listUserTeams(query) {
+      if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user team list bounds.')
+      return db.transaction(async tx => {
+        const [user] = await tx.execute(sql`SELECT 1 FROM public.cms_users WHERE user_id = ${query.userId}`)
+        if (!user) return 'user-not-found'
+        const where = teamWhere({ ...query, userId: query.userId })
+        const [count] = await tx.execute(sql`SELECT count(*)::int AS total FROM public.cms_teams t WHERE ${where}`)
+        const rows = await tx.execute(sql`SELECT t.id, t.name, t.description, t.version, t.created_at, t.updated_at,
+          (SELECT count(*)::int FROM public.cms_team_members tm WHERE tm.team_id = t.id) AS member_count
+          FROM public.cms_teams t WHERE ${where} ORDER BY lower(t.name), t.id LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
+        return { teams: rows.map(team), total: Number(count?.total ?? 0) }
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
+    async changeUserTeams(input) {
+      return db.transaction(async tx => {
+        const [user] = await tx.execute(sql`SELECT user_id FROM public.cms_users WHERE user_id = ${input.userId} FOR UPDATE`)
+        if (!user) return 'user-not-found'
+        const teamIds = [...new Set([...input.addTeamIds, ...input.removeTeamIds])]
+        const teams = teamIds.length ? await tx.execute(sql`SELECT id FROM public.cms_teams WHERE id IN (${sql.join(teamIds.map(id => sql`${id}`))}) FOR KEY SHARE`) : []
+        if (teams.length !== teamIds.length) return 'team-not-found'
+        if (input.removeTeamIds.length) await tx.execute(sql`DELETE FROM public.cms_team_members WHERE user_id = ${input.userId} AND team_id IN (${sql.join(input.removeTeamIds.map(id => sql`${id}`))})`)
+        for (const teamId of input.addTeamIds) await tx.execute(sql`INSERT INTO public.cms_team_members (team_id, user_id) VALUES (${teamId}, ${input.userId}) ON CONFLICT DO NOTHING`)
         return 'updated'
       })
     },

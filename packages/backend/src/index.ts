@@ -42,7 +42,7 @@ export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess 
 export type { ActiveAccessUser } from './database/types.js'
 export { consoleEmailAdapter, createEmailService } from './email.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent, TransactionalEmailCopy, TransactionalEmailDataByKind, TransactionalEmailInput, TransactionalEmailKind, TransactionalEmailTemplateInput } from './email.js'
-export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessUser, ManagementAccessUserListResponse, ManagementAccessUserResponse, ManagementAccessUserRolesResponse } from './management.js'
+export type { ManagementAccessPermissionListResponse, ManagementAccessRole, ManagementAccessRoleDeleteResponse, ManagementAccessRoleListResponse, ManagementAccessRoleMembersResponse, ManagementAccessRoleResponse, ManagementAccessTeam, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMember, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessUser, ManagementAccessUserListResponse, ManagementAccessUserResponse, ManagementAccessUserRolesResponse, ManagementAccessUserTeamsChangeResponse } from './management.js'
 export { managementOperations, matchManagementOperation } from './management-operations.js'
 export type { ManagementOperation } from './management-operations.js'
 export { createHealthHandler } from './health.js'
