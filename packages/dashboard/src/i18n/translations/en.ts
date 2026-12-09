@@ -911,6 +911,8 @@ export const en = {
       searchIssues: 'Search issues', showing: '{{from}}–{{to}} of {{count}}', previous: 'Previous', next: 'Next',
       completed: 'Import completed', partial: 'Import partially completed', cancelled: 'Import cancelled', resultCounts: '{{created}} created · {{updated}} updated · {{failed}} failed · {{unknown}} outcome unknown · {{skipped}} not processed', unknownOutcome: 'At least one document may have committed even though the final response could not be confirmed. Reconcile it before retrying; later documents were not attempted.',
       failedRow: 'Row {{row}}: {{message}}', showingFailures: 'Showing up to 100 failed rows.',
+      interrupted: 'The import stopped before its final result could be confirmed. Review the current documents before starting another import.',
+      newTransfer: 'New transfer', download: 'Download export',
       format: 'Format', json: 'Canonical JSON', csv: 'CSV', xlsx: 'Excel workbook', scope: 'Documents', all: 'All accessible documents', filtered: 'Current filtered results', selected: 'Selected documents ({{count}})', fields: 'Fields', localized: 'localized',
       close: 'Close', validate: 'Validate import', editMapping: 'Edit mapping', importAction: 'Import {{creates}} create · {{updates}} update', done: 'Done', exportAction: 'Export',
       predictionNote: 'These are predictions; execution revalidates.',

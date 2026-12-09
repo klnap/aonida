@@ -639,6 +639,8 @@ export interface JobDefinition<Input = unknown, Result = JsonValue> {
   /** Optional result parser. Without it, the runtime still enforces JSON serialization and size bounds. */
   readonly result?: JobInputSchema<Result>
   readonly maxAttempts?: number
+  /** Failed executions marked false require a fresh execution instead of manual retry. */
+  readonly manualRetry?: boolean
   /** Cooperative handler deadline. A timed-out handler is abandoned by the runner after its signal is aborted. */
   readonly timeoutMs?: number
   /** Opt a registered handler into administrator supplied schedule inputs. */

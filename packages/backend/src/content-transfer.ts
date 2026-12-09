@@ -6,6 +6,10 @@ import type { CellValue, Worksheet } from 'openjsxl'
 import { splitAndValidateDocument } from './operations/validation.js'
 import { OperationError } from './errors.js'
 import type { RichTextFeatureRegistry } from './rich-text/features.js'
+import { defineJob, JobError } from './jobs.js'
+import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
+import type { StorageAdapter } from './storage/types.js'
+import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from './database/transfer-artifacts.js'
 
 /** Versioned, database-independent interchange envelope. Values remain JSON values; precise numbers stay strings. */
 export interface ContentTransferDocument {
@@ -506,6 +510,7 @@ export interface ImportOptions {
   readonly authorization: TransferAuthorization
   readonly locales?: (model: CompiledModel) => Promise<readonly string[]>
   readonly signal?: AbortSignal
+  readonly onProgress?: (progress: { readonly processed: number; readonly total: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number }) => void | Promise<void>
 }
 export interface ImportItemResult { readonly index: number; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'unknown' | 'not-processed'; readonly issues: readonly TransferIssue[] }
 export interface ImportResult { readonly total: number; readonly processed: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number; readonly cancelled: boolean; readonly items: readonly ImportItemResult[] }
@@ -514,8 +519,343 @@ export interface ContentTransferAPI {
   exportJson(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly ids?: readonly string[]; readonly fields?: readonly string[]; readonly authorization: TransferAuthorization; readonly maxDocuments?: number }): Promise<ContentTransferFile>
   inspect(input: { readonly bytes: Uint8Array; readonly filename: string; readonly worksheet?: string; readonly limits?: TransferLimits }): Promise<TransferInspection>
   validate(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly TransferFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: TransferMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: TransferAuthorization; readonly limits?: TransferLimits }): Promise<TransferValidationResult>
-  importFile(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly TransferFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: TransferMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: TransferAuthorization; readonly context?: OperationContext; readonly signal?: AbortSignal; readonly limits?: TransferLimits }): Promise<ImportResult>
-  exportFile(input: { readonly model: string; readonly format: TransferFormat; readonly locale?: string; readonly locales?: readonly string[]; readonly stage?: 'draft' | 'published'; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('./operations/types.js').TranslationFilter; readonly ids?: readonly string[]; readonly where?: import('./operations/types.js').Where; readonly sort?: readonly string[]; readonly fields?: readonly string[]; readonly authorization: TransferAuthorization; readonly maxDocuments?: number }): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly filename: string; readonly count: number }>
+  importFile(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly TransferFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: TransferMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: TransferAuthorization; readonly context?: OperationContext; readonly signal?: AbortSignal; readonly limits?: TransferLimits; readonly onProgress?: ImportOptions['onProgress'] }): Promise<ImportResult>
+  exportFile(input: TransferExportInput & { readonly authorization: TransferAuthorization }): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly filename: string; readonly count: number }>
+}
+
+export interface TransferExportInput {
+  readonly model: string
+  readonly format: TransferFormat
+  readonly locale?: string
+  readonly locales?: readonly string[]
+  readonly stage?: 'draft' | 'published'
+  readonly publication?: 'draft' | 'published' | 'modified'
+  readonly translation?: import('./operations/types.js').TranslationFilter
+  readonly ids?: readonly string[]
+  readonly where?: import('./operations/types.js').Where
+  readonly sort?: readonly string[]
+  readonly fields?: readonly string[]
+  readonly maxDocuments?: number
+}
+
+export interface TransferJobOptions {
+  readonly storage: readonly StorageAdapter[]
+  readonly artifacts: TransferArtifactDatabaseOperations
+  readonly databaseJobs: NonNullable<import('./database/types.js').DatabaseAdapter['jobs']>
+  readonly jobs: () => JobsAPI
+  readonly authorize: (ownerId: string, model: string, locale: string | undefined, stage: 'draft' | 'published', operation: 'import' | 'export', queryFields?: readonly string[]) => Promise<TransferAuthorization>
+  readonly onCleanupError?: (error: unknown) => void
+}
+
+export interface ContentTransferBackgroundAPI {
+  enqueueImport(input: {
+    readonly ownerId: string
+    readonly bytes: Uint8Array
+    readonly filename: string
+    readonly model: string
+    readonly worksheet?: string
+    readonly mapping?: readonly TransferFieldMapping[]
+    readonly idColumn?: string
+    readonly localeColumn?: string
+    readonly locale?: string
+    readonly mode: TransferMode
+    readonly matchField?: string
+    readonly emptyCell?: 'omit' | 'empty-string' | 'null'
+    readonly authorization: TransferAuthorization
+  }): Promise<JobExecution>
+  enqueueExport(input: { readonly ownerId: string; readonly request: TransferExportInput; readonly authorization: TransferAuthorization }): Promise<JobExecution>
+  get(input: { readonly jobId: string; readonly ownerId: string }): Promise<JobExecution | null>
+  cancel(input: { readonly jobId: string; readonly ownerId: string }): Promise<boolean>
+  download(input: { readonly jobId: string; readonly ownerId: string }): Promise<{ readonly body: ReadableStream<Uint8Array>; readonly size: number; readonly filename: string; readonly contentType: string } | null>
+  getOutput(input: { readonly jobId: string; readonly ownerId: string }): Promise<TransferArtifactRecord | null>
+  cleanupExpired(now?: Date, limit?: number): Promise<number>
+}
+
+export function createContentTransferBackgroundAPI(transfer: ContentTransferAPI, options: TransferJobOptions): {
+  readonly api: ContentTransferBackgroundAPI
+  readonly jobs: readonly (JobDefinition<TransferImportJobInput, JsonValue> | JobDefinition<TransferExportJobInput, JsonValue>)[]
+} {
+  const maxBytes = defaults.maxBytes
+  const maxOutputBytes = 32 * 1024 * 1024
+  const retentionMs = 7 * 24 * 60 * 60 * 1000
+  const storageFor = (id: string) => options.storage.find(storage => storage.id === id)
+  const removeArtifact = async (storage: StorageAdapter, id: string, key: string) => {
+    try {
+      await storage.delete(key)
+      await options.artifacts.delete(id)
+    } catch (error) { options.onCleanupError?.(error) }
+  }
+  const privateStorage = () => {
+    const storage = options.storage.find(candidate => candidate.durable === true && candidate.capabilities.publiclyReadable === false)
+    if (!storage) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Background Content Transfer requires a durable storage adapter that is explicitly private.')
+    return storage
+  }
+  const storeBytes = async (storage: StorageAdapter, bytes: Uint8Array, filename: string, contentType: string, maxSize = maxBytes, key = crypto.randomUUID()) => {
+    if (bytes.byteLength < 1 || bytes.byteLength > maxSize) throw new RangeError('Private transfer artifact exceeds its configured size limit.')
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } })
+    return storage.put({ key, body, contentType, filename, maxBytes: maxSize })
+  }
+  const readStoredBytes = async (body: ReadableStream<Uint8Array>, size: number, limit: number) => {
+    if (!Number.isSafeInteger(size) || size < 1 || size > limit) throw new RangeError('Private transfer artifact exceeds its configured size limit.')
+    const reader = body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > limit || total > size) throw new RangeError('Private transfer artifact exceeded its declared size.')
+        chunks.push(value)
+      }
+    } finally { reader.releaseLock() }
+    if (total !== size) throw new TypeError('Private transfer artifact size does not match its stored metadata.')
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    return bytes
+  }
+  const inputSchema = {
+    parse(value: unknown): TransferImportJobInput | TransferExportJobInput {
+      if (!isRecord(value) || (value.operation !== 'import' && value.operation !== 'export') ||
+          typeof value.ownerId !== 'string' || typeof value.model !== 'string' || typeof value.jobId !== 'string') {
+        throw new TypeError('Invalid content transfer job input.')
+      }
+      if (value.operation === 'import' && typeof value.filename === 'string' && typeof value.artifactId === 'string' && isRecord(value.config)) return value as unknown as TransferImportJobInput
+      if (value.operation === 'export' && isRecord(value.request)) return value as unknown as TransferExportJobInput
+      throw new TypeError('Invalid content transfer job input.')
+    },
+  }
+  const importJob = defineJob<TransferImportJobInput, JsonValue>({
+    name: 'content-transfer.import', input: inputSchema as { parse(value: unknown): TransferImportJobInput },
+    maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
+    async authorize({ input, actor }) {
+      if (actor.id !== input.ownerId) return false
+      try { await options.authorize(actor.id, input.model, input.config.locale, 'draft', 'import'); return true }
+      catch { return false }
+    },
+    async run({ input, actor, signal, reportProgress }) {
+      if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
+      const artifact = await options.artifacts.get({ jobId: input.jobId, ownerId: input.ownerId, purpose: 'input' })
+      if (!artifact) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact has expired or is unavailable.')
+      const storage = storageFor(artifact.storageId)
+      if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The private import storage adapter is unavailable.')
+      const stored = await storage.get({ key: artifact.storageKey })
+      if (!stored || stored.size > maxBytes) throw new OperationError('OPERATION_NOT_FOUND', 'The private import artifact is unavailable.')
+      const bytes = await readStoredBytes(stored.body, stored.size, maxBytes)
+      try {
+        const authorization = await options.authorize(input.ownerId, input.model, input.config.locale, 'draft', 'import')
+        await reportProgress({ percent: 0, phase: 'validating' })
+        const result = await transfer.importFile({
+          ...input.config, bytes, filename: artifact.filename, model: input.model,
+          authorization, ...(authorization.context ? { context: authorization.context } : {}), signal,
+          onProgress: async progress => reportProgress({
+            percent: progress.total ? Math.floor(progress.processed / progress.total * 100) : 100,
+            phase: 'importing',
+            metadata: { processed: progress.processed, total: progress.total, created: progress.created, updated: progress.updated, failed: progress.failed, unknown: progress.unknown },
+          }),
+        })
+        const compact = compactImportResult(result)
+        if (result.unknown) throw new JobError('An import document has an unknown commit outcome. Review the current content before starting another import.',
+          { code: 'TRANSFER_OUTCOME_UNKNOWN', retryable: false, result: compact })
+        if (result.cancelled) throw new JobError('The import stopped between document transactions.',
+          { code: 'CANCELLED', retryable: false, result: compact })
+        return compact
+      } finally {
+        await removeArtifact(storage, artifact.id, artifact.storageKey)
+      }
+    },
+  })
+  const exportJob = defineJob<TransferExportJobInput, JsonValue>({
+    name: 'content-transfer.export', input: inputSchema as { parse(value: unknown): TransferExportJobInput },
+    maxAttempts: 1, manualRetry: false, timeoutMs: 60 * 60 * 1000,
+    async authorize({ input, actor }) {
+      if (actor.id !== input.ownerId) return false
+      try { await options.authorize(actor.id, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request)); return true }
+      catch { return false }
+    },
+    async run({ input, actor, signal, reportProgress, executionId }) {
+      if (actor.id !== input.ownerId) throw new OperationError('TRANSFER_ACCESS_DENIED', 'This transfer belongs to another initiating user.')
+      signal.throwIfAborted()
+      const authorization = await options.authorize(input.ownerId, input.model, input.request.locale, input.request.stage ?? 'draft', 'export', transferQueryFields(input.request))
+      await reportProgress({ percent: 5, phase: 'authorizing' })
+      const exported = await transfer.exportFile({ ...input.request, authorization })
+      signal.throwIfAborted()
+      const storage = privateStorage()
+      const storageKey = crypto.randomUUID()
+      const artifactId = crypto.randomUUID()
+      const expiresAt = new Date(Date.now() + retentionMs).toISOString()
+      await options.artifacts.create({
+          id: artifactId, jobId: executionId, ownerId: input.ownerId,
+          storageId: storage.id, storageKey, purpose: 'output', filename: exported.filename,
+          contentType: exported.contentType, size: exported.bytes.byteLength, expiresAt,
+        })
+      try {
+        const stored = await storeBytes(storage, exported.bytes, exported.filename, exported.contentType, maxOutputBytes, storageKey)
+        if (stored.size !== exported.bytes.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
+        signal.throwIfAborted()
+        await reportProgress({ percent: 100, phase: 'ready', metadata: { count: exported.count } })
+      } catch (error) {
+        await removeArtifact(storage, artifactId, storageKey)
+        throw error
+      }
+      return { artifactId: executionId, count: exported.count, filename: exported.filename, contentType: exported.contentType }
+    },
+  })
+  const api: ContentTransferBackgroundAPI = {
+    async enqueueImport(input) {
+      await input.authorization.assertModel({ model: input.model, ...(input.locale ? { locale: input.locale } : {}), operation: 'write' })
+      if (input.bytes.byteLength > maxBytes) throw new RangeError(`Transfer input exceeds the ${maxBytes}-byte limit.`)
+      const storage = privateStorage()
+      const jobId = crypto.randomUUID()
+      const artifactId = crypto.randomUUID()
+      const storageKey = crypto.randomUUID()
+      let registrationStarted = false
+      try {
+        await options.artifacts.create({ id: artifactId, jobId, ownerId: input.ownerId, storageId: storage.id, storageKey,
+          purpose: 'input', filename: input.filename, contentType: 'application/octet-stream', size: input.bytes.byteLength, expiresAt: new Date(Date.now() + retentionMs).toISOString() })
+        const stored = await storeBytes(storage, input.bytes, input.filename, 'application/octet-stream', maxBytes, storageKey)
+        if (stored.size !== input.bytes.byteLength) throw new TypeError('The private storage adapter returned an inconsistent file size.')
+        registrationStarted = true
+        return await options.jobs().enqueue('content-transfer.import', {
+          operation: 'import', jobId, ownerId: input.ownerId, model: input.model,
+          artifactId, filename: input.filename,
+          config: { ...(input.worksheet ? { worksheet: input.worksheet } : {}), ...(input.mapping ? { mapping: input.mapping } : {}),
+            ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}),
+            ...(input.locale ? { locale: input.locale } : {}), mode: input.mode, ...(input.matchField ? { matchField: input.matchField } : {}),
+            ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}) },
+        }, { executionId: jobId, actor: { type: 'user', id: input.ownerId } })
+      } catch (error) {
+        const existing = registrationStarted ? await options.jobs().get(jobId).catch(() => undefined) : null
+        if (existing) return existing
+        // An unavailable job store cannot establish whether a worker already owns the input.
+        if (existing === null) await removeArtifact(storage, artifactId, storageKey)
+        throw error
+      }
+    },
+    async get({ jobId, ownerId }) {
+      const stored = await options.databaseJobs.get(jobId)
+      if (!stored || stored.actorType !== 'user' || stored.actorId !== ownerId ||
+          stored.name !== 'content-transfer.import' && stored.name !== 'content-transfer.export') return null
+      const parsed = inputSchema.parse(stored.input)
+      const stage = parsed.operation === 'export' ? parsed.request.stage ?? 'draft' : 'draft'
+      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation,
+        parsed.operation === 'export' ? transferQueryFields(parsed.request) : undefined)
+      const execution = await options.jobs().get(jobId)
+      if (!execution) return null
+      if (stored.name === 'content-transfer.export') {
+        const { result: _result, progress, ...safeExecution } = execution
+        void _result
+        return { ...safeExecution, ...(progress ? { progress: {
+          ...(progress.percent !== undefined ? { percent: progress.percent } : {}),
+          ...(progress.phase !== undefined ? { phase: progress.phase } : {}),
+        } } : {}) }
+      }
+      if (execution.result && isRecord(execution.result) && stored.name === 'content-transfer.import') {
+        const result = Object.fromEntries(['total', 'processed', 'created', 'updated', 'failed', 'unknown', 'cancelled']
+          .filter(key => Object.hasOwn(execution.result as Record<string, unknown>, key))
+          .map(key => [key, (execution.result as Record<string, unknown>)[key]]))
+        return { ...execution, result: result as JsonValue }
+      }
+      return execution
+    },
+    async cancel({ jobId, ownerId }) {
+      const stored = await options.databaseJobs.get(jobId)
+      if (!stored || stored.actorType !== 'user' || stored.actorId !== ownerId ||
+          stored.name !== 'content-transfer.import' && stored.name !== 'content-transfer.export') return false
+      const parsed = inputSchema.parse(stored.input)
+      const stage = parsed.operation === 'export' ? parsed.request.stage ?? 'draft' : 'draft'
+      await options.authorize(ownerId, parsed.model, parsed.operation === 'export' ? parsed.request.locale : parsed.config.locale, stage, parsed.operation,
+        parsed.operation === 'export' ? transferQueryFields(parsed.request) : undefined)
+      return options.jobs().cancel(jobId)
+    },
+    async download({ jobId, ownerId }) {
+      const storedJob = await options.databaseJobs.get(jobId)
+      if (!storedJob || storedJob.status !== 'succeeded' || storedJob.actorType !== 'user' || storedJob.actorId !== ownerId || storedJob.name !== 'content-transfer.export') return null
+      const parsed = inputSchema.parse(storedJob.input)
+      if (parsed.operation !== 'export') return null
+      const artifact = await options.artifacts.get({ jobId, ownerId, purpose: 'output' })
+      if (!artifact || artifact.expiresAt <= new Date().toISOString()) return null
+      const storage = storageFor(artifact.storageId)
+      if (!storage || storage.durable !== true || storage.capabilities.publiclyReadable !== false) return null
+      const stored = await storage.get({ key: artifact.storageKey })
+      if (!stored || stored.size > maxOutputBytes) return null
+      const oldBytes = await readStoredBytes(stored.body, stored.size, maxOutputBytes)
+      const authorization = await options.authorize(ownerId, parsed.model, parsed.request.locale, parsed.request.stage ?? 'draft', 'export', transferQueryFields(parsed.request))
+      const current = await transfer.exportFile({ ...parsed.request, authorization })
+      if (!equalBytes(oldBytes, current.bytes) || current.filename !== artifact.filename || current.contentType !== artifact.contentType) return null
+      return { body: streamBytes(oldBytes), size: oldBytes.byteLength, filename: artifact.filename, contentType: artifact.contentType }
+    },
+    async enqueueExport(input) {
+      await input.authorization.assertModel({ model: input.request.model, ...(input.request.locale ? { locale: input.request.locale } : {}), operation: 'read' })
+      const jobId = crypto.randomUUID()
+      return options.jobs().enqueue('content-transfer.export', {
+        operation: 'export', jobId, ownerId: input.ownerId, model: input.request.model, request: input.request,
+      }, { executionId: jobId, actor: { type: 'user', id: input.ownerId } })
+    },
+    getOutput: input => options.artifacts.get({ ...input, purpose: 'output' }),
+    async cleanupExpired(now = new Date(), limit = 100) {
+      let removed = 0
+      for (const artifact of await options.artifacts.listExpired(now.toISOString(), limit)) {
+        try {
+          const storage = storageFor(artifact.storageId)
+          if (!storage) throw new Error('The transfer artifact storage adapter is unavailable for cleanup.')
+          await storage.delete(artifact.storageKey)
+          await options.artifacts.delete(artifact.id)
+          removed++
+        } catch (error) { options.onCleanupError?.(error) }
+      }
+      return removed
+    },
+  }
+  return { api, jobs: [importJob, exportJob] }
+}
+
+interface TransferImportJobInput {
+  readonly operation: 'import'
+  readonly jobId: string
+  readonly ownerId: string
+  readonly model: string
+  readonly artifactId: string
+  readonly filename: string
+  readonly config: Omit<Parameters<ContentTransferAPI['importFile']>[0], 'bytes' | 'filename' | 'model' | 'authorization' | 'context' | 'signal' | 'limits'>
+}
+interface TransferExportJobInput { readonly operation: 'export'; readonly jobId: string; readonly ownerId: string; readonly model: string; readonly request: TransferExportInput }
+
+function compactImportResult(result: ImportResult): JsonValue {
+  return {
+    total: result.total, processed: result.processed, created: result.created, updated: result.updated,
+    failed: result.failed, unknown: result.unknown, cancelled: result.cancelled,
+  }
+}
+
+function streamBytes(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  return new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close() } })
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.byteLength !== right.byteLength) return false
+  for (let index = 0; index < left.byteLength; index++) if (left[index] !== right[index]) return false
+  return true
+}
+
+/** Fields that influence selection are protected as reads just like exported values. */
+function transferQueryFields(input: TransferExportInput): readonly string[] {
+  const paths = new Set<string>()
+  const visit = (where: import('./operations/types.js').Where | undefined): void => {
+    if (!where) return
+    for (const [path, condition] of Object.entries(where)) {
+      if (path === 'and' || path === 'or') {
+        if (Array.isArray(condition)) for (const child of condition) visit(child)
+      } else if (path !== 'id' && condition !== undefined) paths.add(path)
+    }
+  }
+  visit(input.where)
+  for (const field of input.sort ?? []) {
+    const path = field.startsWith('-') || field.startsWith('+') ? field.slice(1) : field
+    if (path !== 'id') paths.add(path)
+  }
+  return [...paths]
 }
 
 export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, options: { readonly richText?: RichTextFeatureRegistry; readonly validateCustomField?: (field: import('./schema.js').CompiledField, value: JsonValue, path: string) => import('./errors.js').OperationMessage | undefined; readonly locales?: (model: CompiledModel) => Promise<readonly string[]> } = {}): ContentTransferAPI {
@@ -541,7 +881,7 @@ export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, 
       const file = source.kind === 'json' ? source.file : tabularToTransfer(model, source.rows, input.mapping ?? suggestTransferMapping(model, source.headers), {
         ...(input.idColumn ? { idColumn: input.idColumn } : {}), ...(input.localeColumn ? { localeColumn: input.localeColumn } : {}), ...(input.locale ? { locale: input.locale } : {}), ...(input.emptyCell ? { emptyCell: input.emptyCell } : {}),
       })
-      return executeContentImport(api, schema, file, { mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}) })
+      return executeContentImport(api, schema, file, { mode: input.mode, ...(input.matchField ? { match: { field: input.matchField } } : {}), ...(input.locale ? { locale: input.locale } : {}), authorization: input.authorization, ...(options.locales ? { locales: options.locales } : {}), ...(input.context ? { context: input.context } : {}), ...(input.signal ? { signal: input.signal } : {}), ...(input.onProgress ? { onProgress: input.onProgress } : {}) })
     },
     async importJson({ text, options: importOptions, limits }) {
       const file = parseContentTransferJson(text, limits)
@@ -664,6 +1004,7 @@ export async function executeContentImport(api: LocalAPI, schema: CompiledSchema
         await options.authorization.assertDocument({ model: item.model, id: current.id, ...(locale ? { locale } : {}), operation: 'update' })
       }
       else await options.authorization.assertModel({ model: item.model, ...(locale ? { locale } : {}), operation: 'create' })
+      if (options.signal?.aborted) { cancelled = true; break }
       const operationResult = await api.transaction(async tx => {
         if (!current) {
           const firstData = model.localization === 'none' ? item.data ?? {} : { ...shared, ...(selectedLocales[0]?.[1] ?? {}) }
@@ -698,6 +1039,14 @@ export async function executeContentImport(api: LocalAPI, schema: CompiledSchema
       }
       failed++
       outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'failed', issues: [{ item: index + 1, code: 'IMPORT_FAILED', severity: 'error', message: safeError(error) }] })
+    }
+    if (options.signal?.aborted) { cancelled = true; break }
+    try {
+      await options.onProgress?.({ processed: created + updated + failed + unknown, total: file.documents.length, created, updated, failed, unknown })
+    } catch (error) {
+      if (!options.signal?.aborted) throw error
+      cancelled = true
+      break
     }
   }
   if (cancelled || stoppedAfterUnknown) for (let index = outcomes.length; index < file.documents.length; index++) { const item = file.documents[index]!; outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'not-processed', issues: [] }) }

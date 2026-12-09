@@ -20,6 +20,7 @@ export interface DashboardJobExecution {
   readonly progress?: import('../types.js').JobProgress
   readonly result?: import('../types.js').JsonValue
   readonly error?: { readonly code: string; readonly message: string }
+  readonly retryAvailable?: boolean
   readonly attemptHistory?: readonly DashboardJobAttempt[]
 }
 export type DashboardJobRecurrence =
@@ -288,6 +289,7 @@ export interface DashboardBootstrap {
   readonly permanentDeletionAllowed?: boolean
   /** A translation adapter is configured and local mutations are allowed. Reveals nothing else about the adapter. */
   readonly translationAvailable?: boolean
+  readonly backgroundContentTransfer?: boolean
   readonly comments?: boolean
   readonly project: ProjectLocalizationState
   readonly projectInitialized: boolean

@@ -90,6 +90,7 @@ export type { JsonValue } from '../types.js'
 
 export { extractMediaReferences } from '../media/references.js'
 export type { DatabaseMediaOperations, MediaObjectRecord, MediaRenditionRecord, MediaUploadIntentRecord } from './types.js'
+export type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from './transfer-artifacts.js'
 export type { NotificationStorage } from './types.js'
 export type { HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from './types.js'
 export type { OrderingContext, OrderingDatabaseOperations, OrderingIdentity, OrderingItem, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from './types.js'

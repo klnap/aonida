@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
+import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/backend'
 import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
@@ -28,6 +29,8 @@ import { groupCalendarProjectionRequests } from './editorial-calendar-projection
 import { canReadCommentAnchor, discussion } from './comments.js'
 import type { CommentAccess } from './comments.js'
 import { canReadNotificationModel, visibleNotificationResources } from './notification-access.js'
+
+export { authorizeRoleFieldWrite }
 
 class PayloadTooLargeError extends Error {}
 
@@ -122,7 +125,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     await requests.run({ id: requestId, logger: runtime.logger }, next)
   })
   app.use('/api/admin/*', async (context, next) => {
-    if (!/^\/api\/admin\/management\/v1\/models\/[^/]+\/content-transfer\/(?:inspect|validate|import|export)$/.test(context.req.path)) return next()
+    if (!/^\/api\/admin\/management\/v1\/(?:models\/[^/]+\/content-transfer\/(?:inspect|validate|import(?:-job)?|export(?:-job)?)|content-transfer\/jobs\/[^/]+\/artifact)$/.test(context.req.path)) return next()
     if (activeTransfers >= maxConcurrentTransfers) return errorResponse(context, 429, 'TRANSFER_BUSY', 'Two content transfers are already running. Retry after one completes.')
     activeTransfers++
     try { await next() } finally { activeTransfers-- }
@@ -256,7 +259,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
-      const jobAdministration = /^\/api\/admin\/management\/v1\/(?:jobs\/[^/]+\/(?:cancel|retry)|schedules(?:\/[^/]+(?:\/active)?)?)$/.test(path)
+      const jobAdministration = /^\/api\/admin\/management\/v1\/(?:jobs\/[^/]+\/(?:cancel|retry)|content-transfer\/jobs\/[^/]+\/cancel|schedules(?:\/[^/]+(?:\/active)?)?)$/.test(path)
       // Deciding on a connection request changes no content, so a read-only installation can still connect read-only clients.
       const consentDecision = path === '/api/admin/oauth/consent'
       // Layout preferences are personal Dashboard settings, not content, so they stay editable on a read-only installation.
@@ -267,11 +270,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!origin) return errorResponse(context, 403, 'ORIGIN_REQUIRED', 'Mutation requests require a same-origin Origin header.')
       const fetchSite = context.req.header('sec-fetch-site')
       if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return errorResponse(context, 403, 'ORIGIN_REJECTED', 'Cross-origin mutation requests are not accepted.')
-      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import)$/.test(path))
+      const uploadRequest = context.req.method === 'POST' && (/\/models\/[^/]+\/assets$/.test(path) || /\/management\/v1\/media\/[^/]+\/upload$/.test(path) || /\/management\/v1\/media\/[^/]+\/[^/]+\/renditions$/.test(path) || /\/management\/v1\/models\/[^/]+\/content-transfer\/(inspect|validate|import|import-job)$/.test(path))
       const contentType = context.req.header('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (!uploadRequest && contentType !== 'application/json') return errorResponse(context, 415, 'JSON_REQUIRED', 'Mutation requests must use application/json.')
       const contentLengthHeader = context.req.header('content-length')
-      const transferUpload = /\/content-transfer\/(inspect|validate|import)$/.test(path)
+      const transferUpload = /\/content-transfer\/(inspect|validate|import|import-job)$/.test(path)
       if (contentLengthHeader !== undefined && (!/^\d+$/.test(contentLengthHeader) || Number(contentLengthHeader) > (transferUpload ? 17 * 1024 * 1024 : uploadRequest ? 100 * 1024 * 1024 : 1_048_576))) return errorResponse(context, 413, 'REQUEST_TOO_LARGE', 'The request exceeds its size limit.')
     }
     if (origin) {
@@ -474,6 +477,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return authorizeHumanPermissions(principal, [fieldPermissionId(model.id, field.path, 'write', field.block)])
     }
     if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
+    if (['getContentTransferJob', 'cancelContentTransferJob', 'downloadContentTransferJob'].includes(matched.operation.id)) {
+      return authorizeHumanPermissions(principal, ['transfer:import', 'transfer:export'], true)
+    }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
     if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
     if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAssignableTeamRoles' || matched.operation.id === 'listAccessRoleTeams' || matched.operation.id === 'listAccessUserTeams' ||
@@ -965,7 +971,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       } : {}),
       ...(administrator && queryPlaygroundScope ? { queryPlayground: true, queryPlaygroundScope } : {}), ...(administrator && (originPolicy || !production) ? {
       workspaceIdentity: principal.id, dashboardModules: runtime.modules.ordered.map(module => module.id),
-    } : !administrator ? { workspaceIdentity: principal.id, dashboardModules: [] as string[] } : {}),
+    } : !administrator ? { workspaceIdentity: principal.id,
+      dashboardModules: runtime.transfer && authorizeHumanPermissions(principal, ['transfer:import', 'transfer:export'], true).allowed ? ['content-transfer'] : [],
+    } : {}),
+      ...(runtime.transferBackground ? { backgroundContentTransfer: true } : {}),
       mutationsAllowed: options.allowLocalMutations === true,
       ...(options.allowLocalMutations === true && runtime.translation.status().available &&
         authorizeHumanPermissions(principal, ['translation:generate', 'documents:read', 'documents:write']).allowed ? { translationAvailable: true } : {}),
@@ -2648,10 +2657,23 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
-  for (const action of ['inspect', 'validate', 'import'] as const) {
+  const transferOwner = () => {
+    const principal = principals.getStore()
+    if (principal?.type !== 'user') throw new OperationError('TRANSFER_ACCESS_DENIED', 'Background transfers require a signed-in editor.')
+    return principal.id.replace(/^user:/, '')
+  }
+  const transferJobIdentity = (id: string) => {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new OperationError('OPERATION_NOT_FOUND', 'Transfer unavailable.')
+    }
+    return { jobId: id, ownerId: transferOwner() }
+  }
+  for (const action of ['inspect', 'validate', 'import', 'import-job'] as const) {
     app.post(`/api/admin/management/v1/models/:model/content-transfer/${action}`, async context => {
       try {
         if (!runtime.transfer) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Content Transfer is not enabled.')
+        const background = action === 'import-job' ? runtime.transferBackground : undefined
+        if (action === 'import-job' && !background) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Background Content Transfer is not enabled.')
         const model = requireModel(models, context.req.param('model'))
         const form = await boundedTransferForm(context.req.raw, 17 * 1024 * 1024)
         const file = form.get('file')
@@ -2667,14 +2689,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         const selectedLocale = config?.locale ?? locale
         const request = { bytes, filename: file.name, model: model.id, ...(config?.worksheet ? { worksheet: config.worksheet } : {}), ...(config?.mapping ? { mapping: config.mapping } : {}), ...(config?.idColumn ? { idColumn: config.idColumn } : {}), ...(config?.localeColumn ? { localeColumn: config.localeColumn } : {}), ...(selectedLocale ? { locale: selectedLocale } : {}), mode: config!.mode, ...(config?.matchField ? { matchField: config.matchField } : {}), ...(config?.emptyCell ? { emptyCell: config.emptyCell } : {}), authorization }
         if (action === 'validate') return context.json({ contractVersion: 1, ...await runtime.transfer.validate(request) })
+        if (background) {
+          const job = await background.enqueueImport({ ...request, ownerId: transferOwner() })
+          return context.json({ contractVersion: 1, job }, 202)
+        }
         const result = await runtime.transfer.importFile({ ...request, context: dashboardContext, signal: context.req.raw.signal })
         return context.json({ contractVersion: 1, ...result })
       } catch (error) { return handleError(context, error) }
     })
   }
-  app.post('/api/admin/management/v1/models/:model/content-transfer/export', async context => {
+  for (const action of ['export', 'export-job'] as const) app.post(`/api/admin/management/v1/models/:model/content-transfer/${action}`, async context => {
     try {
       if (!runtime.transfer) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Content Transfer is not enabled.')
+      const background = action === 'export-job' ? runtime.transferBackground : undefined
+      if (action === 'export-job' && !background) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Background Content Transfer is not enabled.')
       const model = requireModel(models, context.req.param('model'))
       const input = await managementBody(context.req.raw, 'transferExport')
       if (input.scope === 'selected' && !input.ids?.length) throw new OperationError('INVALID_OPERATION', 'Select one or more documents for selected export.')
@@ -2690,12 +2718,52 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           throw new OperationError('TRANSFER_ACCESS_DENIED', 'The export filters or sorts by an unavailable field.')
         }
       }
-      const exported = await runtime.transfer.exportFile({ model: model.id, format: input.format, ...(locale ? { locale } : {}), ...(input.locales ? { locales: input.locales } : {}), stage: input.stage ?? 'draft', ...(input.publication ? { publication: input.publication } : {}), ...(input.translation ? { translation: input.translation } : {}), ...(input.scope === 'selected' ? { ids: input.ids } : {}), ...(input.scope === 'filtered' && input.where ? { where: input.where } : {}), ...(input.scope === 'filtered' && input.publication ? { publication: input.publication } : {}), ...(input.scope === 'filtered' && input.translation ? { translation: input.translation } : {}), ...(input.sort ? { sort: input.sort } : {}), ...(input.fields ? { fields: input.fields } : {}), authorization })
+      const request = { model: model.id, format: input.format, ...(locale ? { locale } : {}), ...(input.locales ? { locales: input.locales } : {}),
+        stage: input.stage ?? 'draft', ...(input.scope === 'selected' && input.ids ? { ids: input.ids } : {}),
+        ...(input.scope === 'filtered' && input.where ? { where: input.where } : {}),
+        ...(input.publication ? { publication: input.publication } : {}),
+        ...(input.translation ? { translation: input.translation } : {}),
+        ...(input.sort ? { sort: input.sort } : {}), ...(input.fields ? { fields: input.fields } : {}) }
+      if (background) {
+        const job = await background.enqueueExport({ ownerId: transferOwner(), request, authorization })
+        return context.json({ contractVersion: 1, job }, 202)
+      }
+      const exported = await runtime.transfer.exportFile({ ...request, authorization })
       context.header('Content-Type', exported.contentType)
       context.header('Content-Disposition', `attachment; filename="${exported.filename}"`)
       context.header('Cache-Control', 'private, no-store')
       context.header('X-Aonida-Exported-Count', String(exported.count))
       return context.body(exported.bytes.slice().buffer as ArrayBuffer)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/content-transfer/jobs/:id', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const job = await runtime.transferBackground?.get(transferJobIdentity(context.req.param('id')))
+      return job ? context.json({ contractVersion: 1, job }) : errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Transfer unavailable.')
+    } catch (error) { return handleError(context, error) }
+  })
+  app.post('/api/admin/management/v1/content-transfer/jobs/:id/cancel', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      await managementBody(context.req.raw, 'jobAction')
+      const transfer = runtime.transferBackground
+      const request = transferJobIdentity(context.req.param('id'))
+      if (!transfer || !await transfer.get(request)) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Transfer unavailable.')
+      const changed = await transfer.cancel(request)
+      const job = await transfer.get(request)
+      return job ? context.json({ contractVersion: 1, changed, job }) : errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Transfer unavailable.')
+    } catch (error) { return handleError(context, error) }
+  })
+  app.get('/api/admin/management/v1/content-transfer/jobs/:id/artifact', async context => {
+    context.header('Cache-Control', 'private, no-store')
+    try {
+      const file = await runtime.transferBackground?.download(transferJobIdentity(context.req.param('id')))
+      if (!file) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'Transfer artifact unavailable.')
+      return new Response(file.body, { headers: { 'cache-control': 'private, no-store', 'content-type': file.contentType,
+        'content-length': String(file.size), 'x-content-type-options': 'nosniff',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+      } })
     } catch (error) { return handleError(context, error) }
   })
 
@@ -5111,25 +5179,6 @@ function roleReadPermission(modelId: string, path: string, grants: readonly stri
   return grants.includes(permission)
 }
 
-function roleHasEveryFieldGrant(modelId: string, fields: readonly CompiledField[], grants: readonly string[], action: 'read' | 'write', parent = ''): boolean {
-  const suffix = action === 'read' ? 'read' : 'write'
-  const has = (path: string, blockId?: string) => {
-    const fieldPath = blockId ? `${blockId}.${path}` : path
-    return grants.includes(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:${suffix}`)
-  }
-  const complete = (field: CompiledField, path: string, blockId?: string): boolean => {
-    if (!has(path, blockId)) return false
-    if (field.type === 'group' || field.type === 'array') {
-      return (field.fields ?? []).every(child => complete(child, `${path}.${child.name}`, blockId))
-    }
-    if (field.type === 'blocks') {
-      return (field.blocks ?? []).every(block => block.fields.every(child => complete(child, `${path}.${child.name}`, block.id)))
-    }
-    return true
-  }
-  return fields.every(field => complete(field, parent ? `${parent}.${field.name}` : field.name))
-}
-
 function hasAnyRoleRead(modelId: string, field: CompiledField, grants: readonly string[], path = field.name, blockId?: string): boolean {
   if (!roleReadPermission(modelId, path, grants, blockId)) return false
   if (field.type === 'group' || field.type === 'array') {
@@ -5228,40 +5277,4 @@ function projectRoleField(field: CompiledField, value: unknown, grants: readonly
     })
   }
   return value as JsonValue
-}
-
-export function authorizeRoleFieldWrite(modelId: string, field: CompiledField, value: unknown, grants: readonly string[], path = field.name, blockId?: string, localizedScope?: boolean): boolean {
-  if (localizedScope !== undefined && field.localized !== localizedScope) return false
-  const fieldPath = blockId ? `${blockId}.${path}` : path
-  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`
-  if (!grants.includes(permission)) return false
-  if (field.type === 'group') {
-    if (!isRecord(value)) return value === undefined
-    return Object.entries(value).every(([key, childValue]) => {
-      const child = field.fields?.find(candidate => candidate.name === key)
-      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
-    })
-  }
-  if (field.type === 'array') {
-    if (!Array.isArray(value)) return value === undefined
-    return value.every(item => isRecord(item) && Object.entries(item).every(([key, childValue]) => {
-      if (key === 'id') return true
-      const child = field.fields?.find(candidate => candidate.name === key)
-      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
-    }))
-  }
-  if (field.type === 'blocks') {
-    if (!Array.isArray(value)) return value === undefined
-    return value.every(item => {
-      if (!isRecord(item) || typeof item.type !== 'string') return false
-      const block = field.blocks?.find(candidate => candidate.id === item.type)
-      if (!block) return false
-      return Object.entries(item).every(([key, childValue]) => {
-        if (key === 'id' || key === 'type') return true
-        const child = block.fields.find(candidate => candidate.name === key)
-        return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, block.id, localizedScope)
-      })
-    })
-  }
-  return true
 }

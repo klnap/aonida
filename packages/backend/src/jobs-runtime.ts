@@ -33,7 +33,8 @@ export function createJobTransactionAPI(definitions: readonly JobDefinition[], j
 }
 
 export function createJobsAPI(definitions: readonly JobDefinition[], database: DatabaseAdapter | undefined, signal: AbortSignal, logger: Logger,
-  onTerminal?: (record: StoredJobExecution, status: 'succeeded' | 'failed') => Promise<void>): JobsAPI {
+  onTerminal?: (record: StoredJobExecution, status: 'succeeded' | 'failed') => Promise<void>,
+  onMaintenance?: () => Promise<void>): JobsAPI {
   const jobs = database?.jobs
   const store = () => {
     if (!jobs) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This runtime has no durable job store.')
@@ -50,6 +51,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     ...(record.startedAt ? { startedAt: record.startedAt } : {}), ...(record.completedAt ? { completedAt: record.completedAt } : {}),
     attempts: record.attempts, ...(record.progress !== undefined ? { progress: record.progress as JobProgress } : {}),
     ...(record.result !== undefined ? { result: record.result } : {}), ...(record.error ? { error: record.error } : {}),
+    retryAvailable: registry.get(record.name)?.manualRetry !== false,
     ...(record.actorType ? { actor: { type: record.actorType, ...(record.actorId ? { id: record.actorId } : {}) } } : {}),
   })
   const validate = (name: string, value: unknown) => {
@@ -58,7 +60,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const parsed = parseJobInput(definition, value)
     return { definition, input: JSON.parse(encodeJson(parsed, maxInputBytes, 'Job input')) as JsonValue }
   }
-  const enqueue = async (name: string, value: unknown, runAt?: Date, options?: { idempotencyKey?: string; actor?: { type: 'user' | 'system'; id?: string } }) => {
+  const enqueue = async (name: string, value: unknown, runAt?: Date, options?: { executionId?: string; idempotencyKey?: string; actor?: { type: 'user' | 'system'; id?: string } }) => {
     const { definition, input } = validate(name, value)
     if (options?.actor?.type === 'user' && (!options.actor.id || !definition.authorize)) {
       throw new OperationError('INVALID_OPERATION', 'User initiated jobs require a registered authorization check for execution time.')
@@ -66,7 +68,9 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     const scheduled = runAt ?? new Date()
     if (!Number.isFinite(scheduled.getTime())) throw new TypeError('Job scheduled time must be a valid Date.')
     if (options?.idempotencyKey !== undefined && (options.idempotencyKey.length < 1 || options.idempotencyKey.length > 200)) throw new RangeError('Job idempotency keys must be 1-200 characters.')
-    return toExecution(await store().enqueue({ id: randomUUID(), name, input, scheduledAt: scheduled.toISOString(), maxAttempts: definition.maxAttempts ?? 3,
+    const id = options?.executionId ?? randomUUID()
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new TypeError('Job execution IDs must be UUID v4 values.')
+    return toExecution(await store().enqueue({ id, name, input, scheduledAt: scheduled.toISOString(), maxAttempts: definition.maxAttempts ?? 3,
       ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), ...(options?.actor ? { actorType: options.actor.type, ...(options.actor.id ? { actorId: options.actor.id } : {}) } : {}) }))
   }
   const processBatch: JobsAPI['processBatch'] = async options => {
@@ -75,6 +79,8 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job batch limit must be between 1 and 100.')
     if (!Number.isInteger(leaseMs) || leaseMs < 3000 || leaseMs > 300_000) throw new RangeError('Job lease must be between 3000 and 300000 milliseconds.')
     const databaseJobs = store()
+    try { await onMaintenance?.() }
+    catch { logger({ level: 'warn', component: 'jobs', event: 'maintenance.failed' }) }
     const schedules = await databaseJobs.processSchedules({ now: new Date().toISOString(), limit, nextRun: (schedule, now) => nextAfter(schedule.recurrence, schedule.timeZone, schedule.dueAt, now) })
     await databaseJobs.pruneExecutions({ before: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), limit: 100 })
     const owner = randomUUID()
@@ -144,19 +150,24 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       } catch (error) {
         if (lost) return 'leaseLost' as const
         const message = safeError(error)
+        const partial: { result?: JsonValue } = {}
+        if (error instanceof JobError && error.options.result !== undefined) {
+          try { partial.result = JSON.parse(encodeJson(error.options.result, maxResultBytes, 'Job result')) as JsonValue }
+          catch { logger({ level: 'warn', component: 'jobs', event: 'result.invalid' }) }
+        }
         if (controller.signal.aborted && (signal.aborted || options?.signal?.aborted)) {
           const retryAt = record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + 1000).toISOString() : undefined
-          await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : {}) })
+          await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : partial) })
           return 'failed' as const
         }
         if (controller.signal.aborted && String(controller.signal.reason).includes('cancellation was requested')) {
-          await databaseJobs.fail({ id: record.id, owner, code: 'CANCELLED', message: 'Job cancelled cooperatively.' })
+          await databaseJobs.fail({ id: record.id, owner, code: 'CANCELLED', message: 'Job cancelled cooperatively.', ...partial })
           return 'failed' as const
         }
         const retryable = error instanceof JobError ? error.options.retryable : !(error instanceof OperationError)
         const retryAt = retryable && record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + Math.min(300_000, 1000 * (2 ** (record.attemptsInBudget - 1)))).toISOString() : undefined
         const code = error instanceof JobError ? error.options.code ?? 'JOB_FAILED' : error instanceof OperationError ? error.code : 'JOB_FAILED'
-        if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : {}) })) return 'leaseLost' as const
+        if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : partial) })) return 'leaseLost' as const
         if (!retryAt) await notifyTerminal(record, 'failed')
         return 'failed' as const
       } finally { if (timeout) clearTimeout(timeout); clearInterval(heartbeat); signal.removeEventListener('abort', abort); options?.signal?.removeEventListener('abort', externalAbort) }
@@ -182,7 +193,16 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       return (await store().list({ limit, ...(options?.before ? { before: options.before } : {}), ...(options?.status ? { status: options.status } : {}) })).map(toExecution)
     },
     cancel: id => store().requestCancel(id),
-    async retry(id) { const record = await store().retry(id); if (!record) throw new OperationError('INVALID_OPERATION', 'Only failed jobs can be retried.'); return toExecution(record) },
+    async retry(id) {
+      const current = await store().get(id)
+      const definition = current ? registry.get(current.name) : undefined
+      if (!current || current.status !== 'failed' || !definition || definition.manualRetry === false) {
+        throw new OperationError('INVALID_OPERATION', 'This job cannot be retried. Reconcile any uncertain content operation before starting another transfer.')
+      }
+      const record = await store().retry(id)
+      if (!record) throw new OperationError('INVALID_OPERATION', 'Only failed jobs can be retried.')
+      return toExecution(record)
+    },
     async createSchedule(input) {
       const { definition, input: payload } = validate(input.name, input.input)
       const timeZone = input.timeZone ?? (await database?.localization?.read())?.defaultSchedulingTimeZone ?? 'UTC'

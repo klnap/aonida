@@ -1,20 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../../components/ui/button.js'
 import { Drawer } from '../../components/ui/drawer.js'
 import { Input } from '../../components/ui/input.js'
 import { Select } from '../../components/ui/select.js'
 import { Text } from '../../components/ui/typography.js'
+import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardField, DashboardJobExecution, DashboardModel } from '@aonida/backend/dashboard-contract'
 import type { ImportResult, TransferFieldMapping, TransferInspection, TransferValidationResult } from '@aonida/backend/browser'
 import { dashboardErrorMessage } from '../../i18n/errors.js'
+import { useBootstrap } from '../../core/api/dashboard-queries.js'
 
 type Mode = 'import' | 'export'
 type ImportStep = 'upload' | 'mapping' | 'validation' | 'confirm' | 'results'
 
 export function ContentTransferDrawer(props: { readonly client: DashboardClient; readonly model: DashboardModel; readonly locale?: string; readonly allLocales: boolean; readonly locales: readonly string[]; readonly stage: 'draft' | 'published'; readonly ids: readonly string[]; readonly where?: Record<string, unknown> | undefined; readonly publication?: 'draft' | 'published' | 'modified' | undefined; readonly translation?: import('@aonida/backend/browser').TranslationFilter | undefined; readonly onImported: () => void; readonly open: boolean; readonly mode: Mode; readonly onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation('dashboard')
+  const bootstrap = useBootstrap().data
+  const background = bootstrap?.backgroundContentTransfer === true
+  const queryClient = useQueryClient()
+  const storageKey = bootstrap?.workspaceIdentity ? JSON.stringify(['aonida.transfer', bootstrap.workspaceIdentity, props.model.id, props.mode]) : undefined
+  const [submitted, setSubmitted] = useState<{ storageKey?: string | undefined; mode: Mode; id?: string | undefined }>()
+  const remembered = useMemo(() => readTransferJob(storageKey), [storageKey, props.open])
+  const jobId = submitted?.storageKey === storageKey && submitted?.mode === props.mode ? submitted.id : remembered
+  const jobKey = ['dashboard', 'transfer-job', bootstrap?.workspaceIdentity, jobId] as const
+  const job = useQuery({
+    queryKey: jobKey,
+    enabled: Boolean(props.open && background && jobId),
+    queryFn: ({ signal }) => props.client.contentTransferJob(jobId!, signal),
+    refetchInterval: query => query.state.status !== 'error' && pendingJob(query.state.data) ? 1_000 : false,
+  })
   const [file, setFile] = useState<File>()
   const [inspection, setInspection] = useState<TransferInspection>()
   const [worksheet, setWorksheet] = useState('')
@@ -36,9 +53,21 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const [issuePage, setIssuePage] = useState(0)
   const controller = useRef<AbortController | null>(null)
   const requestGeneration = useRef(0)
+  const lastRefreshedJob = useRef<string | undefined>(undefined)
   const transferLocale = props.allLocales ? undefined : props.locale
   const eligible = useMemo(() => flattenFields(props.model.fields).filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly), [props.model.fields])
   const config = useMemo(() => ({ mode: importMode, ...(worksheet ? { worksheet } : {}), mapping, ...(matchField ? { matchField } : {}), ...(idColumn ? { idColumn } : {}), ...(localeColumn ? { localeColumn } : {}), emptyCell }), [importMode, worksheet, mapping, matchField, idColumn, localeColumn, emptyCell])
+
+  const remember = (id?: string) => {
+    setSubmitted({ storageKey, mode: props.mode, id })
+    if (!storageKey) return
+    try { if (id) localStorage.setItem(storageKey, id); else localStorage.removeItem(storageKey) } catch { /* Private browsing may disable storage. */ }
+  }
+  useEffect(() => {
+    if (props.mode !== 'import' || !job.data || pendingJob(job.data) || lastRefreshedJob.current === job.data.id) return
+    lastRefreshedJob.current = job.data.id
+    props.onImported()
+  }, [job.data, props.mode, props.onImported])
 
   const clearFileState = () => { requestGeneration.current++; controller.current?.abort(); setInspection(undefined); setWorksheet(''); setMapping([]); setIdColumn(''); setLocaleColumn(''); setEmptyCell('omit'); setValidation(undefined); setResult(undefined); setStep('upload'); setError(undefined) }
   useEffect(() => { if (!props.open) { controller.current?.abort(); return }; if (props.mode === 'export') setFields(eligible.map(field => field.path)); return () => controller.current?.abort() }, [props.open, props.mode, eligible])
@@ -83,26 +112,76 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
     if (!file || !validation || validation.invalid > 0) return
     setBusy(true); setError(undefined); const request = new AbortController(); controller.current = request
     const generation = ++requestGeneration.current
-    try { const imported = await props.client.importContentTransfer(props.model.id, file, config, transferLocale, request.signal); if (!request.signal.aborted && generation === requestGeneration.current) { setResult(imported); setStep('results'); props.onImported() } }
-    catch (cause) { if (!request.signal.aborted) setError(dashboardErrorMessage(t, cause)) }
+    try {
+      if (background) {
+        const queued = await props.client.queueContentImport(props.model.id, file, config, transferLocale, request.signal)
+        if (!request.signal.aborted && generation === requestGeneration.current) remember(queued.id)
+        return
+      }
+      const imported = await props.client.importContentTransfer(props.model.id, file, config, transferLocale, request.signal)
+      if (!request.signal.aborted && generation === requestGeneration.current) { setResult(imported); setStep('results'); props.onImported() }
+    }
+    catch (cause) {
+      if (request.signal.aborted) return
+      if (background && cause instanceof DashboardRequestError && cause.status === 0) {
+        setValidation(undefined)
+        setStep('mapping')
+        setError(t('collections.transfer.interrupted'))
+      } else setError(dashboardErrorMessage(t, cause))
+    }
     finally { if (controller.current === request) setBusy(false) }
   }
 
   const exportNow = async () => {
     setBusy(true); setError(undefined); const request = new AbortController(); controller.current = request; const generation = ++requestGeneration.current
     try {
-      const exported = await props.client.exportContentTransfer(props.model.id, { format, scope, ...(scope === 'selected' ? { ids: props.ids } : {}), ...(scope === 'filtered' && props.where ? { where: props.where } : {}), ...(scope === 'filtered' && props.publication ? { publication: props.publication } : {}), ...(scope === 'filtered' && props.translation ? { translation: props.translation } : {}), fields, stage: props.stage, ...(!props.allLocales && props.locale ? { locale: props.locale } : {}), ...(props.allLocales && props.locales.length ? { locales: props.locales } : {}) }, transferLocale, request.signal)
+      const input = { format, scope, ...(scope === 'selected' ? { ids: props.ids } : {}), ...(scope === 'filtered' && props.where ? { where: props.where } : {}), ...(scope === 'filtered' && props.publication ? { publication: props.publication } : {}), ...(scope === 'filtered' && props.translation ? { translation: props.translation } : {}), fields, stage: props.stage, ...(!props.allLocales && props.locale ? { locale: props.locale } : {}), ...(props.allLocales && props.locales.length ? { locales: props.locales } : {}) }
+      if (background) {
+        const queued = await props.client.queueContentExport(props.model.id, input, request.signal)
+        if (!request.signal.aborted && generation === requestGeneration.current) remember(queued.id)
+        return
+      }
+      const exported = await props.client.exportContentTransfer(props.model.id, input, transferLocale, request.signal)
       if (request.signal.aborted || generation !== requestGeneration.current) return
-      const url = URL.createObjectURL(exported.blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = exported.filename; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+      saveTransferFile(exported)
     } catch (cause) { if (!request.signal.aborted && generation === requestGeneration.current) setError(dashboardErrorMessage(t, cause)) }
     finally { if (controller.current === request) setBusy(false) }
   }
 
+  const jobAction = async (action: 'cancel' | 'download') => {
+    if (!jobId) return
+    setBusy(true)
+    setError(undefined)
+    const request = new AbortController()
+    controller.current = request
+    try {
+      if (action === 'cancel') queryClient.setQueryData(jobKey, await props.client.cancelContentTransferJob(jobId))
+      else {
+        const file = await props.client.downloadContentTransferJob(jobId, request.signal)
+        if (!request.signal.aborted) saveTransferFile(file)
+      }
+    } catch (cause) {
+      if (!request.signal.aborted) setError(dashboardErrorMessage(t, cause))
+    } finally { if (controller.current === request) setBusy(false) }
+  }
+  const showJob = Boolean(background && jobId)
+  const jobResult = props.mode === 'import' ? importJobResult(job.data?.result) : undefined
   const close = (open: boolean) => { if (!open && busy) return; props.onOpenChange(open); if (!open) clearFileState() }
   return <Drawer open={props.open} onOpenChange={close}>
     <Drawer.Content><Drawer.Header><Drawer.Title>{t(props.mode === 'import' ? 'collections.transfer.importTitle' : 'collections.transfer.exportTitle')}</Drawer.Title></Drawer.Header>
       <Drawer.Body className="grid content-start gap-4" aria-busy={busy}>
-        {props.mode === 'import' ? <>
+        {showJob ? <section className="grid gap-3" role="status">
+          {job.isError ? <><Text size="small">{dashboardErrorMessage(t, job.error)}</Text><Button size="sm" variant="outline" onClick={() => void job.refetch()}>{t('common.actions.retry')}</Button></>
+            : !job.data ? <Text size="small">{t('common.status.loading')}</Text> : <>
+              <Text className="font-medium">{t(`settings.jobs.statuses.${job.data.status}`)}</Text>
+              {pendingJob(job.data) && <progress className="w-full" max={100} value={job.data.progress?.percent} aria-label={t('settings.jobs.progress')} />}
+              {jobResult && <Text size="small">{t('collections.transfer.resultCounts', { ...jobResult, skipped: jobResult.total - jobResult.processed })}</Text>}
+              {jobResult && jobResult.unknown > 0 && <Text size="small" role="alert">{t('collections.transfer.unknownOutcome')}</Text>}
+              {props.mode === 'import' && !jobResult && job.data.attempts > 0 && (job.data.status === 'cancelled' || job.data.status === 'failed') &&
+                <Text size="small" role="alert">{t('collections.transfer.interrupted')}</Text>}
+              {job.data.error && <Text size="small">{job.data.error.message}</Text>}
+            </>}
+        </section> : props.mode === 'import' ? <>
           <Text size="small" className="text-muted-foreground">{t('collections.transfer.importIntro', { model: props.model.label })}</Text>
           <label className="grid gap-2 rounded-md border border-dashed p-4 text-sm" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const dropped = event.dataTransfer.files[0]; if (dropped && !busy) void inspectFile(dropped) }}>{t('collections.transfer.chooseFile')}<Input type="file" accept=".json,.csv,.xlsx,application/json,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={event => { const selected = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (selected) void inspectFile(selected) }} /></label>
           {file && <div className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{file.name} · {(file.size / 1024).toFixed(1)} {t('collections.transfer.kib')}</span><Button size="sm" variant="ghost" onClick={() => { setFile(undefined); clearFileState() }}>{t('collections.transfer.remove')}</Button></div>}
@@ -132,7 +211,12 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
         </>}
         {error && <Text role="alert" size="small" className="text-destructive">{error}</Text>}
       </Drawer.Body>
-      <Drawer.Footer>{props.mode === 'import' ? step === 'upload' ? <Button size="sm" variant="secondary" onClick={() => close(false)}>{t('collections.transfer.close')}</Button>
+      <Drawer.Footer>{showJob ? <>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => close(false)}>{t('collections.transfer.close')}</Button>
+        {pendingJob(job.data) ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void jobAction('cancel')}>{t('settings.jobs.cancel')}</Button>
+          : (job.data || job.isError) && <Button size="sm" variant="outline" disabled={busy} onClick={() => { remember(); clearFileState() }}>{t('collections.transfer.newTransfer')}</Button>}
+        {props.mode === 'export' && job.data?.status === 'succeeded' && <Button size="sm" loading={busy} disabled={busy} onClick={() => void jobAction('download')}>{t('collections.transfer.download')}</Button>}
+      </> : props.mode === 'import' ? step === 'upload' ? <Button size="sm" variant="secondary" onClick={() => close(false)}>{t('collections.transfer.close')}</Button>
         : step === 'mapping' ? <><Button size="sm" variant="secondary" onClick={() => setStep('upload')}>{t('collections.transfer.back')}</Button><Button size="sm" loading={busy} disabled={busy || !file} onClick={() => void validate()}>{t('collections.transfer.validate')}</Button></>
         : step === 'validation' ? <><Button size="sm" variant="secondary" onClick={() => setStep('mapping')} disabled={busy}>{t('collections.transfer.editMapping')}</Button><Button size="sm" disabled={busy || !validation || validation.invalid > 0} onClick={() => setStep('confirm')}>{t('collections.transfer.confirmAction')}</Button></>
         : step === 'confirm' ? <><Button size="sm" variant="secondary" onClick={() => setStep('validation')} disabled={busy}>{t('collections.transfer.backToValidation')}</Button><Button size="sm" loading={busy} disabled={busy || !validation || validation.invalid > 0} onClick={() => void execute()}>{t('collections.transfer.importAction', { creates: validation?.creates ?? 0, updates: validation?.updates ?? 0 })}</Button></>
@@ -140,6 +224,32 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
         : <><Button size="sm" variant="secondary" onClick={() => close(false)}>{t('collections.transfer.close')}</Button><Button size="sm" loading={busy} disabled={busy || !fields.length || scope === 'selected' && !props.ids.length} onClick={() => void exportNow()}>{t('collections.transfer.exportAction')}</Button></>}</Drawer.Footer>
     </Drawer.Content>
   </Drawer>
+}
+
+function pendingJob(job: DashboardJobExecution | undefined): boolean {
+  return job?.status === 'queued' || job?.status === 'running'
+}
+
+function readTransferJob(key: string | undefined): string | undefined {
+  if (!key) return
+  try { return localStorage.getItem(key) ?? undefined } catch { return undefined }
+}
+
+function importJobResult(value: DashboardJobExecution['result']) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { total, processed, created, updated, failed, unknown } = value as Readonly<Record<string, unknown>>
+  if (typeof total !== 'number' || typeof processed !== 'number' || typeof created !== 'number' ||
+      typeof updated !== 'number' || typeof failed !== 'number' || typeof unknown !== 'number') return
+  return { total, processed, created, updated, failed, unknown }
+}
+
+function saveTransferFile(file: { blob: Blob; filename: string }): void {
+  const url = URL.createObjectURL(file.blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = file.filename
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
 }
 
 function flattenFields(fields: readonly DashboardField[], prefix = ''): DashboardField[] {

@@ -22,13 +22,15 @@ export type { JobDefinition, JobHandlerContext, JobInputSchema, JobProgress } fr
 
 /** Use this error to choose whether a handler failure is retried or becomes terminal immediately. */
 export class JobError extends Error {
-  constructor(message: string, readonly options: { readonly code?: string; readonly retryable: boolean }) {
+  constructor(message: string, readonly options: { readonly code?: string; readonly retryable: boolean; readonly result?: import('./types.js').JsonValue }) {
     super(message)
     this.name = 'JobError'
   }
 }
 
 export interface JobEnqueueOptions {
+  /** Stable execution identity supplied by trusted server integrations that pre-register private artifacts. */
+  readonly executionId?: string
   readonly runAt?: Date
   readonly idempotencyKey?: string
   readonly actor?: { readonly type: 'user' | 'system'; readonly id?: string }
@@ -53,6 +55,8 @@ export interface JobExecution {
   readonly result?: import('./types.js').JsonValue
   readonly error?: { readonly code: string; readonly message: string }
   readonly actor?: { readonly type: 'user' | 'system'; readonly id?: string }
+  /** False when the registered operation cannot be replayed safely after failure. */
+  readonly retryAvailable?: boolean
   readonly attemptHistory?: readonly JobAttempt[]
 }
 

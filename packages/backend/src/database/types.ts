@@ -1,5 +1,6 @@
 import type { CompiledSchema } from '../schema.js'
 import type { JsonValue } from '../types.js'
+import type { TransferArtifactDatabaseOperations } from './transfer-artifacts.js'
 
 export type DatabaseValue = JsonValue
 export type DocumentData = Readonly<Record<string, DatabaseValue>>
@@ -368,6 +369,7 @@ export interface NotificationStorage {
 
 export interface DatabaseTransaction extends DatabaseConnectionContext {
   readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue'>
+  readonly transferArtifacts?: TransferArtifactDatabaseOperations
   readonly contentReleases?: ContentReleaseDatabaseOperations
   readonly outbox?: import('../content/outbox.js').TransactionalOutbox
   savepoint?<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
@@ -441,6 +443,8 @@ export interface RedirectListQuery {
 }
 
 export interface DatabaseAdapter {
+  /** Private content transfer file references. Payload bytes live in a durable private storage adapter. */
+  readonly transferArtifacts?: TransferArtifactDatabaseOperations
   readonly redirects?: RedirectDatabaseOperations
   /** Native role and user-role persistence. Better Auth continues to own credentials and sessions. */
   readonly accessControl?: AccessControlDatabaseOperations
@@ -519,7 +523,7 @@ export interface JobsDatabaseOperations {
   heartbeat(input: { id: string; owner: string; leaseMs: number }): Promise<{ readonly owned: boolean; readonly cancelRequested: boolean }>
   progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
   complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>
-  fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string }): Promise<boolean>
+  fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string; result?: JsonValue }): Promise<boolean>
   createSchedule(input: { id: string; name: string; input: JsonValue; recurrence: import('../jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number; nextRunAt: string }): Promise<{ id: string; nextRunAt: string }>
   setScheduleActive(id: string, active: boolean): Promise<boolean>
   updateSchedule(id: string, input: { input?: JsonValue; recurrence?: import('../jobs.js').JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>

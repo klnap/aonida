@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createAuthentication } from '../src/authentication.js'
 import { migrate, readMigrationStatus } from '../src/migrations.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { applyLegacy, fingerprint, migrationFolder, withDatabase } from './support.js'
@@ -149,3 +150,37 @@ test('fresh application migration history installs only the framework schema and
     })
   } finally { await rm(folder, { recursive: true, force: true }) }
 })
+
+test('the default consumer migrates private transfer storage and provisions an active native Owner', async () => {
+  const project = await mkdtemp(join(import.meta.dir, '.tmp-migrations-'))
+  const folder = join(project, 'migrations')
+  try {
+    await cp(join(import.meta.dir, '../../../starters/default/migrations'), folder, { recursive: true })
+    const packages = join(project, 'node_modules', '@aonida')
+    await mkdir(packages, { recursive: true })
+    await symlink(join(import.meta.dir, '../../cms'), join(packages, 'cms'), 'dir')
+    const ormFiles = (await readdir(join(folder, 'orm'))).filter(name => /^Migration\d{14}_.+\.ts$/.test(name)).sort()
+    await withDatabase(async (url, sql) => {
+      const installed = await migrate({ url, folder })
+      expect(installed.adopted).toEqual([])
+      expect(installed.applied.slice(-ormFiles.length)).toEqual(ormFiles.map(name => name.slice(0, -3)))
+      expect(installed.applied).toContain('Migration20261209232000_transfer_artifacts')
+      expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
+      const [schema] = await sql`SELECT to_regclass('public.cms_transfer_artifact')::text AS artifacts`
+      expect(schema?.artifacts).toBe('cms_transfer_artifact')
+
+      const email = 'starter-owner@example.test'
+      const auth = createAuthentication({
+        databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'],
+        production: false, logger: () => {},
+      })
+      try {
+        await auth.provisionFirstAdministrator({ name: 'Starter Owner', email, password: 'Starter Fixture 2026 Password!' })
+        const users = await sql`SELECT u.status, a.origin
+          FROM cms_users u JOIN cms_administrators a ON a.user_id = u.user_id
+          JOIN auth."user" account ON account.id = u.user_id WHERE account.email = ${email}`
+        expect(users).toEqual([{ status: 'active', origin: 'first-administrator' }])
+      } finally { await auth.close() }
+    })
+  } finally { await rm(project, { recursive: true, force: true }) }
+}, 25_000)

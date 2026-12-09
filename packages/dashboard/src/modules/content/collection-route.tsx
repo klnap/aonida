@@ -234,7 +234,10 @@ export function CollectionRoute(): UI {
           void navigate({ to: dashboardRoutes.organize, params: { model: id }, search, resetScroll: false,
             state: { collectionOrganizeFrom: location.pathname, collectionNavigation } })
         }}
-        transferEnabled={bootstrap.data?.dashboardModules?.includes('content-transfer') === true} transferWhere={collectionWhere(model, listSearch)} transferPublication={listSearch.publication} transferTranslation={translation}
+        transferEnabled={bootstrap.data?.dashboardModules?.includes('content-transfer') === true}
+        transferImport={bootstrap.data?.administrator === true || bootstrap.data?.permissions?.includes('transfer:import') === true}
+        transferExport={bootstrap.data?.administrator === true || bootstrap.data?.permissions?.includes('transfer:export') === true}
+        transferWhere={collectionWhere(model, listSearch)} transferPublication={listSearch.publication} transferTranslation={translation}
         createChild={createChild}
         onViewChange={view => void navigate({ search: (old: SearchState) => ({ ...old, view }), resetScroll: false })}
         onPage={page => setSearch({ page })} onSearch={q => setSearch({ q: q || undefined })}
@@ -299,14 +302,15 @@ function RowActionsCell({ document, title }: { document: DashboardDocument; titl
   </DropdownMenu></div>
 }
 
-function CollectionTable({ allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferWhere, transferPublication, transferTranslation,
+function CollectionTable({ allLocales, model, locale, stage, writable, mutationsAllowed, result, page, sort, query, filters, refreshing, updating, listError, staleRows, storageScope, savedViewKey, selectedView, workspaceIdentity, actorIdentity, onPage, onSearch, onSort, createAction, createChild, creating, onOrganize, onViewChange, transferEnabled, transferImport, transferExport, transferWhere, transferPublication, transferTranslation,
   selectionKey, persistSelection, searchState, navigation, locales, localeMetadata, resolveMatching, refresh, openDocument, onQueryChange }: {
   model: DashboardModel; locale?: string | undefined; allLocales: boolean; stage: 'draft' | 'published'; writable: boolean; mutationsAllowed: boolean
   result: DashboardFindResult; page: number; sort: string; query: string; filters: Readonly<Record<string, string>>
   refreshing: boolean; updating: boolean; listError: UI; staleRows: boolean; storageScope?: string | undefined; savedViewKey?: string | undefined; selectedView: string; workspaceIdentity?: string | undefined; actorIdentity?: string | undefined; createAction: UI; creating: boolean
   createChild(id: string): void
   onOrganize(): void
-  transferEnabled: boolean; transferWhere?: Record<string, unknown> | undefined; transferPublication?: 'draft' | 'published' | 'modified' | undefined; transferTranslation?: TranslationFilter | undefined
+  transferEnabled: boolean; transferImport: boolean; transferExport: boolean
+  transferWhere?: Record<string, unknown> | undefined; transferPublication?: 'draft' | 'published' | 'modified' | undefined; transferTranslation?: TranslationFilter | undefined
   onPage(page: number): void; onSearch(query: string): void; onSort(sort: string): void
   onViewChange(view: SearchState['view']): void
   selectionKey: string; persistSelection: boolean; searchState: SearchState; navigation: CollectionNavigation; locales: readonly string[]
@@ -728,9 +732,9 @@ function CollectionTable({ allLocales, model, locale, stage, writable, mutations
       {model.hierarchy && <DropdownMenu.Item disabled={!canManageHierarchy || !hierarchy} onSelect={() => setHierarchySettings(true)}>
         <Icon icon={icons.navigation.settings} />{t('hierarchy.settings.title')}
       </DropdownMenu.Item>}
-      {transferEnabled && <><DropdownMenu.Separator />
-        {writable && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'import' })}>{t('collections.transfer.importTitle')}</DropdownMenu.Item>}
-        <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'export' })}>{t('collections.transfer.exportTitle')}</DropdownMenu.Item>
+      {transferEnabled && (transferExport || writable && transferImport) && <><DropdownMenu.Separator />
+        {writable && transferImport && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'import' })}>{t('collections.transfer.importTitle')}</DropdownMenu.Item>}
+        {transferExport && <DropdownMenu.Item disabled={actionBlocked} onSelect={() => setTransfer({ open: true, mode: 'export' })}>{t('collections.transfer.exportTitle')}</DropdownMenu.Item>}
       </>}
       {!hierarchyView && writable && model.manualOrderField && !model.orderable && <DropdownMenu.Item disabled={actionBlocked}
         onSelect={() => onSort(manual ? '-updatedAt' : model.manualOrderField!)}>

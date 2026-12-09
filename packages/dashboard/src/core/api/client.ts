@@ -677,8 +677,40 @@ export class DashboardClient {
 
   async exportContentTransfer(model: string, input: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    return this.#downloadTransfer(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/export${query}`,
+      { method: 'POST', headers: { accept: '*/*', 'content-type': 'application/json' }, body: JSON.stringify(input) },
+      `${model}-content.${input.format === 'xlsx' ? 'xlsx' : input.format === 'csv' ? 'csv' : 'json'}`, signal)
+  }
+
+  queueContentImport(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<JobExecution> {
+    const form = new FormData()
+    form.set('file', file, file.name)
+    form.set('config', JSON.stringify(config))
+    const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
+    return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import-job${query}`, signal,
+      isTransferJobResponse, { method: 'POST', body: form }).then(value => value.job)
+  }
+
+  queueContentExport(model: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<JobExecution> {
+    return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/export-job`, signal, isTransferJobResponse,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }).then(value => value.job)
+  }
+
+  contentTransferJob(id: string, signal?: AbortSignal): Promise<JobExecution> {
+    return this.#request(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}`, signal, isTransferJobResponse).then(value => value.job)
+  }
+
+  cancelContentTransferJob(id: string): Promise<JobExecution> {
+    return this.#mutation(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {}, isTransferJobResponse).then(value => value.job)
+  }
+
+  downloadContentTransferJob(id: string, signal?: AbortSignal) {
+    return this.#downloadTransfer(`/management/v1/content-transfer/jobs/${encodeURIComponent(id)}/artifact`, { method: 'GET' }, 'content-export', signal)
+  }
+
+  async #downloadTransfer(path: string, request: RequestInit, defaultFilename: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
     let response: Response
-    try { response = await this.fetcher(`${this.#baseUrl}/management/v1/models/${encodeURIComponent(model)}/content-transfer/export${query}`, { method: 'POST', headers: { accept: '*/*', 'content-type': 'application/json' }, body: JSON.stringify(input), ...(signal ? { signal } : {}) }) }
+    try { response = await this.fetcher(`${this.#baseUrl}${path}`, { ...request, ...(signal ? { signal } : {}) }) }
     catch (error) { if (signal?.aborted) throw error; throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
@@ -686,7 +718,9 @@ export class DashboardClient {
       throw new DashboardRequestError(response.status, payload.code, payload.message)
     }
     const disposition = response.headers.get('content-disposition') ?? ''
-    const filename = /filename="([^"]{1,160})"/i.exec(disposition)?.[1] ?? `${model}-content.${input.format === 'xlsx' ? 'xlsx' : input.format === 'csv' ? 'csv' : 'json'}`
+    const encodedFilename = /filename\*=UTF-8''([^;]{1,480})/i.exec(disposition)?.[1]
+    let filename = /filename="([^"]{1,160})"/i.exec(disposition)?.[1] ?? defaultFilename
+    try { if (encodedFilename) filename = decodeURIComponent(encodedFilename) } catch { /* Retain the plain filename. */ }
     return { blob: await response.blob(), filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
@@ -1242,6 +1276,10 @@ function isAccessUserList(value: unknown): value is AccessUserList {
   return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&
     Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
 }
+function isIdentityDirectory(value: unknown): value is { contractVersion: 1; users: readonly DashboardIdentityOption[] } {
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) &&
+    value.users.every(user => isRecord(user) && isString(user.id) && isString(user.name))
+}
 
 function isErrorBody(value: unknown): value is DashboardErrorBody {
   if (typeof value !== 'object' || value === null || !('error' in value)) return false
@@ -1274,10 +1312,6 @@ function isOperationMessage(value: unknown): value is import('@aonida/backend/br
 
 function isOperationErrorReason(value: unknown): value is import('@aonida/backend/browser').OperationErrorReason {
   return typeof value === 'string' && (operationErrorReasons as readonly string[]).includes(value)
-}
-function isIdentityDirectory(value: unknown): value is { contractVersion: 1; users: readonly DashboardIdentityOption[] } {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) &&
-    value.users.every(user => isRecord(user) && isString(user.id) && isString(user.name))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
@@ -1470,6 +1504,7 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
     (value.mutationsAllowed === undefined || typeof value.mutationsAllowed === 'boolean') &&
     (value.permanentDeletionAllowed === undefined || typeof value.permanentDeletionAllowed === 'boolean') &&
     (value.translationAvailable === undefined || typeof value.translationAvailable === 'boolean') &&
+    (value.backgroundContentTransfer === undefined || typeof value.backgroundContentTransfer === 'boolean') &&
     typeof value.projectInitialized === 'boolean' && typeof value.setupAvailable === 'boolean' &&
     value.projectInitialized === project.initialized && (!value.projectInitialized || !value.setupAvailable) &&
     Array.isArray(value.locales) && value.locales.every(isString) && value.locales.length === project.locales.length &&
@@ -1593,6 +1628,13 @@ function isCommentAnchor(value: unknown): value is CommentAnchor {
   if (value.scope === 'document') return true
   return Array.isArray(value.path) && value.path.length > 0 && value.path.every(isString) &&
     (value.scope === 'shared' || value.scope === 'localized' && isString(value.locale))
+}
+
+function isTransferJobResponse(value: unknown): value is { readonly job: JobExecution } {
+  if (!isRecord(value) || !isRecord(value.job)) return false
+  const { job } = value
+  return isString(job.id) && isString(job.name) && isString(job.scheduledAt) && isNumber(job.attempts) &&
+    ['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(String(job.status))
 }
 
 function isCommentIdentity(value: unknown): value is CommentIdentity {

@@ -108,13 +108,14 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         return true
       })
     },
-    async fail({ id, owner, code, message, retryAt }) {
+    async fail({ id, owner, code, message, retryAt, result }) {
       return transaction(async tx => {
         const rows = await tx(sql`UPDATE cms_job_execution SET
           status = CASE WHEN attempts_in_budget < max_attempts AND attempts < 100 AND ${retryAt ?? null}::timestamptz IS NOT NULL AND NOT cancel_requested THEN 'queued' ELSE 'failed' END,
           scheduled_at = COALESCE(${retryAt ?? null}::timestamptz, scheduled_at),
           completed_at = CASE WHEN attempts_in_budget < max_attempts AND attempts < 100 AND ${retryAt ?? null}::timestamptz IS NOT NULL AND NOT cancel_requested THEN NULL ELSE clock_timestamp() END,
           error_code = ${boundedCode(code)}, error_message = ${boundedMessage(message)}, lease_owner = NULL, lease_until = NULL,
+          result = ${result === undefined ? sql`result` : sql`${JSON.stringify(result)}::jsonb`},
           updated_at = clock_timestamp() WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} RETURNING attempts, status, cancel_requested`)
         if (!rows[0]) return false
         const state = rows[0].cancel_requested ? 'cancelled' : rows[0].status === 'queued' ? 'retrying' : 'failed'

@@ -6,6 +6,7 @@ export type { PostgresOutboxOptions } from './outbox.js'
 import type { PresetLibrary } from '@aonida/backend'
 import { postgresComments } from './comments.js'
 import { postgresNotifications } from './notifications.js'
+import { postgresTransferArtifacts } from './transfer-artifacts.js'
 import { postgresMedia } from './media.js'
 import { postgresAccessControl } from './access-control.js'
 import { postgresSearch } from './search.js'
@@ -114,6 +115,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
     id: 'postgres',
     capabilities,
     accessControl: postgresAccessControl(db),
+    transferArtifacts: postgresTransferArtifacts(db),
     documents,
     hierarchy,
     ordering,
@@ -189,6 +191,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema
               accessControl: postgresAccessControl(tx),
               redirects: postgresRedirects(executor),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
+              transferArtifacts: postgresTransferArtifacts(executor),
               contentReleases: postgresContentReleases(query => executor.execute(query)),
               ...(outbox ? { outbox: {
                 source: outbox.source,

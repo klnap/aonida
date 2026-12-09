@@ -79,7 +79,7 @@ const schemas: Record<string, Schema> = {
   RedirectScopeResponse: envelope({ scope: ref('RedirectScope') }),
   RedirectScopeDeleteResponse: envelope({ deleted: { const: true }, id: str }),
   JobAttempt: obj({ attempt: int, startedAt: str, finishedAt: str, status: str, error: json }, ['attempt', 'startedAt', 'status']),
-  JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, startedAt: str, completedAt: str, attempts: int, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
+  JobExecution: obj({ id: str, name: str, status: { enum: ['queued', 'running', 'succeeded', 'failed', 'cancelled'] }, scheduledAt: str, startedAt: str, completedAt: str, attempts: int, retryAvailable: bool, progress: json, result: json, error: obj({ code: str, message: str }), actor: obj({ type: { enum: ['user', 'system'] }, id: str }, ['type']), attemptHistory: list(ref('JobAttempt')) }, ['id', 'name', 'status', 'scheduledAt', 'attempts']),
   JobsResponse: envelope({ jobs: list(ref('JobExecution')) }),
   JobResponse: envelope({ job: ref('JobExecution') }),
   JobActionResponse: envelope({ changed: bool, job: ref('JobExecution') }, ['contractVersion', 'changed']),
@@ -204,7 +204,9 @@ export function managementOpenApi(): Record<string, unknown> {
         operationId: operation.id,
         summary: operation.summary,
         description: [operation.effect, operation.access.permission === 'human'
-          ? 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.'
+          ? operation.access.humanOnly
+            ? 'Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.'
+            : 'Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.'
           : operation.access.humanOnly
             ? `Requires a signed-in user with ${operation.access.permission}; machine credentials and delegated OAuth applications are refused.`
             : `Credential or grant permission: ${operation.access.permission}${operation.access.model ? '; the model must be included' : ''}${operation.access.allModels ? '; needs a credential with all models' : ''}${operation.access.allLocales ? '; needs a credential with all locales' : ''}${operation.access.locale || operation.access.locales ? '; the locale must be named and included' : ''}${operation.access.draft ? '; reading the working perspective also requires content:draft' : ''}.`].filter(Boolean).join(' '),

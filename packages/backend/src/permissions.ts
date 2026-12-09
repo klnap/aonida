@@ -1,6 +1,7 @@
 import { fail } from './errors.js'
 import { authorizeAccess, permissions } from './authorization.js'
 import type { AccessContext, AccessRule } from './authorization.js'
+import type { CompiledField } from './schema.js'
 import type { TrustedPrincipal } from './principal.js'
 import type { Field, Module, Model, PermissionDefinition } from './types.js'
 
@@ -134,6 +135,59 @@ function addFieldPermissions(entries: Map<string, PermissionDefinition>, model: 
 export function fieldPermissionId(model: string, path: string, action: 'read' | 'write', block?: string): string {
   const resource = `field.${resourceSegment(model)}.${resourceSegment(block ? `${block}.${path}` : path)}`
   return `${resource}:${action}`
+}
+
+export function roleHasEveryFieldGrant(modelId: string, fields: readonly CompiledField[], grants: readonly string[], action: 'read' | 'write', parent = ''): boolean {
+  const has = (path: string, blockId?: string) => grants.includes(fieldPermissionId(modelId, path, action, blockId))
+  const complete = (field: CompiledField, path: string, blockId?: string): boolean => {
+    if (!has(path, blockId)) return false
+    if (field.type === 'group' || field.type === 'array') {
+      return (field.fields ?? []).every(child => complete(child, `${path}.${child.name}`, blockId))
+    }
+    if (field.type === 'blocks') {
+      return (field.blocks ?? []).every(block => block.fields.every(child => complete(child, `${path}.${child.name}`, block.id)))
+    }
+    return true
+  }
+  return fields.every(field => complete(field, parent ? `${parent}.${field.name}` : field.name))
+}
+
+export function authorizeRoleFieldWrite(modelId: string, field: CompiledField, value: unknown, grants: readonly string[], path = field.name, blockId?: string, localizedScope?: boolean): boolean {
+  if (localizedScope !== undefined && field.localized !== localizedScope) return false
+  if (!grants.includes(fieldPermissionId(modelId, path, 'write', blockId))) return false
+  if (field.type === 'group') {
+    if (!isRecord(value)) return value === undefined
+    return Object.entries(value).every(([key, childValue]) => {
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
+    })
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => isRecord(item) && Object.entries(item).every(([key, childValue]) => {
+      if (key === 'id') return true
+      const child = field.fields?.find(candidate => candidate.name === key)
+      return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, blockId, localizedScope)
+    }))
+  }
+  if (field.type === 'blocks') {
+    if (!Array.isArray(value)) return value === undefined
+    return value.every(item => {
+      if (!isRecord(item) || typeof item.type !== 'string') return false
+      const block = field.blocks?.find(candidate => candidate.id === item.type)
+      if (!block) return false
+      return Object.entries(item).every(([key, childValue]) => {
+        if (key === 'id' || key === 'type') return true
+        const child = block.fields.find(candidate => candidate.name === key)
+        return child !== undefined && authorizeRoleFieldWrite(modelId, child, childValue, grants, `${path}.${key}`, block.id, localizedScope)
+      })
+    })
+  }
+  return true
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function addGenerated(entries: Map<string, PermissionDefinition>, definition: PermissionDefinition, owner: string): void {
