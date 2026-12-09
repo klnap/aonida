@@ -28,8 +28,11 @@ export interface CompiledField {
   readonly description?: LocalizedDashboardText
   readonly placeholder?: LocalizedDashboardText
   readonly pattern?: string
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
+  readonly defaultFrom?: string
   readonly min?: number
   readonly max?: number
   readonly step?: number
@@ -56,6 +59,7 @@ export interface CompiledField {
   readonly maxValue?: string
   readonly currencies?: readonly string[]
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
+  readonly optionsFrom?: import('./types.js').DynamicOptionsSource
   readonly relationTo?: string
   readonly targets?: readonly string[]
   readonly hasMany?: boolean
@@ -195,6 +199,7 @@ export function compileLogicalSchema(config: Config, models: ModelRegistry, fiel
       fail('INVALID_FIELD', `Non-overlapping relationship "${model.id}.${field.path}" must target a hierarchy-enabled collection.`)
     }
   }
+  for (const model of compiledModels) validateFieldDefaults(model.fields, model.id)
   for (const model of compiledModels) if (model.path) {
     const slug = model.fields.find(field => field.name === 'slug' && field.dataType === 'string' && !field.hasMany)
     if (!slug) fail('INVALID_MODEL', `Path configuration on "${model.id}" requires a root string field named "slug".`)
@@ -329,6 +334,8 @@ function compileField(
     ...(field.label !== undefined ? { label: normalizeDashboardText(field.label, `${modelId}.${path}.label`) } : {}),
     ...(field.description !== undefined ? { description: normalizeDashboardText(field.description, `${modelId}.${path}.description`) } : {}),
     ...(field.placeholder !== undefined ? { placeholder: normalizeDashboardText(field.placeholder, `${modelId}.${path}.placeholder`) } : {}),
+    ...(field.prefix !== undefined ? { prefix: normalizeDashboardText(field.prefix, `${modelId}.${path}.prefix`) } : {}),
+    ...(field.suffix !== undefined ? { suffix: normalizeDashboardText(field.suffix, `${modelId}.${path}.suffix`) } : {}),
     ...(field.pattern !== undefined ? { pattern: field.pattern } : {}),
     ...(field.admin !== undefined ? { admin: {
       ...structuredClone(field.admin),
@@ -340,6 +347,7 @@ function compileField(
       } }),
     } } : {}),
     ...(field.defaultValue !== undefined ? { defaultValue: field.defaultValue } : {}),
+    ...('defaultFrom' in field && field.defaultFrom !== undefined ? { defaultFrom: field.defaultFrom } : {}),
     ...('min' in field && field.min !== undefined ? { min: field.min } : {}),
     ...('max' in field && field.max !== undefined ? { max: field.max } : {}),
     ...('step' in field && field.step !== undefined ? { step: field.step } : {}),
@@ -365,7 +373,7 @@ function compileField(
     ...('minValue' in field && field.minValue !== undefined ? { minValue: field.minValue } : {}),
     ...('maxValue' in field && field.maxValue !== undefined ? { maxValue: field.maxValue } : {}),
     ...('currencies' in field && field.currencies !== undefined ? { currencies: [...field.currencies] } : {}),
-    ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
+    ...(isSelectField(field) ? compileOptions(field, modelId, path) : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
       hasMany: field.hasMany === true,
@@ -378,6 +386,20 @@ function compileField(
     ...(children ? { fields: children } : {}),
     ...(compiledBlocks ? { blocks: compiledBlocks } : {}),
   }
+}
+
+function compileOptions(field: Field, modelId: string, path: string): Pick<CompiledField, 'options' | 'optionsFrom'> {
+  const choice = field as import('./types.js').SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField
+  const source = choice.optionsFrom
+  const all = [...(choice.options ?? []), ...Object.values(source?.choices ?? {}).flat()]
+  const unique = new Map<string, { readonly label: LocalizedDashboardText; readonly value: string }>()
+  for (const option of all) if (!unique.has(option.value)) unique.set(option.value, { ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })
+  const options = [...unique.values()]
+  const optionsFrom = source ? {
+    field: source.field,
+    choices: Object.fromEntries(Object.entries(source.choices).map(([key, values]) => [key, values.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.optionsFrom.${key}.${option.value}`) }))])),
+  } : undefined
+  return { ...(options.length ? { options } : {}), ...(optionsFrom ? { optionsFrom } : {}) }
 }
 
 function compileModelAdmin(model: Model, fields: readonly CompiledField[]): import('./types.js').ModelAdminConfig {
@@ -483,6 +505,29 @@ function isRelationshipField(field: Field): field is RelationshipField { return 
 
 function flattenFields(fields: readonly CompiledField[]): CompiledField[] {
   return fields.flatMap(field => [field, ...(field.fields ? flattenFields(field.fields) : []), ...(field.blocks?.flatMap(block => flattenFields(block.fields)) ?? [])])
+}
+
+function validateFieldDefaults(fields: readonly CompiledField[], modelId: string): void {
+  const byName = new Map(fields.map(field => [field.name, field]))
+  for (const field of fields) if (field.defaultFrom) {
+    const source = byName.get(field.defaultFrom)
+    if (!source || source.localized !== field.localized || source.dataType !== field.dataType) fail('INVALID_FIELD', `defaultFrom at "${modelId}.${field.path}" must name a sibling with the same data type and localization scope.`)
+    const visited = new Set([field.name])
+    let current: CompiledField | undefined = source
+    while (current?.defaultFrom) {
+      if (visited.has(current.name)) fail('INVALID_FIELD', `Dynamic default cycle at "${modelId}.${field.path}".`)
+      visited.add(current.name)
+      current = byName.get(current.defaultFrom)
+    }
+  }
+  for (const field of fields) if (field.optionsFrom) {
+    const source = byName.get(field.optionsFrom.field)
+    if (!source || source.localized !== field.localized || !['string', 'number', 'boolean'].includes(source.dataType)) fail('INVALID_FIELD', `optionsFrom at "${modelId}.${field.path}" must name a same-scope scalar sibling.`)
+  }
+  for (const field of fields) {
+    if (field.fields) validateFieldDefaults(field.fields, modelId)
+    for (const block of field.blocks ?? []) validateFieldDefaults(block.fields, modelId)
+  }
 }
 
 function validateFieldConditions(fields: readonly CompiledField[], rootFields: readonly CompiledField[], modelId: string): void {

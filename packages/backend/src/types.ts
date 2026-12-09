@@ -20,6 +20,8 @@ export interface FieldAdminConfig {
     readonly description?: LocalizedDashboardText
   }
   readonly conditionDescription?: LocalizedDashboardText
+  readonly readOnly?: boolean
+  readonly hidden?: boolean
   readonly condition?: {
     /** A root field name, a path relative to this field's group, or `$root.<path>`. */
     readonly field: string
@@ -66,9 +68,13 @@ export interface FieldBase<TType extends string = string> {
   readonly description?: LocalizedDashboardText
   readonly placeholder?: LocalizedDashboardText
   readonly pattern?: string
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly required?: boolean
   readonly localized?: boolean
   readonly defaultValue?: JsonValue
+  /** Copies an unset value from a sibling field at create time; dynamic expressions are not evaluated. */
+  readonly defaultFrom?: string
   readonly unique?: boolean
   /** Excludes values from activity diffs and revision detail responses while preserving them in working content. */
   readonly trackChanges?: boolean
@@ -132,15 +138,22 @@ export interface SelectOption {
   readonly value: string
 }
 
-export interface SelectField extends FieldBase<'select'> {
-  readonly options: readonly SelectOption[]
+export interface DynamicOptionsSource {
+  /** Sibling field name; its scalar value selects one bounded configured option list. */
+  readonly field: string
+  readonly choices: Readonly<Record<string, readonly SelectOption[]>>
 }
 
-export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options: readonly SelectOption[] }
-export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options: readonly SelectOption[] }
-export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options: readonly SelectOption[] }
-export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options: readonly SelectOption[] }
-export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options: readonly SelectOption[]; readonly minSelections?: number; readonly maxSelections?: number }
+export interface SelectField extends FieldBase<'select'> {
+  readonly options?: readonly SelectOption[]
+  readonly optionsFrom?: DynamicOptionsSource
+}
+
+export interface RadioGroupField extends FieldBase<'radioGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface SegmentedControlField extends FieldBase<'segmentedControl'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface ButtonGroupField extends FieldBase<'buttonGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface CardSelectField extends FieldBase<'cardSelect'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource }
+export interface MultiSelectField extends FieldBase<'multiSelect' | 'checkboxGroup'> { readonly options?: readonly SelectOption[]; readonly optionsFrom?: DynamicOptionsSource; readonly minSelections?: number; readonly maxSelections?: number }
 export type OptionField = RadioGroupField | SegmentedControlField | ButtonGroupField | CardSelectField
 export type CheckboxGroupField = MultiSelectField & { readonly type: 'checkboxGroup' }
 export interface AlignmentField extends FieldBase<'alignment'> {}
@@ -271,6 +284,7 @@ export interface CustomField extends FieldBase {
   readonly minSelections?: number
   readonly maxSelections?: number
   readonly options?: readonly SelectOption[]
+  readonly optionsFrom?: DynamicOptionsSource
   readonly itemType?: 'string' | 'number' | 'boolean'
   readonly valueType?: 'string' | 'number' | 'boolean'
   readonly minItems?: number
@@ -282,6 +296,8 @@ export interface CustomField extends FieldBase {
   readonly blocks?: readonly (Block | string)[]
   readonly relationTo?: string
   readonly targets?: readonly string[]
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly hasMany?: boolean
   readonly inverse?: string
   readonly assignment?: 'non-overlapping'

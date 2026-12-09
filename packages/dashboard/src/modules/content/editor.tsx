@@ -29,6 +29,7 @@ import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { Button as IconButton } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '../../components/ui/input-group.js'
 import { Label } from '../../components/ui/label.js'
 import { Checkbox } from "../../components/ui/checkbox.js"
 import { DropdownMenu } from "../../components/ui/dropdown-menu.js"
@@ -2358,7 +2359,7 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}
     data-editorial-search={[label, field.name, props.historyPath, field.description].filter(Boolean).join(' ')}
-    tabIndex={key ? -1 : undefined} hidden={!visible}>
+    tabIndex={key ? -1 : undefined} hidden={!visible || field.admin?.hidden === true}>
     <ActiveEditorTab.Provider value={activeTab && visible}>
       <FieldAvailability {...props} onFieldHistory={props.onFieldHistory && isStable ? (canonical, localized, locale, identity) =>
         props.onFieldHistory?.(canonical, localized, locale ?? props.locale, identity ?? path.filter((part): part is string => part !== null)) : undefined} copyFieldLink={key && isStable ? () => {
@@ -2478,8 +2479,9 @@ function TemporalRangeInput({ value, type, disabled, inputProps, inputRef, onCha
   </div>
 }
 
-function FieldControl({ field, disabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
+function FieldControl({ field, disabled: inheritedDisabled, modelId, client, locale, localeMetadata, onFieldHistory, historyPath = field.path, showOptional = true, actionOptions, comments, commentLabel, copyFieldLink }: FieldRendererProps) {
   const { t, i18n } = useTranslation('dashboard')
+  const disabled = inheritedDisabled || field.admin?.readOnly === true
   const dashboardToast = useDashboardToast()
   const { control, getValues, getFieldState, register, setValue } = useFormContext<FieldValues>()
   const extensions = useContext(DashboardExtensionsContext)
@@ -2488,9 +2490,23 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     : undefined
   const name = field.name as Path<FieldValues>
   const { errors } = useFormState({ control, name, exact: true })
+  const defaultFromPath = field.defaultFrom ? [...field.name.split('.').slice(0, -1), field.defaultFrom].join('.') as Path<FieldValues> : undefined
+  const defaultFromValue = useWatch({ control, name: defaultFromPath ?? name, disabled: !defaultFromPath })
+  const currentValue = useWatch({ control, name, disabled: !defaultFromPath })
+  const optionsFromPath = field.optionsFrom ? [...field.name.split('.').slice(0, -1), field.optionsFrom.field].join('.') as Path<FieldValues> : undefined
+  const optionsFromValue = useWatch({ control, name: optionsFromPath ?? name, disabled: !optionsFromPath })
+  useEffect(() => {
+    if (!defaultFromPath || defaultFromValue === undefined || currentValue !== undefined && currentValue !== null && currentValue !== '' || getFieldState(name).isDirty) return
+    setValue(name, defaultFromValue, { shouldDirty: false, shouldTouch: false, shouldValidate: false })
+  }, [currentValue, defaultFromPath, defaultFromValue, getFieldState, name, setValue])
   const error = useFieldError(errors, field.name, t)
   const label = field.label ?? humanize(field.name)
   const placeholder = resolveDashboardText(field.placeholder, i18n.language)
+  const prefix = resolveDashboardText(field.prefix, i18n.language)
+  const suffix = resolveDashboardText(field.suffix, i18n.language)
+  const sourceKey = optionsFromValue == null ? '' : String(optionsFromValue)
+  const dynamicOptions = optionsFromPath && field.optionsFrom && Object.hasOwn(field.optionsFrom.choices, sourceKey) ? field.optionsFrom.choices[sourceKey] ?? [] : []
+  const options = optionsFromPath ? dynamicOptions.map(option => ({ value: option.value, label: resolveDashboardText(option.label, i18n.language) ?? option.value })) : field.options ?? []
   const anchor = useCommentAnchor(field, locale, comments)
   const defaultHistory = onFieldHistory && field.trackChanges !== false ? () => onFieldHistory(historyPath.replaceAll('[]', ''), field.localized, locale) : undefined
   const editorial = useContext(EditorialFields)
@@ -2624,6 +2640,21 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
   if (field.type === 'polymorphicRelationship' && !CustomEditor) return <PolymorphicRelationshipEditor field={field}
     client={client} locale={locale} disabled={disabled} describedBy={a11y['aria-describedby']} invalid={a11y['aria-invalid']} renderSurface={(content, wide) => renderInFocus(layout(content), wide)} />
+  const numeric = ['number', 'integer', 'percentage'].includes(field.type)
+  const scalarInputProps = {
+    ...a11y,
+    lang: field.type === 'text' && textDirection ? locale : undefined,
+    dir: field.type === 'text' ? textDirection : undefined,
+    placeholder,
+    type: numeric ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text',
+    step: ['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined,
+    inputMode: numeric ? 'decimal' as const : undefined,
+    disabled,
+    min: field.type === 'percentage' ? field.min ?? 0 : field.min,
+    max: field.type === 'percentage' ? field.max ?? 100 : field.max,
+    maxLength: field.maxLength,
+    ...register(name, numeric ? { setValueAs: value => value === '' ? null : Number(value) } : {}),
+  }
   const surface = layout(CustomEditor ? <Controller control={control} name={name} render={({ field: input }) =>
       <CustomEditor field={field} model={modelId} locale={field.localized ? locale : undefined} disabled={disabled}
         value={input.value as JsonValue | undefined} inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur}
@@ -2730,16 +2761,15 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       {(['left', 'center', 'right', 'justify'] as const).map(value => <Button key={value} type="button" size="sm" variant={input.value === value ? 'secondary' : 'outline'} aria-pressed={input.value === value} disabled={disabled} onClick={() => input.onChange(value)}>{humanize(value)}</Button>)}
     </div>} /> : field.type === 'multiSelect' || field.type === 'checkboxGroup' ? <Controller control={control} name={name} render={({ field: input }) => {
       const selected = Array.isArray(input.value) ? input.value.filter((value): value is string => typeof value === 'string') : []
-      return <div role="group" aria-label={label} className="grid gap-2">{(field.options ?? []).map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
+      return <div role="group" aria-label={label} className="grid gap-2">{options.map(option => <label key={option.value} className="flex items-center gap-2 text-sm">
         <Checkbox checked={selected.includes(option.value)} disabled={disabled} onCheckedChange={checked => input.onChange(checked ? [...selected, option.value] : selected.filter(value => value !== option.value))} />{option.label}
       </label>)}</div>
     }} /> : field.type === 'radioGroup' ? <Controller control={control} name={name} render={({ field: input }) => <RadioGroup className="flex flex-wrap gap-3" aria-label={label} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onValueChange={input.onChange}>
-      {(field.options ?? []).map((option, index) => { const id = `${controlId}-radio-${index}`; return <div key={option.value} className="flex items-center gap-2"><RadioGroup.Item id={id} value={option.value} /><Label htmlFor={id}>{option.label}</Label></div> })}
+      {options.map((option, index) => { const id = `${controlId}-radio-${index}`; return <div key={option.value} className="flex items-center gap-2"><RadioGroup.Item id={id} value={option.value} /><Label htmlFor={id}>{option.label}</Label></div> })}
     </RadioGroup>} /> : ['segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) ? <Controller control={control} name={name} render={({ field: input }) => <div role="group" aria-label={label} className="flex flex-wrap gap-2">
-      {(field.options ?? []).map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? 'default' : 'sm'} variant={input.value === option.value ? 'secondary' : 'outline'} aria-pressed={input.value === option.value}
+      {options.map(option => <Button key={option.value} type="button" size={field.type === 'cardSelect' ? 'default' : 'sm'} variant={input.value === option.value ? 'secondary' : 'outline'} aria-pressed={input.value === option.value}
         disabled={disabled} onClick={() => input.onChange(option.value)}>{option.label}</Button>)}
     </div>} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
-      const options = field.options ?? []
       const current = options.find(option => option.value === input.value) ?? null
       return <div className="flex min-w-0 items-center gap-2">
         <Combobox.Root items={options} value={current} disabled={disabled}
@@ -2779,11 +2809,11 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     }} /> : field.type === 'primitiveList' ? <Controller control={control} name={name} render={({ field: input }) => <PrimitiveListInput value={input.value} itemType={field.itemType!} disabled={disabled}
       inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'tags' ? <Controller control={control} name={name} render={({ field: input }) => <TagListInput value={input.value} disabled={disabled}
       inputProps={a11y} onChange={input.onChange} onBlur={input.onBlur} />} /> : field.type === 'json' || field.type === 'dictionary' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
-    : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
-      placeholder={placeholder} type={['number', 'integer', 'percentage'].includes(field.type) ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
-      step={['integer', 'rating'].includes(field.type) ? 1 : 'step' in field ? field.step : 'precision' in field && field.precision !== undefined ? 10 ** -field.precision : field.type === 'number' ? 'any' : undefined} inputMode={['number', 'integer', 'percentage'].includes(field.type) ? 'decimal' : undefined}
-      disabled={disabled} min={field.type === 'percentage' ? field.min ?? 0 : field.min} max={field.type === 'percentage' ? field.max ?? 100 : field.max} maxLength={field.maxLength}
-      {...register(name, ['number', 'integer', 'percentage'].includes(field.type) ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
+    : prefix || suffix ? <InputGroup>
+      {prefix && <InputGroupAddon>{prefix}</InputGroupAddon>}
+      <InputGroupInput {...scalarInputProps} />
+      {suffix && <InputGroupAddon align="inline-end">{suffix}</InputGroupAddon>}
+    </InputGroup> : <Input {...scalarInputProps} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
 }
 

@@ -339,15 +339,15 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'required', 'localized', 'defaultValue', 'unique', 'trackChanges', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'prefix', 'suffix', 'required', 'localized', 'defaultValue', 'defaultFrom', 'unique', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['minLength', 'maxLength'],
     textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],
     email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength'], url: ['minLength', 'maxLength'],
     slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     number: ['min', 'max', 'step', 'precision'], integer: ['min', 'max', 'step'], percentage: ['min', 'max', 'step', 'precision'], slider: ['min', 'max', 'step'], rating: ['max'],
-    select: ['options'], radioGroup: ['options'], segmentedControl: ['options'], buttonGroup: ['options'], cardSelect: ['options'],
-    multiSelect: ['options', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'minSelections', 'maxSelections'],
+    select: ['options', 'optionsFrom'], radioGroup: ['options', 'optionsFrom'], segmentedControl: ['options', 'optionsFrom'], buttonGroup: ['options', 'optionsFrom'], cardSelect: ['options', 'optionsFrom'],
+    multiSelect: ['options', 'optionsFrom', 'minSelections', 'maxSelections'], checkboxGroup: ['options', 'optionsFrom', 'minSelections', 'maxSelections'],
     primitiveList: ['itemType', 'minItems', 'maxItems', 'uniqueItems'], tags: ['minItems', 'maxItems'], dictionary: ['valueType'],
     duration: ['min', 'max', 'unit'],
     bigInteger: ['precision', 'minValue', 'maxValue'], decimal: ['precision', 'scale', 'roundingMode', 'minValue', 'maxValue'], money: ['precision', 'scale', 'roundingMode', 'currencies'],
@@ -364,10 +364,11 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (field.label !== undefined) validateDashboardText(field.label, `${path}.${field.name}.label`)
   if (field.description !== undefined) validateDashboardText(field.description, `${path}.${field.name}.description`)
   if (field.placeholder !== undefined) validateDashboardText(field.placeholder, `${path}.${field.name}.placeholder`)
+  if (field.prefix !== undefined) validateDashboardText(field.prefix, `${path}.${field.name}.prefix`)
+  if (field.suffix !== undefined) validateDashboardText(field.suffix, `${path}.${field.name}.suffix`)
   if (field.pattern !== undefined) {
     if (definition.dataType !== 'string') fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" is only supported for string fields.`)
-    if (typeof field.pattern !== 'string' || field.pattern.length > 256) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a string of at most 256 characters.`)
-    try { new RegExp(field.pattern) } catch { fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" is not a valid regular expression.`) }
+    if (typeof field.pattern !== 'string' || !isSafeFieldPattern(field.pattern)) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a valid bounded pattern using literals, character classes, anchors, and at most one quantifier.`)
   }
   if (field.admin !== undefined) validateFieldAdmin(field.admin, `${path}.${field.name}.admin`)
   for (const key of ['required', 'localized', 'unique'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
@@ -390,6 +391,7 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     }
   }
   if (field.defaultValue !== undefined && ['array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `defaultValue is not supported for ${field.type} field "${path}.${field.name}" until the Operations Engine can assign stable item identities.`)
+  if (field.defaultFrom !== undefined && (typeof field.defaultFrom !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.defaultFrom) || field.defaultFrom === field.name)) fail('INVALID_FIELD', `defaultFrom at "${path}.${field.name}" must name a different sibling field.`)
   if (field.type === 'slug' && (typeof field.source !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.source) || field.source === field.name)) fail('INVALID_FIELD', `Slug source at "${path}.${field.name}" must name a different sibling field.`)
   if (field.type === 'color') {
     if (field.alpha !== undefined && typeof field.alpha !== 'boolean') fail('INVALID_FIELD', `Color alpha at "${path}.${field.name}" must be a boolean.`)
@@ -438,12 +440,18 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   if (minimum !== undefined && maximum !== undefined && minimum > maximum) fail('INVALID_FIELD', `Minimum exceeds maximum at "${path}.${field.name}".`)
   if (typeof field.defaultValue === 'number' && (minimum !== undefined && field.defaultValue < minimum || maximum !== undefined && field.defaultValue > maximum || field.type === 'integer' && !Number.isSafeInteger(field.defaultValue) || field.type === 'percentage' && (field.defaultValue < 0 || field.defaultValue > 100) || field.type === 'rating' && (!Number.isInteger(field.defaultValue) || field.defaultValue < 0 || field.defaultValue > (field.max ?? 5)))) fail('INVALID_FIELD', `Numeric defaultValue is outside the configured range at "${path}.${field.name}".`)
   if (isSelectField(field)) {
-    if (!Array.isArray(field.options) || field.options.length === 0) fail('INVALID_FIELD', `Choice field "${path}.${field.name}" needs at least one option.`)
     const optionValues = new Set<string>()
-    for (const option of field.options) {
-      if (typeof option !== 'object' || option === null || typeof option.value !== 'string' || typeof option.label === 'string' && !option.label.trim() || !option.value.trim() || optionValues.has(option.value)) fail('INVALID_FIELD', `Select options at "${path}.${field.name}" need non-empty labels and unique non-empty values.`)
-      validateDashboardText(option.label, `${path}.${field.name}.options.${option.value}`)
-      optionValues.add(option.value)
+    const optionSets = [field.options, ...Object.values(field.optionsFrom?.choices ?? {})].filter((options): options is readonly import('./types.js').SelectOption[] => Array.isArray(options))
+    if (!optionSets.length || !optionSets.some(options => options.length > 0) || field.optionsFrom && (Object.keys(field.optionsFrom).some(key => key !== 'field' && key !== 'choices') || typeof field.optionsFrom.field !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.optionsFrom.field) || !isObject(field.optionsFrom.choices) || Object.keys(field.optionsFrom.choices).length === 0 || Object.keys(field.optionsFrom.choices).length > 256 || Object.entries(field.optionsFrom.choices).some(([key, options]) => !key || key.length > 128 || !Array.isArray(options)))) fail('INVALID_FIELD', `Choice field "${path}.${field.name}" needs static options or a bounded sibling option source.`)
+    for (const options of optionSets) {
+      if (options.length === 0 || options.length > 1000) fail('INVALID_FIELD', `Choice options at "${path}.${field.name}" must contain between 1 and 1000 items.`)
+      const localValues = new Set<string>()
+      for (const option of options) {
+        if (typeof option !== 'object' || option === null || typeof option.value !== 'string' || typeof option.label === 'string' && !option.label.trim() || !option.value.trim() || localValues.has(option.value)) fail('INVALID_FIELD', `Select options at "${path}.${field.name}" need non-empty labels and unique non-empty values.`)
+        validateDashboardText(option.label, `${path}.${field.name}.options.${option.value}`)
+        optionValues.add(option.value)
+        localValues.add(option.value)
+      }
     }
     if (typeof field.defaultValue === 'string' && !optionValues.has(field.defaultValue)) fail('INVALID_FIELD', `Default value is not a choice option at "${path}.${field.name}".`)
     if (Array.isArray(field.defaultValue) && field.defaultValue.some(value => typeof value !== 'string' || !optionValues.has(value))) fail('INVALID_FIELD', `Default value contains an unavailable choice at "${path}.${field.name}".`)
@@ -473,9 +481,10 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
 
 function validateFieldAdmin(value: Field['admin'], path: string): void {
   if (!isObject(value)) fail('INVALID_FIELD', `Admin presentation metadata at "${path}" must be an object.`)
-  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription'].includes(key)) {
+  for (const key of Object.keys(value)) if (!['order', 'section', 'condition', 'conditionDescription', 'readOnly', 'hidden'].includes(key)) {
     fail('INVALID_FIELD', `Admin presentation option "${key}" is not supported at "${path}".`)
   }
+  for (const key of ['readOnly', 'hidden'] as const) if (value[key] !== undefined && typeof value[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${key}" must be a boolean.`)
   if (value.order !== undefined && (typeof value.order !== 'number' || !Number.isSafeInteger(value.order) || Math.abs(value.order) > 10_000)) {
     fail('INVALID_FIELD', `Admin presentation order at "${path}.order" must be an integer from -10000 to 10000.`)
   }
@@ -570,7 +579,7 @@ function cloneField(field: Field): Field {
   const adminProperty = field.admin ? { admin: cloneConfiguration(field.admin) } : {}
   if (isGroupField(field) || isArrayField(field)) return { ...field, ...contentProperty, ...adminProperty, fields: field.fields.map(cloneField) }
   if (isBlocksField(field)) return { ...field, ...contentProperty, ...adminProperty, blocks: field.blocks.map(block => typeof block === 'string' ? block : cloneBlock(block)) }
-  if (isSelectField(field)) return { ...field, ...contentProperty, ...adminProperty, options: field.options.map(option => ({ ...option })) }
+  if (isSelectField(field)) return { ...field, ...contentProperty, ...adminProperty, ...(field.options ? { options: field.options.map(option => ({ ...option })) } : {}), ...(field.optionsFrom ? { optionsFrom: cloneOptionsFrom(field.optionsFrom) } : {}) }
   if (field.type === 'color') return { ...field, ...contentProperty, ...adminProperty, ...(field.palette ? { palette: [...field.palette] } : {}) }
   return { ...field, ...contentProperty, ...adminProperty }
 }
@@ -578,7 +587,10 @@ function cloneField(field: Field): Field {
 function isGroupField(field: Field): field is GroupField { return field.type === 'group' && 'fields' in field }
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
-function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return 'options' in field }
+function isSelectField(field: Field): field is SelectField | import('./types.js').RadioGroupField | import('./types.js').SegmentedControlField | import('./types.js').ButtonGroupField | import('./types.js').CardSelectField | import('./types.js').MultiSelectField { return ['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect', 'multiSelect', 'checkboxGroup'].includes(field.type) }
+function cloneOptionsFrom(value: import('./types.js').DynamicOptionsSource): import('./types.js').DynamicOptionsSource {
+  return { field: value.field, choices: Object.fromEntries(Object.entries(value.choices).map(([key, options]) => [key, options.map(option => ({ ...option }))])) }
+}
 function isRelationshipField(field: Field): field is RelationshipField { return field.type === 'relationship' && 'relationTo' in field }
 
 
@@ -624,4 +636,39 @@ export function validateConfig(config: Config): void {
 function validateDashboardText(value: LocalizedDashboardText, path: string): void {
   try { normalizeDashboardText(value, path) }
   catch (error) { fail('INVALID_FIELD', error instanceof Error ? error.message : `Invalid text at ${path}.`) }
+}
+
+function isSafeFieldPattern(pattern: string): boolean {
+  if (!pattern || pattern.length > 256) return false
+  let index = pattern.startsWith('^') ? 1 : 0
+  const end = pattern.endsWith('$') && !pattern.endsWith('\\$') ? pattern.length - 1 : pattern.length
+  let quantified = false
+  while (index < end) {
+    const character = pattern[index++]!
+    if (character === '[') {
+      const start = index
+      if (pattern[index] === '^') index++
+      while (index < end && pattern[index] !== ']') {
+        if (pattern[index] === '[' || pattern[index] === '\\') return false
+        index++
+      }
+      if (index >= end || index === start || pattern[index - 1] === '^') return false
+      index++
+    } else if (character === '\\') {
+      const escaped = pattern[index++]
+      if (!escaped || /[0-9]/.test(escaped) || !/[dDsSwWbB.^$*+?{}[\]\\-]/.test(escaped)) return false
+    } else if (!/[A-Za-z0-9 _.,:/@!#%&'"=;~-]/.test(character) && character !== '.') return false
+    const next = pattern[index]
+    if (next === '*' || next === '+' || next === '?') {
+      if (quantified) return false
+      quantified = true
+      index++
+    } else if (next === '{') {
+      const match = /^\{(\d+)(?:,(\d*)?)?\}/.exec(pattern.slice(index, end))
+      if (!match || quantified || Number(match[1]) > 4096 || match[2] !== undefined && match[2] !== '' && Number(match[2]) > 4096 || match[2] !== undefined && Number(match[2] || match[1]) < Number(match[1])) return false
+      quantified = true
+      index += match[0].length
+    }
+  }
+  try { new RegExp(pattern); return true } catch { return false }
 }

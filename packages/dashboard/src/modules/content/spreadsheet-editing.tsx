@@ -283,7 +283,7 @@ export function SpreadsheetCell({ model, document, field, locale, referenceLocal
   const element = useRef<HTMLDivElement>(null)
   const issueId = useId()
   const relatedValue = source?.[field.name]
-  const editable = allowEdit && !translationMissing && field.name !== model.manualOrderField && collectionEditable(field) && document.version !== undefined &&
+  const editable = allowEdit && !translationMissing && !field.admin?.readOnly && !field.admin?.hidden && field.name !== model.manualOrderField && collectionEditable(field) && document.version !== undefined &&
     (!field.localized || Boolean(local && (local !== referenceLocale || document.localeId)))
   const value = change?.pending ? change.value : change?.draft.value ?? relatedValue
   const shown = field.type === 'checkbox' && (value === true || value === 'true') ? t('collections.filters.yes')

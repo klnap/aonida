@@ -21,15 +21,19 @@ export interface DashboardField {
   readonly trackChanges?: boolean
   readonly unique?: boolean
   readonly defaultValue?: import('../types.js').JsonValue
+  readonly defaultFrom?: string
   readonly label?: string
   readonly description?: string
   readonly placeholder?: LocalizedDashboardText
+  readonly prefix?: LocalizedDashboardText
+  readonly suffix?: LocalizedDashboardText
   readonly pattern?: string
   readonly admin?: Omit<import('../types.js').FieldAdminConfig, 'conditionDescription' | 'section'> & {
     readonly conditionDescription?: string
     readonly section?: { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
   }
   readonly options?: readonly { readonly label: string; readonly value: string; readonly dashboardText?: DashboardDisplayText }[]
+  readonly optionsFrom?: import('../types.js').DynamicOptionsSource
   readonly relationTo?: string
   readonly targets?: readonly string[]
   readonly hasMany?: boolean

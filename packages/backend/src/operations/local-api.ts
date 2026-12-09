@@ -13,7 +13,7 @@ import type { JsonValue, Module, OperationHook, OperationHookContext, OperationN
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, validateFindInput, validatePage } from './query.js'
-import { diffContent } from './diff.js'
+import { diffContent, equalContent } from './diff.js'
 import { fieldRecord, fieldValue, stableFieldPath, hasLocalizedContent, localizationReadiness, localizedFields, meaningful, overlayFields, sourceBaseline } from './localization.js'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization.js'
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
@@ -288,6 +288,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       }
     }
     const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+    assertReadonlyFields(model.fields, hooked, {})
     const split = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
     const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
     await connection.createDocument({ model: model.id, id, data: split.document })
@@ -319,6 +320,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     }
     const hooked = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
     assertInputScope(model.fields, hooked, 'localized')
+    assertReadonlyFields(model.fields, hooked, {})
     const split = splitAndValidateDocument(model.fields, hooked, { complete: !model.publishing, defaults: !input.explicitOnly && !model.publishing, scopes: ['localized'], richText, validateCustomField })
     if (input.explicitOnly && !hasLocalizedContent(model.fields, split.locale)) {
       throw new OperationError('INVALID_OPERATION', 'Enter localized content before starting a translation.', { errorReason: 'translationContentRequired' })
@@ -361,9 +363,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (currentAsset?.kind !== 'video') throw new OperationError('RELATIONSHIP_CONFLICT', 'Only a video asset can have a poster.', { errorReason: 'mediaPosterRequiresVideo' })
     }
     if (scope) assertInputScope(model.fields, hooked, scope === 'shared' ? 'document' : 'localized')
+    const currentData = contentData(model, composeDocument(model, current))
+    assertReadonlyFields(model.fields, hooked, currentData)
     const split = splitAndValidateDocument(model.fields, hooked, { complete: false, defaults: false, richText, validateCustomField })
     assertExistingStructureIds(model.fields, hooked, current, model)
-    const currentData = contentData(model, composeDocument(model, current))
     if (model.publishing && isPatchNoop(currentData, hooked)) return composeDocument(model, current, version)
     if (Object.keys(split.document).length) await connection.updateDocument({ model: model.id, id: input.id, data: split.document })
     if (Object.keys(split.locale).length) {
@@ -390,6 +393,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const current = await connection.getSingleton({ model: model.id, ...(locale ? { locale } : {}) })
     if (!current) {
       const data = await runHooks(model.id, 'create', 'before', { operation: 'create', model: model.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: input.data }, connection)
+      assertReadonlyFields(model.fields, data, {})
       const split = splitAndValidateDocument(model.fields, data, { complete: !model.publishing, defaults: true, ...(model.publishing && locale ? { scopes: ['document'] as const } : {}), richText, validateCustomField })
       const localized = model.publishing && locale ? splitAndValidateDocument(model.fields, data, { complete: false, defaults: false, scopes: ['localized'], richText, validateCustomField }).locale : split.locale
       const id = createDocumentId()
@@ -1969,6 +1973,23 @@ function isPatchNoop(current: Readonly<Record<string, JsonValue>>, patch: Readon
 
 function capitalize(value: string): string { return value[0]!.toUpperCase() + value.slice(1) }
 function isRecord(value: unknown): value is Record<string, import('../types.js').JsonValue> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+
+function assertReadonlyFields(fields: readonly CompiledField[], input: Readonly<Record<string, import('../types.js').JsonValue>>, existing: Readonly<Record<string, import('../types.js').JsonValue>>, parent = ''): void {
+  for (const field of fields) {
+    if (!Object.hasOwn(input, field.name)) continue
+    const path = parent ? `${parent}.${field.name}` : field.name
+    const next = input[field.name]
+    const previous = existing[field.name]
+    if (field.admin?.readOnly && !equalContent(next, previous)) throw new OperationError('INVALID_OPERATION', `Read-only field "${path}" cannot be changed.`)
+    if (field.type === 'group' && isRecord(next)) assertReadonlyFields(field.fields ?? [], next, isRecord(previous) ? previous : {}, path)
+    if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(next)) for (const item of next) {
+      if (!isRecord(item)) continue
+      const children = field.type === 'blocks' ? field.blocks?.find(block => block.id === item.type)?.fields : field.fields
+      const old = typeof item.id === 'string' && Array.isArray(previous) ? previous.find(candidate => isRecord(candidate) && candidate.id === item.id) : undefined
+      if (children) assertReadonlyFields(children, item, isRecord(old) ? old : {}, `${path}[${typeof item.id === 'string' ? item.id : '?'}]`)
+    }
+  }
+}
 function isLocalDocument(value: unknown): value is LocalDocument { return typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string' && 'createdAt' in value }
 
 function integrityPage(value = 1): number {

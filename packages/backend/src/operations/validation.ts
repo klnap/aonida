@@ -26,6 +26,7 @@ interface ValidationOptions {
   readonly normalizeRichTextIds?: boolean | undefined
   readonly normalizeRichTextAnchors?: boolean | undefined
   readonly conditionRoot?: Readonly<Record<string, unknown>> | undefined
+  readonly siblingValues?: Readonly<Record<string, unknown>> | undefined
   readonly validateCustomField?: ((field: CompiledField, value: JsonValue, path: string) => import('../errors.js').OperationMessage | undefined) | undefined
 }
 
@@ -60,7 +61,7 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
   for (const field of fields) {
     const condition = field.admin?.condition
     const active = scope !== 'localized' || !options.conditionRoot || !condition || matchesCondition(conditionValue(condition, input, options.conditionRoot), condition)
-    const fieldOptions = active ? options : { ...options, complete: false }
+    const fieldOptions = active ? { ...options, siblingValues: input } : { ...options, complete: false, siblingValues: input }
     const supplied = Object.hasOwn(input, field.name)
     if (field.type === 'group') {
       const defaultValue = options.defaults && isRecord(field.defaultValue) ? field.defaultValue : undefined
@@ -78,7 +79,10 @@ function projectFields(fields: readonly CompiledField[], input: Readonly<Record<
     }
     if (field.localized !== (scope === 'localized')) continue
     let value = supplied ? input[field.name] : undefined
-    if (!supplied && options.defaults && field.defaultValue !== undefined) value = field.defaultValue
+    if (!supplied && options.defaults) {
+      if (field.defaultFrom && Object.hasOwn(input, field.defaultFrom)) value = input[field.defaultFrom]
+      if (value === undefined && field.defaultValue !== undefined) value = field.defaultValue
+    }
     if (value === undefined) {
       if (fieldOptions.complete && field.required) throw invalid(`${path}.${field.name}`, 'required value is missing', { reason: 'required' })
       continue
@@ -140,7 +144,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
       if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
       if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
-      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !field.options?.some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
+      if (['select', 'radioGroup', 'segmentedControl', 'buttonGroup', 'cardSelect'].includes(field.type) && !choiceOptions(field, options).some(option => option.value === value)) throw invalid(path, 'value is not a configured choice', { reason: 'invalidOption' })
       if (field.type === 'alignment' && !['left', 'center', 'right', 'justify'].includes(value)) throw invalid(path, 'alignment must be left, center, right, or justify', { reason: 'invalid' })
       if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
       if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
@@ -225,7 +229,7 @@ export function validateValue(field: CompiledField, value: unknown, path: string
         catch (error) { throw invalid(path, error instanceof Error ? error.message : 'invalid media framing', { reason: 'invalidMediaFraming' }) }
       }
       if (field.type === 'multiSelect' || field.type === 'checkboxGroup') {
-        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && field.options?.some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
+        if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && choiceOptions(field, options).some(option => option.value === item)) || new Set(value).size !== value.length) throw invalid(path, 'expected a list of unique configured choices', { reason: 'invalidOption' })
         if ('minSelections' in field && field.minSelections !== undefined && value.length < field.minSelections) throw invalid(path, `select at least ${field.minSelections} choices`, { reason: 'invalid' })
         if ('maxSelections' in field && field.maxSelections !== undefined && value.length > field.maxSelections) throw invalid(path, `select no more than ${field.maxSelections} choices`, { reason: 'invalid' })
         break
@@ -321,6 +325,14 @@ function validateCustomValue(field: CompiledField, value: JsonValue, path: strin
     validation: { path, reason: 'invalid', presentation },
   })
   return value
+}
+
+function choiceOptions(field: CompiledField, options: ValidationOptions): readonly { readonly value: string; readonly label: import('../i18n.js').LocalizedDashboardText }[] {
+  if (!field.optionsFrom) return field.options ?? []
+  const sourceValue = options.siblingValues?.[field.optionsFrom.field]
+  if (sourceValue === undefined || sourceValue === null) return []
+  const key = String(sourceValue)
+  return Object.hasOwn(field.optionsFrom.choices, key) ? field.optionsFrom.choices[key] ?? [] : []
 }
 
 function assertKnownFields(fields: readonly CompiledField[], input: Readonly<Record<string, unknown>>, path: string): void {
