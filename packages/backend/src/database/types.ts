@@ -313,6 +313,7 @@ export interface RedirectDatabaseOperations {
   deleteScope(id: string): Promise<boolean>
   countScopeRules(id: string): Promise<number>
   findBySource(scopeId: string, sourcePath: string): Promise<RedirectRecord | null>
+  findGraphTarget(scopeId: string, sourcePath: string): Promise<Pick<RedirectRecord, 'id' | 'destinationPath' | 'enabled'> | null>
   findById(id: string): Promise<RedirectRecord | null>
   resolve(scopeKey: string, sourcePath: string): Promise<{ readonly scopeFound: boolean; readonly redirect: Pick<RedirectRecord, 'destinationPath' | 'statusCode'> | null }>
   list(input: RedirectListQuery): Promise<{ readonly items: readonly RedirectRecord[]; readonly total: number }>

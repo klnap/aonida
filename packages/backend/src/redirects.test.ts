@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { configuredRedirectTransition, createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
+import { configuredRedirectTransition, createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, persistAutomaticRedirectBatch, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
 import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput, RedirectScopeRecord } from './database/types.js'
 import type { RedirectsConfiguration } from './types.js'
 import { PermissionRegistry } from './permissions.js'
@@ -19,6 +19,7 @@ function fixture(configuration: RedirectsConfiguration = {}) {
     deleteScope: async id => { const scope = [...scopes.values()].find(item => item.id === id); return scope ? scopes.delete(scope.key) : false },
     countScopeRules: async id => [...rows.values()].filter(row => row.scopeId === id).length,
     findBySource: async (scopeId, source) => [...rows.values()].find(row => row.scopeId === scopeId && row.sourcePath === source) ?? null,
+    findGraphTarget: async (scopeId, source) => { const row = [...rows.values()].find(item => item.scopeId === scopeId && item.sourcePath === source); return row ? { id: row.id, destinationPath: row.destinationPath, enabled: row.enabled } : null },
     findById: async id => rows.get(id) ?? null,
     resolve: async (scopeKey, source) => { const scope = scopes.get(scopeKey); const row = scope ? [...rows.values()].find(item => item.scopeId === scope.id && item.sourcePath === source && item.enabled) : null; return { scopeFound: Boolean(scope), redirect: row ? { destinationPath: row.destinationPath, statusCode: row.statusCode } : null } },
     list: async () => ({ items: [...rows.values()], total: rows.size }),
@@ -38,6 +39,38 @@ describe('redirect URL contract (ported from payload-redirect)', () => {
     expect(normalizeRedirectSourcePath('/q?b=2&a=1&a=&v=%2f')).toBe('/q?b=2&a=1&a=&v=%2f')
     expect(normalizeRelativeRedirectPath('/new#part')).toBe('/new#part')
     expect(redirectRequestKey('/q?b=2&a=1&a=&v=%2f')).toBe('/q?b=2&a=1&a=&v=%2f')
+  })
+
+  it('matches the reference bounded traversal at the 1,000 hop boundary', async () => {
+    const { api, rows, scopes } = fixture()
+    const scope = scopes.get('default')!
+    const timestamp = new Date().toISOString()
+    for (let index = 0; index < MAX_REDIRECT_CHAIN_HOPS - 1; index++) {
+      const sourcePath = `/node-${index}`
+      rows.set(`chain-${index}`, { id: `chain-${index}`, scopeId: scope.id, scopeKey: scope.key, scopeName: scope.name, sourcePath,
+        destinationPath: index === MAX_REDIRECT_CHAIN_HOPS - 2 ? '/terminal' : `/node-${index + 1}`, statusCode: 301, enabled: true, origin: 'manual', createdAt: timestamp, updatedAt: timestamp })
+    }
+    await expect(api.create({ sourcePath: '/entry', destinationPath: '/node-0', statusCode: 301, enabled: true })).resolves.toBeDefined()
+    rows.delete([...rows.keys()].find(id => rows.get(id)?.sourcePath === '/entry')!)
+    const last = rows.get(`chain-${MAX_REDIRECT_CHAIN_HOPS - 2}`)!
+    rows.set(last.id, { ...last, destinationPath: `/node-${MAX_REDIRECT_CHAIN_HOPS - 1}` })
+    rows.set(`chain-${MAX_REDIRECT_CHAIN_HOPS - 1}`, { ...last, id: `chain-${MAX_REDIRECT_CHAIN_HOPS - 1}`, sourcePath: `/node-${MAX_REDIRECT_CHAIN_HOPS - 1}`, destinationPath: '/terminal' })
+    await expect(api.create({ sourcePath: '/entry', destinationPath: '/node-0', statusCode: 301, enabled: true })).rejects.toThrow(/cannot be verified beyond 1000 hops/i)
+  })
+
+  it('takes one graph lock for an automatic publication batch spanning scopes', async () => {
+    const { store, scopes, rows } = fixture()
+    const website = scopes.get('default')!
+    const guide = await store.createScope({ key: 'guide', name: 'Guide' })
+    let locks = 0
+    const coordinated = { ...store, lockGraph: async () => { locks++ } }
+    const result = await persistAutomaticRedirectBatch(coordinated, [
+      { scopeId: website.id, sourcePath: '/old', destinationPath: '/new' },
+      { scopeId: guide.id, sourcePath: '/old', destinationPath: '/start' },
+    ])
+    expect(result).toEqual(['created', 'created'])
+    expect(locks).toBe(1)
+    expect(rows.size).toBe(2)
   })
 
   it('rejects unsafe and self-referencing paths', async () => {
@@ -122,6 +155,7 @@ describe('redirect graph integrity', () => {
     expect([...rows.values()].find(row => row.scopeId === guide.id)?.origin).toBe('automatic')
     const manualStore = {
       lockGraph: async () => {}, findBySource: async (scopeId: string, source: string) => [...rows.values()].find(row => row.scopeId === scopeId && row.sourcePath === source) ?? null,
+      findGraphTarget: async (scopeId: string, source: string) => { const row = [...rows.values()].find(item => item.scopeId === scopeId && item.sourcePath === source); return row ? { id: row.id, destinationPath: row.destinationPath, enabled: row.enabled } : null },
       create: async (input: RedirectRecordInput) => { const record: RedirectRecord = { ...input, scopeKey: 'default', scopeName: 'Default', id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }; rows.set(record.id, record); return record },
       update: async (id: string, input: RedirectRecordInput) => { const old = rows.get(id)!; const record = { ...old, ...input, updatedAt: new Date().toISOString() }; rows.set(id, record); return record },
     }

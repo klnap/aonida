@@ -10,6 +10,7 @@ describe('PostgreSQL Redirects persistence', () => {
     await withDatabase(async (url, raw) => {
       for (const statement of redirectsSchemaStatements) await raw.unsafe(statement)
       const orm = await createOrm({ url, maxConnections: 4 })
+      const peerOrm = await createOrm({ url, maxConnections: 2 })
       try {
         const root = databaseOf(orm.em.fork())
         const api = createRedirectAPI({
@@ -35,7 +36,7 @@ describe('PostgreSQL Redirects persistence', () => {
         expect(await api.resolve('/old')).toBeNull()
         const outcomes = await Promise.allSettled([
           api.create({ sourcePath: '/race-a', destinationPath: '/race-b', statusCode: 301, enabled: true }),
-          api.create({ sourcePath: '/race-b', destinationPath: '/race-a', statusCode: 301, enabled: true }),
+          databaseOf(peerOrm.em.fork()).transaction(tx => persistAutomaticRedirect(postgresRedirects(tx), DEFAULT_REDIRECT_SCOPE_ID, '/race-b', '/race-a')),
         ])
         expect(outcomes.filter(item => item.status === 'fulfilled')).toHaveLength(1)
         expect(outcomes.filter(item => item.status === 'rejected')).toHaveLength(1)
@@ -49,10 +50,15 @@ describe('PostgreSQL Redirects persistence', () => {
         await raw.unsafe('UPDATE public.cms_redirect_rule SET enabled = false WHERE id = $1', [duplicate.id])
         await expect(api.create({ sourcePath: duplicate.sourcePath, destinationPath: '/other', statusCode: 302, enabled: true })).rejects.toThrow()
         expect(await api.resolve(duplicate.sourcePath)).toBeNull()
-        await raw.unsafe('SET enable_seqscan = off')
-        const plan = await raw.unsafe('EXPLAIN (FORMAT JSON) SELECT destination_path, status_code FROM public.cms_redirect_rule WHERE scope_id = $1 AND source_path = $2 AND enabled = true', [DEFAULT_REDIRECT_SCOPE_ID, duplicate.sourcePath])
+        await raw.unsafe(`INSERT INTO public.cms_redirect_rule (id, scope_id, source_path, destination_path, status_code, enabled, origin)
+          SELECT gen_random_uuid(), $1::uuid, '/plan-' || n, '/target', 301, true, 'manual' FROM generate_series(1, 10000) AS n`, [DEFAULT_REDIRECT_SCOPE_ID])
+        await raw.unsafe('ANALYZE public.cms_redirect_rule')
+        const plan = await raw.unsafe(`EXPLAIN (FORMAT JSON) SELECT r.destination_path, r.status_code FROM public.cms_redirect_scope s
+          LEFT JOIN public.cms_redirect_rule r ON r.scope_id = s.id AND r.source_path = $1 AND r.enabled = true
+          WHERE s.key = 'default' LIMIT 1`, [duplicate.sourcePath])
         expect(JSON.stringify(plan)).toContain('cms_redirect_scope_source_unique')
-      } finally { await orm.close() }
+        await expect(api.scopes.delete(guideScope.id)).rejects.toThrow(/still contains rules/i)
+      } finally { await peerOrm.close(); await orm.close() }
     })
   })
 

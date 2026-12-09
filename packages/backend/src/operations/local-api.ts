@@ -11,7 +11,7 @@ import type { CompiledField, CompiledModel, CompiledSchema } from '../schema.js'
 import type { DatabaseAdapter, DatabaseOperations, DatabaseTransaction, LifecycleDocumentSnapshot, RevisionRecord, StoredDocumentResult } from '../database/types.js'
 import type { JsonValue, Module, OperationHook, OperationHookContext, OperationName, PublicContentChange } from '../types.js'
 import { createJobTransactionAPI } from '../jobs-runtime.js'
-import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirect } from '../redirects.js'
+import { configuredRedirectTransition, modelPathEntries, persistAutomaticRedirectBatch } from '../redirects.js'
 import type { FieldRegistry } from '../registry.js'
 import type { RichTextFeatureRegistry } from '../rich-text/features.js'
 import { compileSort, compileWhere, includesMissingLocale, validateFindInput, validatePage } from './query.js'
@@ -46,15 +46,17 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const store = db.redirects
     if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The configured database adapter does not provide Redirects storage.')
     if (!await store.isReadCommitted()) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Automatic redirects require PostgreSQL READ COMMITTED transactions.')
+    const changes: Array<{ scopeId: string; sourcePath: string; destinationPath: string }> = []
     for (const [scopeKey, pathOptions] of [...modelPathEntries(automaticPaths)].sort(([left], [right]) => left.localeCompare(right))) {
       const scope = await store.findScopeByKey(scopeKey)
       if (!scope) throw new OperationError('INVALID_CONFIG', `Automatic redirects for "${model.id}" reference unknown redirect scope "${scopeKey}". Create the scope in Dashboard before publishing this content.`)
       const prefixes = pathOptions.localePrefixes ?? (scopeKey === 'default' ? redirectsConfiguration?.localePrefixes : undefined)
       for (const transition of transitions) {
         const change = configuredRedirectTransition(pathOptions, transition.before, transition.after, transition.locale, prefixes)
-        if (change) await persistAutomaticRedirect(store, scope.id, change.sourcePath, change.destinationPath, db.outbox)
+        if (change) changes.push({ scopeId: scope.id, ...change })
       }
     }
+    await persistAutomaticRedirectBatch(store, changes, db.outbox)
   }
   const validateCustomField = (field: import('../schema.js').CompiledField, value: JsonValue, path: string) =>
     fieldTypes.validateValue(field.type, value, { field, path })

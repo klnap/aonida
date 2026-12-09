@@ -47,13 +47,18 @@ export function postgresRedirects(executor: Executor): RedirectDatabaseOperation
         JOIN public.cms_redirect_scope s ON s.id = r.scope_id WHERE r.scope_id = ${scopeId}::uuid AND r.source_path = ${sourcePath} LIMIT 1`)
       return row ? redirectRecord(row) : null
     },
+    async findGraphTarget(scopeId, sourcePath) {
+      const [row] = await executor.execute(sql`SELECT id, destination_path, enabled FROM public.cms_redirect_rule
+        WHERE scope_id = ${scopeId}::uuid AND source_path = ${sourcePath} LIMIT 1`)
+      return row ? { id: String(row.id), destinationPath: String(row.destination_path), enabled: Boolean(row.enabled) } : null
+    },
     async findById(id) {
       const [row] = await executor.execute(sql`SELECT r.*, s.key AS scope_key, s.name AS scope_name FROM public.cms_redirect_rule r
         JOIN public.cms_redirect_scope s ON s.id = r.scope_id WHERE r.id = ${id}::uuid LIMIT 1`)
       return row ? redirectRecord(row) : null
     },
     async resolve(scopeKey, sourcePath) {
-      const [row] = await executor.execute(sql`SELECT s.id AS scope_id, r.destination_path, r.status_code FROM public.cms_redirect_scope s
+      const [row] = await executor.execute(sql`SELECT r.destination_path, r.status_code FROM public.cms_redirect_scope s
         LEFT JOIN public.cms_redirect_rule r ON r.scope_id = s.id AND r.source_path = ${sourcePath} AND r.enabled = true
         WHERE s.key = ${scopeKey} LIMIT 1`)
       return { scopeFound: Boolean(row), redirect: row && row.destination_path !== null

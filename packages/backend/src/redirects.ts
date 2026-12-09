@@ -97,7 +97,7 @@ async function assertGraph(store: RedirectDatabaseOperations, scopeId: string, s
     if (hops > MAX_REDIRECT_CHAIN_HOPS) throw new RedirectValidationError(`Redirect chain cannot be verified beyond ${MAX_REDIRECT_CHAIN_HOPS} hops.`, 'modules.redirects.graphLimit')
     if (visited.has(current)) throw new RedirectValidationError('The destination already enters a cyclic redirect chain.', 'modules.redirects.redirectCycle')
     visited.add(current)
-    const rule = await store.findBySource(scopeId, current)
+    const rule = await store.findGraphTarget(scopeId, current)
     if (!rule || !rule.enabled || rule.id === excludeId) return
     const next = redirectRequestKey(rule.destinationPath)
     if (next === sourceKey) throw new RedirectValidationError('The enabled redirect would create a cycle.', 'modules.redirects.redirectCycle')
@@ -167,7 +167,8 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
       async update(id, input) {
         try {
           validateScopeDetails(input)
-          return await mutate(async store => {
+          return await database.transaction(async tx => {
+            const store = requireStore(tx.redirects)
             const current = await store.findScopeById(id)
             if (!current) throw new OperationError('OPERATION_NOT_FOUND', `Redirect scope "${id}" was not found.`)
             if (current.updatedAt !== input.expectedUpdatedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'This redirect scope changed. Reload it before saving.')
@@ -404,11 +405,25 @@ export function configuredRedirectTransition(options: RedirectPathOptions, befor
 }
 
 /** Automatic ownership semantics from payload-redirect: manual rules are immutable to the publisher. */
+export interface AutomaticRedirectTransition { readonly scopeId: string; readonly sourcePath: string; readonly destinationPath: string }
+
+export async function persistAutomaticRedirectBatch(store: RedirectDatabaseOperations, transitions: readonly AutomaticRedirectTransition[], outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<readonly ('created' | 'skipped' | 'updated')[]> {
+  if (!transitions.length) return []
+  await store.lockGraph()
+  const results: Array<'created' | 'skipped' | 'updated'> = []
+  for (const transition of transitions) results.push(await persistAutomaticRedirectLocked(store, transition.scopeId, transition.sourcePath, transition.destinationPath, outbox))
+  return results
+}
+
 export async function persistAutomaticRedirect(store: RedirectDatabaseOperations, scopeId: string, sourcePath: string, destinationPath: string, outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<'created' | 'skipped' | 'updated'> {
+  await store.lockGraph()
+  return persistAutomaticRedirectLocked(store, scopeId, sourcePath, destinationPath, outbox)
+}
+
+async function persistAutomaticRedirectLocked(store: RedirectDatabaseOperations, scopeId: string, sourcePath: string, destinationPath: string, outbox?: import('./content/outbox.js').TransactionalOutbox): Promise<'created' | 'skipped' | 'updated'> {
   try {
     const source = normalizeRedirectSourcePath(sourcePath)
     const destination = normalizeRelativeRedirectPath(destinationPath)
-    await store.lockGraph()
     const existing = await store.findBySource(scopeId, source)
     if (existing) {
       const identical = existing.origin === 'automatic' && existing.destinationPath === destination && existing.statusCode === 301 && existing.enabled

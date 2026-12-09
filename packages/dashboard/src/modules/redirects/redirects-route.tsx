@@ -64,6 +64,7 @@ export function RedirectsRoute() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['dashboard', 'redirects'] }) },
   })
   const data = result.data?.items ?? []
+  const rowMutationPending = toggle.isPending || remove.isPending || bulkPending
   const defs = useMemo(() => [
     columns.select(),
     ...(scopeFilter === 'all' && scopes.length > 1 ? [columns.accessor('scopeName', { header: t('modules.redirects.scope'), cell: ({ row }) => `${row.original.scopeName} (${row.original.scopeKey})` })] : []),
@@ -75,14 +76,14 @@ export function RedirectsRoute() {
     columns.accessor('updatedAt', { header: t('modules.redirects.updated'), enableSorting: true, cell: ({ getValue }) => new Date(getValue()).toLocaleString() }),
     columns.display({ id: 'actions', header: t('modules.redirects.actions'), cell: ({ row }) => <div className="flex gap-2">
       <Button size="sm" variant="secondary" onClick={() => { setSelected(row.original); setOpen(true) }}>{t('modules.redirects.edit')}</Button>
-      <Button size="sm" variant="ghost" disabled={toggle.isPending} aria-label={`${row.original.enabled ? t('modules.redirects.disable') : t('modules.redirects.enable')} ${row.original.sourcePath}`} onClick={() => { void (async () => {
+      <Button size="sm" variant="ghost" disabled={rowMutationPending} aria-label={`${row.original.enabled ? t('modules.redirects.disable') : t('modules.redirects.enable')} ${row.original.sourcePath}`} onClick={() => { void (async () => {
         const automatic = row.original.origin === 'automatic'
         const accepted = !automatic || await prompt(translate => ({ title: translate('modules.redirects.ownershipTitle'), description: translate('modules.redirects.ownershipToggle'), confirmText: translate('modules.redirects.continue'), cancelText: translate('modules.redirects.cancel'), variant: 'danger' }))
         if (accepted) toggle.mutate(row.original)
       })() }}>{row.original.enabled ? t('modules.redirects.disable') : t('modules.redirects.enable')}</Button>
-      <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => { void (async () => { const accepted = await prompt(translate => ({ title: translate('modules.redirects.deleteTitle'), description: translate('modules.redirects.deleteSelected', { count: 1 }), confirmText: translate('modules.redirects.delete'), cancelText: translate('modules.redirects.cancel'), variant: 'danger' })); if (accepted) remove.mutate(row.original.id) })() }}>{t('modules.redirects.delete')}</Button>
+      <Button size="sm" variant="ghost" disabled={rowMutationPending} onClick={() => { void (async () => { const accepted = await prompt(translate => ({ title: translate('modules.redirects.deleteTitle'), description: translate('modules.redirects.deleteSelected', { count: 1 }), confirmText: translate('modules.redirects.delete'), cancelText: translate('modules.redirects.cancel'), variant: 'danger' })); if (accepted) remove.mutate(row.original.id) })() }}>{t('modules.redirects.delete')}</Button>
     </div> }),
-  ], [remove, toggle, prompt, scopeFilter, scopes.length, t])
+  ], [remove, toggle, prompt, scopeFilter, scopes.length, rowMutationPending, t])
   const instance = useDataTable({ data, columns: defs, getRowId: row => row.id, rowCount: result.data?.total ?? 0,
     isLoading: result.isPending, rowSelection: { state: selection, onRowSelectionChange: setSelection },
     search: { state: query, onSearchChange: value => changeFilters(() => setQuery(value)) },
@@ -92,7 +93,7 @@ export function RedirectsRoute() {
   const selectedIds = Object.keys(selection).filter(id => selection[id])
   function changeFilters(change: () => void) { setPage(1); setSelection({}); change() }
   async function deleteSelected() {
-    if (bulkPending) return
+    if (rowMutationPending || !selectedIds.length) return
     const accepted = await prompt(translate => ({ title: translate('modules.redirects.deleteTitle'), description: translate('modules.redirects.deleteSelected', { count: selectedIds.length }), confirmText: translate('modules.redirects.delete'), cancelText: translate('modules.redirects.cancel'), variant: 'danger' }))
     if (!accepted) return
     setBulkPending(true)
