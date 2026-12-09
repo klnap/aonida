@@ -72,12 +72,13 @@ export function ContentHealthRoute() {
   const data = model && health.isSuccess ? health.data : undefined
   const shown = detail && detail.key === context ? data?.rows.find(row => row.id === detail.id) : undefined
   const table = useDataTable<HealthRow>({
+    perspectives: { id: 'content.health' },
     data: data?.rows ?? [], getRowId: row => row.id,
     rowCount: data?.totalDocs ?? 0,
     search: { state: model?.titleField ? search.q ?? '' : '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, replace: true }) },
     pagination: { state: { pageIndex: page - 1, pageSize: 10 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 } }) },
     columns: [
-      healthColumns.accessor('title', { header: t('collections.table.document'), cell: ({ row }) => <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
+      healthColumns.accessor('title', { header: t('collections.table.document'), enableHiding: false, cell: ({ row }) => <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
         className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere" onClick={event => {
           detailOpener.current = event.currentTarget
           setDetail({ id: row.original.id, key: context })
@@ -103,7 +104,7 @@ export function ContentHealthRoute() {
         toolbar={candidates.length > 0 && <CollectionToolbar instance={table}
           searchPlaceholder={model?.titleField ? t('integrity.health.search') : undefined}
           refreshing={health.isFetching && !health.isPending}
-          views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5">
+          views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5"><DataTable.Perspectives />
             <Select size="small" value={model?.id ?? ''} onValueChange={value => void navigate({ search: { ...search, model: value, q: '', page: 1 } })}>
               <Select.Trigger ref={collectionPicker} className="w-auto max-w-48" aria-label={t('integrity.health.model')}><Select.Value placeholder={t('integrity.health.chooseModel')} /></Select.Trigger>
               <Select.Content>{candidates.map(item => <Select.Item key={item.id} value={item.id}>{item.label}</Select.Item>)}</Select.Content>
@@ -289,11 +290,12 @@ export function TrashRoute() {
   const localeList = (codes: readonly string[]) => new Intl.ListFormat(i18n.language).format(codes.map(code => localeName(code, bootstrap?.localeMetadata)))
   const rows = data?.entries.filter(entry => collections.some(model => model.id === entry.model)) ?? []
   const table = useDataTable<TrashEntry>({
+    perspectives: { id: 'content.trash' },
     data: rows, getRowId: row => `${row.model}/${row.id}`, rowCount: data?.total ?? 0,
     pagination: { state: { pageIndex: page - 1, pageSize: 25 }, onPaginationChange: next => void navigate({ search: { ...search, page: next.pageIndex + 1 }, state: true }) },
     search: { state: search.q ?? '', debounce: 300, onSearchChange: q => void navigate({ search: { ...search, q, page: 1 }, state: true, replace: true }) },
     columns: [
-      trashColumns.accessor('title', { header: t('collections.table.document'), cell: ({ row }) => <div className="grid min-w-0 justify-items-start gap-0.5">
+      trashColumns.accessor('title', { header: t('collections.table.document'), enableHiding: false, cell: ({ row }) => <div className="grid min-w-0 justify-items-start gap-0.5">
         <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog"
           className="h-auto max-w-full justify-start whitespace-normal text-start wrap-anywhere"
           onClick={event => open(row.original, 'restore', event.currentTarget)}>{row.original.title}</Button>
@@ -303,7 +305,7 @@ export function TrashRoute() {
       trashColumns.accessor('trashedAt', { header: t('trash.movedAt'), cell: ({ getValue }) => <time dateTime={getValue()} className="whitespace-nowrap">{formatDate(getValue(), i18n.language)}</time> }),
       trashColumns.accessor('actorId', { header: t('trash.movedBy'), cell: ({ getValue }) => <span className="wrap-anywhere">{getValue() ?? t('common.actions.blank')}</span> }),
       trashColumns.accessor('locales', { header: t('trash.localesColumn'), cell: ({ getValue }) => localeList(getValue()) || t('common.actions.blank') }),
-      trashColumns.display({ id: 'actions', header: '', cell: ({ row }) => <TrashRowActions entry={row.original} purgeAllowed={canPurge(row.original)} onOpen={open} /> }),
+      trashColumns.display({ id: 'actions', header: '', enableHiding: false, cell: ({ row }) => <TrashRowActions entry={row.original} purgeAllowed={canPurge(row.original)} onOpen={open} /> }),
     ],
   })
   const emptyState = { heading: t(page > 1 || data?.total ? 'trash.noDocumentsOnPage' : search.model || search.q?.trim() ? 'trash.noMatches' : 'trash.empty') }
@@ -313,7 +315,7 @@ export function TrashRoute() {
         toolbar={working && collections.length > 0 && <CollectionToolbar instance={table}
           searchPlaceholder={eligibleScope ? t('trash.search') : undefined}
           refreshing={result.isFetching && !result.isPending}
-          views={<Select size="small" value={search.model ? `model:${search.model}` : 'all'} onValueChange={value => void navigate({
+          views={<div className="flex min-w-0 flex-wrap justify-end gap-1.5"><DataTable.Perspectives /><Select size="small" value={search.model ? `model:${search.model}` : 'all'} onValueChange={value => void navigate({
             search: { ...search, model: value === 'all' ? undefined : value.slice('model:'.length), page: 1 },
             state: true,
           })}>
@@ -323,7 +325,7 @@ export function TrashRoute() {
               {search.model && !eligibleScope && <Select.Item value={`model:${search.model}`} disabled>{t('trash.unavailableCollection')}</Select.Item>}
               {collections.map(model => <Select.Item key={model.id} value={`model:${model.id}`}>{model.labels?.plural ?? model.label}</Select.Item>)}
             </Select.Content>
-          </Select>} />}>
+          </Select></div>} />}>
         {!working ? <Text size="small" className="p-4">{t('trash.workingOnly')}</Text>
           : !eligibleScope ? <Text size="small" className="p-4">{t(search.model ? 'trash.unavailableCollection' : 'trash.noCollections')}</Text>
           : result.isPending ? <CollectionSkeleton label={t('trash.loading')} />

@@ -182,6 +182,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const [loadError, setLoadError] = useState(false)
   const [saveError, setSaveError] = useState<'failed' | 'conflict' | false>(false)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
@@ -191,7 +192,8 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const columnIds = columns.map(column => column.id)
   const currentColumns = () => { const order = instance.options.columnOrder?.state ?? []; return ({ order: [...order.filter(id => columnIds.includes(id)), ...columnIds.filter(id => !order.includes(id))], visibility: Object.fromEntries(columns.map(column => [column.id, column.getIsVisible()])), widths: Object.fromEntries(columns.map(column => [column.id, column.getSize()])) }) }
   const savedFilters = () => Object.fromEntries(Object.entries(instance.getFiltering()).filter(([id, value]) => {
-    if (!instance.getFilters().some(filter => filter.id === id) || value === null || value === undefined || value === '') return false
+    const filter = instance.getFilters().find(entry => entry.id === id)
+    if (!filter || !isSupportedFilterValue(filter, value) || value === null || value === undefined || value === '') return false
     if (Array.isArray(value)) return value.length > 0
     if (typeof value === 'object') return Object.keys(value).length > 0
     return true
@@ -200,19 +202,39 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const developerDefaults = useRef(current())
   const beforeEdit = useRef<ReturnType<typeof current> | undefined>(undefined)
   const beforeStored = useRef<TablePerspectives | undefined>(undefined)
-  const apply = (value: Pick<TablePerspective, 'columns' | 'filters' | 'sorting'>) => {
+  const normalize = (value: Pick<TablePerspective, 'columns' | 'filters' | 'sorting'>) => {
     const valid = new Set(columnIds)
+    const defaultOrder = developerDefaults.current.columns.order.filter(id => valid.has(id))
     const order = value.columns.order.filter(id => valid.has(id))
-    instance.setColumnOrder([...order, ...columnIds.filter(id => !order.includes(id))])
-    instance.setColumnVisibility(Object.fromEntries(columns.map(column => [column.id, column.columnDef.enableHiding === false || value.columns.visibility[column.id] !== false])))
-    instance.setColumnSizing(Object.fromEntries(columns.flatMap(column => {
-      const width = value.columns.widths[column.id]
-      return typeof width === 'number' && width >= 32 && width <= 1200 ? [[column.id, width]] : []
-    })))
-    const filters = Object.fromEntries(Object.entries(value.filters).filter(([id]) => instance.getFilters().some(filter => filter.id === id)))
-    instance.setFiltering(filters)
-    if (!value.sorting.id) instance.setSorting(null)
-    else if (columns.some(column => column.id === value.sorting.id && column.getCanSort())) instance.setSorting(value.sorting)
+    const filters = Object.fromEntries(Object.entries(value.filters).filter(([id, filterValue]) => {
+      const filter = instance.getFilters().find(entry => entry.id === id)
+      return filter !== undefined && isSupportedFilterValue(filter, filterValue)
+    }))
+    const defaultSorting = developerDefaults.current.sorting
+    const sorting = !value.sorting.id ? { id: '', desc: false }
+      : columns.some(column => column.id === value.sorting.id && column.getCanSort()) ? value.sorting
+        : defaultSorting.id && columns.some(column => column.id === defaultSorting.id && column.getCanSort()) ? defaultSorting : { id: '', desc: false }
+    return {
+      columns: {
+        order: [...order, ...defaultOrder.filter(id => !order.includes(id)), ...columnIds.filter(id => !order.includes(id) && !defaultOrder.includes(id))],
+        visibility: Object.fromEntries(columns.map(column => [column.id, column.columnDef.enableHiding === false || (value.columns.visibility[column.id] ?? developerDefaults.current.columns.visibility[column.id] ?? true)])),
+        widths: Object.fromEntries(columns.map(column => {
+          const width = value.columns.widths[column.id]
+          const defaultWidth = developerDefaults.current.columns.widths[column.id] ?? column.columnDef.size ?? 150
+          return [column.id, typeof width === 'number' && width >= 32 && width <= 1200 ? width : defaultWidth]
+        })),
+      },
+      filters,
+      sorting,
+    }
+  }
+  const apply = (value: Pick<TablePerspective, 'columns' | 'filters' | 'sorting'>) => {
+    const normalized = normalize(value)
+    instance.setColumnOrder(normalized.columns.order)
+    instance.setColumnVisibility(normalized.columns.visibility)
+    instance.setColumnSizing(normalized.columns.widths)
+    instance.setFiltering(normalized.filters)
+    instance.setSorting(normalized.sorting.id ? normalized.sorting : null)
   }
   useEffect(() => {
     if (!draftColumns) return
@@ -228,22 +250,23 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     let active = true
     setLoading(true)
     setLoadError(false)
-    void client.getTablePerspectives(tableId).then(value => { if (active) { setStored(value.preference.activeId || !value.preference.defaultId ? value.preference : { ...value.preference, activeId: value.preference.defaultId }); setRevision(value.revision) } }).catch(() => { if (active) setLoadError(true) }).finally(() => { if (active) setLoading(false) })
+    void client.getTablePerspectives(tableId).then(value => { if (active) { setStored(value.preference.defaultId ? { ...value.preference, activeId: value.preference.defaultId } : value.preference); setRevision(value.revision) } }).catch(() => { if (active) setLoadError(true) }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [client, tableId])
   useEffect(() => {
     if (loading) return
-    const selected = stored.items.find(item => item.id === stored.defaultId)
+    const selected = stored.items.find(item => item.id === stored.defaultId) ?? stored.items.find(item => item.id === stored.activeId)
     if (selected) apply(selected)
   // The stored default is applied once when this stable table is opened.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, tableId])
   const persist = async (value: TablePerspectives) => {
-    if (saving) return false
+    if (savingRef.current) return false
+    savingRef.current = true
     setSaving(true)
     try { const saved = await client.saveTablePerspectives(tableId, value, revision); setStored(saved.preference); setRevision(saved.revision); setSaveError(false); return true }
     catch (error) { setSaveError(error instanceof DashboardRequestError && error.status === 409 ? 'conflict' : 'failed'); return false }
-    finally { setSaving(false) }
+    finally { savingRef.current = false; setSaving(false) }
   }
   const persistImmediate = async (value: TablePerspectives) => {
     if (!await persist(value)) return false
@@ -264,7 +287,7 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
   const visibleMatches = inOrder(visible).filter(column => column.id.toLowerCase().includes(search.toLowerCase()) || (typeof column.columnDef.header === 'string' ? column.columnDef.header : '').toLowerCase().includes(search.toLowerCase()))
   const hiddenMatches = inOrder(hidden).filter(column => column.id.toLowerCase().includes(search.toLowerCase()) || (typeof column.columnDef.header === 'string' ? column.columnDef.header : '').toLowerCase().includes(search.toLowerCase()))
   const activeItem = stored.items.find(entry => entry.id === stored.activeId)
-  const savedBaseline = activeItem ? { columns: activeItem.columns, filters: activeItem.filters, sorting: activeItem.sorting } : beforeEdit.current
+  const savedBaseline = activeItem ? normalize(activeItem) : beforeEdit.current
   const hasUnsavedChanges = Boolean(draftColumns && ((savedBaseline && JSON.stringify(current()) !== JSON.stringify(savedBaseline)) || name.trim() !== (activeItem?.name ?? '')))
   const save = async () => {
     if (!draftColumns) return
@@ -284,8 +307,21 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
     setStored(next)
     setDraftColumns({ ...item.columns, order: [...item.columns.order], visibility: { ...item.columns.visibility }, widths: { ...item.columns.widths } })
     setName(item.name)
-    beforeEdit.current = { columns: { order: [...item.columns.order], visibility: { ...item.columns.visibility }, widths: { ...item.columns.widths } }, filters: item.filters, sorting: item.sorting }
-    void persistImmediate(next)
+    if (await persistImmediate(next)) {
+      beforeEdit.current = normalize(item)
+      beforeStored.current = next
+    }
+  }
+  const duplicate = async (item: TablePerspective) => {
+    if (hasUnsavedChanges && !await ask(t => ({ title: t('collections.perspectives.switchTitle'), description: t('collections.perspectives.switchDescription'), confirmText: t('collections.perspectives.switchConfirm'), cancelText: t('collections.perspectives.cancel') }))) return
+    const copy = { ...item, ...normalize(item), id: crypto.randomUUID(), name: `${item.name.slice(0, 74)} copy` }
+    const next = { ...stored, items: [...stored.items, copy], activeId: copy.id }
+    if (!await persistImmediate(next)) return
+    apply(copy)
+    setStored(next)
+    setDraftColumns({ ...copy.columns, order: [...copy.columns.order], visibility: { ...copy.columns.visibility }, widths: { ...copy.columns.widths } })
+    setName(copy.name)
+    beforeEdit.current = normalize(copy)
   }
   return <>
     <Button type="button" size="sm" variant="outline" disabled={loading || saving} {...(className ? { className } : {})} onClick={begin}>{t('collections.perspectives.title')}</Button>
@@ -298,8 +334,8 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
             {loadError ? <p role="alert" className="text-sm text-destructive">{t('collections.perspectives.loadError')}</p> : loading ? <p className="text-sm text-muted-foreground">{t('common.status.loading')}</p> : stored.items.map(item => <div key={item.id} className="flex items-center gap-2 rounded-md border p-2"><Button variant="ghost" disabled={saving} className="min-w-0 flex-1 justify-start truncate" onClick={() => void applyAndSelect(item)}>{item.name}{stored.activeId === item.id ? ` · ${t('collections.perspectives.active')}` : ''}</Button>
               <Button size="sm" variant="ghost" disabled={saving} onClick={() => { const { defaultId: _defaultId, ...withoutDefault } = stored; void persistImmediate(stored.defaultId === item.id ? withoutDefault : { ...stored, defaultId: item.id }) }}>{stored.defaultId === item.id ? t('collections.perspectives.clearDefault') : t('collections.perspectives.setDefault')}</Button>
               <DropdownMenu><DropdownMenu.Trigger render={<Button size="sm" variant="ghost" aria-label={t('collections.perspectives.actions', { name: item.name })}>⋯</Button>} /><DropdownMenu.Content>
-                <DropdownMenu.Item disabled={saving} onSelect={() => { void applyAndSelect(item).then(() => { setName(item.name); setDraftColumns({ ...item.columns, order: [...item.columns.order], visibility: { ...item.columns.visibility }, widths: { ...item.columns.widths } }) }) }}>{t('collections.perspectives.edit')}</DropdownMenu.Item>
-                <DropdownMenu.Item disabled={saving} onSelect={() => { const copy = { ...item, id: crypto.randomUUID(), name: `${item.name.slice(0, 74)} copy` }; void persistImmediate({ ...stored, items: [...stored.items, copy], activeId: copy.id }) }}>{t('collections.perspectives.duplicate')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={saving} onSelect={() => { void applyAndSelect(item) }}>{t('collections.perspectives.edit')}</DropdownMenu.Item>
+                <DropdownMenu.Item disabled={saving} onSelect={() => { void duplicate(item) }}>{t('collections.perspectives.duplicate')}</DropdownMenu.Item>
                 <DropdownMenu.Item disabled={saving} onSelect={() => void (async () => {
                   if (!await ask(t => ({ title: t('collections.perspectives.deleteTitle', { name: item.name }), description: t('collections.perspectives.deleteDescription'), confirmText: t('collections.perspectives.delete'), cancelText: t('collections.perspectives.cancel'), variant: 'danger' }))) return
                   const remaining = stored.items.filter(entry => entry.id !== item.id)
@@ -323,6 +359,18 @@ function PerspectivesControl({ tableId, className }: { tableId: string; classNam
       </Drawer.Content>
     </Drawer>
   </>
+}
+function isSupportedFilterValue(filter: DataTableFilter, value: unknown): boolean {
+  if ('options' in filter && filter.type === 'multiselect') return Array.isArray(value) && value.every(item => typeof item === 'string' && filter.options.some(option => option.value === item))
+  if ('options' in filter && filter.type === 'date') return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  if ('options' in filter) return typeof value === 'string' && filter.options.some(option => option.value === value)
+  if (filter.type === 'number') {
+    if (typeof value === 'number') return Number.isFinite(value)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    const entries = Object.entries(value)
+    return entries.length === 1 && ['$eq', '$lt', '$lte', '$gt', '$gte'].includes(entries[0]![0]) && typeof entries[0]![1] === 'number' && Number.isFinite(entries[0]![1])
+  }
+  return typeof value === 'string'
 }
 function Search(props: Pick<ComponentProps<typeof Input>, 'placeholder' | 'aria-label'>) {
   const instance = useInstance()

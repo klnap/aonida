@@ -193,6 +193,7 @@ export function LocalesSettings() {
 
   const localeTable = useDataTable({
     ...localePage,
+    perspectives: { id: 'settings.locales' },
     getRowId: localeRowId,
     isLoading: query.isPending,
     columns: [
@@ -212,7 +213,7 @@ export function LocalesSettings() {
         cell: ({ getValue }) => <code dir="ltr">{getValue()}</code>,
       }),
       localeColumn.display({
-        id: 'actions', size: 96,
+        id: 'actions', size: 96, enableHiding: false,
         header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
         cell: ({ row: { original: locale } }) => {
           if (!canEdit) return null
@@ -243,6 +244,7 @@ export function LocalesSettings() {
 
   const modelTable = useDataTable({
     ...modelPage,
+    perspectives: { id: 'settings.model-locales' },
     getRowId: modelRowId,
     isLoading: bootstrap.isPending,
     columns: [
@@ -271,7 +273,7 @@ export function LocalesSettings() {
           )} locales={localeByCode} />,
       }),
       modelColumn.display({
-        id: 'actions', size: 96,
+        id: 'actions', size: 96, enableHiding: false,
         header: () => <div className="text-end">{t('settings.locales.actions')}</div>,
         cell: ({ row: { original: model } }) => {
           if (!canEdit) return null
@@ -451,7 +453,7 @@ function LocalizationTable<T extends DataTableRowData>({ instance, searchLabel, 
   return <Section aria-busy={instance.options.isLoading} className="overflow-hidden">
     <DataTable instance={instance}>
       <Section.Header>
-        <div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} placeholder={searchLabel} /></div>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2"><div className="w-full sm:max-w-xs"><DataTable.Search aria-label={searchLabel} placeholder={searchLabel} /></div><DataTable.Perspectives /></div>
       </Section.Header>
       <DataTable.Table emptyState={{ empty: { heading: empty }, filtered: { heading: t('collections.table.noMatches') } }} />
       {!instance.options.isLoading && <DataTable.Pagination translations={{
