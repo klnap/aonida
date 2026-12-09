@@ -2198,6 +2198,16 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
         ...(column.width === undefined ? {} : { width: column.width }),
         ...(column.thumbnail === undefined ? {} : { thumbnail: column.thumbnail }),
       })) } : {}),
+      ...(model.admin.layout ? { layout: model.admin.layout.map(element => {
+        if (element.type === 'heading') {
+          const description = element.description === undefined ? undefined : resolveDashboardText(element.description, 'en')
+          return { type: element.type, id: element.id, label: resolveDashboardText(element.label, 'en') ?? element.id,
+            ...(description === undefined ? {} : { description }),
+            ...projectDisplayText({ label: element.label, ...(element.description === undefined ? {} : { description: element.description }) }) }
+        }
+        if (element.type === 'notice') return { type: element.type, id: element.id, title: resolveDashboardText(element.title, 'en') ?? element.id, body: resolveDashboardText(element.body, 'en') ?? '', ...(element.tone ? { tone: element.tone } : {}), dashboardText: { title: element.title, body: element.body } }
+        return element
+      }) } : {}),
     } } : {}),
     ...(model.manualOrderField ? { manualOrderField: model.manualOrderField } : {}),
     ...(titleField ? { titleField: titleField.name } : {}),

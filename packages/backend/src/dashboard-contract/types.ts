@@ -73,6 +73,13 @@ export interface DashboardField {
 export interface DashboardModelAdmin {
   readonly tabs?: readonly { readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText; readonly fields: readonly string[] }[]
   readonly columns?: readonly { readonly field: string; readonly label?: string; readonly dashboardText?: DashboardDisplayText; readonly visible?: boolean; readonly width?: 'compact' | 'standard' | 'wide'; readonly thumbnail?: string }[]
+  readonly layout?: readonly (
+    | { readonly type: 'row'; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+    | { readonly type: 'heading'; readonly id: string; readonly label: string; readonly description?: string; readonly dashboardText?: DashboardDisplayText }
+    | { readonly type: 'divider'; readonly id: string }
+    | { readonly type: 'notice'; readonly id: string; readonly title: string; readonly body: string; readonly dashboardText?: { readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText }; readonly tone?: 'info' | 'warning' | 'success' }
+    | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: import('../types.js').JsonValue }
+  )[]
 }
 
 export interface DashboardModel {

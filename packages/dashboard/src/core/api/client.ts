@@ -683,7 +683,13 @@ function isDashboardAdmin(value: unknown): boolean {
     (value.columns === undefined || Array.isArray(value.columns) && value.columns.every(column => isRecord(column) && isString(column.field) &&
       (column.label === undefined || isString(column.label)) && (column.visible === undefined || typeof column.visible === 'boolean') &&
       (column.thumbnail === undefined || isString(column.thumbnail)) &&
-      (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide')))
+      (column.width === undefined || column.width === 'compact' || column.width === 'standard' || column.width === 'wide'))) &&
+    (value.layout === undefined || Array.isArray(value.layout) && value.layout.every(element => isRecord(element) &&
+      (element.type === 'row' && Array.isArray(element.fields) && element.fields.length >= 2 && element.fields.length <= 4 && element.fields.every(isString) ||
+       element.type === 'heading' && isString(element.id) && isString(element.label) && (element.description === undefined || isString(element.description)) ||
+       element.type === 'divider' && isString(element.id) ||
+       element.type === 'notice' && isString(element.id) && isString(element.title) && isString(element.body) ||
+       element.type === 'extension' && isString(element.id) && isString(element.extension) && (element.props === undefined || isJsonPayload(element.props)))))
 }
 function isDashboardModel(value: unknown): boolean {
   return isRecord(value) && isString(value.id) && isString(value.label) && typeof value.singleton === 'boolean' &&

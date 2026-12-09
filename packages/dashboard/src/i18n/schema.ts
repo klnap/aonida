@@ -28,6 +28,15 @@ function localizeModel(model: DashboardModel, language: string): DashboardModel 
         ...column,
         ...(column.dashboardText?.label ? { label: resolve(column.dashboardText.label, language) ?? column.label } : {}),
       })) } : {}),
+      ...(model.admin.layout ? { layout: model.admin.layout.map(element => element.type === 'heading' ? ({
+        ...element,
+        label: resolve(element.dashboardText?.label, language) ?? element.label,
+        ...(resolve(element.dashboardText?.description, language) ?? element.description ? { description: resolve(element.dashboardText?.description, language) ?? element.description } : {}),
+      }) : element.type === 'notice' ? ({
+        ...element,
+        title: resolve(element.dashboardText?.title, language) ?? element.title,
+        body: resolve(element.dashboardText?.body, language) ?? element.body,
+      }) : element) } : {}),
     } } : {}),
     fields: model.fields.map(field => localizeField(field, language)),
   }

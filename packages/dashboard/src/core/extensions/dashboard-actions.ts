@@ -80,7 +80,14 @@ export interface DashboardExtension {
   readonly routes?: readonly DashboardExtensionRoute[]
   readonly inspector?: DashboardInspectorExtension
   readonly fields?: readonly CustomFieldEditor[]
+  readonly formLayouts?: readonly DashboardFormLayoutExtension[]
   readonly homeWidgets?: readonly DashboardHomeWidget[]
+}
+
+/** Trusted application UI rendered in a configured form layout slot. */
+export interface DashboardFormLayoutExtension {
+  readonly id: string
+  readonly component: ComponentType<{ readonly props?: import('@aonida/backend/browser').JsonValue }>
 }
 
 export const DashboardExtensionsContext = createContext<readonly DashboardExtension[]>([])
@@ -129,6 +136,11 @@ export function registerDashboardExtensions(extensions: readonly DashboardExtens
         throw new Error(`Invalid or duplicate Dashboard field renderer: ${field.type}`)
       }
       fields.add(field.type)
+    }
+    const layoutIds = new Set<string>()
+    for (const slot of extension.formLayouts ?? []) {
+      if (!segment.test(slot.id) || layoutIds.has(slot.id) || !slot.component) throw new Error(`Invalid or duplicate Dashboard form layout: ${extension.id}.${slot.id}`)
+      layoutIds.add(slot.id)
     }
     if (extension.inspector && (extension.inspector.id !== extension.id || typeof extension.inspector.inspect !== 'function')) throw new Error(`Invalid inspector namespace: ${extension.id}`)
   }

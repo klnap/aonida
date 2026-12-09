@@ -408,10 +408,36 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
   const raw = model.admin as unknown
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('INVALID_MODEL', `Model "${model.id}" admin configuration must be an object.`)
   const admin = raw as import('./types.js').ModelAdminConfig
-  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns') {
+  for (const key of Object.keys(admin)) if (key !== 'tabs' && key !== 'columns' && key !== 'layout') {
     fail('INVALID_MODEL', `Model "${model.id}" admin configuration does not support "${key}".`)
   }
   const known = new Map(fields.map(field => [field.name, field]))
+  if (admin.layout !== undefined) {
+    if (admin.tabs?.length) fail('INVALID_MODEL', `Model "${model.id}" cannot combine admin.layout with admin.tabs.`)
+    if (!Array.isArray(admin.layout) || admin.layout.length > 200) fail('INVALID_MODEL', `Model "${model.id}" admin.layout must contain at most 200 elements.`)
+    const elementIds = new Set<string>()
+    const assigned = new Set<string>()
+    for (const [index, element] of admin.layout.entries()) {
+      const path = `${model.id}.admin.layout[${index}]`
+      if (!element || typeof element !== 'object' || Array.isArray(element) || !['row', 'heading', 'divider', 'notice', 'extension'].includes(element.type)) fail('INVALID_MODEL', `${path}.type is unsupported.`)
+      if (element.type === 'row') {
+        if (Object.keys(element).some(key => !['type', 'fields', 'columns'].includes(key)) || !Array.isArray(element.fields) || element.fields.length < 2 || element.fields.length > 4 || element.columns !== undefined && element.columns !== element.fields.length) fail('INVALID_MODEL', `${path} must arrange two to four root fields into matching columns.`)
+        for (const name of element.fields) {
+          const field = known.get(name)
+          if (!field || field.type === 'group' || field.type === 'array' || field.type === 'blocks' || assigned.has(name)) fail('INVALID_MODEL', `${path} references an unknown, structural, or repeated root field "${name}".`)
+          assigned.add(name)
+        }
+      } else {
+        if (typeof element.id !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(element.id) || elementIds.has(element.id)) fail('INVALID_MODEL', `${path}.id must be unique and path-safe.`)
+        elementIds.add(element.id)
+        const allowed = element.type === 'heading' ? ['type', 'id', 'label', 'description'] : element.type === 'divider' ? ['type', 'id'] : element.type === 'notice' ? ['type', 'id', 'title', 'body', 'tone'] : ['type', 'id', 'extension', 'props']
+        if (Object.keys(element).some(key => !allowed.includes(key))) fail('INVALID_MODEL', `${path} contains an unsupported property.`)
+        if (element.type === 'heading') { normalizeDashboardText(element.label, `${path}.label`); if (element.description !== undefined) normalizeDashboardText(element.description, `${path}.description`) }
+        if (element.type === 'notice') { normalizeDashboardText(element.title, `${path}.title`); normalizeDashboardText(element.body, `${path}.body`); if (element.tone !== undefined && !['info', 'warning', 'success'].includes(element.tone)) fail('INVALID_MODEL', `${path}.tone is invalid.`) }
+        if (element.type === 'extension' && (typeof element.extension !== 'string' || !/^[a-z][a-z0-9-]{0,62}\.[a-z][a-z0-9-]{0,62}$/.test(element.extension))) fail('INVALID_MODEL', `${path}.extension must be a module-scoped extension ID.`)
+      }
+    }
+  }
   if (admin.tabs !== undefined) {
     if (!Array.isArray(admin.tabs) || admin.tabs.length < 2) {
       fail('INVALID_MODEL', `Model "${model.id}" admin.tabs must contain at least two tabs.`)
@@ -471,6 +497,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       ...(tab.description === undefined ? {} : { description: normalizeDashboardText(tab.description, `${model.id}.admin.tabs[${index}].description`) }),
       fields: [...tab.fields],
     })) } : {}),
+    ...(admin.layout ? { layout: admin.layout.map((element, index) => element.type === 'heading' ? ({ ...element, label: normalizeDashboardText(element.label, `${model.id}.admin.layout[${index}].label`), ...(element.description === undefined ? {} : { description: normalizeDashboardText(element.description, `${model.id}.admin.layout[${index}].description`) }) }) : element.type === 'notice' ? ({ ...element, title: normalizeDashboardText(element.title, `${model.id}.admin.layout[${index}].title`), body: normalizeDashboardText(element.body, `${model.id}.admin.layout[${index}].body`) }) : ({ ...element })) } : {}),
     ...(admin.columns ? { columns: admin.columns.map((column, index) => ({
       field: column.field,
       ...(column.label === undefined ? {} : { label: normalizeDashboardText(column.label, `${model.id}.admin.columns[${index}].label`) }),

@@ -59,7 +59,16 @@ export interface ModelAdminConfig {
   readonly tabs?: readonly AdminTabConfig[]
   /** Presentation of the identity column and optional scalar or asset columns. */
   readonly columns?: readonly CollectionColumnConfig[]
+  /** Editor-only layout; elements never become fields or document values. Available only when tabs are not configured. */
+  readonly layout?: readonly FormLayoutElement[]
 }
+
+export type FormLayoutElement =
+  | { readonly type: 'row'; readonly fields: readonly string[]; readonly columns?: 2 | 3 | 4 }
+  | { readonly type: 'heading'; readonly id: string; readonly label: LocalizedDashboardText; readonly description?: LocalizedDashboardText }
+  | { readonly type: 'divider'; readonly id: string }
+  | { readonly type: 'notice'; readonly id: string; readonly title: LocalizedDashboardText; readonly body: LocalizedDashboardText; readonly tone?: 'info' | 'warning' | 'success' }
+  | { readonly type: 'extension'; readonly id: string; readonly extension: string; readonly props?: JsonValue }
 
 export interface FieldBase<TType extends string = string> {
   readonly name: string

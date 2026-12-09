@@ -193,8 +193,43 @@ function SchemaFieldTabs({ model, active, onChange, errors, renderField }: {
 }) {
   const { t } = useTranslation('dashboard')
   const tabs = useMemo(() => editorTabs(model, t), [model, t])
-  if (!model.admin?.tabs?.length) return <>{renderAdminFields(tabs[0]?.fields ?? [], renderField)}</>
+  if (!model.admin?.tabs?.length) return model.admin?.layout?.length
+    ? <FormFieldLayout model={model} fields={model.fields} renderField={renderField} />
+    : <>{renderAdminFields(tabs[0]?.fields ?? [], renderField)}</>
   return <SchemaTabs model={model} tabs={tabs} active={active} onChange={onChange} errors={errors} renderField={renderField} />
+}
+
+function FormFieldLayout({ model, fields, renderField }: { model: DashboardModel; fields: readonly DashboardField[]; renderField(field: DashboardField): ReactNode }) {
+  const { i18n } = useTranslation('dashboard')
+  const extensions = useContext(DashboardExtensionsContext)
+  const elements = model.admin?.layout ?? []
+  const placed = new Set(elements.flatMap(element => element.type === 'row' ? element.fields : []))
+  return <div className="grid min-w-0 gap-4">
+    {elements.map(element => {
+      if (element.type === 'row') {
+        const columns = element.columns ?? element.fields.length as 2 | 3 | 4
+        const className = columns === 4 ? 'sm:grid-cols-2 xl:grid-cols-4' : columns === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+        return <div key={`row:${element.fields.join(':')}`} className={`grid min-w-0 gap-3 ${className}`}>
+          {element.fields.map(name => { const field = fields.find(candidate => candidate.name === name); return field ? <Fragment key={field.path}>{renderField(field)}</Fragment> : null })}
+        </div>
+      }
+      if (element.type === 'heading') return <section key={element.id} className="grid gap-1" aria-labelledby={`form-layout-${element.id}`}>
+        <Heading id={`form-layout-${element.id}`} level="h3">{resolveDashboardText(element.dashboardText?.label, i18n.language) ?? element.label}</Heading>
+        {(resolveDashboardText(element.dashboardText?.description, i18n.language) ?? element.description) && <Text size="small" className="text-muted-foreground">{resolveDashboardText(element.dashboardText?.description, i18n.language) ?? element.description}</Text>}
+      </section>
+      if (element.type === 'divider') return <hr key={element.id} className="border-border" />
+      if (element.type === 'notice') {
+        const title = resolveDashboardText(element.dashboardText?.title, i18n.language) ?? element.title
+        const body = resolveDashboardText(element.dashboardText?.body, i18n.language) ?? element.body
+        const tone = element.tone === 'warning' ? 'border-amber-500/40 bg-amber-500/5' : element.tone === 'success' ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-border bg-muted/40'
+        return <aside key={element.id} role="note" className={`grid gap-1 rounded-md border p-3 ${tone}`}><Text size="small" className="font-medium">{title}</Text><Text size="small" className="text-muted-foreground">{body}</Text></aside>
+      }
+      const [moduleId, slotId] = element.extension.split('.')
+      const Extension = extensions.find(extension => extension.id === moduleId)?.formLayouts?.find(slot => slot.id === slotId)?.component
+      return Extension ? <Extension key={element.id} {...(element.props === undefined ? {} : { props: element.props })} /> : null
+    })}
+    {renderAdminFields(orderedFields(fields.filter(field => !placed.has(field.name))), renderField)}
+  </div>
 }
 
 function layoutKey(value: string): string {
