@@ -34,7 +34,7 @@ export const managementCapabilities = [
   'documents.collectionChanges.preview', 'documents.collectionChanges.execute',
   'documents.lifecycle', 'documents.dependencies', 'documents.impact', 'documents.revisions.list',
   'documents.revisions.get', 'documents.revisions.restore', 'documents.trash.list', 'documents.trash', 'documents.trash.restore',
-  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.revoke', 'applications.list', 'applications.register', 'applications.remove',
+  'outbox.status', 'outbox.failures', 'outbox.retry', 'credentials.list', 'credentials.create', 'credentials.update', 'credentials.revoke', 'credentials.rotate', 'applications.list', 'applications.register', 'applications.remove',
   'configuration.export', 'configuration.plan', 'configuration.apply',
   'translation.status', 'translation.field', 'translation.document', 'translation.missing',
   'media.list', 'media.metadata', 'media.file', 'media.usage', 'media.upload', 'media.update', 'media.delete',
@@ -103,16 +103,21 @@ export interface ManagementDiagnosticsResponse {
 }
 
 export interface ManagementCredentialCreateInput {
+  readonly kind?: 'secret' | 'publishable'
   readonly name: string
-  readonly expiresInDays: number
+  readonly expiresInDays: number | null
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
 }
+export type ManagementCredentialUpdateInput = Omit<ManagementCredentialCreateInput, 'kind'>
 
 /** Safe metadata only: the secret and its hash are never part of it. */
 export interface ManagementCredential {
   readonly id: string
+  readonly kind: 'secret' | 'publishable'
   readonly name: string
   /** The first characters of the secret, for recognition. */
   readonly prefix: string | null
@@ -125,10 +130,14 @@ export interface ManagementCredential {
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
 }
 export interface ManagementCredentialListResponse { readonly contractVersion: 1; readonly credentials: readonly ManagementCredential[] }
 export interface ManagementCredentialCreateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; /** The complete secret, returned only now. */ readonly secret: string }
 export interface ManagementCredentialRevokeResponse { readonly contractVersion: 1; readonly revoked: true; readonly id: string }
+export interface ManagementCredentialRotateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; readonly secret: string }
+export interface ManagementCredentialUpdateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential }
 
 export interface ManagementApplicationRegisterInput {
   readonly name: string
@@ -456,6 +465,7 @@ type ManagementInputMap = {
   configurationPlan: ManagementConfigurationPlanInput
   outboxRetry: { readonly eventId: string; readonly target: string }
   credentialCreate: ManagementCredentialCreateInput
+  credentialUpdate: ManagementCredentialUpdateInput
   roleCreate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }
   roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }
   roleAssignments: { readonly roleIds: readonly string[] }

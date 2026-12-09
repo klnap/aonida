@@ -60,6 +60,10 @@ export interface ContentExecutionContext {
   readonly signal?: AbortSignal
   /** Supplied only by trusted server integration after authenticating the preview grant. */
   readonly draftGrant?: ContentDraftGrant
+  /** Verified publishable-key grants. They can narrow explicitly public content only. */
+  readonly publishableGrants?: readonly import('../authorization.js').PublishableModelGrant[]
+  /** Credential-wide model and locale ceilings, intersected with each model grant. */
+  readonly keyScope?: { readonly models: '*' | readonly string[]; readonly locales: '*' | readonly string[] }
 }
 
 export type ContentPredicate =

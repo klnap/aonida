@@ -24,6 +24,7 @@ export interface HumanPrincipal {
  */
 export interface MachinePrincipal {
   readonly type: 'machine'
+  readonly kind?: 'secret' | 'publishable'
   /** `key:<credential id>`, the actor identity recorded for its actions. */
   readonly id: string
   readonly name: string

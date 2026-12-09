@@ -9,7 +9,7 @@ import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@aonida/backend'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, TrustedPrincipal } from '@aonida/backend'
+import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/backend'
 
 /**
  * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,
@@ -104,11 +104,14 @@ export type SessionIdentityResult =
   | { readonly status: 'unauthenticated' | 'forbidden' | 'unavailable' }
 
 export interface CredentialInput {
+  readonly kind?: 'secret' | 'publishable'
   readonly name: string
-  readonly expiresInDays: number
+  readonly expiresInDays: number | null
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly contentGrants?: readonly PublishableModelGrant[]
+  readonly fieldGrants?: readonly SecretFieldGrant[]
 }
 
 export interface Provisioning { readonly name: string; readonly email: string; readonly password: string }
@@ -146,6 +149,46 @@ function parseGrantPermissions(raw: unknown): Permission[] {
 function parseScope(value: unknown): '*' | string[] {
   if (value === '*') return '*'
   return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
+}
+function parseContentGrants(raw: unknown): PublishableModelGrant[] {
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  if (!Array.isArray(value)) return []
+  const operations = new Set(['find', 'findOne', 'findById', 'singleton', 'count'])
+  return value.flatMap(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const grant = item as Record<string, unknown>
+    const locales = parseScope(grant.locales)
+    if (typeof grant.model !== 'string' || (grant.locales !== '*' && !Array.isArray(grant.locales)) || !Array.isArray(grant.operations) || !grant.operations.length ||
+        grant.operations.some(op => typeof op !== 'string' || !operations.has(op)) || !Array.isArray(grant.fields)) return []
+    const fields = grant.fields.flatMap(field => field && typeof field === 'object' && !Array.isArray(field) && typeof (field as Record<string, unknown>).path === 'string' &&
+      ['read', 'filter', 'sort', 'search'].every(key => typeof (field as Record<string, unknown>)[key] === 'boolean') ? [field as PublishableModelGrant['fields'][number]] : [])
+    if (fields.length !== grant.fields.length) return []
+    return [{ model: grant.model, locales, operations: grant.operations as PublishableModelGrant['operations'], fields }]
+  })
+}
+function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
+  if (raw === undefined) return undefined
+  const value = typeof raw === 'string' ? safeJson(raw) : raw
+  if (!Array.isArray(value)) return []
+  const models = new Set<string>()
+  const result: SecretFieldGrant[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const grant = item as Record<string, unknown>
+    if (typeof grant.model !== 'string' || !grant.model || models.has(grant.model) || !Array.isArray(grant.fields)) return []
+    models.add(grant.model)
+    const paths = new Set<string>()
+    const fields = []
+    for (const field of grant.fields) {
+      if (!field || typeof field !== 'object' || Array.isArray(field)) return []
+      const entry = field as Record<string, unknown>
+      if (typeof entry.path !== 'string' || !entry.path || paths.has(entry.path) || typeof entry.read !== 'boolean' || typeof entry.write !== 'boolean') return []
+      paths.add(entry.path)
+      fields.push({ path: entry.path, read: entry.read, write: entry.write })
+    }
+    result.push({ model: grant.model, fields })
+  }
+  return result
 }
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
@@ -233,7 +276,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       enableSessionForAPIKeys: false, enableMetadata: true, requireName: true, maximumNameLength: 32,
       defaultPrefix: 'tbd_', defaultKeyLength: 48, startingCharactersConfig: { shouldStore: true, charactersLength: 8 },
       apiKeyHeaders: apiKeyHeader,
-      keyExpiration: { defaultExpiresIn: 30 * 86_400, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
+      keyExpiration: { defaultExpiresIn: null, disableCustomExpiresTime: false, minExpiresIn: 1, maxExpiresIn: 365 },
       rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 600 },
       }), ...remotePlugins(remote, dashboardPath, pool)],
     rateLimit: {
@@ -301,9 +344,12 @@ export function createAuthentication(options: AuthenticationOptions) {
       const issuer = result.key.referenceId
       if (!issuer || !(await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
-      const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { models?: unknown; locales?: unknown }
-      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales) }
-      const principal: MachinePrincipal = { type: 'machine', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
+      const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
+      const fieldGrants = parseSecretFieldGrants(scope.fieldGrants)
+      const access: MachineAccess = { permissions: parsePermissions(result.key.permissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
+        ...(scope.kind === 'publishable' ? { content: parseContentGrants(scope.contentGrants) } : {}),
+        ...(fieldGrants !== undefined ? { fields: fieldGrants } : {}) }
+      const principal: MachinePrincipal = { type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
       return { status: 'ok', setCookies: [], principal }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'credential.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
@@ -483,17 +529,26 @@ export function createAuthentication(options: AuthenticationOptions) {
      * acts only as itself. The complete secret is returned here once; only its hash is stored.
      */
     async createCredential(issuerUserId: string, input: CredentialInput): Promise<{ readonly id: string; readonly secret: string }> {
+      const kind = input.kind ?? 'secret'
       const name = input.name.trim()
       if (!name || name.length > 32) throw new RangeError('Name the credential with 1 to 32 characters.')
-      if (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365) throw new RangeError('A credential expires in 1 to 365 days.')
+      if (input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('A credential expires in 1 to 365 days, or never.')
       if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+      if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
       const scope = (value: '*' | readonly string[]) => value === '*' || (Array.isArray(value) && value.length > 0 && value.length <= 100)
       if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
-      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey')
-      if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many credentials. Revoke and delete old ones first.')
+      if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
+      if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
+      if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
+      if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
+      if (kind === 'secret' && input.fieldGrants === undefined) throw new RangeError('Secret Keys require an explicit field permission matrix.')
+      const existing = await pool.query('SELECT count(*)::int AS count FROM apikey WHERE enabled = true AND ("expiresAt" IS NULL OR "expiresAt" > now())')
+      if (Number(existing.rows[0]?.count) >= 200) throw new RangeError('Too many active credentials. Revoke unused keys first.')
       const grants: Record<string, string[]> = {}
       for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
-      const created = await auth.api.createApiKey({ body: { name, expiresIn: input.expiresInDays * 86_400, permissions: grants, metadata: { models: input.models, locales: input.locales }, userId: issuerUserId } })
+      const created = await auth.api.createApiKey({ body: { name, ...(input.expiresInDays === null ? {} : { expiresIn: input.expiresInDays * 86_400 }),
+        prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: grants,
+        metadata: { kind, models: input.models, locales: input.locales, ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) }, userId: issuerUserId } })
       options.logger({ level: 'info', component: 'authentication', event: 'credential.created', credentialId: created.id })
       return { id: created.id, secret: created.key }
     },
@@ -504,14 +559,16 @@ export function createAuthentication(options: AuthenticationOptions) {
         FROM apikey k LEFT JOIN "user" u ON u.id = k."referenceId" ORDER BY k."createdAt" DESC LIMIT 200`)
       const now = Date.now()
       return rows.map((row): ManagementCredential => {
-        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { models?: unknown; locales?: unknown } | undefined
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
         const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : null
         return {
-          id: String(row.id), name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
+          id: String(row.id), kind: metadata?.kind === 'publishable' ? 'publishable' : 'secret', name: typeof row.name === 'string' ? row.name : 'credential', prefix: typeof row.start === 'string' ? row.start : null,
           status: row.enabled === false ? 'revoked' : expiresAt && expiresAt.getTime() <= now ? 'expired' : 'active',
           createdAt: (row.createdAt as Date).toISOString(), expiresAt: expiresAt?.toISOString() ?? null, lastUsedAt: row.lastRequest instanceof Date ? row.lastRequest.toISOString() : null,
           issuer: row.issuerId ? { id: String(row.issuerId), name: String(row.issuerName), email: String(row.issuerEmail) } : null,
           permissions: parsePermissions(row.permissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
+          ...(metadata?.kind === 'publishable' ? { contentGrants: parseContentGrants(metadata.contentGrants) } : {}),
+          ...(metadata?.kind !== 'publishable' && parseSecretFieldGrants(metadata?.fieldGrants) !== undefined ? { fieldGrants: parseSecretFieldGrants(metadata?.fieldGrants)! } : {}),
         }
       })
     },
@@ -523,6 +580,52 @@ export function createAuthentication(options: AuthenticationOptions) {
       await auth.api.updateApiKey({ body: { keyId: id, userId: owner, enabled: false } })
       options.logger({ level: 'info', component: 'authentication', event: 'credential.revoked', credentialId: id })
       return true
+    },
+    async updateCredential(id: string, input: Omit<CredentialInput, 'kind'>): Promise<boolean> {
+      const { rows } = await pool.query('SELECT "referenceId", metadata FROM apikey WHERE id = $1', [id])
+      const owner = rows[0]?.referenceId as string | undefined
+      if (!owner) return false
+      const metadata = (typeof rows[0]?.metadata === 'string' ? safeJson(rows[0].metadata) : rows[0]?.metadata) as { kind?: unknown } | undefined
+      const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+      const name = input.name.trim()
+      if (!name || name.length > 32 || input.expiresInDays !== null && (!Number.isInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 365)) throw new RangeError('Use a name and a valid expiry from 1 to 365 days, or never.')
+      if (!input.permissions.length || input.permissions.some(permission => !isPermission(permission)) || new Set(input.permissions).size !== input.permissions.length) throw new RangeError('Grant at least one known permission.')
+      if (input.permissions.includes('content:draft') && !input.permissions.includes('content:read')) throw new RangeError('Draft Content API access also requires Content API reads.')
+      if (kind === 'publishable' && input.permissions.some(permission => permission !== 'content:read')) throw new RangeError('Publishable keys may only grant Content API reads.')
+      if (kind === 'publishable' && (!input.contentGrants?.length || input.permissions.length !== 1)) throw new RangeError('Publishable keys require explicit model, field and query grants.')
+      if (kind === 'secret' && input.contentGrants !== undefined) throw new RangeError('Content API field grants belong to Publishable Keys.')
+      if (kind === 'publishable' && input.fieldGrants !== undefined) throw new RangeError('Secret field grants belong to Secret Keys.')
+      const scope = (value: '*' | readonly string[]) => value === '*' || Array.isArray(value) && value.length > 0 && value.length <= 100
+      if (!scope(input.models) || !scope(input.locales)) throw new RangeError('Name the permitted models and locales, or use all.')
+      const grants: Record<string, string[]> = {}
+      for (const permission of input.permissions) { const [resource, action] = permission.split(':') as [string, string]; (grants[resource] ??= []).push(action) }
+      await auth.api.updateApiKey({ body: { keyId: id, userId: owner, name, expiresIn: input.expiresInDays === null ? null : input.expiresInDays * 86_400,
+        permissions: grants, metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind, models: input.models, locales: input.locales,
+          ...(input.contentGrants ? { contentGrants: input.contentGrants } : {}), ...(input.fieldGrants ? { fieldGrants: input.fieldGrants } : {}) } } })
+      return true
+    },
+    async rotateCredential(id: string): Promise<{ readonly id: string; readonly secret: string } | undefined> {
+      const { rows } = await pool.query('SELECT "referenceId", name, "expiresAt", permissions, metadata FROM apikey WHERE id = $1 AND enabled = true', [id])
+      const row = rows[0]
+      if (!row?.referenceId) return undefined
+      const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
+      const expiresAt = row.expiresAt instanceof Date ? row.expiresAt : row.expiresAt ? new Date(String(row.expiresAt)) : null
+      if (expiresAt && expiresAt.getTime() <= Date.now()) return undefined
+      const expirySeconds = expiresAt ? Math.floor((expiresAt.getTime() - Date.now()) / 1000) : null
+      if (expirySeconds !== null && expirySeconds < 1) return undefined
+      const grants = parsePermissions(row.permissions)
+      const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+      const replacementPermissions: Record<string, string[]> = {}
+      for (const permission of grants) { const [resource, action] = permission.split(':') as [string, string]; (replacementPermissions[resource] ??= []).push(action) }
+      const replacement = await auth.api.createApiKey({ body: { name: typeof row.name === 'string' ? row.name : 'rotated key',
+        ...(expirySeconds === null ? {} : { expiresIn: expirySeconds }), prefix: kind === 'publishable' ? 'pk_' : 'sk_', permissions: replacementPermissions,
+        metadata: { ...((metadata && typeof metadata === 'object') ? metadata : {}), kind }, userId: String(row.referenceId) } })
+      const created = { id: replacement.id, secret: replacement.key }
+      if (!await this.revokeCredential(id)) {
+        await this.revokeCredential(created.id)
+        throw new Error('The previous key could not be revoked; the new key was revoked as well.')
+      }
+      return created
     },
     /** Trusted-operator password reset: authority is shell access to the database and server secret. Revokes all sessions. */
     async operatorResetPassword(email: string, password: string): Promise<void> {
@@ -540,7 +643,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

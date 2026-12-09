@@ -34,11 +34,43 @@ export const managementInputSchemas = {
   mediaDelete: { type: 'object', properties: {}, additionalProperties: false },
   translation: { type: 'object', properties: { sourceLocale: localeCodeSchema, targetLocale: localeCodeSchema, field: { type: 'string', minLength: 1, maxLength: 128 }, overwrite: { type: 'boolean' } }, required: ['sourceLocale', 'targetLocale'], additionalProperties: false },
   credentialCreate: { type: 'object', properties: {
+    kind: { enum: ['secret', 'publishable'] },
     name: { type: 'string', minLength: 1, maxLength: 32 },
-    expiresInDays: { type: 'integer', minimum: 1, maximum: 365 },
+    expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
     permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
     models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
     locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+    contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+      operations: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['find', 'findOne', 'findById', 'singleton', 'count'] } },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: { path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, filter: { type: 'boolean' }, sort: { type: 'boolean' }, search: { type: 'boolean' } }, required: ['path', 'read', 'filter', 'sort', 'search'], additionalProperties: false } },
+    }, required: ['model', 'locales', 'operations', 'fields'], additionalProperties: false } },
+    fieldGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: {
+        path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, write: { type: 'boolean' },
+      }, required: ['path', 'read', 'write'], additionalProperties: false } },
+    }, required: ['model', 'fields'], additionalProperties: false } },
+  }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
+  credentialUpdate: { type: 'object', properties: {
+    name: { type: 'string', minLength: 1, maxLength: 32 },
+    expiresInDays: { anyOf: [{ type: 'integer', minimum: 1, maximum: 365 }, { type: 'null' }] },
+    permissions: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: [...permissions] } },
+    models: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 100 } }] },
+    locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+    contentGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      locales: { oneOf: [{ const: '*' }, { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: localeCodeSchema }] },
+      operations: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: ['find', 'findOne', 'findById', 'singleton', 'count'] } },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: { path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, filter: { type: 'boolean' }, sort: { type: 'boolean' }, search: { type: 'boolean' } }, required: ['path', 'read', 'filter', 'sort', 'search'], additionalProperties: false } },
+    }, required: ['model', 'locales', 'operations', 'fields'], additionalProperties: false } },
+    fieldGrants: { type: 'array', maxItems: 100, items: { type: 'object', properties: {
+      model: { type: 'string', minLength: 1, maxLength: 100 },
+      fields: { type: 'array', maxItems: 500, items: { type: 'object', properties: {
+        path: { type: 'string', minLength: 1, maxLength: 256 }, read: { type: 'boolean' }, write: { type: 'boolean' },
+      }, required: ['path', 'read', 'write'], additionalProperties: false } },
+    }, required: ['model', 'fields'], additionalProperties: false } },
   }, required: ['name', 'expiresInDays', 'permissions', 'models', 'locales'], additionalProperties: false },
   roleCreate: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 120 },

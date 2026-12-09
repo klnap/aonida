@@ -6,6 +6,67 @@ import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from './support.js'
 
 describe('native access-control persistence', () => {
+  test('persists scoped keys and enforces update, expiry, rotation, revocation and legacy compatibility', async () => {
+    const migrations = await migrationFolder(undefined, true)
+    try {
+      await withDatabase(async (url, sql) => {
+        await migrate({ url, folder: migrations.folder })
+        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('key-owner', 'Owner', 'keys@example.test', false)`
+        await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('key-owner', 'first-administrator')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('key-owner', 'Owner', '')`
+        const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {} })
+        const principalFor = (key: string) => auth.principal(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { 'x-api-key': key } }))
+        try {
+          const grants = [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: true }] }]
+          const original = await auth.createCredential('key-owner', { kind: 'secret', name: 'editor', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
+          expect(original.secret).toMatch(/^sk_/)
+          const originalPrincipal = await principalFor(original.secret)
+          expect(originalPrincipal).toMatchObject({ status: 'ok', principal: {
+            type: 'machine', kind: 'secret', id: expect.stringMatching(/^key:/),
+            access: { permissions: ['documents:read'], models: ['articles'], locales: ['en'], fields: grants },
+          } })
+          const listing = await auth.listCredentials()
+          expect(originalPrincipal.status).toBe('ok')
+          const keyId = originalPrincipal.status === 'ok' ? originalPrincipal.principal.id.slice(4) : ''
+          const listed = listing.find(item => item.id === keyId)
+          expect(listed).toMatchObject({ kind: 'secret', prefix: 'sk_', name: 'editor', fieldGrants: grants, status: 'active' })
+          expect(listed).not.toHaveProperty('secret')
+
+          expect(await auth.updateCredential(keyId, { name: 'editor updated', expiresInDays: 1,
+            permissions: ['documents:read', 'documents:write'], models: ['articles'], locales: ['en'],
+            fieldGrants: [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: false }] }] })).toBe(true)
+          expect(await principalFor(original.secret)).toMatchObject({ status: 'ok', principal: {
+            access: { permissions: ['documents:read', 'documents:write'], fields: [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: false }] }] },
+          } })
+
+          const rotated = await auth.rotateCredential(keyId)
+          expect(rotated?.secret).toMatch(/^sk_/)
+          expect(await principalFor(original.secret)).toMatchObject({ status: 'unauthenticated' })
+          expect(await principalFor(rotated!.secret)).toMatchObject({ status: 'ok', principal: {
+            access: { permissions: ['documents:read', 'documents:write'], fields: [{ model: 'articles', fields: [{ path: 'profile', read: true, write: true }, { path: 'profile.name', read: true, write: false }] }] },
+          } })
+          expect(await auth.revokeCredential(rotated!.id)).toBe(true)
+          expect(await principalFor(rotated!.secret)).toMatchObject({ status: 'unauthenticated' })
+
+          const legacy = await auth.createCredential('key-owner', { kind: 'secret', name: 'legacy', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
+          await sql`UPDATE apikey SET metadata = ${JSON.stringify({ models: ['articles'], locales: ['en'] })} WHERE id = ${legacy.id}`
+          expect(await principalFor(legacy.secret)).toMatchObject({ status: 'ok', principal: {
+            type: 'machine', kind: 'secret', id: `key:${legacy.id}`, access: { permissions: ['documents:read'], models: ['articles'], locales: ['en'] },
+          } })
+          expect((await auth.listCredentials()).find(item => item.id === legacy.id)?.fieldGrants).toBeUndefined()
+
+          const expiring = await auth.createCredential('key-owner', { kind: 'secret', name: 'expiring', expiresInDays: 1,
+            permissions: ['documents:read'], models: ['articles'], locales: ['en'], fieldGrants: grants })
+          await sql`UPDATE apikey SET "expiresAt" = now() - interval '1 second' WHERE id = ${expiring.id}`
+          expect(await principalFor(expiring.secret)).toMatchObject({ status: 'unauthenticated' })
+          expect((await auth.listCredentials()).find(item => item.id === expiring.id)?.status).toBe('expired')
+        } finally { await auth.close() }
+      })
+    } finally { await migrations.dispose() }
+  }, 180_000)
+
   test('migrates existing identities, composes role assignments and checks versions atomically', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {

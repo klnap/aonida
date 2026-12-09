@@ -426,6 +426,8 @@ export interface Config {
 }
 
 export interface ContentAPIOptions {
+  /** Whether requests without a key may read explicitly public content. Defaults to true for existing public-content configurations. */
+  readonly anonymous?: boolean
   /** At least 32 bytes of server-only entropy. Without it cursor pagination is unavailable. */
   readonly cursorSecret?: string
   /** Opt upload collections into delivery without making their documents publicly queryable. */

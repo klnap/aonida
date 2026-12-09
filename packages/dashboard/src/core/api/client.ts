@@ -1,7 +1,7 @@
 import type { FilterExpression } from '@aonida/backend/dashboard-contract'
 import type { TranslationSuggestion } from '@aonida/backend/browser'
 import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
-import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from '@aonida/backend/browser'
+import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/backend/browser'
 import type { Permission } from '@aonida/backend/browser'
 import type { AuthenticationState } from '@aonida/backend/dashboard-contract'
 import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
@@ -297,6 +297,12 @@ export class DashboardClient {
   }
   revokeCredential(id: string): Promise<unknown> {
     return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/revoke`, 'POST', {}, (value): value is { revoked: true } => isRecord(value) && value.revoked === true)
+  }
+  updateCredential(id: string, input: ManagementCredentialUpdateInput): Promise<ManagementCredentialUpdateResponse> {
+    return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}`, 'PATCH', input, (value): value is ManagementCredentialUpdateResponse => isRecord(value) && isRecord(value.credential))
+  }
+  rotateCredential(id: string): Promise<ManagementCredentialRotateResponse> {
+    return this.#mutation(`/management/v1/credentials/${encodeURIComponent(id)}/rotate`, 'POST', {}, (value): value is ManagementCredentialRotateResponse => isRecord(value) && isRecord(value.credential) && isString(value.secret))
   }
 
   listApplications(): Promise<ManagementApplicationListResponse> {

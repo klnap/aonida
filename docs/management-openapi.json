@@ -2255,7 +2255,7 @@
     "/api/admin/management/v1/credentials": {
       "get": {
         "operationId": "listCredentials",
-        "summary": "Safe metadata of machine credentials. Secrets are never returned.",
+        "summary": "Safe metadata of Publishable and Secret Keys. Full key values are never returned.",
         "description": "Human administrators only. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -2306,8 +2306,8 @@
       },
       "post": {
         "operationId": "createCredential",
-        "summary": "Issue a scoped, expiring machine credential.",
-        "description": "Human administrators only. The complete secret is returned once and cannot be read again. The credential is its own machine principal with exactly the granted permissions, models and locales; it never inherits its issuer's administrator authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "summary": "Issue a Publishable Key or scoped Secret Key.",
+        "description": "Human administrators only. Publishable Keys (pk_) require explicit public model, field, operation, query and locale grants. Secret Keys (sk_) require operation/model/locale scopes and explicit nested-field read/write grants. Draft reads require content:draft. The complete key value is returned once. A key is its own machine principal, never inherits issuer authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -2329,6 +2329,156 @@
         },
         "responses": {
           "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/credentials/{id}": {
+      "patch": {
+        "operationId": "updateCredential",
+        "summary": "Update key name, expiry, operation scopes and field grants.",
+        "description": "Human administrators only. Updates take effect on the next credential verification. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "credentials"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialUpdateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/credentials/{id}/rotate": {
+      "post": {
+        "operationId": "rotateCredential",
+        "summary": "Issue a replacement key and revoke the previous key.",
+        "description": "Human administrators only. The replacement secret is returned once; the prior key is revoked before the response. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "credentials"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Logical document ID (singletons: use /singleton)."
+          }
+        ],
+        "responses": {
+          "200": {
             "description": "Success.",
             "content": {
               "application/json": {
@@ -4229,7 +4379,7 @@
       "get": {
         "operationId": "listDocuments",
         "summary": "Filter, sort and page a collection.",
-        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included; reading the working perspective also requires content:draft.",
         "security": [
           {
             "sessionCookie": []
@@ -4239,6 +4389,7 @@
           }
         ],
         "x-permission": "documents:read",
+        "x-draft-permission": "content:draft",
         "tags": [
           "models"
         ],
@@ -4447,7 +4598,7 @@
       "get": {
         "operationId": "getDocument",
         "summary": "Read one document in an explicit locale and stage.",
-        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included; reading the working perspective also requires content:draft.",
         "security": [
           {
             "sessionCookie": []
@@ -4457,6 +4608,7 @@
           }
         ],
         "x-permission": "documents:read",
+        "x-draft-permission": "content:draft",
         "tags": [
           "models"
         ],
@@ -4634,7 +4786,7 @@
       "get": {
         "operationId": "getSingleton",
         "summary": "Read a singleton.",
-        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included; reading the working perspective also requires content:draft.",
         "security": [
           {
             "sessionCookie": []
@@ -4644,6 +4796,7 @@
           }
         ],
         "x-permission": "documents:read",
+        "x-draft-permission": "content:draft",
         "tags": [
           "models"
         ],
@@ -4803,7 +4956,7 @@
       "get": {
         "operationId": "getDocumentLocalization",
         "summary": "Shared values and every effective locale variant.",
-        "description": "Credential or grant permission: documents:read; the model must be included; needs a credential with all locales.",
+        "description": "Credential or grant permission: documents:read; the model must be included; needs a credential with all locales; reading the working perspective also requires content:draft.",
         "security": [
           {
             "sessionCookie": []
@@ -4813,6 +4966,7 @@
           }
         ],
         "x-permission": "documents:read",
+        "x-draft-permission": "content:draft",
         "tags": [
           "models"
         ],
@@ -4891,7 +5045,7 @@
       "get": {
         "operationId": "getDocumentQuality",
         "summary": "Validation and content-quality issues for a locale.",
-        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included.",
+        "description": "Credential or grant permission: documents:read; the model must be included; the locale must be named and included; reading the working perspective also requires content:draft.",
         "security": [
           {
             "sessionCookie": []
@@ -4901,6 +5055,7 @@
           }
         ],
         "x-permission": "documents:read",
+        "x-draft-permission": "content:draft",
         "tags": [
           "models"
         ],
@@ -9483,6 +9638,12 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "secret",
+              "publishable"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -9572,10 +9733,23 @@
                 }
               }
             ]
+          },
+          "contentGrants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishableModelGrant"
+            }
+          },
+          "fieldGrants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldGrant"
+            }
           }
         },
         "required": [
           "id",
+          "kind",
           "name",
           "prefix",
           "status",
@@ -9586,6 +9760,113 @@
           "permissions",
           "models",
           "locales"
+        ],
+        "additionalProperties": false
+      },
+      "PublishableModelGrant": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "locales": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "find",
+                "findOne",
+                "findById",
+                "singleton",
+                "count"
+              ]
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "read": {
+                  "type": "boolean"
+                },
+                "filter": {
+                  "type": "boolean"
+                },
+                "sort": {
+                  "type": "boolean"
+                },
+                "search": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "read",
+                "filter",
+                "sort",
+                "search"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "model",
+          "locales",
+          "operations",
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "SecretFieldGrant": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "read": {
+                  "type": "boolean"
+                },
+                "write": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path",
+                "read",
+                "write"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "model",
+          "fields"
         ],
         "additionalProperties": false
       },
@@ -9646,6 +9927,22 @@
           "contractVersion",
           "revoked",
           "id"
+        ],
+        "additionalProperties": false
+      },
+      "CredentialUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "credential": {
+            "$ref": "#/components/schemas/Credential"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "credential"
         ],
         "additionalProperties": false
       },
@@ -10314,15 +10611,28 @@
       "CredentialCreateInput": {
         "type": "object",
         "properties": {
+          "kind": {
+            "enum": [
+              "secret",
+              "publishable"
+            ]
+          },
           "name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 32
           },
           "expiresInDays": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 365
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "permissions": {
             "type": "array",
@@ -10346,7 +10656,9 @@
                 "media:delete",
                 "translation:generate",
                 "configuration:read",
-                "configuration:write"
+                "configuration:write",
+                "content:read",
+                "content:draft"
               ]
             }
           },
@@ -10385,6 +10697,364 @@
                 }
               }
             ]
+          },
+          "contentGrants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "locales": {
+                  "oneOf": [
+                    {
+                      "const": "*"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 2,
+                        "maxLength": 128
+                      }
+                    }
+                  ]
+                },
+                "operations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "find",
+                      "findOne",
+                      "findById",
+                      "singleton",
+                      "count"
+                    ]
+                  }
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "read": {
+                        "type": "boolean"
+                      },
+                      "filter": {
+                        "type": "boolean"
+                      },
+                      "sort": {
+                        "type": "boolean"
+                      },
+                      "search": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "read",
+                      "filter",
+                      "sort",
+                      "search"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "model",
+                "locales",
+                "operations",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "fieldGrants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "read": {
+                        "type": "boolean"
+                      },
+                      "write": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "read",
+                      "write"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "model",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "name",
+          "expiresInDays",
+          "permissions",
+          "models",
+          "locales"
+        ],
+        "additionalProperties": false
+      },
+      "CredentialUpdateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "expiresInDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 365
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "schema:read",
+                "documents:read",
+                "documents:write",
+                "documents:delete",
+                "publication:publish",
+                "publication:unpublish",
+                "revisions:read",
+                "revisions:restore",
+                "references:read",
+                "trash:read",
+                "trash:write",
+                "media:read",
+                "media:write",
+                "media:delete",
+                "translation:generate",
+                "configuration:read",
+                "configuration:write",
+                "content:read",
+                "content:draft"
+              ]
+            }
+          },
+          "models": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
+            ]
+          },
+          "locales": {
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 128
+                }
+              }
+            ]
+          },
+          "contentGrants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "locales": {
+                  "oneOf": [
+                    {
+                      "const": "*"
+                    },
+                    {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 2,
+                        "maxLength": 128
+                      }
+                    }
+                  ]
+                },
+                "operations": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "find",
+                      "findOne",
+                      "findById",
+                      "singleton",
+                      "count"
+                    ]
+                  }
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "read": {
+                        "type": "boolean"
+                      },
+                      "filter": {
+                        "type": "boolean"
+                      },
+                      "sort": {
+                        "type": "boolean"
+                      },
+                      "search": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "read",
+                      "filter",
+                      "sort",
+                      "search"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "model",
+                "locales",
+                "operations",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "fieldGrants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "fields": {
+                  "type": "array",
+                  "maxItems": 500,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "read": {
+                        "type": "boolean"
+                      },
+                      "write": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "read",
+                      "write"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "model",
+                "fields"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

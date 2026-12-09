@@ -20,6 +20,7 @@ export interface DashboardField {
   readonly localized: boolean
   readonly required: boolean
   readonly trackChanges?: boolean
+  readonly publicContent?: { readonly public: boolean; readonly filter: boolean; readonly sort: boolean; readonly search: boolean }
   readonly unique?: boolean
   readonly defaultValue?: import('../types.js').JsonValue
   readonly label?: string
@@ -61,6 +62,7 @@ export interface DashboardModel {
   readonly localePolicy?: ModelLocalePolicy
   readonly effectiveLocales?: readonly string[]
   readonly publishing: boolean
+  readonly contentPublic?: boolean
   readonly description?: string
   readonly labels?: { readonly singular: string; readonly plural: string }
   readonly upload?: { readonly mimeTypes: readonly string[]; readonly maxSizeBytes: number }

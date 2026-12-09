@@ -9,9 +9,28 @@ export const permissions = [
   'schema:read', 'documents:read', 'documents:write', 'documents:delete',
   'publication:publish', 'publication:unpublish', 'revisions:read', 'revisions:restore',
   'references:read', 'trash:read', 'trash:write', 'media:read', 'media:write', 'media:delete',
-  'translation:generate', 'configuration:read', 'configuration:write',
+  'translation:generate', 'configuration:read', 'configuration:write', 'content:read', 'content:draft',
 ] as const
 export type Permission = typeof permissions[number]
+
+export type PublishableOperation = 'find' | 'findOne' | 'findById' | 'singleton' | 'count'
+export interface PublishableFieldGrant {
+  readonly path: string
+  readonly read: boolean
+  readonly filter: boolean
+  readonly sort: boolean
+  readonly search: boolean
+}
+export interface PublishableModelGrant {
+  readonly model: string
+  readonly locales: '*' | readonly string[]
+  readonly operations: readonly PublishableOperation[]
+  readonly fields: readonly PublishableFieldGrant[]
+}
+export interface SecretFieldGrant {
+  readonly model: string
+  readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[]
+}
 
 export function isPermission(value: unknown): value is Permission {
   return typeof value === 'string' && (permissions as readonly string[]).includes(value)
@@ -22,6 +41,9 @@ export interface MachineAccess {
   readonly permissions: readonly Permission[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
+  readonly content?: readonly PublishableModelGrant[]
+  /** Optional for compatibility with credentials issued before field scoping was available. */
+  readonly fields?: readonly SecretFieldGrant[]
 }
 
 /** What an operation needs. Every Management operation declares one; an operation without a rule is denied to machines. */
@@ -42,6 +64,8 @@ export interface AccessRule {
   readonly shared?: true
   /** A catalog query naming upload collections in `models`. */
   readonly mediaModels?: true
+  /** Draft perspective is separately granted; absent stage has the Management API's draft default. */
+  readonly draft?: true
 }
 
 export interface AccessContext {
@@ -51,6 +75,7 @@ export interface AccessContext {
   readonly models?: readonly string[]
   readonly scope?: string
   readonly includeShared?: boolean
+  readonly stage?: string
 }
 
 export type AccessDecision = { readonly allowed: true } | { readonly allowed: false; readonly reason: string }
@@ -68,6 +93,10 @@ export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | 
   if (rule.permission === 'human') return deny('This operation is available to signed-in administrators only.')
   const { access } = principal
   if (!access.permissions.includes(rule.permission)) return deny(`The credential lacks the ${rule.permission} permission.`)
+  if (rule.draft && context.stage !== 'published' && !access.permissions.includes('content:draft') &&
+    !(principal.type === 'machine' && principal.kind === 'secret' && access.fields === undefined)) {
+    return deny('The credential lacks the content:draft permission for the working perspective.')
+  }
   const allowsModel = (model: string) => access.models === '*' || access.models.includes(model)
   const allowsLocale = (locale: string) => access.locales === '*' || access.locales.includes(locale)
   if (rule.allModels && access.models !== '*') return deny('This operation spans models and needs a credential with all models.')

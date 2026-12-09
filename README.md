@@ -158,7 +158,7 @@ Set `BETTER_AUTH_SECRET` and `AUTH_BASE_URL` to the production secret and public
 
 To deliver cache invalidations, configure `delivery.outbox` with stable target names and a dispatcher, then run `bun run aonida outbox:process` from a trusted scheduled job. The command processes one batch. PostgreSQL owns claims and retries.
 
-Use a scoped key from **Account → Access tokens** in `AONIDA_API_KEY` for Management and local MCP commands. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
+Use a scoped Secret Key from **Account → API Keys** in `AONIDA_API_KEY` for Management and local MCP commands. Publishable Keys are public identifiers for Content API clients. The CLI requires an explicit local target through `--url` or `AONIDA_URL`.
 
 ```sh
 bun run aonida management --help
@@ -186,7 +186,7 @@ const client = createClient<ContentSchema>({ url: 'http://127.0.0.1:4173', local
 const articles = await client.find({ collection: 'articles', select: { title: true } })
 ```
 
-Public reads use the published representation and honor explicit grants on models and fields. Pagination and Content API errors use the same contract in the SDK and the HTTP API.
+Public reads use the published representation and honor explicit grants on models and fields. Pagination and Content API errors use the same contract in the SDK and the HTTP API. The Content API accepts anonymous reads by default for compatibility; set `contentAPI.anonymous: false` to require an API key. Anonymous access never overrides a supplied invalid key. Publishable Keys (`pk_`) narrow explicitly public model, field, operation, query-capability and locale grants. Secret Keys (`sk_`) are confidential machine principals for Management API operations and authorized integrations. Both are stored in the existing Better Auth API-key table, disclose their full value once, and retain independent expiry, revocation and rotation.
 
 ## Maintainer workspace
 
