@@ -367,6 +367,7 @@ export interface AccessTeamMember {
 }
 
 export interface AccessTeamReference { readonly id: string; readonly name: string }
+export interface AccessUserTeamAssignment { readonly userId: string; readonly teamId: string }
 export interface AccessUserRoleAssignment {
   readonly role: AccessRoleRecord
   readonly direct: boolean
@@ -402,6 +403,8 @@ export interface AccessUserState {
   readonly status: 'active' | 'inactive'
   readonly owner: boolean
   readonly roles: readonly AccessRoleRecord[]
+  /** All team memberships, including teams that do not provide roles. */
+  readonly teamMemberships: readonly AccessTeamReference[]
   /** Unique effective role identities with their direct and team assignment sources. */
   readonly effectiveRoleAssignments: readonly AccessUserRoleAssignment[]
 }
@@ -421,6 +424,9 @@ export interface AccessUserListQuery {
   readonly query?: string
   readonly status?: 'active' | 'inactive'
   readonly roleId?: string
+  readonly roleAssignment?: 'direct' | 'effective'
+  readonly teamId?: string
+  readonly withoutTeams?: boolean
   readonly page: number
   readonly limit: number
 }
@@ -439,6 +445,7 @@ export interface AccessInvitationRecord {
   readonly email: string
   readonly status: AccessInvitationStatus
   readonly roleIds: readonly string[]
+  readonly teamIds: readonly string[]
   readonly expiresAt: string
   readonly createdAt: string
   readonly createdBy: string | null
@@ -459,18 +466,20 @@ export interface AccessControlDatabaseOperations {
   listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
   listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>
   listInvitations(query: { readonly page: number; readonly limit: number; readonly status?: AccessInvitationStatus }): Promise<AccessInvitationList>
-  createInvitation(input: { readonly id: string; readonly email: string; readonly roleIds: readonly string[]; readonly tokenDigest: Uint8Array; readonly expiresAt: string; readonly actorId: string }): Promise<AccessInvitationRecord | 'user-exists' | 'role-not-found'>
+  createInvitation(input: { readonly id: string; readonly email: string; readonly roleIds: readonly string[]; readonly teamIds: readonly string[]; readonly tokenDigest: Uint8Array; readonly expiresAt: string; readonly actorId: string }): Promise<AccessInvitationRecord | 'user-exists' | 'role-not-found' | 'team-not-found'>
   inspectInvitation(tokenDigest: Uint8Array): Promise<AccessInvitationRecord | null>
   revokeInvitation(id: string): Promise<'revoked' | 'not-found' | 'not-pending'>
-  acceptInvitation(input: { readonly tokenDigest: Uint8Array; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord | 'invalid' | 'role-not-found' | 'already-accepted'>
+  acceptInvitation(input: { readonly tokenDigest: Uint8Array; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord | 'invalid' | 'role-not-found' | 'team-not-found' | 'already-accepted'>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner'>
   updateOwnUserProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }): Promise<AccessUserRecord | 'conflict' | 'not-found'>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
   replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
+  changeUserRoleAssignments(input: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'user-not-found' | 'role-not-found' | 'protected-owner'>
+  changeUserMemberships(input: { readonly add: readonly AccessUserTeamAssignment[]; readonly remove: readonly AccessUserTeamAssignment[]; readonly actorId: string; readonly registeredPermissionIds: readonly string[]; readonly protectedPermissionIds: readonly string[] }): Promise<'updated' | 'team-not-found' | 'user-not-found' | 'forbidden'>
   listTeams(query: AccessTeamListQuery): Promise<AccessTeamListResult>
   createTeam(input: { readonly id: string; readonly name: string; readonly description: string }): Promise<AccessTeamRecord>
   updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description: string }): Promise<AccessTeamRecord | 'conflict' | 'not-found'>
-  deleteTeam(id: string): Promise<'deleted' | 'not-found'>
+  deleteTeam(id: string): Promise<'deleted' | 'not-found' | 'pending-invitation'>
   listTeamMembers(query: AccessTeamMemberListQuery): Promise<AccessTeamMemberListResult>
   listTeamCandidates(input: { readonly query?: string; readonly limit: number }): Promise<readonly AccessTeamMember[]>
   listTeamRoles(teamId: string): Promise<readonly AccessRoleRecord[] | null>

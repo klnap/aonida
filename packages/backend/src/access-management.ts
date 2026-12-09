@@ -1,4 +1,4 @@
-import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamAssignment, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from './database/types.js'
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
@@ -40,13 +40,14 @@ export interface AccessManagementAPI {
   lookupActiveUsers(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly ActiveAccessUser[]>
   isEligibleRecipient(userId: string): Promise<boolean>
   listInvitations(query: { readonly page?: number; readonly limit?: number; readonly status?: AccessInvitationStatus }): Promise<{ readonly invitations: readonly AccessInvitationRecord[]; readonly total: number }>
-  createInvitation(input: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number; readonly actorId: string }): Promise<{ readonly invitation: AccessInvitationRecord; readonly token: string }>
+  createInvitation(input: { readonly email: string; readonly roleIds?: readonly string[]; readonly teamIds?: readonly string[]; readonly expiresInDays: number; readonly actorId: string }): Promise<{ readonly invitation: AccessInvitationRecord; readonly token: string }>
   inspectInvitation(token: string): Promise<AccessInvitationRecord | null>
   revokeInvitation(input: { readonly id: string; readonly actorId: string }): Promise<void>
   acceptInvitation(input: { readonly token: string; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord>
   assignRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<void>
+  changeUserRoleAssignments(input: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[]; readonly actorId: string }): Promise<void>
   listTeams(query: AccessTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
   createTeam(input: { readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
   updateTeam(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description?: string }): Promise<AccessTeamRecord>
@@ -60,6 +61,7 @@ export interface AccessManagementAPI {
   changeTeamMembers(input: { readonly teamId: string; readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[]; readonly actorId: string }): Promise<void>
   listUserTeams(query: AccessUserTeamListQuery): Promise<{ readonly teams: readonly AccessTeamRecord[]; readonly total: number }>
   changeUserTeams(input: { readonly userId: string; readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[]; readonly actorId: string }): Promise<void>
+  changeUserMemberships(input: { readonly add: readonly AccessUserTeamAssignment[]; readonly remove: readonly AccessUserTeamAssignment[]; readonly actorId: string }): Promise<void>
 }
 
 /**
@@ -148,6 +150,9 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new OperationError('INVALID_OPERATION', 'User pagination is invalid.')
       if (query.query !== undefined && (typeof query.query !== 'string' || query.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'User search text may contain at most 120 characters.')
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
+      if (query.roleAssignment !== undefined && query.roleAssignment !== 'direct' && query.roleAssignment !== 'effective') throw new OperationError('INVALID_OPERATION', 'Role assignment filter is invalid.')
+      if (query.teamId !== undefined) validateIdentity(query.teamId, 'team')
+      if (query.withoutTeams !== undefined && typeof query.withoutTeams !== 'boolean' || query.withoutTeams && query.teamId) throw new OperationError('INVALID_OPERATION', 'Choose either a team filter or users without teams.')
       return requireStore().listUsers({ ...query, page, limit }).then(result => ({
         users: result.users.map(user => {
           const access = effectiveAccess(user)
@@ -195,16 +200,20 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       const email = input.email.trim().toLowerCase()
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new OperationError('INVALID_OPERATION', 'Enter a valid invitation email address.')
       if (!Number.isSafeInteger(input.expiresInDays) || input.expiresInDays < 1 || input.expiresInDays > 30) throw new OperationError('INVALID_OPERATION', 'Invitations expire in 1 to 30 days.')
-      if (!Array.isArray(input.roleIds) || input.roleIds.length < 1 || input.roleIds.length > 64 || new Set(input.roleIds).size !== input.roleIds.length || input.roleIds.some(id => typeof id !== 'string' || id.length > 128)) throw new OperationError('INVALID_OPERATION', 'Choose from 1 to 64 unique roles.')
+      const roleIds = input.roleIds ?? []
+      const teamIds = input.teamIds ?? []
+      if (!Array.isArray(roleIds) || roleIds.length > 64 || new Set(roleIds).size !== roleIds.length || roleIds.some(id => typeof id !== 'string' || id.length > 128)) throw new OperationError('INVALID_OPERATION', 'Choose up to 64 unique direct roles.')
+      if (!Array.isArray(teamIds) || teamIds.length > 64 || new Set(teamIds).size !== teamIds.length || teamIds.some(id => typeof id !== 'string' || id.length > 128)) throw new OperationError('INVALID_OPERATION', 'Choose up to 64 unique teams.')
       const tokenBytes = crypto.getRandomValues(new Uint8Array(32))
       const token = [...tokenBytes].map(value => value.toString(16).padStart(2, '0')).join('')
       const tokenDigest = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(tokenBytes).buffer as ArrayBuffer))
       const result = await requireStore().createInvitation({
-        id: crypto.randomUUID(), email, roleIds: input.roleIds, tokenDigest,
+        id: crypto.randomUUID(), email, roleIds, teamIds, tokenDigest,
         expiresAt: new Date(Date.now() + input.expiresInDays * 86_400_000).toISOString(), actorId: input.actorId,
       })
       if (result === 'user-exists') throw new OperationError('INVALID_OPERATION', 'An account already exists for this email. Assign its roles from Users.')
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
+      if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected teams no longer exist.')
       return { invitation: result, token }
     },
     async inspectInvitation(token) {
@@ -226,6 +235,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (result === 'invalid') throw new OperationError('INVALID_OPERATION', 'This invitation is invalid or has expired.')
       if (result === 'already-accepted') throw new OperationError('INVALID_OPERATION', 'This invitation has already been accepted.')
       if (result === 'role-not-found') throw new OperationError('CONCURRENCY_CONFLICT', 'One or more invited roles changed. Ask the administrator to send a new invitation.')
+      if (result === 'team-not-found') throw new OperationError('CONCURRENCY_CONFLICT', 'One or more invited teams changed. Ask the administrator to send a new invitation.')
       return result
     },
     async updateUser(input) {
@@ -259,6 +269,16 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
       if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner role assignments cannot be replaced.')
     },
+    async changeUserRoleAssignments(input) {
+      await requireOwner(input.actorId)
+      validateBulkRoleChange(input)
+      let result: Awaited<ReturnType<AccessControlDatabaseOperations['changeUserRoleAssignments']>>
+      try { result = await requireStore().changeUserRoleAssignments(input) }
+      catch (error) { throw normalizeAccessConcurrency(error, 'Role assignments changed concurrently. Reload and retry.') }
+      if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected users no longer exist.')
+      if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
+      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot receive direct role assignments.')
+    },
     listTeams(query) {
       const { page = 1, limit = 20 } = query
       validateTeamList(page, limit, query.query)
@@ -282,6 +302,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     async deleteTeam(id) {
       const result = await requireStore().deleteTeam(validateIdentity(id, 'team'))
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
+      if (result === 'pending-invitation') throw new OperationError('INVALID_OPERATION', 'This team is assigned to a pending invitation. Revoke or update the invitation before deleting the team.')
     },
     listTeamMembers(query) {
       const { page = 1, limit = 20 } = query
@@ -324,7 +345,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
           registeredPermissionIds: permissions.all().map(permission => permission.id),
           protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id),
         })
-      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      } catch (error) { throw normalizeAccessConcurrency(error, 'Team access changed concurrently. Reload and retry.') }
       if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such team.')
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
       if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot delegate permissions you do not currently hold.')
@@ -335,7 +356,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       try {
         result = await requireStore().changeTeamMembers({ ...input, teamId: validateIdentity(input.teamId, 'team'), actorId: validateIdentity(input.actorId, 'user'),
           registeredPermissionIds: permissions.all().map(permission => permission.id), protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id) })
-      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      } catch (error) { throw normalizeAccessConcurrency(error, 'Team access changed concurrently. Reload and retry.') }
       if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot grant team roles whose permissions you do not currently hold.')
       handleMembershipResult(result)
     },
@@ -352,17 +373,27 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       try {
         result = await requireStore().changeUserTeams({ ...input, userId: validateIdentity(input.userId, 'user'), actorId: validateIdentity(input.actorId, 'user'),
           registeredPermissionIds: permissions.all().map(permission => permission.id), protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id) })
-      } catch (error) { throw normalizeTeamAccessConcurrency(error) }
+      } catch (error) { throw normalizeAccessConcurrency(error, 'Team access changed concurrently. Reload and retry.') }
+      if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot grant team roles whose permissions you do not currently hold.')
+      handleMembershipResult(result)
+    },
+    async changeUserMemberships(input) {
+      validateMembershipPairs(input.add, input.remove)
+      let result: AccessTeamMembershipResult | 'forbidden'
+      try {
+        result = await requireStore().changeUserMemberships({ ...input, actorId: validateIdentity(input.actorId, 'user'),
+          registeredPermissionIds: permissions.all().map(permission => permission.id), protectedPermissionIds: permissions.all().filter(permission => permission.protected).map(permission => permission.id) })
+      } catch (error) { throw normalizeAccessConcurrency(error, 'Team access changed concurrently. Reload and retry.') }
       if (result === 'forbidden') throw new OperationError('INVALID_OPERATION', 'You cannot grant team roles whose permissions you do not currently hold.')
       handleMembershipResult(result)
     },
   }
 }
 
-function normalizeTeamAccessConcurrency(error: unknown): never {
+function normalizeAccessConcurrency(error: unknown, message: string): never {
   if (typeof error === 'object' && error !== null && 'code' in error &&
     ((error as { code?: unknown }).code === '40001' || (error as { code?: unknown }).code === '40P01')) {
-    throw new OperationError('CONCURRENCY_CONFLICT', 'Team access changed concurrently. Reload and retry.')
+    throw new OperationError('CONCURRENCY_CONFLICT', message)
   }
   throw error
 }
@@ -384,6 +415,26 @@ function validateIdentity(value: string, label: string): string {
 function validateMembershipChange(add: readonly string[], remove: readonly string[], label: string): void {
   const valid = (values: readonly string[]) => Array.isArray(values) && values.length <= 100 && new Set(values).size === values.length && values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 128)
   if (!valid(add) || !valid(remove) || add.some(value => remove.includes(value))) throw new OperationError('INVALID_OPERATION', `Choose up to 100 unique ${label} ids to add or remove, without duplicates.`)
+}
+function validateBulkRoleChange(input: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }): void {
+  const valid = (values: readonly string[], max: number) => Array.isArray(values) && values.length <= max && new Set(values).size === values.length && values.every(value => typeof value === 'string' && value.length > 0 && value.length <= 128)
+  if (!valid(input.userIds, 100) || !input.userIds.length || !valid(input.addRoleIds, 64) || !valid(input.removeRoleIds, 64) ||
+    input.addRoleIds.some(id => input.removeRoleIds.includes(id)) || !input.addRoleIds.length && !input.removeRoleIds.length ||
+    input.userIds.length * (input.addRoleIds.length + input.removeRoleIds.length) > 1000) {
+    throw new OperationError('INVALID_OPERATION', 'Choose up to 100 users and bounded, non-overlapping direct role additions or removals.')
+  }
+}
+function validateMembershipPairs(add: readonly AccessUserTeamAssignment[], remove: readonly AccessUserTeamAssignment[]): void {
+  const key = (item: AccessUserTeamAssignment) => `${item.userId}\0${item.teamId}`
+  const valid = (values: readonly AccessUserTeamAssignment[]) => Array.isArray(values) && values.length <= 100 && values.every(item =>
+    item && typeof item.userId === 'string' && item.userId.length > 0 && item.userId.length <= 128 &&
+    typeof item.teamId === 'string' && item.teamId.length > 0 && item.teamId.length <= 128)
+  const addKeys = valid(add) ? add.map(key) : []
+  const removeKeys = valid(remove) ? remove.map(key) : []
+  if (!valid(add) || !valid(remove) || !add.length && !remove.length || new Set(addKeys).size !== addKeys.length ||
+    new Set(removeKeys).size !== removeKeys.length || addKeys.some(item => removeKeys.includes(item))) {
+    throw new OperationError('INVALID_OPERATION', 'Choose up to 100 unique membership additions and removals without overlapping the same user and team.')
+  }
 }
 function handleMembershipResult(result: AccessTeamMembershipResult): void {
   if (result === 'team-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'A selected team no longer exists.')

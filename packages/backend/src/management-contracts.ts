@@ -109,11 +109,20 @@ export const managementInputSchemas = {
     addTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
     removeTeamIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
   }, required: ['addTeamIds', 'removeTeamIds'], additionalProperties: false },
+  bulkUserRoleChange: { type: 'object', properties: {
+    userIds: { type: 'array', minItems: 1, maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    addRoleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+    removeRoleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  }, required: ['userIds', 'addRoleIds', 'removeRoleIds'], additionalProperties: false },
+  bulkUserMembershipChange: { type: 'object', properties: {
+    add: { type: 'array', maxItems: 100, items: { type: 'object', properties: { userId: { type: 'string', minLength: 1, maxLength: 128 }, teamId: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['userId', 'teamId'], additionalProperties: false } },
+    remove: { type: 'array', maxItems: 100, items: { type: 'object', properties: { userId: { type: 'string', minLength: 1, maxLength: 128 }, teamId: { type: 'string', minLength: 1, maxLength: 128 } }, required: ['userId', 'teamId'], additionalProperties: false } },
+  }, required: ['add', 'remove'], additionalProperties: false },
   teamRoleChange: { type: 'object', properties: {
     addRoleIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
     removeRoleIds: { type: 'array', maxItems: 100, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
   }, required: ['addRoleIds', 'removeRoleIds'], additionalProperties: false },
-  invitationCreate: { type: 'object', properties: { email: { type: 'string', minLength: 3, maxLength: 254 }, roleIds: { type: 'array', minItems: 1, maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, expiresInDays: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['email', 'roleIds', 'expiresInDays'], additionalProperties: false },
+  invitationCreate: { type: 'object', properties: { email: { type: 'string', minLength: 3, maxLength: 254 }, roleIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, teamIds: { type: 'array', maxItems: 64, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } }, expiresInDays: { type: 'integer', minimum: 1, maximum: 30 } }, required: ['email', 'expiresInDays'], additionalProperties: false },
   invitationAccept: { type: 'object', properties: { token: { type: 'string', pattern: '^[a-f0-9]{64}$' }, firstName: { type: 'string', minLength: 1, maxLength: 120 }, lastName: { type: 'string', minLength: 1, maxLength: 120 }, password: { type: 'string', minLength: 15, maxLength: 128 } }, required: ['token', 'firstName', 'lastName', 'password'], additionalProperties: false },
   applicationRegister: { type: 'object', properties: {
     name: { type: 'string', minLength: 1, maxLength: 64 },

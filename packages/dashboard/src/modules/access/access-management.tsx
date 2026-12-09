@@ -24,17 +24,24 @@ export function AccessManagement() {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all')
   const [roleFilter, setRoleFilter] = useState('')
+  const [roleAssignment, setRoleAssignment] = useState<'direct' | 'effective'>('effective')
+  const [teamFilter, setTeamFilter] = useState('all')
+  const [selectedUsers, setSelectedUsers] = useState<Record<string, boolean>>({})
+  const [bulkRoleIds, setBulkRoleIds] = useState<string[]>([])
+  const [bulkTeamIds, setBulkTeamIds] = useState<string[]>([])
   const [page, setPage] = useState(1)
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string[]>>({})
   const [pending, setPending] = useState<string>()
   const [error, setError] = useState<string>()
   const [view, setView] = useState<'users' | 'roles' | 'invitations'>('users')
   const users = useQuery({
-    queryKey: ['dashboard', 'access', 'users', search, status, roleFilter, page],
-    queryFn: () => client.listAccessUsers({ ...(search ? { query: search } : {}), ...(status === 'all' ? {} : { status }), ...(roleFilter ? { roleId: roleFilter } : {}), page, limit: pageSize }),
+    queryKey: ['dashboard', 'access', 'users', search, status, roleFilter, roleAssignment, teamFilter, page],
+    queryFn: () => client.listAccessUsers({ ...(search ? { query: search } : {}), ...(status === 'all' ? {} : { status }), ...(roleFilter ? { roleId: roleFilter, roleAssignment } : {}), ...(teamFilter === 'without' ? { withoutTeams: true } : teamFilter !== 'all' ? { teamId: teamFilter } : {}), page, limit: pageSize }),
     staleTime: 0,
   })
   const roles = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles(), staleTime: 0 })
+  const permissionMetadata = useQuery({ queryKey: ['dashboard', 'access', 'permissions'], queryFn: () => client.listAccessPermissions(), staleTime: 60_000 })
+  const teams = useQuery({ queryKey: ['dashboard', 'access', 'teams', 'options'], queryFn: () => client.listAccessTeams({ page: 1, limit: 100 }), staleTime: 0 })
   const refresh = async () => { await Promise.all([queryClient.invalidateQueries({ queryKey: ['dashboard', 'access'] }), queryClient.invalidateQueries({ queryKey: ['dashboard', 'bootstrap'] })]) }
   const run = async (id: string, operation: () => Promise<unknown>) => {
     setPending(id); setError(undefined)
@@ -48,6 +55,7 @@ export function AccessManagement() {
   const userColumn = createDataTableColumnHelper<UserRow>()
   const userColumns = useMemo(() => [
     userColumn.display({ id: 'user', header: t('access.user'), cell: ({ row: { original: user } }) => <div><div className="font-medium text-foreground">{user.name || user.email}{user.owner && <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-[11px]">{t('access.owner')}</span>}</div><div className="text-xs">{user.email}</div></div> }),
+    userColumn.select(),
     userColumn.display({ id: 'roles', header: t('access.roles'), cell: ({ row: { original: user } }) => {
       const roleIds = selectedRoles[user.userId] ?? user.roles.map(role => role.id)
       const changed = selectedRoles[user.userId] !== undefined && [...roleIds].sort().join('\\0') !== user.roles.map(role => role.id).sort().join('\\0')
@@ -55,7 +63,7 @@ export function AccessManagement() {
         {user.owner ? <p className="mt-2 text-xs text-muted-foreground">{t('access.ownerProtected')}</p> : <div className="mt-2 grid gap-2">
           <h3 className="text-xs font-semibold text-foreground">{t('access.directRoles')}</h3>
           {(roles.data ?? []).map(role => <label key={role.id} className="flex items-center gap-2 text-xs text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={pending !== undefined} onChange={event => setSelectedRoles(current => ({ ...current, [user.userId]: event.target.checked ? [...roleIds, role.id] : roleIds.filter(id => id !== role.id) }))} />{role.name}</label>)}
-          {changed && <Button size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, () => client.replaceUserRoles(user.userId, roleIds))}>{t('access.saveRoles')}</Button>}
+          {changed && <Button size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, async () => { await client.replaceUserRoles(user.userId, roleIds); setSelectedRoles(current => { const next = { ...current }; delete next[user.userId]; return next }) })}>{t('access.saveRoles')}</Button>}
           <div className="grid gap-1 border-t border-border pt-2"><h3 className="text-xs font-semibold text-foreground">{t('access.inheritedRoles')}</h3>
             {user.effectiveRoleAssignments.filter(assignment => assignment.teams.length > 0).map(assignment => <p key={assignment.role.id} className="text-xs text-muted-foreground">{assignment.role.name} · {assignment.teams.map((team, index) => <span key={team.id}>{index > 0 && ', '}<a className="underline-offset-4 hover:underline" href="/dashboard/settings/access/teams">{team.name}</a></span>)}</p>)}
             {!user.effectiveRoleAssignments.some(assignment => assignment.teams.length > 0) && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}
@@ -67,11 +75,21 @@ export function AccessManagement() {
         </div>}
       </details>
     } }),
-    userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
+    userColumn.display({ id: 'teams', header: t('settings.teams.title'), cell: ({ row: { original: user } }) => <div className="max-w-48 truncate text-xs text-muted-foreground" title={user.teamMemberships.map(team => team.name).join(', ')}>{user.teamMemberships.length ? user.teamMemberships.map(team => team.name).join(', ') : t('access.withoutTeams')}</div> }),
+    userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => { const metadata = permissionMetadata.data?.find(entry => entry.id === permission); const label = typeof metadata?.label === 'string' ? metadata.label : metadata?.label?.en ?? permission; return <div key={permission}><span className="text-[10px] text-foreground">{label}</span><code className="ms-1 text-[9px] text-muted-foreground">{permission}</code></div> })}<p className="text-[10px] text-muted-foreground">{t('access.conditionalAccessNote')}</p></div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
     userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
-  ], [t, selectedRoles, roles.data, pending, client])
-  const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
+  ], [t, selectedRoles, roles.data, permissionMetadata.data, pending, client])
+  const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading,
+    rowSelection: { state: selectedUsers, onRowSelectionChange: next => setSelectedUsers(next), enableRowSelection: row => !row.original.owner && (row.getIsSelected() || Object.values(selectedUsers).filter(Boolean).length < 100) } })
+  const selectedIds = Object.entries(selectedUsers).filter(([, selected]) => selected).map(([id]) => id)
+  const bulkRun = async (operation: () => Promise<unknown>) => {
+    if (!selectedIds.length || pending) return
+    setPending('bulk'); setError(undefined)
+    try { await operation(); setSelectedUsers({}); setBulkRoleIds([]); setBulkTeamIds([]); await refresh() }
+    catch { setError(t('access.saveFailed')) }
+    finally { setPending(undefined) }
+  }
 
   return <div className="mx-auto w-full max-w-[1400px]">
     <Page>
@@ -87,16 +105,23 @@ export function AccessManagement() {
         <Section>
           <Section.Header><div className="min-w-0"><h2 className="text-sm font-semibold text-foreground">{t('access.users')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('access.usersDescription')}</p></div></Section.Header>
           <Section.Body>
-            <form className="mb-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}>
+            <form className="mb-4 flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()); setSelectedUsers({}) }}>
               <label className="grid min-w-56 flex-1 gap-1 text-xs text-muted-foreground">{t('access.search')}<Input value={query} maxLength={120} onChange={event => setQuery(event.target.value)} /></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.status')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1) }}>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.status')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); setSelectedUsers({}) }}>
                 <option value="all">{t('access.allStatuses')}</option><option value="active">{t('access.active')}</option><option value="inactive">{t('access.inactive')}</option>
               </select></label>
-              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.roleFilter')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={roleFilter} onChange={event => { setRoleFilter(event.target.value); setPage(1) }}>
+              <label className="grid gap-1 text-xs text-muted-foreground">{t('access.roleFilter')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={roleFilter} onChange={event => { setRoleFilter(event.target.value); setPage(1); setSelectedUsers({}) }}>
                 <option value="">{t('access.allRoles')}</option>{(roles.data ?? []).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
               </select></label>
+              {roleFilter && <label className="grid gap-1 text-xs text-muted-foreground">{t('access.assignmentSource')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={roleAssignment} onChange={event => { setRoleAssignment(event.target.value as typeof roleAssignment); setPage(1); setSelectedUsers({}) }}><option value="effective">{t('access.effectiveRoles')}</option><option value="direct">{t('access.directRoles')}</option></select></label>}
+              <label className="grid gap-1 text-xs text-muted-foreground">{t('settings.teams.title')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={teamFilter} onChange={event => { setTeamFilter(event.target.value); setPage(1); setSelectedUsers({}) }}><option value="all">{t('access.allTeams')}</option><option value="without">{t('access.withoutTeamsFilter')}</option>{(teams.data?.teams ?? []).map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label>
               <Button type="submit" variant="secondary">{t('access.searchAction')}</Button>
             </form>
+            {selectedIds.length > 0 && <div className="mb-4 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
+              <div className="flex items-center justify-between gap-2 sm:col-span-2"><p className="text-xs text-muted-foreground">{t('access.selectedUsers', { count: selectedIds.length })}</p><Button size="sm" variant="ghost" onClick={() => setSelectedUsers({})}>{t('access.clearSelection')}</Button></div>
+              <div className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs text-muted-foreground">{t('access.directRoles')}<select multiple size={3} className="min-w-48 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground" value={bulkRoleIds} onChange={event => setBulkRoleIds(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{(roles.data ?? []).map(role => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label><Button size="sm" disabled={!bulkRoleIds.length || selectedIds.length * bulkRoleIds.length > 1000 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUsersDirectRoles({ userIds: selectedIds, addRoleIds: bulkRoleIds, removeRoleIds: [] }))}>{t('access.addDirectRole')}</Button><Button size="sm" variant="secondary" disabled={!bulkRoleIds.length || selectedIds.length * bulkRoleIds.length > 1000 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUsersDirectRoles({ userIds: selectedIds, addRoleIds: [], removeRoleIds: bulkRoleIds }))}>{t('access.removeDirectRole')}</Button></div>
+              <div className="flex flex-wrap items-end gap-2"><label className="grid gap-1 text-xs text-muted-foreground">{t('settings.teams.title')}<select multiple size={3} className="min-w-48 rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground" value={bulkTeamIds} onChange={event => setBulkTeamIds(Array.from(event.currentTarget.selectedOptions, option => option.value))}>{(teams.data?.teams ?? []).map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label><Button size="sm" disabled={!bulkTeamIds.length || selectedIds.length * bulkTeamIds.length > 100 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUserMemberships({ add: selectedIds.flatMap(userId => bulkTeamIds.map(teamId => ({ userId, teamId }))), remove: [] }))}>{t('access.addToTeam')}</Button><Button size="sm" variant="secondary" disabled={!bulkTeamIds.length || selectedIds.length * bulkTeamIds.length > 100 || pending !== undefined} onClick={() => void bulkRun(() => client.changeUserMemberships({ add: [], remove: selectedIds.flatMap(userId => bulkTeamIds.map(teamId => ({ userId, teamId }))) }))}>{t('access.removeFromTeam')}</Button></div>
+            </div>}
             {users.isError || roles.isError ? <Alert variant="destructive">{t('access.loadFailed')}</Alert> : <DataTable.Surface><DataTable instance={userTable}><DataTable.Table emptyState={{ empty: { heading: t('access.noUsers') }, filtered: { heading: t('access.noUsers') } }} /></DataTable></DataTable.Surface>}
             <div className="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground"><span>{t('access.results', { count: users.data?.total ?? 0, page, pages: totalPages })}</span><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={page <= 1 || users.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= totalPages || users.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>
           </Section.Body>
@@ -276,19 +301,22 @@ function InvitationManagement() {
   const queryClient = useQueryClient()
   const prompt = useDashboardPrompt()
   const rolesQuery = useQuery({ queryKey: ['dashboard', 'access', 'roles'], queryFn: () => client.listAccessRoles() })
+  const [teamSearch, setTeamSearch] = useState('')
+  const teamsQuery = useQuery({ queryKey: ['dashboard', 'access', 'teams', 'invitation-options', teamSearch], queryFn: () => client.listAccessTeams({ ...(teamSearch ? { query: teamSearch } : {}), page: 1, limit: 100 }) })
   const invitationQuery = useQuery({ queryKey: ['dashboard', 'access', 'invitations'], queryFn: () => client.listAccessInvitations() })
   const [email, setEmail] = useState('')
   const [roleIds, setRoleIds] = useState<string[]>([])
+  const [teamIds, setTeamIds] = useState<string[]>([])
   const [expiresInDays, setExpiresInDays] = useState(7)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const send = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy || !roleIds.length) return
+    if (busy) return
     setBusy(true); setError(undefined)
     try {
-      await client.createAccessInvitation({ email: email.trim(), roleIds, expiresInDays })
-      setEmail(''); setRoleIds([])
+      await client.createAccessInvitation({ email: email.trim(), roleIds, teamIds, expiresInDays })
+      setEmail(''); setRoleIds([]); setTeamIds([])
       await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'invitations'] })
     } catch { setError(t('access.invitationFailed')) }
     finally { setBusy(false) }
@@ -311,13 +339,14 @@ function InvitationManagement() {
           <label className="grid gap-1 text-xs text-muted-foreground">{t('access.invitationEmail')}<Input type="email" required maxLength={254} value={email} disabled={busy} onChange={event => setEmail(event.target.value)} /></label>
           <label className="grid gap-1 text-xs text-muted-foreground">{t('access.invitationExpiry')}<select className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" value={expiresInDays} disabled={busy} onChange={event => setExpiresInDays(Number(event.target.value))}><option value={1}>1</option><option value={7}>7</option><option value={14}>14</option><option value={30}>30</option></select></label>
           <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-muted-foreground">{t('access.invitationRoles')}</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{roles.map(role => <label key={role.id} className="flex items-center gap-2 text-sm text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={busy} onChange={event => setRoleIds(current => event.target.checked ? [...current, role.id] : current.filter(id => id !== role.id))} />{role.name}</label>)}</div></fieldset>
-          <div className="sm:col-span-2"><Button type="submit" disabled={busy || !email || !roleIds.length} loading={busy}>{t('access.sendInvitation')}</Button></div>
+          <fieldset className="grid gap-2 sm:col-span-2"><legend className="mb-1 text-xs text-muted-foreground">{t('settings.teams.title')}</legend><Input aria-label={t('access.invitationTeamSearch')} placeholder={t('access.invitationTeamSearch')} value={teamSearch} maxLength={120} disabled={busy} onChange={event => setTeamSearch(event.target.value)} /><div className="flex flex-wrap gap-x-4 gap-y-2">{(teamsQuery.data?.teams ?? []).map(team => <label key={team.id} className="flex items-center gap-2 text-sm text-foreground"><input type="checkbox" checked={teamIds.includes(team.id)} disabled={busy} onChange={event => setTeamIds(current => event.target.checked ? [...current, team.id] : current.filter(id => id !== team.id))} />{team.name}</label>)}</div>{teamsQuery.data?.total === 100 && <p className="text-xs text-muted-foreground">{t('access.invitationTeamSearch')}</p>}</fieldset>
+          <div className="sm:col-span-2"><Button type="submit" disabled={busy || !email} loading={busy}>{t('access.sendInvitation')}</Button></div>
         </form>
       </Section.Body>
     </Section>
     <Section>
       <Section.Header><div><h2 className="text-sm font-semibold text-foreground">{t('access.pendingInvitations')}</h2></div></Section.Header>
-      <Section.Body className="grid gap-2">{(invitationQuery.data?.invitations ?? []).map(invitation => <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"><div><div className="text-sm font-medium text-foreground">{invitation.email}</div><div className="text-xs text-muted-foreground">{t('access.expiresOn', { date: new Date(invitation.expiresAt).toLocaleDateString() })} · {invitation.roleIds.map(id => roles.find(role => role.id === id)?.name ?? id).join(', ')}</div></div><Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke(invitation)}>{t('access.revokeInvitation')}</Button></div>)}{!invitationQuery.data?.invitations.length && !invitationQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noInvitations')}</p>}</Section.Body>
+      <Section.Body className="grid gap-2">{(invitationQuery.data?.invitations ?? []).map(invitation => <div key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3"><div><div className="text-sm font-medium text-foreground">{invitation.email}</div><div className="text-xs text-muted-foreground">{t('access.expiresOn', { date: new Date(invitation.expiresAt).toLocaleDateString() })} · {[...invitation.roleIds.map(id => roles.find(role => role.id === id)?.name ?? id), ...invitation.teamIds.map(id => teamsQuery.data?.teams.find(team => team.id === id)?.name ?? id)].join(', ') || t('settings.teams.noRoles')}</div></div><Button size="sm" variant="secondary" disabled={busy} onClick={() => void revoke(invitation)}>{t('access.revokeInvitation')}</Button></div>)}{!invitationQuery.data?.invitations.length && !invitationQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noInvitations')}</p>}</Section.Body>
     </Section>
   </div>
 }
@@ -382,7 +411,7 @@ function RoleManagement() {
         {roleQuery.isError && <Alert variant="destructive">{t('access.loadFailed')}</Alert>}
         {roles.map(role => <div key={role.id} className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
           <div className="min-w-0"><div className="truncate text-sm font-medium text-foreground">{role.name}</div><div className="text-xs text-muted-foreground">{t('access.permissionCount', { count: role.permissions.length })}</div></div>
-          <div className="flex shrink-0 items-center gap-2"><RoleTeams roleId={role.id} /><Button size="sm" variant="secondary" disabled={busy} onClick={() => begin(role)}>{t('access.editRole')}</Button><Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(role.id)}>{t('access.deleteRole')}</Button></div>
+          <div className="flex shrink-0 items-center gap-2"><RoleMembers roleId={role.id} /><RoleTeams roleId={role.id} /><Button size="sm" variant="secondary" disabled={busy} onClick={() => begin(role)}>{t('access.editRole')}</Button><Button size="sm" variant="destructive" disabled={busy} onClick={() => void remove(role.id)}>{t('access.deleteRole')}</Button></div>
         </div>)}
         {!roles.length && !roleQuery.isLoading && <p className="text-sm text-muted-foreground">{t('access.noRoles')}</p>}
       </Section.Body>
@@ -425,6 +454,22 @@ function RoleTeams({ roleId }: { roleId: string }) {
       {(teams.data?.teams ?? []).map(team => <a key={team.id} href="/dashboard/settings/access/teams" className="truncate text-xs text-foreground underline-offset-4 hover:underline">{team.name}</a>)}
       {!teams.data?.teams.length && !teams.isLoading && !teams.isError && <p className="text-xs text-muted-foreground">{t('settings.teams.noRoles')}</p>}
       {teams.data && teams.data.total > 20 && <div className="flex items-center justify-between border-t border-border pt-2 text-xs"><span>{t('access.results', { count: teams.data.total, page, pages: Math.ceil(teams.data.total / 20) })}</span><div className="flex gap-1"><Button size="sm" variant="secondary" disabled={page <= 1 || teams.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= Math.ceil(teams.data.total / 20) || teams.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
+    </div>
+  </details>
+}
+
+function RoleMembers({ roleId }: { roleId: string }) {
+  const { t } = useTranslation('dashboard')
+  const client = useDashboardClient()
+  const [page, setPage] = useState(1)
+  const members = useQuery({ queryKey: ['dashboard', 'access', 'roles', roleId, 'direct-users', page], queryFn: () => client.listAccessUsers({ roleId, roleAssignment: 'direct', page, limit: 20 }), enabled: false })
+  return <details onToggle={event => { if (event.currentTarget.open && !members.data) void members.refetch() }}>
+    <summary className="cursor-pointer rounded px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.roleUsers')}</summary>
+    <div className="absolute z-20 mt-2 grid max-h-56 w-64 gap-2 overflow-auto rounded-md border border-border bg-popover p-3 shadow-md">
+      {members.isError && <p role="alert" className="text-xs text-destructive">{t('access.loadFailed')}</p>}
+      {(members.data?.users ?? []).map(user => <a key={user.userId} href="/dashboard/settings/access" className="truncate text-xs text-foreground underline-offset-4 hover:underline">{user.name || user.email}</a>)}
+      {!members.data?.users.length && !members.isLoading && !members.isError && <p className="text-xs text-muted-foreground">{t('access.noDirectUsers')}</p>}
+      {members.data && members.data.total > 20 && <div className="flex items-center justify-between border-t border-border pt-2 text-xs"><span>{t('access.results', { count: members.data.total, page, pages: Math.ceil(members.data.total / 20) })}</span><div className="flex gap-1"><Button size="sm" variant="secondary" disabled={page <= 1 || members.isFetching} onClick={() => setPage(current => current - 1)}>{t('access.previous')}</Button><Button size="sm" variant="secondary" disabled={page >= Math.ceil(members.data.total / 20) || members.isFetching} onClick={() => setPage(current => current + 1)}>{t('access.next')}</Button></div></div>}
     </div>
   </details>
 }

@@ -75,6 +75,7 @@ export interface ManagementAccessUser {
   readonly status: 'active' | 'inactive'
   readonly owner: boolean
   readonly roles: readonly ManagementAccessRole[]
+  readonly teamMemberships: readonly ManagementAccessTeamReference[]
   readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]
   readonly permissions: readonly string[]
   readonly version: number
@@ -109,6 +110,7 @@ export interface ManagementAccessAssignableTeamRolesResponse { readonly contract
 export interface ManagementAccessTeamRolesChangeResponse { readonly contractVersion: 1; readonly teamId: string; readonly updated: true }
 export interface ManagementAccessRoleTeamsResponse { readonly contractVersion: 1; readonly teams: readonly ManagementAccessTeam[]; readonly total: number; readonly page: number; readonly limit: number }
 export interface ManagementAccessUserTeamsChangeResponse { readonly contractVersion: 1; readonly userId: string; readonly updated: true }
+export interface ManagementAccessBulkChangeResponse { readonly contractVersion: 1; readonly updated: true }
 export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
 export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }
@@ -505,7 +507,9 @@ type ManagementInputMap = {
   teamMembershipChange: { readonly addUserIds: readonly string[]; readonly removeUserIds: readonly string[] }
   teamRoleChange: { readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }
   userTeamMembershipChange: { readonly addTeamIds: readonly string[]; readonly removeTeamIds: readonly string[] }
-  invitationCreate: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number }
+  bulkUserRoleChange: { readonly userIds: readonly string[]; readonly addRoleIds: readonly string[]; readonly removeRoleIds: readonly string[] }
+  bulkUserMembershipChange: { readonly add: readonly { readonly userId: string; readonly teamId: string }[]; readonly remove: readonly { readonly userId: string; readonly teamId: string }[] }
+  invitationCreate: { readonly email: string; readonly roleIds?: readonly string[]; readonly teamIds?: readonly string[]; readonly expiresInDays: number }
   invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }
   applicationRegister: ManagementApplicationRegisterInput
   translation: ManagementTranslationInput

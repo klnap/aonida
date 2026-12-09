@@ -757,10 +757,148 @@
         "x-mutates": true
       }
     },
+    "/api/admin/management/v1/access/users/roles/bulk": {
+      "put": {
+        "operationId": "changeUsersDirectRoles",
+        "summary": "Add or remove specified direct role assignments for a bounded set of users without changing other assignments.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUserRoleChangeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessBulkChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
+    "/api/admin/management/v1/access/memberships/bulk": {
+      "put": {
+        "operationId": "changeUserMemberships",
+        "summary": "Atomically add or remove exact user and team membership pairs while preserving unrelated memberships. Adds to role-bearing teams require delegation.",
+        "description": "Requires a signed-in user with teams:write; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "teams:write",
+        "tags": [
+          "access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUserMembershipChangeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessBulkChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/access/users": {
       "get": {
         "operationId": "listAccessUsers",
-        "summary": "Search and page native users with direct roles, effective role assignment sources and permissions.",
+        "summary": "Search and page native users with direct and inherited role sources, team membership and effective grants.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -798,6 +936,33 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "roleAssignment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "direct",
+                "effective"
+              ]
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "withoutTeams",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1892,7 +2057,7 @@
       },
       "post": {
         "operationId": "createAccessInvitation",
-        "summary": "Create a role-scoped invitation and send its acceptance email.",
+        "summary": "Create an invitation with optional direct roles and team memberships, then send its acceptance email.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -8086,6 +8251,22 @@
         ],
         "additionalProperties": false
       },
+      "AccessTeamReference": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
       "AccessRoleListResponse": {
         "type": "object",
         "properties": {
@@ -8214,6 +8395,22 @@
         ],
         "additionalProperties": false
       },
+      "AccessBulkChangeResponse": {
+        "type": "object",
+        "properties": {
+          "contractVersion": {
+            "const": 1
+          },
+          "updated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contractVersion",
+          "updated"
+        ],
+        "additionalProperties": false
+      },
       "AccessUser": {
         "type": "object",
         "properties": {
@@ -8251,6 +8448,12 @@
               "$ref": "#/components/schemas/AccessRole"
             }
           },
+          "teamMemberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessTeamReference"
+            }
+          },
           "effectiveRoleAssignments": {
             "type": "array",
             "items": {
@@ -8283,6 +8486,7 @@
           "status",
           "owner",
           "roles",
+          "teamMemberships",
           "effectiveRoleAssignments",
           "permissions",
           "version",
@@ -8680,6 +8884,12 @@
               "type": "string"
             }
           },
+          "teamIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "status": {
             "enum": [
               "pending",
@@ -8695,7 +8905,14 @@
             "type": "string"
           },
           "createdBy": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "acceptedAt": {
             "anyOf": [
@@ -8712,6 +8929,7 @@
           "id",
           "email",
           "roleIds",
+          "teamIds",
           "status",
           "expiresAt",
           "createdAt",
@@ -12637,6 +12855,106 @@
         ],
         "additionalProperties": false
       },
+      "BulkUserRoleChangeInput": {
+        "type": "object",
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "addRoleIds": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "removeRoleIds": {
+            "type": "array",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "required": [
+          "userIds",
+          "addRoleIds",
+          "removeRoleIds"
+        ],
+        "additionalProperties": false
+      },
+      "BulkUserMembershipChangeInput": {
+        "type": "object",
+        "properties": {
+          "add": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "userId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "teamId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "userId",
+                "teamId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "remove": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "userId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "teamId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "userId",
+                "teamId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "add",
+          "remove"
+        ],
+        "additionalProperties": false
+      },
       "TeamRoleChangeInput": {
         "type": "object",
         "properties": {
@@ -12677,7 +12995,16 @@
           },
           "roleIds": {
             "type": "array",
-            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "teamIds": {
+            "type": "array",
             "maxItems": 64,
             "uniqueItems": true,
             "items": {
@@ -12694,7 +13021,6 @@
         },
         "required": [
           "email",
-          "roleIds",
           "expiresInDays"
         ],
         "additionalProperties": false

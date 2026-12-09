@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { authorizeAccess, authorizeHumanPermissions, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import type { AccessDecision, HumanPrincipal, ManagementAccessAssignableTeamRolesResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
+import type { AccessDecision, HumanPrincipal, ManagementAccessAssignableTeamRolesResponse, ManagementAccessBulkChangeResponse, ManagementAccessRoleTeamsResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse, ManagementCredentialRevokeResponse, RestrictedPrincipal, TrustedPrincipal } from '@aonida/backend'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
 import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/backend/media'
@@ -937,12 +937,18 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const limit = parseInteger(context.req.query('limit') ?? null, 20, 'limit')
       const query = context.req.query('q')
       const roleId = context.req.query('roleId')
+      const roleAssignment = context.req.query('roleAssignment')
+      const teamId = context.req.query('teamId')
+      const withoutTeams = context.req.query('withoutTeams')
       const status = context.req.query('status')
       if (status !== undefined && status !== 'active' && status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
+      if (roleAssignment !== undefined && roleAssignment !== 'direct' && roleAssignment !== 'effective') throw new OperationError('INVALID_OPERATION', 'Role assignment filter is invalid.')
+      if (withoutTeams !== undefined && withoutTeams !== 'true' && withoutTeams !== 'false') throw new OperationError('INVALID_OPERATION', 'Team membership filter is invalid.')
       const result = await runtime.accessManagement.listUsers({
         ...(query ? { query } : {}),
         ...(status ? { status } : {}),
         ...(roleId ? { roleId } : {}), page, limit,
+        ...(roleAssignment ? { roleAssignment } : {}), ...(teamId ? { teamId } : {}), ...(withoutTeams === 'true' ? { withoutTeams: true } : {}),
       })
       return context.json({ contractVersion: 1, users: result.users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
     } catch (error) { return handleError(context, error) }
@@ -1115,6 +1121,20 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access) throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       return context.json({ contractVersion: 1, userId, roles: access.directRoles, effectiveRoleAssignments: access.effectiveRoleAssignments, permissions: access.permissions })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/users/roles/bulk', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'bulkUserRoleChange')
+      await runtime.accessManagement.changeUserRoleAssignments({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, updated: true } satisfies ManagementAccessBulkChangeResponse)
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/access/memberships/bulk', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'bulkUserMembershipChange')
+      await runtime.accessManagement.changeUserMemberships({ ...input, actorId: humanIssuer() })
+      return context.json({ contractVersion: 1, updated: true } satisfies ManagementAccessBulkChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
 

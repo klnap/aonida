@@ -20,6 +20,8 @@ export type {
   AccessTeamMembershipResult,
   AccessTeamRoleChangeInput,
   AccessTeamRoleChangeResult,
+  AccessTeamReference,
+  AccessUserTeamAssignment,
   AccessInvitationRecord,
   AccessInvitationList,
   AccessInvitationStatus,
