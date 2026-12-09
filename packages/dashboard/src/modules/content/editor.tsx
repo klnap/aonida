@@ -2592,6 +2592,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
     }} /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
       type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+      step={field.type === 'number' ? 'any' : undefined} inputMode={field.type === 'number' ? 'decimal' : undefined}
       disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}
       {...register(name, field.type === 'number' ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
   return field.type === 'richText' && !CustomEditor ? surface : renderInFocus(surface)
