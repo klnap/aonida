@@ -341,6 +341,8 @@ function DocumentWorkspace({ documentId, model, locale, localeMetadata, allLocal
       renderHistory={busy => canShowHistory && <DocumentHistory disabled={busy} model={model} document={displayedDocument}
           locale={locale} workspace={workspace} metadata={localeMetadata} client={dashboardClient}
           fieldHistoryRequest={fieldHistoryRequest} canMutate={writable}
+          canRestoreRevision={model.access?.revisionRestore !== false}
+          canManageCheckpoints={bootstrap?.administrator !== false}
           restore={async (revision, restoreLocale) => {
             if (!restoreRef.current) throw new DashboardMessageError('editor.document.editorUnavailable')
             await restoreRef.current(async saved => {
@@ -717,12 +719,12 @@ function formatField(field: DashboardField, value: unknown, t: TFunction<'dashbo
 }
 
 
-function DocumentHistory({ model, document, locale, workspace, metadata, client, fieldHistoryRequest, restore, restoreField, canMutate, disabled }: {
+function DocumentHistory({ model, document, locale, workspace, metadata, client, fieldHistoryRequest, restore, restoreField, canMutate, canRestoreRevision, canManageCheckpoints, disabled }: {
   model: DashboardModel; document: DashboardDocument; locale?: string | undefined; workspace?: LocalizationWorkspace | undefined
   metadata: DashboardBootstrap['localeMetadata']; client: DashboardClient; fieldHistoryRequest?: FieldHistoryRequest | undefined
   restore(revision: DashboardRevision, locale?: string): Promise<void>
   restoreField(path: readonly string[], locale: string | undefined, value: unknown): Promise<void>
-  canMutate: boolean; disabled: boolean
+  canMutate: boolean; canRestoreRevision: boolean; canManageCheckpoints: boolean; disabled: boolean
 }): UI {
   const { t, i18n } = useTranslation('dashboard')
   const queryClient = useQueryClient()
@@ -916,7 +918,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                     {revision.changedFields?.length ? <Text size="xsmall" className="wrap-anywhere text-muted-foreground">{revision.changedFields.join(', ')}</Text> : null}
                     <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" onClick={() => { setSelected(revision); setCheckpointName(undefined) }}><Icon icon={icons.action.preview} />{t('editor.document.viewRevision')}</Button>
                       <Button size="sm" variant="ghost" onClick={() => compare(revision)}><Icon icon={icons.content.collection} />{t('editor.document.compare')}</Button>
-                      {canMutate && revision.operation !== 'unpublish' && <Button size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
+                      {canMutate && canRestoreRevision && revision.operation !== 'unpublish' && <Button size="sm" variant="ghost" loading={pendingAction === `restore-revision-${revision.id}`} disabled={busy} onClick={() => void run(`restore-revision-${revision.id}`, async () => {
                         if (!await prompt(t => ({ title: t('editor.document.restoreRevisionTitle'), description: revision.scope === 'shared'
                           ? t('editor.document.restoreSharedRevision') : t('editor.document.restoreRecordedValues'),
                         confirmText: t('editor.document.restoreRevisionAction'), confirmIcon: icons.action.restore, cancelText: t('common.actions.cancel') }))) return
@@ -928,7 +930,7 @@ function DocumentHistory({ model, document, locale, workspace, metadata, client,
                     {selected?.id === revision.id && <div className="grid gap-2 rounded-md bg-muted p-3">
                       <RevisionSnapshot client={client} model={model} document={document} revision={revision} />
                       {checkpoint.isError ? <InlineError error={checkpoint.error} retrying={checkpoint.isFetching} retry={() => void checkpoint.refetch()} /> : checkpoint.data?.checkpoint && <Text size="xsmall" className="text-muted-foreground">{formatDate(checkpoint.data.checkpoint.createdAt, i18n.language)}{checkpoint.data.checkpoint.creator ? ` · ${checkpoint.data.checkpoint.creator}` : ''}</Text>}
-                      {checkpoint.data && canMutate && <div className="flex flex-wrap items-center gap-2">
+                      {checkpoint.data && canManageCheckpoints && <div className="flex flex-wrap items-center gap-2">
                         {checkpointName === undefined ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCheckpointName(checkpoint.data.checkpoint?.name ?? '')}>
                           <Icon icon={icons.action.edit} />{checkpoint.data.checkpoint ? t('editor.document.renameCheckpoint') : t('editor.document.nameCheckpoint')}</Button> : <>
                           <Input aria-label={t('editor.document.checkpointName')} maxLength={80} value={checkpointName} onChange={event => setCheckpointName(event.target.value)} />
@@ -1265,8 +1267,8 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
   const canPreviewJson = !contextual && !reviewOnly && Boolean(savedDocument || (allLocales && workspace))
   const publishedLocales = workspace?.locales.filter(variant => variant.published) ?? []
   const canManageDraft = editable && !reviewOnly && (model.access?.publication !== false || model.access?.trash !== false)
-  const canUnpublishLocales = model.access?.publication !== false && allLocales && publishedLocales.length > 0
-  const canDiscard = model.access?.publication !== false && !allLocales && model.publishing
+  const canUnpublishLocales = model.access?.unpublish !== false && allLocales && publishedLocales.length > 0
+  const canDiscard = model.access?.discard !== false && !allLocales && model.publishing
   const canDeleteTranslation = model.access?.trash !== false && canManageDraft && !allLocales && !contextual && Boolean(locale) && model.localization !== 'none'
   const canMoveToTrash = model.access?.trash !== false && canManageDraft && !contextual && !model.singleton && !model.upload
 
@@ -1316,7 +1318,7 @@ function DocumentActions({ model, models, locales, document, savedDocument, loca
           <WorkspaceMenuItems actions={inspectionActions} />
           {canPreviewJson && <DropdownMenu.Item onSelect={() => setJsonOpen(true)}><Icon icon={icons.content.json} />{t('editor.json.open')}</DropdownMenu.Item>}
         </DropdownMenu.Group>
-        {canManageDraft && (canUnpublishLocales || canDiscard) && <>
+        {(canUnpublishLocales || canManageDraft && canDiscard) && <>
           <DropdownMenu.Separator />
           <DropdownMenu.Group>
             <DropdownMenu.Label className="px-2 pt-2 pb-1.5">{t('editor.menus.draftAndPublication')}</DropdownMenu.Label>

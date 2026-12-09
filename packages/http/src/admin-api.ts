@@ -189,6 +189,24 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
    */
   async function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): Promise<AccessDecision> {
     const url = new URL(context.req.raw.url)
+    if (context.req.method === 'POST' && url.pathname === '/api/admin/media/delete') {
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !Array.isArray(body.assets) || body.assets.length < 1 || body.assets.length > 100) {
+        return { allowed: false, reason: 'Media deletion requires 1 to 100 explicit asset identities.' }
+      }
+      const grant = authorizeHumanPermissions(principal, ['media:delete'])
+      if (!grant.allowed) return grant
+      for (const asset of body.assets) {
+        if (!isRecord(asset) || typeof asset.model !== 'string' || typeof asset.id !== 'string') {
+          return { allowed: false, reason: 'Every media deletion item must name a model and asset id.' }
+        }
+        const model = runtime.schema.models.find(candidate => candidate.id === asset.model)
+        if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:delete`]).allowed) {
+          return { allowed: false, reason: 'The user cannot delete one or more selected assets.' }
+        }
+      }
+      return { allowed: true }
+    }
     const matched = matchManagementOperation(context.req.method, url.pathname)
     if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
     const rule = matched.operation.access
@@ -225,9 +243,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const action = operationId === 'uploadMediaFile' ? 'create' : operationId === 'deleteMedia' ? 'delete' : operationId === 'updateMediaMetadata' || operationId === 'createMediaRendition' ? 'update' : 'read'
       const modelGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${action}`])
       if (!modelGrant.allowed) return modelGrant
+      if (action === 'read' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
+        return { allowed: false, reason: 'Media reads require read grants for every asset metadata field.' }
+      }
       if (operationId === 'getMediaUsage') {
         if (!authorizeHumanPermissions(principal, ['references:read']).allowed ||
-          runtime.schema.models.some(candidate => !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed ||
+          runtime.schema.models.some(candidate => candidate.upload && !authorizeHumanPermissions(principal, ['media:read']).allowed ||
+            !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed ||
             !roleHasEveryFieldGrant(candidate.id, candidate.fields, principal.permissions, 'read'))) {
           return { allowed: false, reason: 'Media usage spans models and requires read access to every model and references.' }
         }
@@ -273,7 +295,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const modelId = matched.params.model
     const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-    if (!model || model.upload || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
+    if (!model || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
       return { allowed: false, reason: 'Role-based content requires supported scalar or structured fields without hierarchy or upload behavior.' }
     }
     if (!roleCanReadRelationshipTargets(model.fields, runtime.schema.models, principal.permissions)) {
@@ -281,6 +303,26 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     }
     const hasModelGrant = (action: string, corePermission: string) => authorizeHumanPermissions(principal, [corePermission, `model.${permissionSegment(model.id)}:${action}`], true)
     const requireAllFields = (action: 'read' | 'write') => roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, action)
+    if (model.upload && (operationId === 'getDocument' || operationId === 'updateDocument')) {
+      const mediaGrant = authorizeHumanPermissions(principal, [operationId === 'getDocument' ? 'media:read' : 'media:write'])
+      if (!mediaGrant.allowed) return mediaGrant
+      const actionGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${operationId === 'getDocument' ? 'read' : 'update'}`])
+      if (!actionGrant.allowed) return actionGrant
+      if (operationId === 'getDocument') {
+        if (!requireAllFields('read')) return { allowed: false, reason: 'Reading asset records requires read grants for every asset field.' }
+        return { allowed: true }
+      }
+      const body = await readBoundedJson(context.req.raw, 1_048_576)
+      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'Asset metadata writes require a data object.' }
+      for (const [key, value] of Object.entries(body.data)) {
+        const field = model.fields.find(candidate => candidate.name === key)
+        if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions)) {
+          return { allowed: false, reason: `The user cannot write the ${key} asset field or one of its nested fields.` }
+        }
+      }
+      return { allowed: true }
+    }
+    if (model.upload) return { allowed: false, reason: 'Upload collections are available only through the Media operations.' }
     if (operationId === 'getSingleton') {
       if (!model.singleton) return { allowed: false, reason: 'Singleton access requires a singleton model.' }
       const grant = hasModelGrant('read', rule.permission)
@@ -477,7 +519,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
     if (resolved.status === 'forbidden' && !context.req.raw.headers.has('x-api-key') &&
-      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
+      (requestUrl.pathname.startsWith('/api/admin/management/v1/') || requestUrl.pathname.startsWith('/api/admin/models/') ||
+        requestUrl.pathname.startsWith('/api/admin/media/') || requestUrl.pathname === '/api/admin/media' || requestUrl.pathname === '/api/admin/trash') && authentication.sessionIdentity) {
       const identity = await authentication.sessionIdentity(context.req.raw)
       if (identity.status === 'ok') {
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
@@ -491,6 +534,24 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')
             .replace(/\/documents\/([^/]+)\/restore-trash$/, '/documents/$1/trash/restore')
           let roleMethod = context.req.method
+          if (requestUrl.pathname === '/api/admin/media') rolePath = '/api/admin/management/v1/media'
+          if (requestUrl.pathname.startsWith('/api/admin/media/')) rolePath = requestUrl.pathname.replace('/api/admin/media/', '/api/admin/management/v1/media/')
+          const assetCollection = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets$/)
+          const assetMetadata = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets\/([^/]+)\/(?:metadata|thumbnail)$/)
+          const assetFile = requestUrl.pathname.match(/^\/api\/admin\/models\/([^/]+)\/assets\/([^/]+)$/)
+          if (assetCollection && roleMethod === 'GET') {
+            rolePath = '/api/admin/management/v1/media'
+            const params = new URLSearchParams(requestUrl.search)
+            params.set('models', assetCollection[1]!)
+            requestUrl.search = params.toString()
+          } else if (assetCollection && roleMethod === 'POST') {
+            rolePath = `/api/admin/management/v1/media/${assetCollection[1]}/upload`
+          } else if (assetMetadata) {
+            rolePath = `/api/admin/management/v1/media/${assetMetadata[1]}/${assetMetadata[2]}/metadata`
+          } else if (assetFile) {
+            rolePath = `/api/admin/management/v1/media/${assetFile[1]}/${assetFile[2]}/file`
+          }
+          if (requestUrl.pathname === '/api/admin/media/delete') rolePath = requestUrl.pathname
           if (requestUrl.pathname.endsWith('/singleton') && roleMethod === 'POST') roleMethod = 'PUT'
           if (requestUrl.pathname === '/api/admin/trash') rolePath = '/api/admin/management/v1/trash'
           if (requestUrl.pathname.endsWith('/integrity') && requestUrl.searchParams.get('view') === 'impact') rolePath = rolePath.replace(/\/integrity$/, '/impact')
@@ -501,7 +562,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
               roleMethod = 'POST'
             }
           }
-          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname === '/api/admin/trash'
+          const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
           const decision = await authorizeRoleManagement(roleContext, rolePrincipal)
@@ -2798,21 +2859,28 @@ function projectModel(model: CompiledModel, models: readonly CompiledModel[], pr
 function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSchema, grants: readonly string[]): readonly DashboardModel[] {
   const summaries = new Map(bootstrap.models.map(model => [model.id, model]))
   return schema.models.flatMap(model => {
-    if (model.upload || model.hierarchy ||
+    if (model.hierarchy ||
       model.fields.some(field => !isRoleSupportedField(field)) || !roleCanReadRelationshipTargets(model.fields, schema.models, grants)) return []
     const modelSegment = permissionSegment(model.id)
-    const canRead = (grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
+    const canRead = (model.upload
+      ? grants.includes('media:read') && grants.includes(`model.${modelSegment}:read`)
+      : grants.includes('documents:read') || grants.includes(`model.${modelSegment}:read`)) &&
       roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
     const canUpdate = (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:update`)) &&
       roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+    const canMediaWrite = Boolean(model.upload && grants.includes('media:write'))
     const canPublish = Boolean(model.publishing && grants.includes('publication:publish') && grants.includes(`model.${modelSegment}:publish`))
     if (!canRead) return []
     const current = summaries.get(model.id)
     if (!current) return []
     return [{ ...current, access: {
       read: true,
-      create: (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:create`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
-      update: canUpdate,
+      create: model.upload
+        ? canMediaWrite && grants.includes(`model.${modelSegment}:create`)
+        : (grants.includes('documents:write') || grants.includes(`model.${modelSegment}:create`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
+      update: model.upload
+        ? canMediaWrite && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
+        : canUpdate,
       // The current Trash screen uses cross-model admin endpoints without a model-scoped result envelope.
       // The Dashboard scopes ordinary-user Trash to one authorized model at a time.
       trash: grants.includes('trash:read') && grants.includes('trash:write') &&
@@ -2820,8 +2888,18 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
         grants.includes(`model.${modelSegment}:delete`) && grants.includes(`model.${modelSegment}:update`) &&
         roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       publication: canPublish,
+      unpublish: Boolean(model.publishing && grants.includes('publication:unpublish') && grants.includes(`model.${modelSegment}:unpublish`)),
+      discard: (grants.includes('documents:delete') || grants.includes(`model.${modelSegment}:delete`)) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write'),
       published: canPublish,
       revisions: Boolean(model.publishing && grants.includes('revisions:read')),
+      revisionRestore: Boolean(model.publishing && grants.includes('revisions:restore') && grants.includes(`model.${modelSegment}:update`) && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')),
+      ...(model.upload ? {
+        mediaUpload: canMediaWrite && grants.includes(`model.${modelSegment}:create`),
+        mediaDelete: grants.includes('media:delete') && grants.includes(`model.${modelSegment}:delete`),
+        mediaUsage: grants.includes('references:read') && schema.models.every(candidate =>
+          (!candidate.upload || grants.includes('media:read')) &&
+          grants.includes(`model.${permissionSegment(candidate.id)}:read`) && roleHasEveryFieldGrant(candidate.id, candidate.fields, grants, 'read')),
+      } : {}),
     } }]
   })
 }
@@ -3422,8 +3500,10 @@ function roleCanReadRelationshipTargets(fields: readonly CompiledField[], models
   return [...targets].every(id => {
     const target = models.find(candidate => candidate.id === id)
     const segment = permissionSegment(id)
-    return Boolean(target && !target.singleton && !target.upload && !target.hierarchy && target.fields.every(isRoleSupportedField) &&
-      (grants.includes('documents:read') || grants.includes(`model.${segment}:read`)) &&
+    const modelRead = target?.upload
+      ? grants.includes('media:read') && grants.includes(`model.${segment}:read`)
+      : grants.includes('documents:read') || grants.includes(`model.${segment}:read`)
+    return Boolean(target && !target.singleton && !target.hierarchy && target.fields.every(isRoleSupportedField) && modelRead &&
       roleHasEveryFieldGrant(id, target.fields, grants, 'read'))
   })
 }
