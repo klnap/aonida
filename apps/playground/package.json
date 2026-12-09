@@ -19,6 +19,7 @@
     "@hono/bun": "1.0.1",
     "@aonida/cloudflare-upload": "workspace:*",
     "@aonida/database-postgres": "workspace:*",
+    "@aonida/email-smtp": "workspace:*",
     "@aonida/http": "workspace:*"
   },
   "scripts": {
