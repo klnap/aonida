@@ -26,6 +26,8 @@ export interface CompiledField {
   readonly content?: import('./types.js').ContentFieldAccess
   readonly label?: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: string
+  readonly pattern?: string
   readonly admin?: import('./types.js').FieldAdminConfig
   readonly defaultValue?: import('./types.js').JsonValue
   readonly min?: number
@@ -34,6 +36,10 @@ export interface CompiledField {
   readonly maxLength?: number
   readonly minRows?: number
   readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
   readonly options?: readonly { readonly label: LocalizedDashboardText; readonly value: string }[]
   readonly relationTo?: string
   readonly hasMany?: boolean
@@ -305,6 +311,8 @@ function compileField(
     } } : {}),
     ...(field.label !== undefined ? { label: normalizeDashboardText(field.label, `${modelId}.${path}.label`) } : {}),
     ...(field.description !== undefined ? { description: normalizeDashboardText(field.description, `${modelId}.${path}.description`) } : {}),
+    ...(field.placeholder !== undefined ? { placeholder: normalizeDashboardText(field.placeholder, `${modelId}.${path}.placeholder`) } : {}),
+    ...(field.pattern !== undefined ? { pattern: field.pattern } : {}),
     ...(field.admin !== undefined ? { admin: {
       ...structuredClone(field.admin),
       ...(field.admin.conditionDescription === undefined ? {} : { conditionDescription: normalizeDashboardText(field.admin.conditionDescription, `${modelId}.${path}.admin.conditionDescription`) }),
@@ -321,6 +329,10 @@ function compileField(
     ...('maxLength' in field && field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
     ...('minRows' in field && field.minRows !== undefined ? { minRows: field.minRows } : {}),
     ...('maxRows' in field && field.maxRows !== undefined ? { maxRows: field.maxRows } : {}),
+    ...('source' in field && field.source !== undefined ? { source: field.source } : {}),
+    ...('alpha' in field && field.alpha !== undefined ? { alpha: field.alpha } : {}),
+    ...('palette' in field && field.palette !== undefined ? { palette: [...field.palette] } : {}),
+    ...('language' in field && field.language !== undefined ? { language: field.language } : {}),
     ...(isSelectField(field) ? { options: field.options.map(option => ({ ...option, label: normalizeDashboardText(option.label, `${modelId}.${path}.options.${option.value}`) })) } : {}),
     ...(isRelationshipField(field) ? {
       relationTo: field.relationTo,
@@ -382,7 +394,7 @@ function compileModelAdmin(model: Model, fields: readonly CompiledField[]): impo
       if (!field) fail('INVALID_MODEL', `${path}.field references unknown root field "${column.field}".`)
       if (columns.has(column.field)) fail('INVALID_MODEL', `${path}.field duplicates collection column "${column.field}".`)
       columns.add(column.field)
-      if (!['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
+      if (!['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'checkbox', 'select', 'date', 'datetime', 'assetUsage'].includes(field.type) || field.admin?.condition) {
         fail('INVALID_MODEL', `${path}.field must reference an unconditional scalar or asset usage field.`)
       }
       if (column.thumbnail !== undefined) {
@@ -423,7 +435,7 @@ function compileBlockSummary(block: Block, modelId: string, path: string): reado
     if (!field) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" references unknown field "${name}".`)
     if (names.has(name)) fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" repeats field "${name}".`)
     names.add(name)
-    if (field.admin?.condition || !['text', 'textarea', 'number', 'checkbox', 'select'].includes(field.type)) {
+    if (field.admin?.condition || !['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'number', 'checkbox', 'select'].includes(field.type)) {
       fail('INVALID_FIELD', `Block summary "${modelId}.${path}.${block.id}.summary" field "${name}" must be an unconditional scalar.`)
     }
   }

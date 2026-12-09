@@ -931,6 +931,9 @@ export const en = {
       clearDate: 'Clear',
       searchOptions: 'Search options',
       noMatchingOptions: 'No matching options.',
+      generateSlug: 'Generate slug',
+      regenerateSlug: 'Regenerate slug',
+      markdownPreview: 'Preview',
       array: {
         actions: 'Actions',
         pasteNew: 'Paste as new items',

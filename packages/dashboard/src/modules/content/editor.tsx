@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { integrityFieldKey } from './integrity-drawer.js'
 import { LinkFieldControl } from './link-picker.js'
+import { MarkdownPreview } from './markdown-preview.js'
 import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComponentProps, ContextType, ReactNode } from 'react'
 import { Controller, FormProvider, useController, useFieldArray, useForm, useFormContext, useFormState, useWatch } from 'react-hook-form'
@@ -103,6 +104,8 @@ function galleryAttachment(field: DashboardField): DashboardField | undefined {
     child.relationTo && !child.admin?.condition && !child.rendererModule ? child : undefined
 }
 const RichTextFieldEditor = lazy(() => import('./rich-text-editor.js').then(module => ({ default: module.RichTextFieldEditor })))
+const IconFieldControl = lazy(() => import('./icon-field-control.js').then(module => ({ default: module.IconFieldControl })))
+const CodeFieldControl = lazy(() => import('./code-field-control.js').then(module => ({ default: module.CodeFieldControl })))
 
 type EditorTab = { id: string; label: string; description?: string; fields: readonly DashboardField[] }
 const ActiveEditorTab = createContext(true)
@@ -2094,7 +2097,7 @@ function cloneFieldDefault(field: DashboardField, input: unknown): unknown {
 }
 
 function supportsDefaultReset(type: DashboardField['type']): boolean {
-  return type === 'text' || type === 'textarea' || type === 'number' || type === 'date' || type === 'datetime' || type === 'checkbox' || type === 'select'
+  return ['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'code', 'markdown', 'number', 'date', 'datetime', 'checkbox', 'select'].includes(type)
 }
 
 export function CreateDocumentForm(props: {
@@ -2564,7 +2567,42 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
         onCloseFocus={() => setFocused(false)} restoreFieldFocus={restoreFocus} />
     </Suspense> : field.type === 'textarea' ? <Textarea {...a11y} lang={textDirection ? locale : undefined} dir={textDirection}
       rows={field.minRows ?? 4} maxLength={field.maxLength} disabled={disabled} {...register(name)} />
-    : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
+    : field.type === 'icon' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) => <IconFieldControl field={field} disabled={disabled} value={input.value}
+        inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'color' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      const chooseColor = (color: string) => input.onChange(color)
+      const palette = field.palette ?? []
+      return <div className="grid gap-2">
+        {palette.length > 0 ? <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+          {palette.map(color => <Button key={color} type="button" size="icon-sm" variant="outline" disabled={disabled} aria-label={color} aria-pressed={current.toLowerCase() === color.toLowerCase()} onClick={() => chooseColor(color)} className="rounded-full border-2" style={{ backgroundColor: color }} />)}
+        </div> : field.alpha ? <Input {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={field.placeholder ?? '#RRGGBBAA'} onChange={event => input.onChange(event.target.value)} /> :
+          <Input {...a11y} type="color" ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(current) ? current : '#000000'} onChange={event => input.onChange(event.target.value)} />}
+        {palette.length > 0 && <span className="text-xs text-muted-foreground">{current || t('common.actions.blank')}</span>}
+        {!field.required && <Button type="button" size="sm" variant="ghost" disabled={disabled || !current} onClick={() => input.onChange(null)}>{t('editor.fields.clearDate')}</Button>}
+      </div>
+    }} /> : field.type === 'slug' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const sourceName = name.replace(/[^.]+$/, field.source!) as Path<FieldValues>
+      const generate = () => {
+        const source = getValues(sourceName)
+        if (typeof source === 'string') input.onChange(slugify(source))
+      }
+      return <div className="flex flex-wrap items-center gap-2">
+        <Input {...a11y} type="text" placeholder={field.placeholder} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={typeof input.value === 'string' ? input.value : ''} onChange={input.onChange} />
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={generate}>{t(input.value ? 'editor.fields.regenerateSlug' : 'editor.fields.generateSlug')}</Button>
+      </div>
+    }} /> : field.type === 'code' ? <Suspense fallback={<Text size="small" role="status">{t('editor.fields.loadingContent')}</Text>}>
+      <Controller control={control} name={name} render={({ field: input }) => <CodeFieldControl value={input.value} language={field.language} disabled={disabled}
+        inputProps={a11y} inputRef={input.ref} onBlur={input.onBlur} onChange={input.onChange} />} />
+    </Suspense> : field.type === 'markdown' ? <Controller control={control} name={name} render={({ field: input }) => {
+      const current = typeof input.value === 'string' ? input.value : ''
+      return <div className="grid gap-3">
+        <Textarea {...a11y} ref={input.ref} onBlur={input.onBlur} disabled={disabled} value={current} placeholder={field.placeholder} onChange={event => input.onChange(event.target.value)} />
+        <div className="rounded-md border p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">{t('editor.fields.markdownPreview')}</p>
+          {current ? <MarkdownPreview value={current} /> : <Text size="small" className="text-muted-foreground">{t('common.actions.blank')}</Text>}</div>
+      </div>
+    }} /> : field.type === 'select' ? <Controller control={control} name={name} render={({ field: input }) => {
       const options = field.options ?? []
       const current = options.find(option => option.value === input.value) ?? null
       return <div className="flex min-w-0 items-center gap-2">
@@ -2604,7 +2642,7 @@ function FieldControl({ field, disabled, modelId, client, locale, localeMetadata
       </div>
     }} /> : field.type === 'json' || field.type === 'mediaFraming' ? <JsonEditor name={name} disabled={disabled} inputProps={a11y} />
     : <Input {...a11y} lang={field.type === 'text' && textDirection ? locale : undefined} dir={field.type === 'text' ? textDirection : undefined}
-      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+      placeholder={field.placeholder} type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'email' ? 'email' : field.type === 'telephone' ? 'tel' : field.type === 'url' ? 'url' : 'text'}
       step={field.type === 'number' ? 'any' : undefined} inputMode={field.type === 'number' ? 'decimal' : undefined}
       disabled={disabled} min={field.min} max={field.max} maxLength={field.maxLength}
       {...register(name, field.type === 'number' ? { setValueAs: value => value === '' ? null : Number(value) } : {})} />)
@@ -3262,6 +3300,7 @@ function humanize(value: string): string {
   return leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase())
 }
 function toLocalDateTime(value: string): string { const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16) }
+function slugify(value: string): string { return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }
 function validationPath(error: unknown, root: string): string | undefined {
   const raw = error instanceof DashboardRequestError ? error.validation?.path : undefined
   if (!raw) return undefined

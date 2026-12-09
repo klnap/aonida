@@ -136,8 +136,24 @@ export function validateValue(field: CompiledField, value: unknown, path: string
       if (typeof value !== 'string') throw invalid(path, 'expected a string', { reason: 'expectedText' })
       if (field.minLength !== undefined && value.length < field.minLength) throw invalid(path, `must have at least ${field.minLength} characters`, { reason: 'minLength', limit: field.minLength })
       if (field.maxLength !== undefined && value.length > field.maxLength) throw invalid(path, `must have at most ${field.maxLength} characters`, { reason: 'maxLength', limit: field.maxLength })
+      if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) throw invalid(path, 'value does not match the configured pattern', { reason: 'invalid' })
       if (field.type === 'link' && value !== '' && !isSafeRichTextUrl(value)) throw invalid(path, 'link must be a safe URL or a supported content reference', { reason: 'invalidLink' })
       if (field.type === 'select' && !field.options?.some(option => option.value === value)) throw invalid(path, 'value is not a configured select option', { reason: 'invalidOption' })
+      if (field.type === 'email' && value !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid(path, 'expected a valid email address', { reason: 'invalid' })
+      if (field.type === 'telephone' && value !== '' && (!/^[+\d().\-\s]+$/.test(value) || value.replace(/\D/g, '').length < 3)) throw invalid(path, 'expected a valid telephone number', { reason: 'invalid' })
+      if (field.type === 'url' && value !== '') {
+        try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() }
+        catch { throw invalid(path, 'expected an absolute HTTP or HTTPS URL', { reason: 'invalid' }) }
+      }
+      if (field.type === 'slug' && value !== '' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw invalid(path, 'expected a lowercase slug using letters, numbers, and hyphens', { reason: 'invalid' })
+      if (field.type === 'color') {
+        const pattern = field.alpha ? /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i : /^#(?:[\da-f]{3}|[\da-f]{6})$/i
+        if (!pattern.test(value) || field.palette && !field.palette.some(color => color.toLowerCase() === value.toLowerCase())) throw invalid(path, 'color is not supported by this field', { reason: 'invalid' })
+      }
+      if (field.type === 'icon' && value !== '' && !/^Icon[A-Z][A-Za-z0-9]*$/.test(value)) throw invalid(path, 'expected a registered icon name', { reason: 'invalid' })
+      if (field.type === 'code' && field.language === 'json' && value !== '') {
+        try { JSON.parse(value) } catch { throw invalid(path, 'expected valid JSON source', { reason: 'invalid' }) }
+      }
       break
     case 'number':
       if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(path, 'expected a finite number', { reason: 'expectedNumber' })

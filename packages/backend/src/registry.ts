@@ -206,7 +206,8 @@ export function validateModuleContributions(modules: readonly Module[], models: 
 
 export function registerBuiltinFields(registry: FieldRegistry): void {
   for (const [type, dataType] of [
-    ['text', 'string'], ['textarea', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
+    ['text', 'string'], ['textarea', 'string'], ['email', 'string'], ['telephone', 'string'], ['url', 'string'], ['slug', 'string'],
+    ['color', 'string'], ['icon', 'string'], ['code', 'string'], ['markdown', 'string'], ['link', 'string'], ['number', 'number'], ['checkbox', 'boolean'],
     ['select', 'string'], ['date', 'date'], ['datetime', 'datetime'], ['json', 'json'], ['mediaFraming', 'json'], ['assetUsage', 'json'], ['richText', 'richText'],
     ['group', 'group'], ['array', 'array'], ['blocks', 'blocks'], ['relationship', 'relationship'],
   ] as const) registry.register({ type, dataType }, 'core')
@@ -238,6 +239,11 @@ function validateFields(model: Model, fields: FieldRegistry): void {
     if (names.has(field.name)) fail('DUPLICATE_FIELD', `Field "${field.name}" is declared more than once on model "${model.id}".`)
     names.add(field.name)
   }
+  const rootFields = new Map(model.fields.map(field => [field.name, field]))
+  for (const field of model.fields) if (field.type === 'slug') {
+    const source = rootFields.get(field.source)
+    if (!source || fields.get(source.type)?.dataType !== 'string') fail('INVALID_FIELD', `Slug source "${field.source}" must be a sibling string field on model "${model.id}".`)
+  }
   const modelPath = `model "${model.id}"`
   const tabs = isObject(model.admin) && Array.isArray(model.admin.tabs) ? model.admin.tabs : undefined
   if (!tabs?.length) {
@@ -267,6 +273,11 @@ function validateNestedFields(nested: readonly Field[], modelId: string, path: s
     names.add(child.name)
   }
   validateFieldSections(nested, path)
+  const siblings = new Map(nested.map(field => [field.name, field]))
+  for (const field of nested) if (field.type === 'slug') {
+    const source = siblings.get(field.source)
+    if (!source || registry.get(source.type)?.dataType !== 'string') fail('INVALID_FIELD', `Slug source "${field.source}" must be a sibling string field at "${path}.${field.name}".`)
+  }
 }
 
 function validateFieldSections(fields: readonly Field[], path: string): void {
@@ -327,10 +338,12 @@ function validateBlock(block: Block, path: string, active: Set<object>, fields: 
 }
 
 function validateFieldConfiguration(field: Field, definition: FieldTypeDefinition, path: string): void {
-  const baseKeys = ['name', 'type', 'label', 'description', 'required', 'localized', 'defaultValue', 'unique', 'trackChanges', 'content', 'admin']
+  const baseKeys = ['name', 'type', 'label', 'description', 'placeholder', 'pattern', 'required', 'localized', 'defaultValue', 'unique', 'trackChanges', 'content', 'admin']
   const specificKeys: Readonly<Record<string, readonly string[]>> = {
     text: ['minLength', 'maxLength'],
     textarea: ['minLength', 'maxLength', 'minRows', 'maxRows'],
+    email: ['minLength', 'maxLength'], telephone: ['minLength', 'maxLength'], url: ['minLength', 'maxLength'],
+    slug: ['source', 'minLength', 'maxLength'], color: ['alpha', 'palette'], code: ['language'],
     number: ['min', 'max'],
     select: ['options'],
     group: ['fields'],
@@ -344,6 +357,12 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
   for (const key of Object.keys(field)) if (!allowed.has(key) && !definition.allowedProperties?.includes(key)) fail('INVALID_FIELD', `Property "${key}" is not valid for field type "${field.type}" at "${path}.${field.name}".`)
   if (field.label !== undefined) validateDashboardText(field.label, `${path}.${field.name}.label`)
   if (field.description !== undefined) validateDashboardText(field.description, `${path}.${field.name}.description`)
+  if (field.placeholder !== undefined) validateDashboardText(field.placeholder, `${path}.${field.name}.placeholder`)
+  if (field.pattern !== undefined) {
+    if (definition.dataType !== 'string') fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" is only supported for string fields.`)
+    if (typeof field.pattern !== 'string' || field.pattern.length > 256) fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" must be a string of at most 256 characters.`)
+    try { new RegExp(field.pattern) } catch { fail('INVALID_FIELD', `Pattern at "${path}.${field.name}" is not a valid regular expression.`) }
+  }
   if (field.admin !== undefined) validateFieldAdmin(field.admin, `${path}.${field.name}.admin`)
   for (const key of ['required', 'localized', 'unique'] as const) if (field[key] !== undefined && typeof field[key] !== 'boolean') fail('INVALID_FIELD', `${key} at "${path}.${field.name}" must be a boolean.`)
   if (field.unique && ['group', 'array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `unique is not supported on structural field "${path}.${field.name}".`)
@@ -365,6 +384,13 @@ function validateFieldConfiguration(field: Field, definition: FieldTypeDefinitio
     }
   }
   if (field.defaultValue !== undefined && ['array', 'blocks'].includes(field.type)) fail('INVALID_FIELD', `defaultValue is not supported for ${field.type} field "${path}.${field.name}" until the Operations Engine can assign stable item identities.`)
+  if (field.type === 'slug' && (typeof field.source !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(field.source) || field.source === field.name)) fail('INVALID_FIELD', `Slug source at "${path}.${field.name}" must name a different sibling field.`)
+  if (field.type === 'color') {
+    if (field.alpha !== undefined && typeof field.alpha !== 'boolean') fail('INVALID_FIELD', `Color alpha at "${path}.${field.name}" must be a boolean.`)
+    const colorPattern = field.alpha ? /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i : /^#(?:[\da-f]{3}|[\da-f]{6})$/i
+    if (field.palette !== undefined && (!Array.isArray(field.palette) || field.palette.length === 0 || field.palette.some(value => typeof value !== 'string' || !colorPattern.test(value)) || new Set(field.palette).size !== field.palette.length)) fail('INVALID_FIELD', `Color palette at "${path}.${field.name}" must contain unique supported hex colors.`)
+  }
+  if (field.type === 'code' && field.language !== undefined && !['javascript', 'json', 'text'].includes(field.language)) fail('INVALID_FIELD', `Code language at "${path}.${field.name}" is unsupported.`)
   const minimum = 'min' in field ? field.min : 'minLength' in field ? field.minLength : 'minRows' in field ? field.minRows : undefined
   const maximum = 'max' in field ? field.max : 'maxLength' in field ? field.maxLength : 'maxRows' in field ? field.maxRows : undefined
   const numericLimit = field.type === 'number'
@@ -497,6 +523,7 @@ function cloneField(field: Field): Field {
   if (isGroupField(field) || isArrayField(field)) return { ...field, ...contentProperty, ...adminProperty, fields: field.fields.map(cloneField) }
   if (isBlocksField(field)) return { ...field, ...contentProperty, ...adminProperty, blocks: field.blocks.map(block => typeof block === 'string' ? block : cloneBlock(block)) }
   if (isSelectField(field)) return { ...field, ...contentProperty, ...adminProperty, options: field.options.map(option => ({ ...option })) }
+  if (field.type === 'color') return { ...field, ...contentProperty, ...adminProperty, ...(field.palette ? { palette: [...field.palette] } : {}) }
   return { ...field, ...contentProperty, ...adminProperty }
 }
 

@@ -51,7 +51,7 @@ export type { ContentSearchInput, ContentSearchResult, ContentSearchHit, ModelSe
 export { searchFilename } from './search.js'
 
 export { validateValue as validateContentFieldValue } from './operations/validation.js'
-export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, Collection, CollectionColumnConfig, Config, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, UploadOptions } from './types.js'
+export type { AdminTabConfig, AssetUsageField, Block, BlockIcon, CodeField, ColorField, Collection, CollectionColumnConfig, Config, EmailField, Field, FieldAdminConfig, FieldTypeDefinition, FieldValueValidationContext, IconField, JsonValue, LifecycleOperation, LocalizationMode, LocaleMetadata, MarkdownField, ModelAdminConfig, PublicationCompleteness, LogicalDataType, MediaAPI, MediaReconcileReport, MediaUploadInput, MediaFramingField, Model, ModelExtension, Module, OperationHook, OperationHookContext, OperationHookRegistration, OperationName, PublicContentChange, PublicContentChangeHook, QualityFinding, QualityRule, QualityRuleContext, RichTextFeatureDefinition, RichTextField, SearchableFieldContribution, SelectOption, Singleton, SlugField, TelephoneField, URLField, UploadOptions } from './types.js'
 export type { FieldIssue, FieldValidation, OperationErrorOptions, OperationErrorReason, OperationMessage, OperationParameter, OperationParameters } from './errors.js'
 export { OperationError } from './errors.js'
 /** @deprecated Use OperationError. */
@@ -286,6 +286,7 @@ function copyField(field: Field): Field {
   if (isGroupField(field) || isArrayField(field)) return { ...field, ...adminProperty, fields: field.fields.map(copyField) }
   if (isBlocksField(field)) return { ...field, ...adminProperty, blocks: field.blocks.map(block => typeof block === 'string' ? block : ({ ...block, ...(block.summary ? { summary: [...block.summary] } : {}), fields: block.fields.map(copyField) })) }
   if (isSelectField(field)) return { ...field, ...adminProperty, options: field.options.map(option => ({ ...option })) }
+  if (field.type === 'color') return { ...field, ...adminProperty, ...(field.palette ? { palette: [...field.palette] } : {}) }
   return { ...field, ...adminProperty }
 }
 

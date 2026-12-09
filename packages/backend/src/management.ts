@@ -195,6 +195,8 @@ export interface ManagementFieldSchema {
   readonly dataType: LogicalDataType
   readonly label?: ManagementText
   readonly description?: ManagementText
+  readonly placeholder?: string
+  readonly pattern?: string
   readonly localized: boolean
   readonly required: boolean
   readonly unique: boolean
@@ -204,6 +206,10 @@ export interface ManagementFieldSchema {
   readonly maxLength?: number
   readonly minRows?: number
   readonly maxRows?: number
+  readonly source?: string
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+  readonly language?: 'javascript' | 'json' | 'text'
   readonly options?: readonly { readonly value: string; readonly label: ManagementText }[]
   readonly relationTo?: string
   readonly cardinality?: 'one' | 'many'
@@ -679,6 +685,8 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     dataType: field.dataType,
     ...(field.label === undefined ? {} : { label: field.label }),
     ...(field.description === undefined ? {} : { description: field.description }),
+    ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+    ...(field.pattern === undefined ? {} : { pattern: field.pattern }),
     localized: field.localized,
     required: field.required,
     unique: field.unique,
@@ -688,6 +696,10 @@ function managementField(field: CompiledField): ManagementFieldSchema {
     ...(field.maxLength === undefined ? {} : { maxLength: field.maxLength }),
     ...(field.minRows === undefined ? {} : { minRows: field.minRows }),
     ...(field.maxRows === undefined ? {} : { maxRows: field.maxRows }),
+    ...(field.source === undefined ? {} : { source: field.source }),
+    ...(field.alpha === undefined ? {} : { alpha: field.alpha }),
+    ...(field.palette === undefined ? {} : { palette: [...field.palette] }),
+    ...(field.language === undefined ? {} : { language: field.language }),
     ...(field.options ? { options: field.options.map(option => ({ value: option.value, label: option.label })) } : {}),
     ...(field.relationTo ? { relationTo: field.relationTo, cardinality: field.hasMany ? 'many' : 'one' } : {}),
     ...(field.richTextFeatures ? { richTextFeatures: [...field.richTextFeatures] } : {}),

@@ -37,6 +37,8 @@ export interface AdminTabConfig {
   readonly id: string
   readonly label: LocalizedDashboardText
   readonly description?: LocalizedDashboardText
+  readonly placeholder?: LocalizedDashboardText
+  readonly pattern?: string
   readonly fields: readonly string[]
 }
 
@@ -92,6 +94,22 @@ export interface TextField extends FieldBase<'text' | 'textarea'> {
   readonly minRows?: number
   readonly maxRows?: number
 }
+
+export interface EmailField extends FieldBase<'email'> { readonly minLength?: number; readonly maxLength?: number }
+export interface TelephoneField extends FieldBase<'telephone'> { readonly minLength?: number; readonly maxLength?: number }
+export interface URLField extends FieldBase<'url'> { readonly minLength?: number; readonly maxLength?: number }
+export interface SlugField extends FieldBase<'slug'> {
+  readonly source: string
+  readonly minLength?: number
+  readonly maxLength?: number
+}
+export interface ColorField extends FieldBase<'color'> {
+  readonly alpha?: boolean
+  readonly palette?: readonly string[]
+}
+export interface IconField extends FieldBase<'icon'> {}
+export interface CodeField extends FieldBase<'code'> { readonly language?: 'javascript' | 'json' | 'text' }
+export interface MarkdownField extends FieldBase<'markdown'> {}
 
 export interface NumberField extends FieldBase<'number'> {
   readonly min?: number
@@ -170,6 +188,14 @@ export interface CustomField extends FieldBase {
 
 export type Field =
   | TextField
+  | EmailField
+  | TelephoneField
+  | URLField
+  | SlugField
+  | ColorField
+  | IconField
+  | CodeField
+  | MarkdownField
   | NumberField
   | CheckboxField
   | SelectField

@@ -19,7 +19,7 @@ export function readNumericCollectionFilter(raw: string, field: DashboardField) 
 
 export function canFilterCollectionField(field: DashboardField): boolean {
   return !field.admin?.condition && !field.hasMany && field.trackChanges !== false &&
-    (['text', 'textarea', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
+    (['text', 'textarea', 'email', 'telephone', 'url', 'slug', 'color', 'icon', 'checkbox', 'number', 'date', 'datetime'].includes(field.type) ||
       field.type === 'select' && Boolean(field.options?.length))
 }
 
@@ -56,7 +56,7 @@ export function supportsTrash(model: Pick<DashboardModel, 'singleton' | 'upload'
 
 export function replaceableText(field: DashboardField): boolean {
   return !field.admin?.condition && !field.unique && !field.hasMany && field.trackChanges !== false &&
-    ['text', 'textarea', 'richText'].includes(field.type) &&
+    ['text', 'textarea', 'email', 'telephone', 'url', 'markdown', 'richText'].includes(field.type) &&
     !/slug|url|password|secret|token|^(id|code)$|(?:external|technical|reference).*id$/i.test(field.name)
 }
 
