@@ -7,6 +7,8 @@ export interface UploadTransport {
   readonly storage: string
   /** Provider upload protocol spoken by this transfer endpoint. */
   readonly protocol: string
+  /** HMAC secret shared only with the configured Worker deployment. Keep server-side. */
+  readonly secret: string
   /** Additional conservative transfer cap, bounded by the upload collection's own limit. */
   readonly maxSizeBytes?: number
 }
@@ -21,6 +23,7 @@ export interface UploadTransfer {
   readonly contentType: string
   readonly size: number
   readonly expiresAt: string
+  readonly protocolVersion: number
 }
 
 /** Metadata the transport may use for the provider request, read from the persisted CMS intent. */

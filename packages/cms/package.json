@@ -34,6 +34,10 @@
       "types": "./dist/media.d.ts",
       "import": "./dist/media.js"
     },
+    "./media/upload-protocol": {
+      "types": "./dist/media/upload-protocol.d.ts",
+      "import": "./dist/media/upload-protocol.js"
+    },
     "./media/react": {
       "types": "./dist/media/react.d.ts",
       "import": "./dist/media/react.js"

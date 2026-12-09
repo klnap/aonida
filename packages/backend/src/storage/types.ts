@@ -47,6 +47,8 @@ export interface StorageObjectBody extends StorageObjectMetadata {
 export interface StorageAdapter {
   readonly id: string
   readonly capabilities: StorageCapabilities
+  /** Provider coordinates needed to bind an explicit direct-upload ticket. Never returned to the browser. */
+  readonly directUploadContext?: Readonly<Record<string, string>>
   /** True only when deployment explicitly guarantees this provider uses durable storage. */
   readonly durable?: boolean
   put(input: StoragePutInput): Promise<StorageObjectMetadata>

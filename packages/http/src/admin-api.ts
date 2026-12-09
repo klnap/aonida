@@ -1509,39 +1509,45 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['model', 'filename', 'contentType', 'size'])
       if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size)) throw new OperationError('INVALID_OPERATION', 'The upload size is invalid.', { errorReason: 'uploadTooLarge' })
+      const principal = principals.getStore()
+      if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required.')
       context.header('Cache-Control', 'private, no-store')
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
-        contentType: requiredString(body.contentType, 'contentType'), size: body.size }), 201)
+        contentType: requiredString(body.contentType, 'contentType'), size: body.size, subject: principal.id, origin: options.origin ?? '' }), 201)
     } catch (error) { return handleError(context, error) }
   })
 
   app.post('/api/admin/media/upload-intents/:model/:id/cancel', async context => {
     try {
-      const ticket = uploadTicket(context.req.header('authorization'))
+      const body = await readObjectBody(context.req.raw)
+      assertKeys(body, ['ticket'])
+      const ticket = requiredString(body.ticket, 'ticket')
       await runtime.media.cancelUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
       context.header('Cache-Control', 'private, no-store')
       return context.json({ ok: true })
     } catch (error) { return handleError(context, error) }
   })
 
-  // These two narrow routes accept only a short-lived, single-intent upload capability.
-  // They do not authenticate a CMS principal or grant access to any other API.
-  app.post('/api/media/upload-intents/:model/:id/authorize', async context => {
+  // The Worker can claim one signed intent once; it never completes or registers assets.
+  app.post('/api/media/upload-intents/:model/:id/claim', async context => {
     try {
       const ticket = uploadTicket(context.req.header('authorization'))
       context.header('Cache-Control', 'no-store')
-      return context.json(await runtime.media.authorizeUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket }))
+      await runtime.media.claimUploadTransfer({ model: context.req.param('model'), id: context.req.param('id'), ticket })
+      return context.json({ status: 'claimed', protocolVersion: 1 }, 201)
     } catch (error) { return handleError(context, error) }
   })
 
-  app.post('/api/media/upload-intents/:model/:id/complete', async context => {
+  app.post('/api/admin/media/upload-intents/:model/:id/finalize', async context => {
     try {
-      const ticket = uploadTicket(context.req.header('authorization'))
       const body = await readObjectBody(context.req.raw)
-      assertKeys(body, ['objectKey'])
-      if (body.objectKey !== undefined && typeof body.objectKey !== 'string') throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+      assertKeys(body, ['ticket', 'receipt'])
+      const ticket = requiredString(body.ticket, 'ticket')
+      const receipt = requiredString(body.receipt, 'receipt')
       const modelId = context.req.param('model'), id = context.req.param('id')
-      await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, ...(body.objectKey === undefined ? {} : { objectKey: body.objectKey as string }) })
+      const principal = principals.getStore()
+      if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required.')
+      await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, receipt, subject: principal.id })
       const model = models.get(modelId)
       if (!model) return errorResponse(context, 404, 'MODEL_NOT_FOUND', 'Upload collection does not exist.')
       context.header('Cache-Control', 'no-store')
@@ -2522,7 +2528,7 @@ function hasSetupCredential(request: Request, expected: string): boolean {
 }
 
 function uploadTicket(authorization: string | undefined): string {
-  const match = authorization && /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization)
+  const match = authorization && /^Bearer ([A-Za-z0-9._-]{1,8192})$/.exec(authorization)
   if (!match) throw new OperationError('INVALID_OPERATION', 'A valid upload ticket is required.', { errorReason: 'mediaUploadIntentUnavailable' })
   return match[1]!
 }

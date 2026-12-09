@@ -1,111 +1,100 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { signSanityUploadTicket, verifySanityUploadReceipt } from '@aonida/cms/media/upload-protocol'
 import worker from '../src/index.js'
 import { network } from './network.js'
 
-const model = 'assets'
-const id = 'doc_01ar8z5nr9rdqag8m75zcdr001'
-const ticket = 'A'.repeat(43)
-const origin = 'https://dashboard.test'
+const secret = 'worker-test-secret-with-at-least-thirty-two-bytes'
 const cmsBase = 'https://cms.test'
-const providerURL = 'https://testproject.api.sanity.io/v2024-06-24/assets/images/test'
+const workerURL = 'https://worker.test/sanity-storage/upload'
+const sanityURL = 'https://testproject.api.sanity.io/v2026-01-01/assets/images/test'
 const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
 
-describe('Cloudflare Worker upload transport on workerd', () => {
-  it('streams to the configured Sanity endpoint and finalizes only through the CMS intent', async () => {
+describe('reference Cloudflare upload Worker adaptation', () => {
+  beforeEach(() => network.resetHandlers())
+  it('claims once, streams to the bound Sanity destination, and signs a canonical receipt', async () => {
+    const { token } = await ticket()
     let uploaded: Uint8Array | undefined
-    let completion: Record<string, unknown> | undefined
+    let claimCount = 0
     network.use(
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/authorize`, ({ request }) => {
-      expect(request.headers.get('authorization')).toBe(`Bearer ${ticket}`)
-        return HttpResponse.json(intent())
+      http.post(`${cmsBase}/api/media/upload-intents/assets/doc_01ar8z5nr9rdqag8m75zcdr001/claim`, ({ request }) => {
+        claimCount++
+        expect(request.headers.get('authorization')).toBe(`Bearer ${token}`)
+        return HttpResponse.json({ status: 'claimed', protocolVersion: 1 }, { status: 201 })
       }),
-      http.post(providerURL, async ({ request }) => {
+      http.post(sanityURL, async ({ request }) => {
         expect(request.headers.get('authorization')).toBe('Bearer test-only-token-not-a-credential')
-        expect(request.headers.get('content-type')).toBe('image/png')
-        expect(request.headers.get('content-length')).toBe(String(bytes.byteLength))
+        expect(new URL(request.url).searchParams.get('filename')).toBe('photo.png')
         uploaded = new Uint8Array(await request.arrayBuffer())
-        return HttpResponse.json({ document: { _id: 'image-abcd1234-2x2-png', size: bytes.byteLength, mimeType: 'image/png', originalFilename: 'photo.png' } })
-      }),
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/complete`, async ({ request }) => {
-        expect(request.headers.get('authorization')).toBe(`Bearer ${ticket}`)
-        completion = await request.json() as Record<string, unknown>
-        return HttpResponse.json({ document: { id, createdAt: '2026-12-09T10:00:00.000Z', updatedAt: '2026-12-09T10:00:00.000Z' }, translations: [] })
+        const hash = 'abcd1234'
+        return HttpResponse.json({ document: { _id: `image-${hash}-2x2-png`, _type: 'sanity.imageAsset', assetId: hash,
+          url: `https://cdn.sanity.io/images/testproject/test/${hash}-2x2.png`, size: bytes.byteLength } })
       }),
     )
-    const response = await invoke({ origin, bytes })
+    const response = await invoke({ ticket: token, bytes })
     expect(response.status).toBe(200)
-    expect(response.headers.get('access-control-allow-origin')).toBe(origin)
     expect(uploaded).toEqual(bytes)
-    expect(completion).toEqual({ objectKey: 'image-abcd1234-2x2-png' })
-    const result = await response.json() as { document: { id: string } }
-    expect(result.document.id).toBe(id)
-    expect(JSON.stringify(result)).not.toContain('test-only-token')
+    expect(claimCount).toBe(1)
+    const body = await response.json() as { receipt: string }
+    const receipt = await verifySanityUploadReceipt(body.receipt, secret, { audience: workerURL })
+    expect(receipt.assetId).toBe('image-abcd1234-2x2-png')
+    expect(receipt.size).toBe(bytes.byteLength)
   })
 
-  it('rejects unauthorized origins and request sizes before contacting either service', async () => {
+  it('rejects a size mismatch before claiming or contacting Sanity', async () => {
+    const { token } = await ticket()
     let calls = 0
     network.use(http.post('*', () => { calls++; return HttpResponse.json({}) }))
-    const forbidden = await invoke({ origin: 'https://attacker.invalid', bytes })
-    expect(forbidden.status).toBe(403)
-    const oversized = await invoke({ origin, bytes, declaredSize: 90_000_001 })
-    expect(oversized.status).toBe(413)
+    const response = await invoke({ ticket: token, bytes, declaredSize: bytes.byteLength + 1 })
+    expect(response.status).toBe(400)
     expect(calls).toBe(0)
   })
 
-  it('does not claim completion when provider upload fails', async () => {
-    let completionCalls = 0
+  it('never sends bytes when the durable CMS claim is rejected', async () => {
+    const { token } = await ticket()
+    let providerCalls = 0
     network.use(
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/authorize`, () => HttpResponse.json(intent())),
-      http.post(providerURL, () => new HttpResponse(null, { status: 429 })),
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/complete`, () => { completionCalls++; return HttpResponse.json({}) }),
+      http.post(`${cmsBase}/api/media/upload-intents/assets/doc_01ar8z5nr9rdqag8m75zcdr001/claim`, () => new HttpResponse(null, { status: 409 })),
+      http.post('*', () => { providerCalls++; return HttpResponse.json({}) }),
     )
-    const response = await invoke({ origin, bytes })
-    expect(response.status).toBe(502)
-    expect((await response.json() as { error: { code: string } }).error.code).toBe('PROVIDER_TRANSFER_FAILED')
-    expect(completionCalls).toBe(0)
+    const response = await invoke({ ticket: token, bytes })
+    expect(response.status).toBe(409)
+    expect(providerCalls).toBe(0)
   })
 
-  it('returns a recoverable finalization state without exposing provider identities', async () => {
-    let finalizationCalls = 0
+  it('rejects non-canonical provider asset identities and does not issue a receipt', async () => {
+    const { token } = await ticket()
     network.use(
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/authorize`, () => HttpResponse.json(intent())),
-      http.post(providerURL, () => HttpResponse.json({ document: { _id: 'image-abcd1234-2x2-png', size: bytes.byteLength, mimeType: 'image/png', originalFilename: 'photo.png' } })),
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/complete`, () => { finalizationCalls++; return new HttpResponse(null, { status: 503 }) }),
+      http.post(`${cmsBase}/api/media/upload-intents/assets/doc_01ar8z5nr9rdqag8m75zcdr001/claim`, () => HttpResponse.json({ status: 'claimed', protocolVersion: 1 }, { status: 201 })),
+      http.post(sanityURL, async ({ request }) => {
+        await request.arrayBuffer()
+        return HttpResponse.json({ document: { _id: 'image-unrelated-2x2-png', _type: 'sanity.imageAsset', assetId: 'other',
+          url: 'https://cdn.sanity.io/images/other/project/other.png', size: bytes.byteLength } })
+      }),
     )
-    const response = await invoke({ origin, bytes })
-    expect(response.status).toBe(502)
-    const body = await response.text()
-    expect(body).toContain('UPLOAD_FINALIZATION_PENDING')
-    expect(body).not.toContain('image-abcd1234-2x2-png')
-    expect(finalizationCalls).toBe(3, 'transient CMS failures get bounded idempotent finalization retries')
-  })
-
-  it('accepts provider-detected MIME when the authorized browser MIME is generic', async () => {
-    const fileURL = 'https://testproject.api.sanity.io/v2024-06-24/assets/files/test?filename=photo.png'
-    network.use(
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/authorize`, () => HttpResponse.json({ ...intent(), contentType: 'application/octet-stream' })),
-      http.post(fileURL, () => HttpResponse.json({ document: { _id: 'file-abcd1234-png', size: bytes.byteLength, mimeType: 'image/png', originalFilename: 'photo.png' } })),
-      http.post(`${cmsBase}/api/media/upload-intents/${model}/${id}/complete`, () => HttpResponse.json({ document: { id }, translations: [] })),
-    )
-    const response = await invoke({ origin, bytes })
-    expect(response.status).toBe(200)
+    const response = await invoke({ ticket: token, bytes })
+    expect(response.status, await response.clone().text()).toBe(502)
+    expect(await response.text()).not.toContain('receipt')
   })
 })
 
-function intent() {
-  return { model, id, storage: 'sanity', filename: 'photo.png', contentType: 'image/png', size: bytes.byteLength,
-    expiresAt: new Date(Date.now() + 60_000).toISOString() }
+async function ticket() {
+  const now = Date.now()
+  return signSanityUploadTicket({ audience: workerURL,
+    claimEndpoint: `${cmsBase}/api/media/upload-intents/assets/doc_01ar8z5nr9rdqag8m75zcdr001/claim`,
+    collection: 'assets', dataset: 'test', expiresAt: now + 60_000, filename: 'photo.png', issuedAt: now,
+    maxSize: 1_000_000, mimeType: 'image/png', nonce: '0123456789abcdef', operation: 'create',
+    projectId: 'testproject', size: bytes.byteLength, subject: 'user:fixture', version: 1 }, secret)
 }
 
-async function invoke(input: { origin?: string; bytes: Uint8Array; declaredSize?: number }): Promise<Response> {
-  const headers = new Headers({ authorization: `Bearer ${ticket}`, 'content-type': 'image/png', 'content-length': String(input.declaredSize ?? input.bytes.byteLength) })
-  if (input.origin) headers.set('origin', input.origin)
-  const request = new Request(`https://worker.test/upload/${model}/${id}`, { method: 'POST', headers, body: input.bytes })
+async function invoke(input: { ticket: string; bytes: Uint8Array; declaredSize?: number }) {
+  const request = new Request(workerURL, { method: 'POST', headers: {
+    authorization: `Bearer ${input.ticket}`, 'content-type': 'image/png', 'content-length': String(input.declaredSize ?? input.bytes.byteLength),
+  }, body: input.bytes })
   const context = createExecutionContext()
-  const response = await worker.fetch(request, env as unknown as import('../src/index.js').Env, context)
+  const response = await worker.fetch(request, { ...env, SANITY_UPLOAD_SECRET: secret } as typeof env, context)
   await waitOnExecutionContext(context)
   return response
 }

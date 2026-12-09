@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { createCMS, type StorageObjectBody, type StorageObjectMetadata, type StorageProvider } from '@aonida/cms'
+import { createServerMediaProcessor } from '@aonida/cms/media/server-processing'
+import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
 import { postgres } from '@aonida/database-postgres'
+import { createAdminAPI } from '@aonida/http'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
+import cloudflareUploadWorker from '@aonida/cloudflare-upload'
+import { signSanityUploadReceipt, verifySanityUploadTicket } from '@aonida/cms/media/upload-protocol'
+
+const uploadSecret = 'local-worker-integration-secret-with-32-bytes-minimum'
 
 await withIsolatedFixture(async ({ url }) => {
   const provider = memoryProvider()
@@ -12,7 +20,7 @@ await withIsolatedFixture(async ({ url }) => {
     database: postgres({ url }),
     storage: [provider],
     defaultStorage: provider.id,
-    uploadTransport: { id: 'cloudflare', endpoint: 'http://127.0.0.1:8787', storage: provider.id, protocol: 'sanity-assets-v1', maxSizeBytes: 90_000_000 },
+    uploadTransport: { id: 'cloudflare', endpoint: 'http://127.0.0.1:8787', storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
   }
   let cms = await createCMS(cmsConfig)
   const png = fixturePng()
@@ -21,35 +29,36 @@ await withIsolatedFixture(async ({ url }) => {
   try {
     await assert.rejects(createCMS({ ...cmsConfig, uploadTransport: { ...cmsConfig.uploadTransport, protocol: 'unsupported-provider-protocol' } }))
     await assert.rejects(createCMS({ ...cmsConfig, uploadTransport: { ...cmsConfig.uploadTransport, maxSizeBytes: 90_000_001 } }))
-    const transfer = await cms.media.createUploadTransfer({ model: 'assets', filename: 'transport-check.png', contentType: 'image/png', size: png.byteLength })
+    const transfer = await cms.media.createUploadTransfer({ model: 'assets', filename: 'transport-check.png', contentType: 'image/png', size: png.byteLength, subject: 'fixture-actor', origin: 'https://cms.test' })
     identity = { model: transfer.model, id: transfer.id }
-    assert.match(transfer.ticket, /^[A-Za-z0-9_-]{43}$/)
+    assert(transfer.ticket.length > 43)
     assert.equal(new URL(transfer.endpoint).origin, 'http://127.0.0.1:8787')
     assert.equal(transfer.size, png.byteLength)
     assert(Date.parse(transfer.expiresAt) > Date.now())
-    await assert.rejects(cms.media.authorizeUploadTransfer({ ...identity, ticket: 'A'.repeat(43) }))
-    const authorized = await cms.media.authorizeUploadTransfer({ ...identity, ticket: transfer.ticket })
-    assert.deepEqual(authorized, {
-      ...identity, storage: provider.id, filename: 'transport-check.png', contentType: 'image/png', size: png.byteLength, expiresAt: transfer.expiresAt,
-    })
+    await assert.rejects(cms.media.claimUploadTransfer({ ...identity, ticket: 'A'.repeat(43) }))
+    await cms.media.claimUploadTransfer({ ...identity, ticket: transfer.ticket })
+    await assert.rejects(cms.media.claimUploadTransfer({ ...identity, ticket: transfer.ticket }), 'claim is one-time')
     objectKey = `image-${crypto.randomUUID().replaceAll('-', '')}-2x2-png`
     provider.seed(objectKey, png, 'image/png', transfer.filename)
-    await assert.rejects(cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, objectKey: 'file-unrelated-pdf' }))
-    const complete = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, objectKey })
+    const claims = await verifySanityUploadTicket(transfer.ticket, uploadSecret, { audience: transfer.endpoint })
+    const receipt = (await signSanityUploadReceipt({ assetId: objectKey, audience: claims.audience, dataset: claims.dataset, filename: claims.filename,
+      issuedAt: Date.now(), mimeType: claims.mimeType, nonce: claims.nonce, projectId: claims.projectId, size: png.byteLength, version: claims.version }, uploadSecret)).token
+    await assert.rejects(cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt: 'invalid-receipt', subject: 'fixture-actor' }))
+    const complete = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt, subject: 'fixture-actor' })
     assert.equal(complete.document.id, identity.id)
     assert.equal(complete.file.kind, 'image')
     assert.equal(complete.file.width, 2)
     assert.equal(complete.file.height, 2)
     assert.deepEqual(Buffer.from(await new Response((await cms.media.get(identity))!.body).arrayBuffer()), png)
-    const repeated = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket })
+    const repeated = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt, subject: 'fixture-actor' })
     assert.equal(repeated.document.id, identity.id, 'duplicate completion returns the original asset')
     assert.equal(provider.keys().filter(key => key === objectKey).length, 1)
 
-    const cancelled = await cms.media.createUploadTransfer({ model: 'assets', filename: 'cancelled.pdf', contentType: 'application/pdf', size: 12 })
+    const cancelled = await cms.media.createUploadTransfer({ model: 'assets', filename: 'cancelled.pdf', contentType: 'application/pdf', size: 12, subject: 'fixture-actor', origin: 'https://cms.test' })
     const cancelIdentity = { model: cancelled.model, id: cancelled.id }
     await cms.media.cancelUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket })
-    await assert.rejects(cms.media.authorizeUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket }))
-    await assert.rejects(cms.media.completeUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket, objectKey: 'file-unused-pdf' }))
+    await assert.rejects(cms.media.claimUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket }))
+    await assert.rejects(cms.media.completeUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket, receipt, subject: 'fixture-actor' }))
   } finally { await cms.close() }
 
   cms = await createCMS(cmsConfig)
@@ -60,12 +69,106 @@ await withIsolatedFixture(async ({ url }) => {
     assert.deepEqual(Buffer.from(await new Response((await cms.media.get(identity!))!.body).arrayBuffer()), png)
     console.log('Upload-intent contract passed: CMS authorization, opaque expiring tickets, destination binding, provider completion verification, duplicate completion, cancellation, canonical Sanity-style identity, and PostgreSQL restart persistence.')
   } finally { await cms.close() }
+
+  await acceptWorkerSanityIntegration(url, png)
 })
+
+async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
+  const ffmpegPath = process.env.AONIDA_FFMPEG_PATH
+  const ffprobePath = process.env.AONIDA_FFPROBE_PATH
+  if (!ffmpegPath?.startsWith('/') || !ffprobePath?.startsWith('/')) throw new Error('Set AONIDA_FFMPEG_PATH and AONIDA_FFPROBE_PATH to administrator-provisioned absolute executable paths.')
+  const projectId = 'testproject', dataset = 'testdataset'
+  const objects = new Map<string, { document: Record<string, unknown>; bytes: Uint8Array }>()
+  const storeSanityObject = (bytes: Uint8Array, filename: string, contentType: string) => {
+    const image = contentType.startsWith('image/')
+    const hash = createHash('sha1').update(bytes).digest('hex')
+    const extension = contentType === 'image/png' ? 'png' : 'bin'
+    const dimensions = image && contentType === 'image/png' && bytes.byteLength >= 24
+      ? `${readUInt32(bytes, 16)}x${readUInt32(bytes, 20)}` : '2x2'
+    const assetId = image ? `image-${hash}-${dimensions}-${extension}` : `file-${hash}-${extension}`
+    const assetURL = image
+      ? `https://cdn.sanity.io/images/${projectId}/${dataset}/${hash}-${dimensions}.${extension}`
+      : `https://cdn.sanity.io/files/${projectId}/${dataset}/${hash}.${extension}`
+    const document = { _id: assetId, assetId: hash, _type: image ? 'sanity.imageAsset' : 'sanity.fileAsset', _createdAt: new Date().toISOString(),
+      url: assetURL, originalFilename: filename, mimeType: contentType, size: bytes.byteLength }
+    objects.set(assetId, { document, bytes: new Uint8Array(bytes) })
+    return document
+  }
+  const client: SanityStorageClient = {
+    assets: { async upload(_type, body, options) {
+      const chunks: Buffer[] = []
+      for await (const chunk of body) chunks.push(Buffer.from(chunk as Uint8Array))
+      return storeSanityObject(Buffer.concat(chunks), options.filename, options.contentType)
+    } },
+    async getDocument(id) { return objects.get(id)?.document ?? null },
+  }
+  const provider = sanityStorage({ projectId, dataset, client, fetch: (async input => {
+    const stored = [...objects.values()].find(value => value.document.url === String(input))
+    return stored ? new Response(Buffer.from(stored.bytes), { status: 200, headers: { 'content-length': String(stored.bytes.byteLength) } }) : new Response(null, { status: 404 })
+  }) as typeof globalThis.fetch })
+  const env = {
+    CMS_BASE_URL: 'http://127.0.0.1:1', SANITY_PROJECT_ID: projectId, SANITY_DATASET: dataset,
+    SANITY_STORAGE_ID: provider.id, SANITY_API_TOKEN: 'test-only-worker-secret', SANITY_UPLOAD_SECRET: uploadSecret, ALLOW_LOCAL_HTTP: 'true', ALLOWED_ORIGINS: 'https://dashboard.test',
+  }
+  const workerServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => cloudflareUploadWorker.fetch(request, env) })
+  const cmsConfig = {
+    ...config, database: postgres({ url }), storage: [provider], defaultStorage: provider.id,
+    uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
+    serverMediaProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }),
+  }
+  let cms: Awaited<ReturnType<typeof createCMS>> | undefined
+  let cmsServer: ReturnType<typeof Bun.serve> | undefined
+  const originalFetch = globalThis.fetch
+  try {
+    cms = await createCMS(cmsConfig)
+    const app = createAdminAPI(cms, { origin: 'http://127.0.0.1', allowLocalMutations: true,
+      authentication: {} as Parameters<typeof createAdminAPI>[1]['authentication'] })
+    cmsServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch })
+    env.CMS_BASE_URL = cmsServer.url.origin
+    globalThis.fetch = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const target = new URL(input instanceof Request ? input.url : String(input))
+      if (target.hostname !== `${projectId}.api.sanity.io`) return originalFetch(input, init)
+      const bytes = new Uint8Array(await new Response(init?.body).arrayBuffer())
+      const contentType = init?.headers && new Headers(init.headers).get('content-type') || 'application/octet-stream'
+      const filename = target.searchParams.get('filename') ?? 'asset.bin'
+      const document = storeSanityObject(bytes, filename, contentType)
+      return Response.json({ document }, { status: 201 })
+    }) as typeof globalThis.fetch
+
+    const transfer = await cms.media.createUploadTransfer({ model: 'assets', filename: 'worker-original.png', contentType: 'image/png', size: png.byteLength, subject: 'fixture-actor', origin: cmsServer.url.origin })
+    const result = await originalFetch(transfer.endpoint, { method: 'POST', headers: {
+      authorization: `Bearer ${transfer.ticket}`, origin: 'https://dashboard.test', 'content-type': 'image/png', 'content-length': String(png.byteLength),
+    }, body: new Blob([Uint8Array.from(png)]) })
+    assert.equal(result.status, 200, await result.clone().text())
+    const receiptBody = await result.json() as { receipt: string }
+    assert.equal(typeof receiptBody.receipt, 'string')
+    const identity = { model: 'assets', id: transfer.id }
+    const finalized = await cms.media.completeUploadTransfer({ ...identity, ticket: transfer.ticket, receipt: receiptBody.receipt, subject: 'fixture-actor' })
+    assert.equal(finalized.document.id, transfer.id)
+    const original = await cms.media.get(identity)
+    assert(original)
+    assert.deepEqual(Buffer.from(await new Response(original.body).arrayBuffer()), png)
+    const rendition = await cms.media.createServerRendition({ ...identity,
+      recipe: { kind: 'image', resize: { width: 4, height: 4, fit: 'contain' }, output: { format: 'image/png' } } })
+    assert.equal(rendition.file.width, 4)
+    assert.equal(rendition.file.height, 4)
+    const delivered = await cms.media.get({ ...identity, renditionId: rendition.renditionId })
+    assert(delivered)
+    assert.equal(delivered.contentType, 'image/png')
+    console.log('Worker integration passed: local Worker to CMS intent verification, Sanity-compatible direct upload, provider readback, asset finalization, server rendition persistence and delivery.')
+  } finally {
+    globalThis.fetch = originalFetch
+    cmsServer?.stop(true)
+    workerServer.stop(true)
+    await cms?.close()
+  }
+}
 
 function memoryProvider() {
   const objects = new Map<string, { metadata: StorageObjectMetadata; bytes: Uint8Array }>()
   const provider: StorageProvider & { seed(key: string, bytes: Uint8Array, contentType: string, filename: string): void; keys(): string[] } = {
     id: 'sanity',
+    directUploadContext: { projectId: 'testproject', dataset: 'testdataset' },
     durable: true,
     capabilities: { rangeReads: true, directUpload: true, directUploadProtocols: ['sanity-assets-v1'], imageTransformations: true, videoTransformations: false, signedDelivery: false, publiclyReadable: true },
     async put(input) {
@@ -109,4 +212,8 @@ function crc32(data: Buffer): number {
   let crc = 0xffffffff
   for (const byte of data) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0) }
   return (crc ^ 0xffffffff) >>> 0
+}
+
+function readUInt32(bytes: Uint8Array, offset: number): number {
+  return ((bytes[offset]! << 24) | (bytes[offset + 1]! << 16) | (bytes[offset + 2]! << 8) | bytes[offset + 3]!) >>> 0
 }

@@ -61,6 +61,7 @@ export function sanityStorage(options: SanityStorageOptions): StorageAdapter {
 
   return {
     id,
+    directUploadContext: { projectId, dataset },
     durable: true,
     capabilities: { rangeReads: true, directUpload: true, directUploadProtocols: ['sanity-assets-v1'], imageTransformations: true, videoTransformations: false, signedDelivery: false, publiclyReadable: true },
     async put(input) {

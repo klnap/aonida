@@ -394,7 +394,11 @@ export interface MediaUploadIntentRecord {
   readonly expiresAt: string
   readonly transport: string
   readonly protocol: string
-  readonly status: 'pending' | 'cancelled' | 'completed' | 'expired'
+  readonly status: 'pending' | 'claimed' | 'cancelled' | 'completed' | 'expired'
+  readonly subject?: string
+  readonly nonce?: string
+  readonly claimEndpoint?: string
+  readonly receiptHash?: string
   /** Provider identity persisted only after CMS verification, for idempotent finalization recovery. */
   readonly providerObjectKey?: string
 }

@@ -443,16 +443,17 @@ export class DashboardClient {
         if (request.status === 401 && isErrorBody(body) && body.error.code === 'UNAUTHENTICATED') window.dispatchEvent(new Event('aonida-auth-required'))
         if (request.status < 200 || request.status >= 300) {
           const error = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${request.status}.` }
-          if (transfer && error.code === 'UPLOAD_FINALIZATION_PENDING') {
-            void this.#recoverUploadFinalization(transfer).then(resolve, reject)
-            return
-          }
           reject(new DashboardRequestError(request.status, error.code, error.message,
             'issues' in error && Array.isArray(error.issues) ? error.issues.filter(isFieldIssue) : [],
             'validation' in error && isFieldValidation(error.validation) ? error.validation : undefined,
             'params' in error && isOperationParameters(error.params) ? error.params : undefined,
             'presentation' in error && isOperationMessage(error.presentation) ? error.presentation : undefined,
             'errorReason' in error && isOperationErrorReason(error.errorReason) ? error.errorReason : undefined))
+          return
+        }
+        if (transfer) {
+          if (!isUploadReceipt(body)) { reject(new DashboardRequestError(request.status, 'INVALID_RESPONSE', 'Upload transport returned an invalid receipt.')); return }
+          void this.#finalizeUpload(transfer, body.receipt).then(resolve, reject)
           return
         }
         if (!isDocumentResult(body)) { reject(new DashboardRequestError(request.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')); return }
@@ -479,8 +480,13 @@ export class DashboardClient {
     const body: unknown = await response.json().catch(() => undefined)
     if (!response.ok) {
       const error = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }
-      if (transfer && error.code === 'UPLOAD_FINALIZATION_PENDING') return this.#recoverUploadFinalization(transfer)
       throw new DashboardRequestError(response.status, error.code, error.message)
+    }
+    if (transfer) {
+      if (!isUploadReceipt(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Upload transport returned an invalid receipt.')
+      const result = await this.#finalizeUpload(transfer, body.receipt)
+      onProgress?.(file.size, file.size)
+      return result
     }
     if (!isDocumentResult(body)) throw new DashboardRequestError(response.status, 'INVALID_RESPONSE', 'Dashboard API returned an invalid response.')
     onProgress?.(file.size, file.size)
@@ -490,12 +496,21 @@ export class DashboardClient {
   #cancelUploadTransfer(transfer: UploadTransfer): Promise<unknown> {
     return this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/cancel`, undefined,
       (value): value is { ok: true } => isRecord(value) && value.ok === true,
-      { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${transfer.ticket}` }, body: '{}' })
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket }) })
   }
 
-  #recoverUploadFinalization(transfer: UploadTransfer): Promise<DashboardDocumentResult> {
-    return this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/complete`, undefined, isDocumentResult,
-      { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${transfer.ticket}` }, body: '{}' })
+  async #finalizeUpload(transfer: UploadTransfer, receipt: string): Promise<DashboardDocumentResult> {
+    let lastError: unknown
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.#request(`/media/upload-intents/${encodeURIComponent(transfer.model)}/${encodeURIComponent(transfer.id)}/finalize`, undefined, isDocumentResult,
+          { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket: transfer.ticket, receipt }) })
+      } catch (error) {
+        lastError = error
+        if (error instanceof DashboardRequestError && error.status > 0 && error.status < 500) throw error
+      }
+    }
+    throw lastError
   }
 
   listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@aonida/backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
@@ -863,12 +878,16 @@ function isBootstrap(value: unknown): value is DashboardBootstrap {
 }
 
 function isUploadTransfer(value: unknown): value is UploadTransfer {
-  if (!isRecord(value) || !isString(value.model) || !isDocumentId(value.id) || !isString(value.ticket) || !/^[A-Za-z0-9_-]{43}$/.test(value.ticket) ||
-    !isString(value.filename) || !isString(value.contentType) || !isNumber(value.size) || !isString(value.expiresAt) || !Number.isFinite(Date.parse(value.expiresAt)) || !isString(value.endpoint)) return false
+  if (!isRecord(value) || !isString(value.model) || !isDocumentId(value.id) || !isString(value.ticket) || value.ticket.length > 8192 ||
+    !isString(value.filename) || !isString(value.contentType) || !isNumber(value.size) || !isString(value.expiresAt) || !Number.isFinite(Date.parse(value.expiresAt)) || !isString(value.endpoint) || value.protocolVersion !== 1) return false
   try {
     const url = new URL(value.endpoint)
     return (url.protocol === 'https:' || url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) && !url.username && !url.password && !url.search && !url.hash
   } catch { return false }
+}
+
+function isUploadReceipt(value: unknown): value is { receipt: string } {
+  return isRecord(value) && isString(value.receipt) && value.receipt.length > 0 && value.receipt.length <= 8192
 }
 
 function isContentLocale(value: unknown): value is ContentLocale {

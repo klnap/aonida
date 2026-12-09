@@ -24,6 +24,7 @@
         "react-i18next": "17.1.13",
       },
       "devDependencies": {
+        "@aonida/cloudflare-upload": "workspace:*",
         "@aonida/database-postgres": "workspace:*",
         "@aonida/http": "workspace:*",
         "@hono/bun": "1.0.1",

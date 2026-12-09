@@ -1,11 +1,11 @@
 import { parseMediaFilterExpression } from './catalog.js'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mediaKinds, mediaSorts } from './catalog.js'
 import type { MediaDeleteResult, MediaFileDetails, MediaIdentity } from './catalog.js'
 import { validateMediaRecipe } from './recipe.js'
 import type { MediaRecipe } from './recipe.js'
 import type { MediaRendition, MediaRenditionInput } from './rendition.js'
-import type { UploadIntentAuthorization, UploadTransfer, UploadTransport } from './upload-transport.js'
+import type { UploadTransfer, UploadTransport } from './upload-transport.js'
 import { imageMeta } from 'image-meta'
 import { inspectStoredAudioVideo } from './inspect.js'
 import { allowsPublicMedia, resolvePublicMediaUrl } from '../content/media-delivery.js'
@@ -18,6 +18,7 @@ import type { DatabaseAdapter, DatabaseTransaction, MediaObjectRecord } from '..
 import type { RunLocalTransaction } from '../operations/local-api.js'
 import type { LocalAPI, LocalDocument } from '../operations/types.js'
 import type { StorageAdapter, StorageObjectMetadata } from '../storage/types.js'
+import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizableSanityUploadContext, verifySanityUploadTicket } from './protocol/sanity-upload.js'
 
 export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
@@ -26,6 +27,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
   const adapters = new Map(storageAdapters.map(adapter => [adapter.id, adapter]))
+  const uploadEndpoint = () => `${uploadTransport?.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
   const modelFor = (id: string) => {
     const model = models.get(id)
     if (!model?.upload) throw new OperationError('INVALID_OPERATION', `Model "${id}" is not an upload-enabled collection.`, { errorReason: 'mediaCollectionUnavailable' })
@@ -96,7 +98,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       throw new OperationError('INVALID_DOCUMENT_ID', 'Invalid asset identity.', { errorReason: 'mediaAssetUnavailable' })
     }
   }
-  const createUploadTransfer = async (input: { model: string; filename: string; contentType: string; size: number }): Promise<UploadTransfer> => {
+  const createUploadTransfer = async (input: { model: string; filename: string; contentType: string; size: number; subject: string; origin: string }): Promise<UploadTransfer> => {
     if (!uploadTransport) throw new OperationError('INVALID_OPERATION', 'An external upload transport is not configured.', { errorReason: 'mediaUploadTransportUnavailable' })
     const { model, adapter } = modelFor(input.model)
     if (adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', `Storage provider "${adapter.id}" does not support configured external uploads.`, { errorReason: 'mediaUploadTransportUnavailable' })
@@ -105,29 +107,47 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
     const limit = Math.min(model.upload!.maxSizeBytes, uploadTransport.maxSizeBytes ?? 90_000_000)
     if (!Number.isSafeInteger(input.size) || input.size < 1 || input.size > limit) throw new OperationError('INVALID_OPERATION', 'The file exceeds the configured external upload limit.', { errorReason: 'uploadTooLarge', params: { limit } })
     if (!isMimeAllowed(model.upload!.mimeTypes, input.contentType)) throw new OperationError('INVALID_OPERATION', `File type "${input.contentType}" is not allowed for model "${model.id}".`, { errorReason: 'mediaTypeNotAllowed', params: { mime: input.contentType } })
-    const ticket = randomBytes(32).toString('base64url')
-    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString()
     const id = createDocumentId()
+    const now = Date.now()
+    const expiresAt = new Date(now + 10 * 60_000).toISOString()
+    const endpoint = `${uploadTransport.endpoint.replace(/\/$/, '')}/sanity-storage/upload`
+    let claimOrigin: URL
+    try { claimOrigin = new URL(input.origin) } catch { throw new OperationError('INVALID_CONFIG', 'A configured CMS origin is required for external upload tickets.', { errorReason: 'mediaUploadTransportUnavailable' }) }
+    if (claimOrigin.protocol !== 'https:' && !(claimOrigin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(claimOrigin.hostname))) throw new OperationError('INVALID_CONFIG', 'External upload tickets require an HTTPS CMS origin.', { errorReason: 'mediaUploadTransportUnavailable' })
+    const claimEndpoint = new URL(`/api/media/upload-intents/${encodeURIComponent(model.id)}/${encodeURIComponent(id)}/claim`, claimOrigin).toString()
+    const provider = adapter.directUploadContext
+    if (!provider?.projectId || !provider.dataset || typeof input.subject !== 'string' || !input.subject || input.subject.length > 256) throw new OperationError('INVALID_OPERATION', 'The configured provider cannot issue a bound upload ticket.', { errorReason: 'mediaUploadTransportUnavailable' })
+    const claims = { audience: endpoint, claimEndpoint, collection: model.id, dataset: provider.dataset, expiresAt: now + 10 * 60_000, filename, issuedAt: now,
+      maxSize: limit, mimeType: input.contentType, nonce: randomUUID(), operation: 'create' as const, projectId: provider.projectId, size: input.size, subject: input.subject, version: SANITY_UPLOAD_PROTOCOL_VERSION }
+    const { token: ticket } = await signSanityUploadTicket(claims, uploadTransport.secret)
     const uploadIntent: NonNullable<MediaObjectRecord['uploadIntent']> = {
       ticketHash: ticketHash(ticket), filename, contentType: input.contentType, size: input.size,
-      expiresAt, transport: uploadTransport.id, protocol: uploadTransport.protocol, status: 'pending',
+      expiresAt, transport: uploadTransport.id, protocol: uploadTransport.protocol, status: 'pending', subject: input.subject,
+      nonce: claims.nonce, claimEndpoint,
     }
     const reservation: MediaObjectRecord = { model: model.id, id, objectKey: randomUUID(), storage: adapter.id,
       state: 'staged', createdAt: new Date().toISOString(), uploadIntent }
     await transaction(async (_tx, db) => dbMedia(db).putObject(reservation))
-    return { model: model.id, id, ticket, endpoint: `${uploadTransport.endpoint.replace(/\/$/, '')}/upload/${encodeURIComponent(model.id)}/${encodeURIComponent(id)}`,
-      filename, contentType: input.contentType, size: input.size, expiresAt }
+    return { model: model.id, id, ticket, endpoint, filename, contentType: input.contentType, size: input.size, expiresAt, protocolVersion: SANITY_UPLOAD_PROTOCOL_VERSION }
   }
-  const authorizeUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<UploadIntentAuthorization> => {
+  const claimUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<void> => {
     checkIdentity(input)
     const object = await queryMedia().findObject(input)
     const intent = object?.uploadIntent
     verifyTicket(input.ticket, intent?.ticketHash)
     if (!object || object.state !== 'staged' || !intent || intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol || intent.status !== 'pending') throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
+    const claims = await verifySanityUploadTicket(input.ticket, uploadTransport.secret, { audience: uploadEndpoint() })
+    if (claims.collection !== input.model || claims.nonce !== intent.nonce || claims.subject !== intent.subject || claims.claimEndpoint !== intent.claimEndpoint || claims.filename !== intent.filename || claims.mimeType !== intent.contentType || claims.size !== intent.size) throw new OperationError('INVALID_OPERATION', 'The upload ticket does not match the persisted intent.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (Date.parse(intent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has expired.', { errorReason: 'mediaUploadIntentExpired' })
     const { adapter } = modelFor(input.model)
     if (adapter.id !== object.storage || adapter.id !== uploadTransport.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The upload destination no longer matches the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
-    return { model: object.model, id: object.id, storage: object.storage, filename: intent.filename, contentType: intent.contentType, size: intent.size, expiresAt: intent.expiresAt }
+    await transaction(async (_tx, db) => {
+      const journal = dbMedia(db)
+      const current = await journal.lockObject(input)
+      verifyTicket(input.ticket, current?.uploadIntent?.ticketHash)
+      if (!current?.uploadIntent || current.uploadIntent.status !== 'pending' || Date.parse(current.uploadIntent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent has already been claimed, cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+      await journal.updateUploadIntent({ ...input, intent: { ...current.uploadIntent, status: 'claimed' } })
+    })
   }
   const cancelUploadTransfer = async (input: MediaIdentity & { ticket: string }): Promise<void> => {
     checkIdentity(input)
@@ -136,27 +156,32 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const object = await journal.lockObject(input)
       verifyTicket(input.ticket, object?.uploadIntent?.ticketHash)
       if (!object?.uploadIntent) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
-      if (object.uploadIntent.status === 'pending' && object.state === 'staged') await journal.updateUploadIntent({ ...input, intent: { ...object.uploadIntent, status: 'cancelled' } })
+      if (['pending', 'claimed'].includes(object.uploadIntent.status) && object.state === 'staged') await journal.updateUploadIntent({ ...input, intent: { ...object.uploadIntent, status: 'cancelled' } })
     })
   }
-  const completeUploadTransfer = async (input: MediaIdentity & { ticket: string; objectKey?: string }) => {
+  const completeUploadTransfer = async (input: MediaIdentity & { ticket: string; receipt: string; subject: string }) => {
     checkIdentity(input)
     const initial = await queryMedia().findObject(input)
     verifyTicket(input.ticket, initial?.uploadIntent?.ticketHash)
     const intent = initial?.uploadIntent
     if (!initial || !intent) throw new OperationError('INVALID_OPERATION', 'The upload intent is unavailable.', { errorReason: 'mediaUploadIntentUnavailable' })
     if (intent.transport !== uploadTransport?.id || intent.protocol !== uploadTransport.protocol) throw new OperationError('INVALID_OPERATION', 'The upload intent no longer matches the configured transport protocol.', { errorReason: 'mediaUploadTransportUnavailable' })
-    const objectKey = input.objectKey ?? intent.providerObjectKey
-    if (typeof objectKey !== 'string' || objectKey.length > 200 || /[\u0000-\u0020\\]/.test(objectKey) || intent.providerObjectKey && intent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
+    const context = await verifyFinalizableSanityUploadContext({ sanityUpload: { protocolVersion: SANITY_UPLOAD_PROTOCOL_VERSION, ticket: input.ticket, receipt: input.receipt } }, uploadTransport!.secret, { audience: uploadEndpoint(), ...(uploadTransport!.maxSizeBytes === undefined ? {} : { maxSizeBytes: uploadTransport!.maxSizeBytes }) })
+    if (context.ticket.collection !== input.model || context.ticket.subject !== input.subject || context.ticket.nonce !== intent.nonce || intent.subject !== input.subject || context.receipt.assetId !== intent.providerObjectKey && intent.providerObjectKey !== undefined) throw new OperationError('INVALID_OPERATION', 'The upload receipt does not match the authorized intent.', { errorReason: 'mediaUploadCompletionInvalid' })
+    const objectKey = context.receipt.assetId
+    if (typeof objectKey !== 'string' || objectKey.length > 255 || !/^(?:image|file)-[A-Za-z0-9_-]+-[A-Za-z0-9._-]+$/.test(objectKey)) throw new OperationError('INVALID_OPERATION', 'The provider object identity is invalid.', { errorReason: 'mediaUploadCompletionInvalid' })
     const { model, adapter } = modelFor(input.model)
     if (adapter.id !== initial.storage || adapter.id !== uploadTransport?.storage || !adapter.capabilities.directUpload) throw new OperationError('INVALID_OPERATION', 'The completion destination does not match the authorized provider.', { errorReason: 'mediaUploadTransportUnavailable' })
+    const receiptHash = createHash('sha256').update(input.receipt).digest('hex')
     if (intent.status === 'completed') {
+      if (intent.receiptHash !== receiptHash) throw new OperationError('INVALID_OPERATION', 'A different upload receipt was already finalized.', { errorReason: 'mediaUploadCompletionInvalid' })
       const document = await assertDocument(input.model, input.id)
       const metadata = await adapter.stat(initial.objectKey)
       if (document && metadata) return { document, file: enrich(metadata) }
       throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
     }
-    if (intent.status !== 'pending' || Date.parse(intent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+    if (intent.status !== 'claimed' || Date.parse(intent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is not claimed or its receipt has expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+    if (context.receipt.size !== intent.size || context.receipt.filename !== intent.filename || context.receipt.mimeType !== intent.contentType || context.receipt.dataset !== context.ticket.dataset || context.receipt.projectId !== context.ticket.projectId) throw new OperationError('INVALID_OPERATION', 'The signed upload receipt does not match the persisted intent.', { errorReason: 'mediaUploadCompletionInvalid' })
     const metadata = await adapter.stat(objectKey)
     if (!metadata || metadata.key !== objectKey || metadata.size !== intent.size || metadata.size > model.upload!.maxSizeBytes) throw new OperationError('INVALID_OPERATION', 'The provider object does not match the authorized upload size.', { errorReason: 'mediaUploadCompletionInvalid' })
     const stored = await adapter.get({ key: objectKey })
@@ -188,8 +213,8 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
       const journal = dbMedia(db)
       const reserved = await journal.lockObject(reference)
       verifyTicket(input.ticket, reserved?.uploadIntent?.ticketHash)
-      if (!reserved?.uploadIntent || reserved.state !== 'staged' || reserved.uploadIntent.status !== 'pending') throw new OperationError('INVALID_OPERATION', 'The upload intent is no longer active.', { errorReason: 'mediaUploadIntentUnavailable' })
-      await journal.updateUploadIntent({ ...reference, intent: { ...reserved.uploadIntent, providerObjectKey: objectKey } })
+      if (!reserved?.uploadIntent || reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed') throw new OperationError('INVALID_OPERATION', 'The upload intent is no longer active.', { errorReason: 'mediaUploadIntentUnavailable' })
+      await journal.updateUploadIntent({ ...reference, intent: { ...reserved.uploadIntent, providerObjectKey: objectKey, receiptHash } })
     })
     activeUploads.add(input.id)
     try {
@@ -204,10 +229,10 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
           if (document && current) return { document, file: enrich(current) }
           throw new OperationError('UPLOAD_FAILED', 'The completed upload is not available for recovery.', { errorReason: 'mediaUploadOutcomeUnknown' })
         }
-        if (reserved.state !== 'staged' || reserved.uploadIntent.status !== 'pending' || Date.parse(reserved.uploadIntent.expiresAt) <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
+        if (reserved.state !== 'staged' || reserved.uploadIntent.status !== 'claimed' || Date.parse(reserved.uploadIntent.expiresAt) + 15 * 60_000 <= Date.now()) throw new OperationError('INVALID_OPERATION', 'The upload intent is cancelled or expired.', { errorReason: 'mediaUploadIntentUnavailable' })
         if (reserved.uploadIntent.providerObjectKey !== objectKey) throw new OperationError('INVALID_OPERATION', 'The verified provider object changed during finalization.', { errorReason: 'mediaUploadCompletionInvalid' })
         await journal.putObject({ ...reserved, objectKey, state: 'ready', kind: mimeKind(detected.mime), file: storedDetails,
-          uploadIntent: { ...reserved.uploadIntent, status: 'completed' } })
+          uploadIntent: { ...reserved.uploadIntent, status: 'completed', receiptHash } })
         const data: Record<string, import('../types.js').JsonValue> = {}
         const filenameField = model.fields.find(field => field.name === 'name' && field.dataType === 'string') ?? model.fields.find(field => field.dataType === 'string')
         if (filenameField) data[filenameField.name] = intent.filename
@@ -219,7 +244,7 @@ export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAda
   }
   const media: MediaAPI = {
     createUploadTransfer,
-    authorizeUploadTransfer,
+    claimUploadTransfer,
     completeUploadTransfer,
     cancelUploadTransfer,
     async list(input = {}) {
@@ -625,11 +650,11 @@ function fileDetails({ filename, contentType, size, width, height }: StorageObje
   return { filename, contentType, size, ...(width ? { width } : {}), ...(height ? { height } : {}) }
 }
 function ticketHash(ticket: string): string {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw new OperationError('INVALID_OPERATION', 'The upload ticket is invalid.', { errorReason: 'mediaUploadIntentUnavailable' })
+  if (typeof ticket !== 'string' || ticket.length < 1 || ticket.length > 8192) throw new OperationError('INVALID_OPERATION', 'The upload ticket is invalid.', { errorReason: 'mediaUploadIntentUnavailable' })
   return createHash('sha256').update(ticket).digest('hex')
 }
 function verifyTicket(ticket: string, expected?: string): void {
-  const actual = /^[A-Za-z0-9_-]{43}$/.test(ticket) ? createHash('sha256').update(ticket).digest() : Buffer.alloc(32)
+  const actual = typeof ticket === 'string' && ticket.length <= 8192 ? createHash('sha256').update(ticket).digest() : Buffer.alloc(32)
   const stored = expected && /^[0-9a-f]{64}$/.test(expected) ? Buffer.from(expected, 'hex') : Buffer.alloc(32)
   if (!expected || !timingSafeEqual(actual, stored)) throw new OperationError('INVALID_OPERATION', 'The upload ticket is invalid.', { errorReason: 'mediaUploadIntentUnavailable' })
 }

@@ -34,6 +34,10 @@
       "types": "./dist/media/index.d.ts",
       "import": "./dist/media/index.js"
     },
+    "./media/upload-protocol": {
+      "types": "./dist/media/protocol/sanity-upload.d.ts",
+      "import": "./dist/media/protocol/sanity-upload.js"
+    },
     "./media/react": {
       "types": "./dist/media/react.d.ts",
       "import": "./dist/media/react.js"

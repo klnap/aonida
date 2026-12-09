@@ -18,7 +18,7 @@ export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResul
 export type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse } from './management.js'
 export { mediaKinds, mediaSorts } from './media/catalog.js'
 export type { MediaCatalogEntry, MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaSort, MediaUsagePage } from './media/catalog.js'
-export type { UploadIntentAuthorization, UploadTransfer, UploadTransport } from './media/upload-transport.js'
+export type { UploadTransfer } from './media/upload-transport.js'
 export { extractMediaFrame } from './media/extract-frame.js'
 export { extractMediaFilmstrip, extractMediaWaveform } from './media/previews.js'
 export { processAudioInBrowser, processVideoInBrowser } from './media/av-processing.js'

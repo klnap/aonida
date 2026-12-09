@@ -2,8 +2,14 @@
   "name": "@aonida/cloudflare-upload",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@aonida/cms": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.0",
