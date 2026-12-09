@@ -289,6 +289,7 @@ export interface ActivityQueryInput {
   readonly to?: string
   readonly page?: number
   readonly limit?: number
+  readonly context?: OperationContext
 }
 export interface RecordActivityInput {
   readonly action: string
@@ -356,8 +357,8 @@ export interface LocalTransactionAPI {
   /** Apply the same authoritative record condition used by Local API operations; use inside transactions for module mutations. */
   assertRecordAccess(input: RecordAccessCheckInput): Promise<void>
   previewImpact(input: ImpactInput): Promise<ImpactResult>
-  inspectDependencies(input: IntegrityTarget & { readonly stage: 'draft' | 'published'; readonly direction: 'incoming' | 'outgoing'; readonly page?: number }): Promise<{ readonly entries: readonly Dependency[]; readonly complete: boolean; readonly unsupported: boolean; readonly hasMore: boolean }>
-  inspectQuality(input: IntegrityTarget & { readonly allLocales?: boolean; readonly stage: 'draft' | 'published' }): Promise<readonly IntegrityIssue[]>
+  inspectDependencies(input: IntegrityTarget & { readonly stage: 'draft' | 'published'; readonly direction: 'incoming' | 'outgoing'; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly Dependency[]; readonly complete: boolean; readonly unsupported: boolean; readonly hasMore: boolean }>
+  inspectQuality(input: IntegrityTarget & { readonly allLocales?: boolean; readonly stage: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly IntegrityIssue[]>
   listTrash(input: { readonly model?: string; readonly query?: string; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly TrashEntry[]; readonly total: number }>
   restoreTrash(input: RestoreTrashInput): Promise<boolean>
   purgeTrash(input: PurgeTrashInput): Promise<PurgeTrashResult>

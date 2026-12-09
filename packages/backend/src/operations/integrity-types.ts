@@ -12,6 +12,7 @@ export type IntegrityOperation = 'publish' | 'publish-all' | 'unpublish' | 'tras
 export interface ImpactInput extends IntegrityTarget {
   readonly operation: IntegrityOperation
   readonly includeShared?: boolean
+  readonly context?: OperationContext
 }
 export interface IntegrityIssue extends FieldIssue {
   readonly severity: 'blocking' | 'warning'

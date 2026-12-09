@@ -1433,7 +1433,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['stage', 'locale'])
       const stage = resolveStage(model, params.get('stage') ?? undefined)
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
-      const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}) })
+      const issues = await runtime.api.inspectQuality({ model: model.id, id: context.req.param('id'), stage, ...(locale ? { locale } : {}), context: dashboardContext })
       return context.json({ contractVersion: 1, issues } satisfies ManagementDocumentQualityResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -1462,7 +1462,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'direction must be incoming or outgoing.')
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
       const result = await runtime.api.inspectDependencies({ model: model.id, id: context.req.param('id'), direction, stage,
-        ...(locale ? { locale } : {}), page: parseInteger(params.get('page'), 1, 'page') })
+        ...(locale ? { locale } : {}), page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext })
       const response: ManagementDocumentDependenciesResponse = { contractVersion: 1, direction, stage, ...result }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -1481,7 +1481,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const includeShared = params.get('includeShared')
       if (includeShared !== null && includeShared !== 'true' && includeShared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'includeShared must be true or false.')
       const impact = await runtime.api.previewImpact({ model: model.id, id: context.req.param('id'), operation,
-        ...(locale ? { locale } : {}), ...(includeShared === null ? {} : { includeShared: includeShared === 'true' }) })
+        ...(locale ? { locale } : {}), ...(includeShared === null ? {} : { includeShared: includeShared === 'true' }), context: dashboardContext })
       const response: ManagementDocumentImpactResponse = { contractVersion: 1, impact }
       return context.json(response)
     } catch (error) { return handleError(context, error) }
@@ -2008,11 +2008,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = params.has('locale') ? await resolveLocale(model, params.get('locale')!, runtime) : undefined
       const target = { model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}) }
       const allLocales = workspaceRequested(params.get('workspace') ?? undefined)
-      if (view === 'quality') return context.json({ issues: await runtime.api.inspectQuality({ ...target, stage, allLocales }) })
+      if (view === 'quality') return context.json({ issues: await runtime.api.inspectQuality({ ...target, stage, allLocales, context: dashboardContext }) })
       if (view === 'dependencies') {
         const direction = params.get('direction')
         if (direction !== 'incoming' && direction !== 'outgoing') throw new OperationError('QUERY_VALIDATION_ERROR', 'Select a dependency direction.')
-        return context.json(await runtime.api.inspectDependencies({ ...target, stage, direction, page: parseInteger(params.get('page'), 1, 'page') }))
+        return context.json(await runtime.api.inspectDependencies({ ...target, stage, direction, page: parseInteger(params.get('page'), 1, 'page'), context: dashboardContext }))
       }
       if (view !== 'impact') throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown integrity view.')
       if (stage === 'published') return errorResponse(context, 403, 'PERSPECTIVE_READ_ONLY', 'Operation impact requires the working perspective.')
@@ -2020,7 +2020,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (operation === 'purge' && !canPurgeTrash()) return errorResponse(context, 403, 'PERMANENT_DELETION_DISABLED', 'Permanent deletion is unavailable for this editor or database.')
       const shared = params.get('shared')
       if (shared !== null && shared !== 'true' && shared !== 'false') throw new OperationError('QUERY_VALIDATION_ERROR', 'shared must be true or false.')
-      return context.json(await runtime.api.previewImpact({ ...target, operation, ...(shared !== null ? { includeShared: shared === 'true' } : {}) }))
+      return context.json(await runtime.api.previewImpact({ ...target, operation, ...(shared !== null ? { includeShared: shared === 'true' } : {}), context: dashboardContext }))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2045,7 +2045,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         const title = model.titleField && typeof document[model.titleField] === 'string' ? String(document[model.titleField]) : document.id
         const base = { id: document.id, title }
         try {
-          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}) })
+          const issues = await runtime.api.inspectQuality({ model: model.id, id: document.id, stage, allLocales, ...(locale ? { locale } : {}), context: dashboardContext })
           const matching = severity ? issues.filter(issue => issue.severity === severity) : issues
           if (matching.length) rows.push({ ...base, issues: matching })
         } catch {
@@ -2452,7 +2452,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           fieldIdentity = decoded
         } catch { return errorResponse(context, 400, 'INVALID_QUERY', 'fieldIdentity must be an array of stable path segments.') }
       }
-      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit })
+      const result = await runtime.api.findActivity({ resourceType: 'document', resourceModel: model.id, resourceId: context.req.param('id'), ...(locale ? { locale } : {}), ...(sharedValue !== null ? { shared: sharedValue === 'true' } : {}), ...(params.has('action') ? { action: params.get('action')! } : {}), ...(fieldIdentity ? { fieldIdentity } : {}), ...(params.has('field') ? { changedField: params.get('field')! } : {}), ...(params.has('from') ? { from: params.get('from')! } : {}), ...(params.has('to') ? { to: params.get('to')! } : {}), page, limit, context: dashboardContext })
       return context.json(result)
     } catch (error) { return handleError(context, error) }
   })

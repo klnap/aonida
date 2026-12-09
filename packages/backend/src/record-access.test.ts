@@ -121,6 +121,17 @@ describe('native record access', () => {
     expect(queries).toBe(1)
   })
 
+  it('blocks activity and document diagnostics for records outside the read condition', async () => {
+    const database = { documents: { findDocuments: async () => ({ records: [], totalDocs: 0 }) } } as unknown as DatabaseAdapter
+    const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    const deniedContext = { actor: { type: 'user' as const, id: 'user:bob' }, authorization: { owner: false, roles: [], permissions: [] } }
+    const target = { model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context: deniedContext }
+    await expect(api.findActivity({ resourceType: 'document', resourceModel: target.model, resourceId: target.id, context: deniedContext })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.inspectQuality({ ...target, stage: 'draft' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.inspectDependencies({ ...target, stage: 'draft', direction: 'incoming' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    await expect(api.previewImpact({ ...target, operation: 'restore' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+
   it('preserves the protected Owner bypass for model record conditions', () => {
     expect(resolveRecordAccessRule(false, { operation: 'delete', model: 'articles', user: {
       id: 'owner', roles: [], permissions: [], owner: true,

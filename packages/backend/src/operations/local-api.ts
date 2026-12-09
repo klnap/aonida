@@ -1357,6 +1357,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const model = resolveModel(input.model)
     assertTypeId(input.id, 'doc')
     if (input.locale) await resolveLocale(model, input.locale, db)
+    if (input.context) await assertRecordAccess({ operation: 'read', model: model.id, id: input.id, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage, context: input.context }, db)
     const localeCodes = await modelLocales(model, db)
     const page = integrityPage(input.page)
     const size = 25
@@ -1416,6 +1417,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const id = input.id
     assertTypeId(id, 'doc')
     const locale = input.locale ? await resolveLocale(model, input.locale, db) : undefined
+    if (input.context) await assertRecordAccess({ operation: 'read', model: model.id, id, ...(locale ? { locale } : {}), stage: input.stage, context: input.context }, db)
     const localeCodes = await modelLocales(model, db)
     const snapshot = (await db.getLifecycleSnapshots({ model: model.id, ids: [id] }))[0]
     const stage = resolveStage(model, input.stage)
@@ -1523,6 +1525,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const identity = { model: model.id, id: input.id }
     assertTypeId(input.id, 'doc')
     if (input.locale) await resolveLocale(model, input.locale, db)
+    if (input.context) await assertRecordAccess({ operation: 'read', model: model.id, id: input.id, ...(input.locale ? { locale: input.locale } : {}), context: input.context }, db)
     const issues: IntegrityIssue[] = []
     let locales: readonly string[] = []
     let dependencies: readonly Dependency[] = []
@@ -1871,6 +1874,9 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (input.locale) {
       if (!input.resourceModel) throw new OperationError('INVALID_OPERATION', 'Filtering activity by locale requires a resourceModel.')
       await resolveLocale(resolveModel(input.resourceModel), input.locale, connection)
+    }
+    if (input.context && input.resourceType === 'document' && input.resourceModel && input.resourceId) {
+      await assertRecordAccess({ operation: 'read', model: input.resourceModel, id: input.resourceId, ...(input.locale ? { locale: input.locale } : {}), context: input.context }, connection)
     }
     if (input.action !== undefined && (!input.action.trim() || input.action.length > 160)) throw new OperationError('INVALID_OPERATION', 'Activity action must contain 1–160 characters.')
     if (input.changedField !== undefined && (!input.changedField.trim() || input.changedField.length > 240)) throw new OperationError('INVALID_OPERATION', 'Activity changedField must contain 1–240 characters.')
