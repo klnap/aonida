@@ -315,15 +315,15 @@ export class DashboardClient {
     const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import${query}`, signal,
-      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && Array.isArray(value.items),
+      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && isNumber(value.unknown) && Array.isArray(value.items),
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
-  async exportContentTransfer(model: string, input: Record<string, unknown>, locale?: string): Promise<{ blob: Blob; filename: string; count: number }> {
+  async exportContentTransfer(model: string, input: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string; count: number }> {
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     let response: Response
-    try { response = await this.fetcher(`${this.#baseUrl}/management/v1/models/${encodeURIComponent(model)}/content-transfer/export${query}`, { method: 'POST', headers: { accept: '*/*', 'content-type': 'application/json' }, body: JSON.stringify(input) }) }
-    catch { throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
+    try { response = await this.fetcher(`${this.#baseUrl}/management/v1/models/${encodeURIComponent(model)}/content-transfer/export${query}`, { method: 'POST', headers: { accept: '*/*', 'content-type': 'application/json' }, body: JSON.stringify(input), ...(signal ? { signal } : {}) }) }
+    catch (error) { if (signal?.aborted) throw error; throw new DashboardRequestError(0, 'NETWORK_ERROR', 'Dashboard API is unavailable. Check that the local server is running.') }
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => undefined)
       const payload = isErrorBody(body) ? body.error : { code: 'HTTP_ERROR', message: `Dashboard API returned HTTP ${response.status}.` }

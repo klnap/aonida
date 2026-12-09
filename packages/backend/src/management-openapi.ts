@@ -40,7 +40,7 @@ const schemas: Record<string, Schema> = {
   TransferInspectionResponse: envelope({ format: { enum: ['json', 'csv', 'xlsx'] }, headers: list(str), worksheets: list(str), items: int, preview: list({ type: 'object', additionalProperties: true }) }, ['contractVersion', 'format', 'items', 'preview']),
   TransferIssue: obj({ item: int, path: str, code: str, severity: { enum: ['error', 'warning'] }, message: str }, ['item', 'code', 'severity', 'message']),
   TransferValidationResponse: envelope({ total: int, valid: int, invalid: int, warnings: int, creates: int, updates: int, issues: list(ref('TransferIssue')), schemaFingerprint: str }),
-  TransferImportResponse: envelope({ total: int, processed: int, created: int, updated: int, failed: int, cancelled: bool, items: list({ type: 'object', additionalProperties: true }) }),
+  TransferImportResponse: envelope({ total: int, processed: int, created: int, updated: int, failed: int, unknown: int, cancelled: bool, items: list({ type: 'object', additionalProperties: true }) }),
   LocalesResponse: envelope({ defaultLocale: str, locales: list(ref('ContentLocale')) }, ['contractVersion', 'locales']),
   LocaleResponse: envelope({ locale: ref('ContentLocale') }),
   LocaleDeleteResponse: envelope({ deleted: str }),

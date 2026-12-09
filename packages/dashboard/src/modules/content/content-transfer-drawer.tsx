@@ -10,7 +10,7 @@ import type { DashboardField, DashboardModel } from '@aonida/backend/dashboard-c
 import type { ImportResult, TransferFieldMapping, TransferInspection, TransferValidationResult } from '@aonida/backend/browser'
 
 type Mode = 'import' | 'export'
-type ImportStep = 'upload' | 'mapping' | 'validation' | 'results'
+type ImportStep = 'upload' | 'mapping' | 'validation' | 'confirm' | 'results'
 
 export function ContentTransferDrawer(props: { readonly client: DashboardClient; readonly model: DashboardModel; readonly locale?: string; readonly allLocales: boolean; readonly locales: readonly string[]; readonly stage: 'draft' | 'published'; readonly ids: readonly string[]; readonly where?: Record<string, unknown> | undefined; readonly publication?: 'draft' | 'published' | 'modified' | undefined; readonly translation?: import('@aonida/backend/browser').TranslationFilter | undefined; readonly onImported: () => void; readonly open: boolean; readonly mode: Mode; readonly onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation('dashboard')
@@ -40,8 +40,8 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   const config = useMemo(() => ({ mode: importMode, ...(worksheet ? { worksheet } : {}), mapping, ...(matchField ? { matchField } : {}), ...(idColumn ? { idColumn } : {}), ...(localeColumn ? { localeColumn } : {}), emptyCell }), [importMode, worksheet, mapping, matchField, idColumn, localeColumn, emptyCell])
 
   const clearFileState = () => { requestGeneration.current++; controller.current?.abort(); setInspection(undefined); setWorksheet(''); setMapping([]); setIdColumn(''); setLocaleColumn(''); setEmptyCell('omit'); setValidation(undefined); setResult(undefined); setStep('upload'); setError(undefined) }
-  useEffect(() => { if (!props.open) { controller.current?.abort(); return }; if (props.mode === 'export') setFields(eligible.map(field => field.path)) }, [props.open, props.mode, eligible])
-  useEffect(() => { controller.current?.abort(); setValidation(undefined); setResult(undefined); if (step === 'validation') setStep('mapping') }, [config])
+  useEffect(() => { if (!props.open) { controller.current?.abort(); return }; if (props.mode === 'export') setFields(eligible.map(field => field.path)); return () => controller.current?.abort() }, [props.open, props.mode, eligible])
+  useEffect(() => { requestGeneration.current++; controller.current?.abort(); setValidation(undefined); setResult(undefined); if (step === 'validation' || step === 'confirm') setStep('mapping') }, [config])
   const visibleIssues = useMemo(() => {
     const matches = (validation?.issues ?? []).filter(issue => `${issue.item} ${issue.path ?? ''} ${issue.code} ${issue.message}`.toLocaleLowerCase().includes(issueQuery.trim().toLocaleLowerCase()))
     return { total: matches.length, items: matches.slice(issuePage * 50, issuePage * 50 + 50) }
@@ -88,12 +88,13 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
   }
 
   const exportNow = async () => {
-    setBusy(true); setError(undefined)
+    setBusy(true); setError(undefined); const request = new AbortController(); controller.current = request; const generation = ++requestGeneration.current
     try {
-      const exported = await props.client.exportContentTransfer(props.model.id, { format, scope, ...(scope === 'selected' ? { ids: props.ids } : {}), ...(scope === 'filtered' && props.where ? { where: props.where } : {}), ...(scope === 'filtered' && props.publication ? { publication: props.publication } : {}), ...(scope === 'filtered' && props.translation ? { translation: props.translation } : {}), fields, stage: props.stage, ...(!props.allLocales && props.locale ? { locale: props.locale } : {}), ...(props.allLocales && props.locales.length ? { locales: props.locales } : {}) }, transferLocale)
-      const url = URL.createObjectURL(exported.blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = exported.filename; anchor.click(); URL.revokeObjectURL(url)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Export failed.') }
-    finally { setBusy(false) }
+      const exported = await props.client.exportContentTransfer(props.model.id, { format, scope, ...(scope === 'selected' ? { ids: props.ids } : {}), ...(scope === 'filtered' && props.where ? { where: props.where } : {}), ...(scope === 'filtered' && props.publication ? { publication: props.publication } : {}), ...(scope === 'filtered' && props.translation ? { translation: props.translation } : {}), fields, stage: props.stage, ...(!props.allLocales && props.locale ? { locale: props.locale } : {}), ...(props.allLocales && props.locales.length ? { locales: props.locales } : {}) }, transferLocale, request.signal)
+      if (request.signal.aborted || generation !== requestGeneration.current) return
+      const url = URL.createObjectURL(exported.blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = exported.filename; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    } catch (cause) { if (!request.signal.aborted && generation === requestGeneration.current) setError(cause instanceof Error ? cause.message : 'Export failed.') }
+    finally { if (controller.current === request) setBusy(false) }
   }
 
   const close = (open: boolean) => { if (!open && busy) return; props.onOpenChange(open); if (!open) clearFileState() }
@@ -118,7 +119,8 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
             <Input aria-label="Search validation issues" placeholder="Search issues" value={issueQuery} onChange={event => { setIssueQuery(event.currentTarget.value); setIssuePage(0) }} />
             <ul className="max-h-60 overflow-auto divide-y rounded-md border text-sm">{visibleIssues.items.map((issue, index) => <li key={`${issue.item}:${issue.path}:${index}`} className="p-2"><strong>Row {issue.item}{issue.path ? ` · ${issue.path}` : ''}</strong>: {issue.message}</li>)}</ul>
             {visibleIssues.total > 50 && <div className="flex items-center justify-between"><Text size="xsmall">{issuePage * 50 + 1}–{Math.min((issuePage + 1) * 50, visibleIssues.total)} of {visibleIssues.total}</Text><div className="flex gap-2"><Button size="sm" variant="ghost" disabled={!issuePage} onClick={() => setIssuePage(page => page - 1)}>Previous</Button><Button size="sm" variant="ghost" disabled={(issuePage + 1) * 50 >= visibleIssues.total} onClick={() => setIssuePage(page => page + 1)}>Next</Button></div></div>}</section>}
-          {result && <section role="status" className="grid gap-2 rounded-md border p-3"><strong>{result.failed ? 'Import partially completed' : result.cancelled ? 'Import cancelled' : 'Import completed'}</strong><Text size="small">{result.created} created · {result.updated} updated · {result.failed} failed · {result.total - result.processed} not processed</Text><ul className="max-h-48 overflow-auto divide-y text-sm">{result.items.filter(item => item.outcome === 'failed').slice(0, 100).map(item => <li key={item.index} className="py-2">Row {item.index}: {item.issues.map(issue => issue.message).join('; ')}</li>)}</ul></section>}
+          {step === 'confirm' && validation && <section className="grid gap-2 rounded-md border p-3"><strong>{t('collections.transfer.confirmTitle')}</strong><Text size="small">{t('collections.transfer.confirmDetails', { model: props.model.label, mode: importMode, locales: localeColumn ? t('collections.transfer.localeColumnSource', { column: localeColumn }) : transferLocale || t('collections.transfer.allFileLocales'), matching: matchField || idColumn || t('collections.transfer.noExplicitMatch'), creates: validation.creates, updates: validation.updates })}</Text><Text size="small">{t('collections.transfer.partialFailureNote')}</Text></section>}
+          {result && <section role="status" className="grid gap-2 rounded-md border p-3"><strong>{result.failed || result.unknown ? t('collections.transfer.partial') : result.cancelled ? t('collections.transfer.cancelled') : t('collections.transfer.completed')}</strong><Text size="small">{t('collections.transfer.resultCounts', { created: result.created, updated: result.updated, failed: result.failed, unknown: result.unknown, skipped: result.total - result.processed })}</Text>{result.unknown > 0 && <Text role="alert" size="small" className="text-destructive">{t('collections.transfer.unknownOutcome')}</Text>}<ul className="max-h-48 overflow-auto divide-y text-sm">{result.items.filter(item => item.outcome === 'failed' || item.outcome === 'unknown').slice(0, 100).map(item => <li key={item.index} className="py-2">{t('collections.transfer.failedRow', { row: item.index, message: item.issues.map(issue => issue.message).join('; ') })}</li>)}</ul>{result.failed + result.unknown > 100 && <Text size="xsmall">{t('collections.transfer.showingFailures')}</Text>}</section>}
         </> : <>
           <Text size="small" className="text-muted-foreground">{t('collections.transfer.exportIntro')}</Text>
           <fieldset disabled={busy} className="grid content-start gap-4 border-0 p-0">
@@ -131,7 +133,8 @@ export function ContentTransferDrawer(props: { readonly client: DashboardClient;
       </Drawer.Body>
       <Drawer.Footer>{props.mode === 'import' ? step === 'upload' ? <Button size="sm" variant="secondary" onClick={() => close(false)}>Close</Button>
         : step === 'mapping' ? <><Button size="sm" variant="secondary" onClick={() => setStep('upload')}>Back</Button><Button size="sm" loading={busy} disabled={busy || !file} onClick={() => void validate()}>Validate import</Button></>
-        : step === 'validation' ? <><Button size="sm" variant="secondary" onClick={() => setStep('mapping')} disabled={busy}>Edit mapping</Button><Button size="sm" loading={busy} disabled={busy || !validation || validation.invalid > 0} onClick={() => void execute()}>Import {validation?.creates ?? 0} create · {validation?.updates ?? 0} update</Button></>
+        : step === 'validation' ? <><Button size="sm" variant="secondary" onClick={() => setStep('mapping')} disabled={busy}>Edit mapping</Button><Button size="sm" disabled={busy || !validation || validation.invalid > 0} onClick={() => setStep('confirm')}>{t('collections.transfer.confirmAction')}</Button></>
+        : step === 'confirm' ? <><Button size="sm" variant="secondary" onClick={() => setStep('validation')} disabled={busy}>{t('collections.transfer.backToValidation')}</Button><Button size="sm" loading={busy} disabled={busy || !validation || validation.invalid > 0} onClick={() => void execute()}>{t('collections.transfer.importAction', { creates: validation?.creates ?? 0, updates: validation?.updates ?? 0 })}</Button></>
         : <Button size="sm" onClick={() => close(false)}>Done</Button>
         : <><Button size="sm" variant="secondary" onClick={() => close(false)}>Close</Button><Button size="sm" loading={busy} disabled={busy || !fields.length || scope === 'selected' && !props.ids.length} onClick={() => void exportNow()}>Export</Button></>}</Drawer.Footer>
     </Drawer.Content>

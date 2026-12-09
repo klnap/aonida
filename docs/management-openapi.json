@@ -6215,6 +6215,9 @@
           "failed": {
             "type": "integer"
           },
+          "unknown": {
+            "type": "integer"
+          },
           "cancelled": {
             "type": "boolean"
           },
@@ -6233,6 +6236,7 @@
           "created",
           "updated",
           "failed",
+          "unknown",
           "cancelled",
           "items"
         ],

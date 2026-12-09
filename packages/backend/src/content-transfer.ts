@@ -450,10 +450,17 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
   const documents: LocalDocument[] = []
   if (input.ids) {
     if (input.ids.length > input.maxDocuments) throw new RangeError('Selected document count exceeds the transfer limit.')
-    for (const id of input.ids) {
-      const document = await api.findById({ model, id, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage })
-      if (document) { await input.authorization.assertDocument({ model, id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' }); documents.push(document) }
+    const ids = [...new Set(input.ids)]
+    const selected = new Map<string, LocalDocument>()
+    for (let page = 1; selected.size < ids.length; page++) {
+      const result = await api.find({ model, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage, where: { id: { in: ids } }, sort: ['id'], page, limit: Math.min(100, ids.length - selected.size) })
+      for (const document of result.docs) {
+        await input.authorization.assertDocument({ model, id: document.id, ...(document.locale ? { locale: document.locale } : input.locale ? { locale: input.locale } : {}), operation: 'read' })
+        selected.set(document.id, document)
+      }
+      if (page >= result.totalPages || result.docs.length === 0) break
     }
+    for (const id of ids) { const document = selected.get(id); if (document) documents.push(document) }
     return documents
   }
   for (let page = 1; documents.length < input.maxDocuments; page++) {
@@ -493,8 +500,8 @@ export interface ImportOptions {
   readonly locales?: (model: CompiledModel) => Promise<readonly string[]>
   readonly signal?: AbortSignal
 }
-export interface ImportItemResult { readonly index: number; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'not-processed'; readonly issues: readonly TransferIssue[] }
-export interface ImportResult { readonly total: number; readonly processed: number; readonly created: number; readonly updated: number; readonly failed: number; readonly cancelled: boolean; readonly items: readonly ImportItemResult[] }
+export interface ImportItemResult { readonly index: number; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'unknown' | 'not-processed'; readonly issues: readonly TransferIssue[] }
+export interface ImportResult { readonly total: number; readonly processed: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number; readonly cancelled: boolean; readonly items: readonly ImportItemResult[] }
 export interface ContentTransferAPI {
   importJson(input: { readonly text: string; readonly options: ImportOptions; readonly limits?: TransferLimits }): Promise<ImportResult>
   exportJson(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly ids?: readonly string[]; readonly fields?: readonly string[]; readonly authorization: TransferAuthorization; readonly maxDocuments?: number }): Promise<ContentTransferFile>
@@ -538,26 +545,7 @@ export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, 
       if (!model || model.singleton || model.upload) throw new TypeError('Transfer export supports registered non-upload collections only.')
       await input.authorization.assertModel({ model: model.id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
       const maxDocuments = Math.min(input.maxDocuments ?? 2_000, 2_000)
-      const documents: LocalDocument[] = []
-      if (input.ids) {
-        if (input.ids.length > maxDocuments) throw new RangeError('Selected document count exceeds the transfer limit.')
-        for (const id of input.ids) {
-          const document = await api.findById({ model: model.id, id, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage ?? 'draft' })
-          if (!document) continue
-          await input.authorization.assertDocument({ model: model.id, id, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
-          documents.push(document)
-        }
-      } else {
-        for (let page = 1; documents.length < maxDocuments; page++) {
-          const result = await api.find({ model: model.id, ...(input.locale ? { locale: input.locale } : {}), stage: input.stage ?? 'draft', page, limit: Math.min(100, maxDocuments - documents.length) })
-          if (page === 1 && result.totalDocs > maxDocuments) throw new RangeError(`Export contains ${result.totalDocs} documents, above the ${maxDocuments} item limit.`)
-          for (const document of result.docs) {
-            await input.authorization.assertDocument({ model: model.id, id: document.id, ...(document.locale ? { locale: document.locale } : input.locale ? { locale: input.locale } : {}), operation: 'read' })
-            documents.push(document)
-          }
-          if (page >= result.totalPages || result.docs.length === 0) break
-        }
-      }
+      const documents = await selectTransferDocuments(api, model.id, { stage: input.stage ?? 'draft', ...(input.ids ? { ids: input.ids } : {}), ...(input.locale ? { locale: input.locale } : {}), maxDocuments, authorization: input.authorization })
       const fields = input.fields ?? model.fields.filter(field => field.type !== 'computed' && field.type !== 'generated' && !field.readOnly).map(field => field.name)
       await input.authorization.assertFields({ model: model.id, fields, ...(input.locale ? { locale: input.locale } : {}), operation: 'read' })
       return exportContentTransfer(model, documents, { ...(input.locale ? { locales: [input.locale] } : {}), fields, state: input.stage ?? 'draft' })
@@ -609,11 +597,12 @@ export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, 
 
 /** Bounded, per-document writes; every write runs through the authoritative Local API. No publish/delete operations occur. */
 export async function executeContentImport(api: LocalAPI, schema: CompiledSchema, file: ContentTransferFile, options: ImportOptions): Promise<ImportResult> {
-  const outcomes: ImportItemResult[] = []; let created = 0, updated = 0, failed = 0, cancelled = false
+  const outcomes: ImportItemResult[] = []; let created = 0, updated = 0, failed = 0, unknown = 0, cancelled = false, stoppedAfterUnknown = false
   const seen = new Set<string>()
   for (let index = 0; index < file.documents.length; index++) {
     const item = file.documents[index]!
     if (options.signal?.aborted) { cancelled = true; break }
+    let transactionCallbackCompleted = false
     try {
       const model = schema.models.find(candidate => candidate.id === item.model)
       if (!model || model.singleton || model.upload) throw new Error('Transfer supports registered non-upload collections only.')
@@ -672,6 +661,7 @@ export async function executeContentImport(api: LocalAPI, schema: CompiledSchema
           const firstData = model.localization === 'none' ? item.data ?? {} : { ...shared, ...(selectedLocales[0]?.[1] ?? {}) }
           const document = await tx.create({ model: item.model, ...(item.id ? { id: item.id } : {}), ...(locale ? { locale } : {}), data: firstData, mode: 'draft', ...(options.context ? { context: options.context } : {}) })
           for (const [nextLocale, nextData] of selectedLocales.slice(1)) await tx.createLocale({ model: item.model, id: document.id, locale: nextLocale, data: nextData, ...(document.version === undefined ? {} : { expectedVersion: document.version }), ...(options.context ? { context: options.context } : {}) })
+          transactionCallbackCompleted = true
           return { id: document.id, outcome: 'created' as const }
         }
         let version = current.version
@@ -686,17 +676,24 @@ export async function executeContentImport(api: LocalAPI, schema: CompiledSchema
             version = saved.version
           } else await tx.createLocale({ model: item.model, id: current.id, locale: nextLocale, data: nextData, ...(version === undefined ? {} : { expectedVersion: version }), ...(options.context ? { context: options.context } : {}) })
         }
+        transactionCallbackCompleted = true
         return { id: current.id, outcome: 'updated' as const }
       })
       if (operationResult.outcome === 'created') created++; else updated++
       outcomes.push({ index: index + 1, id: operationResult.id, outcome: operationResult.outcome, issues: [] })
     } catch (error) {
+      if (transactionCallbackCompleted) {
+        unknown++
+        stoppedAfterUnknown = true
+        outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'unknown', issues: [{ item: index + 1, code: 'COMMIT_OUTCOME_UNKNOWN', severity: 'warning', message: 'The native operation completed, but its final commit or post-commit result could not be confirmed. Reconcile this document before retrying.' }] })
+        break
+      }
       failed++
       outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'failed', issues: [{ item: index + 1, code: 'IMPORT_FAILED', severity: 'error', message: safeError(error) }] })
     }
   }
-  if (cancelled) for (let index = outcomes.length; index < file.documents.length; index++) { const item = file.documents[index]!; outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'not-processed', issues: [] }) }
-  return { total: file.documents.length, processed: outcomes.filter(item => item.outcome !== 'not-processed').length, created, updated, failed, cancelled, items: outcomes }
+  if (cancelled || stoppedAfterUnknown) for (let index = outcomes.length; index < file.documents.length; index++) { const item = file.documents[index]!; outcomes.push({ index: index + 1, ...(item.id ? { id: item.id } : {}), outcome: 'not-processed', issues: [] }) }
+  return { total: file.documents.length, processed: outcomes.filter(item => item.outcome !== 'not-processed').length, created, updated, failed, unknown, cancelled, items: outcomes }
 }
 
 export function exportContentTransfer(model: CompiledModel, documents: readonly LocalDocument[], options: { locales?: readonly string[]; fields?: readonly string[]; state?: 'draft' | 'published' } = {}): ContentTransferFile {

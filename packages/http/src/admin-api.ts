@@ -57,6 +57,8 @@ async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Prom
 
 export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
+  let activeTransfers = 0
+  const maxConcurrentTransfers = 2
   const thumbnailCache = new Map<string, Blob>()
   const thumbnailJobs = new Map<string, Promise<Blob>>()
   const getCachedThumbnail = async (key: string, create: () => Promise<Blob>): Promise<Blob> => {
@@ -84,6 +86,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const requestId = crypto.randomUUID()
     context.header('X-Request-Id', requestId)
     await requests.run({ id: requestId, logger: runtime.logger }, next)
+  })
+  app.use('/api/admin/*', async (context, next) => {
+    if (!/^\/api\/admin\/management\/v1\/models\/[^/]+\/content-transfer\/(?:inspect|validate|import|export)$/.test(context.req.path)) return next()
+    if (activeTransfers >= maxConcurrentTransfers) return errorResponse(context, 429, 'TRANSFER_BUSY', 'Two content transfers are already running. Retry after one completes.')
+    activeTransfers++
+    try { await next() } finally { activeTransfers-- }
   })
   const setupToken = process.env.AONIDA_SETUP_TOKEN ?? process.env.DASHBOARD_SETUP_TOKEN
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
