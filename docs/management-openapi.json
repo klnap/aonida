@@ -128,6 +128,126 @@
         "x-mutates": false
       }
     },
+    "/api/admin/management/v1/account/profile": {
+      "get": {
+        "operationId": "getOwnProfile",
+        "summary": "The current human user’s editable profile.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountProfileResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": false
+      },
+      "put": {
+        "operationId": "updateOwnProfile",
+        "summary": "Update the current human user’s own profile with optimistic concurrency.",
+        "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "x-permission": "human",
+        "tags": [
+          "account"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountProfileUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountProfileResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "x-mutates": true
+      }
+    },
     "/api/admin/management/v1/access/roles": {
       "get": {
         "operationId": "listAccessRoles",
@@ -10359,6 +10479,34 @@
         "additionalProperties": false
       },
       "UserUpdateInput": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "firstName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "lastName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "profile": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "firstName",
+          "lastName",
+          "profile"
+        ],
+        "additionalProperties": false
+      },
+      "AccountProfileUpdateInput": {
         "type": "object",
         "properties": {
           "expectedVersion": {

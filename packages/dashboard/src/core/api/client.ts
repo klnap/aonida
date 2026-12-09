@@ -220,6 +220,15 @@ export class DashboardClient {
   revokeSession(token: string): Promise<unknown> { return this.#auth('/revoke-session', 'POST', { token }) }
   revokeOtherSessions(): Promise<unknown> { return this.#auth('/revoke-other-sessions', 'POST', {}) }
 
+  getOwnProfile(signal?: AbortSignal): Promise<AccountProfile> {
+    return this.#request('/management/v1/account/profile', signal, (value): value is { contractVersion: 1; profile: AccountProfile } =>
+      isRecord(value) && value.contractVersion === 1 && isAccountProfile(value.profile)).then(result => result.profile)
+  }
+  updateOwnProfile(input: { expectedVersion: number; firstName: string; lastName: string; profile: Readonly<Record<string, unknown>> }): Promise<AccountProfile> {
+    return this.#mutation('/management/v1/account/profile', 'PUT', input,
+      (value): value is { contractVersion: 1; profile: AccountProfile } => isRecord(value) && value.contractVersion === 1 && isAccountProfile(value.profile)).then(result => result.profile)
+  }
+
   listAccessUsers(input: { query?: string; status?: 'active' | 'inactive'; roleId?: string; page: number; limit: number }, signal?: AbortSignal): Promise<AccessUserList> {
     const params = new URLSearchParams({ page: String(input.page), limit: String(input.limit) })
     if (input.query) params.set('q', input.query)
@@ -650,6 +659,7 @@ export class DashboardClient {
 
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
+interface AccountProfile { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; version: number }
 interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
 interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string; acceptedAt: string | null }
 interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
@@ -676,6 +686,10 @@ function isAccessUser(value: unknown): value is AccessUser {
   return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) && isString(value.firstName) && isString(value.lastName) &&
     isRecord(value.profile) && (value.status === 'active' || value.status === 'inactive') && typeof value.owner === 'boolean' && Array.isArray(value.roles) && value.roles.every(isAccessRole) &&
     Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
+}
+function isAccountProfile(value: unknown): value is AccountProfile {
+  return isRecord(value) && isString(value.userId) && isString(value.email) && isString(value.name) &&
+    isString(value.firstName) && isString(value.lastName) && isRecord(value.profile) && Number.isSafeInteger(value.version) && Number(value.version) > 0
 }
 function isAccessUserList(value: unknown): value is AccessUserList {
   return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&

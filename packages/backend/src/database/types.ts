@@ -403,6 +403,7 @@ export interface AccessControlDatabaseOperations {
   deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
   getUserAuthorization(userId: string): Promise<AccessUserState | null>
+  getUserProfile(userId: string): Promise<AccessUserRecord | null>
   listUsers(query: AccessUserListQuery): Promise<AccessUserListResult>
   listEligibleUsers(query: { readonly query?: string; readonly limit: number }): Promise<readonly ActiveAccessUser[]>
   listInvitations(query: { readonly page: number; readonly limit: number; readonly status?: AccessInvitationStatus }): Promise<AccessInvitationList>
@@ -411,6 +412,7 @@ export interface AccessControlDatabaseOperations {
   revokeInvitation(id: string): Promise<'revoked' | 'not-found' | 'not-pending'>
   acceptInvitation(input: { readonly tokenDigest: Uint8Array; readonly userId: string; readonly firstName: string; readonly lastName: string }): Promise<AccessInvitationRecord | 'invalid' | 'role-not-found' | 'already-accepted'>
   updateUser(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner'>
+  updateOwnUserProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }): Promise<AccessUserRecord | 'conflict' | 'not-found'>
   setUserStatus(input: { readonly userId: string; readonly expectedVersion: number; readonly status: 'active' | 'inactive'; readonly actorId: string }): Promise<AccessUserRecord | 'conflict' | 'not-found' | 'protected-owner' | 'lockout'>
   replaceUserRoles(input: { readonly userId: string; readonly roleIds: readonly string[]; readonly actorId: string }): Promise<'updated' | 'not-found' | 'role-not-found' | 'protected-owner'>
 }

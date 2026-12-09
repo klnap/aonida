@@ -39,6 +39,8 @@ export const idParam = { name: 'id', description: 'Logical document ID (singleto
 export const managementOperations: readonly ManagementOperation[] = [
   { id: 'getProject', access: { permission: 'schema:read' }, method: 'get', path: '/project', summary: 'Project state, locale registry and supported operation names.', response: 'ProjectResponse' },
   { id: 'listAccessPermissions', access: { permission: 'schema:read' }, method: 'get', path: '/access/permissions', summary: 'Registered Core, model, field and module permission metadata.', response: 'AccessPermissionListResponse' },
+  { id: 'getOwnProfile', access: { permission: 'human' }, method: 'get', path: '/account/profile', summary: 'The current human user’s editable profile.', response: 'AccountProfileResponse' },
+  { id: 'updateOwnProfile', access: { permission: 'human' }, method: 'put', path: '/account/profile', summary: 'Update the current human user’s own profile with optimistic concurrency.', input: 'accountProfileUpdate', response: 'AccountProfileResponse' },
   { id: 'listAccessRoles', access: { permission: 'human' }, method: 'get', path: '/access/roles', summary: 'Roles and registered permission grants.', response: 'AccessRoleListResponse' },
   { id: 'createAccessRole', access: { permission: 'human' }, method: 'post', path: '/access/roles', summary: 'Create a role. Only the protected Owner may change roles.', input: 'roleCreate', response: 'AccessRoleResponse', status: 201 },
   { id: 'updateAccessRole', access: { permission: 'human' }, method: 'put', path: '/access/roles/{id}', summary: 'Replace a role using optimistic concurrency.', input: 'roleUpdate', response: 'AccessRoleResponse' },

@@ -180,6 +180,10 @@ export const en = {
 
   account: {
     title: 'Account',
+    saveProfile: 'Save profile',
+    profileSaved: 'Your profile was updated.',
+    profileFailed: 'Your profile could not be updated. Try again.',
+    profileConflict: 'Your profile changed elsewhere. Reload it and try again.',
     changePassword: 'Change password',
     currentPassword: 'Current password',
     passwordChanged: 'Password changed. Your other sessions were signed out.',

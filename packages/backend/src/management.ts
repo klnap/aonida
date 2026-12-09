@@ -460,6 +460,7 @@ type ManagementInputMap = {
   roleUpdate: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly expectedVersion: number }
   roleAssignments: { readonly roleIds: readonly string[] }
   userUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
+  accountProfileUpdate: { readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>> }
   userStatus: { readonly expectedVersion: number; readonly status: 'active' | 'inactive' }
   invitationCreate: { readonly email: string; readonly roleIds: readonly string[]; readonly expiresInDays: number }
   invitationAccept: { readonly token: string; readonly firstName: string; readonly lastName: string; readonly password: string }

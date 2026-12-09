@@ -15,6 +15,10 @@ const store = {
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
   async listUsers() { return { users: [], total: 0 } },
+  async getUserProfile(id: string) {
+    if (id === 'missing') return null
+    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: [], version: 1, createdAt: '', updatedAt: '' }
+  },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
   async listInvitations() { return { invitations: [], total: 0 } },
   async createInvitation() { throw new Error('not used') },
@@ -22,6 +26,9 @@ const store = {
   async revokeInvitation() { return 'not-found' as const },
   async acceptInvitation() { return 'invalid' as const },
   async updateUser() { throw new Error('not used') },
+  async updateOwnUserProfile(input: { userId: string; firstName: string; lastName: string; profile: Readonly<Record<string, import('./types.js').JsonValue>> }) {
+    return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, owner: input.userId === 'owner', roles: [], version: 2, createdAt: '', updatedAt: '' }
+  },
   async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
     if (id === 'missing') return null
@@ -57,5 +64,12 @@ describe('native access management', () => {
     const owner = await api.resolveUser('owner')
     expect(owner?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
     await expect(api.createRole({ name: 'Reviewers', permissions: [], actorId: 'editor' })).rejects.toThrow('protected Owner')
+  })
+
+  test('self-service profile updates are identity-bound and allow the protected Owner to edit their own profile', async () => {
+    const updated = await api.updateOwnProfile({ userId: 'owner', actorId: 'owner', expectedVersion: 1, firstName: 'Owner', lastName: 'One', profile: {} })
+    expect(updated.owner).toBe(true)
+    await expect(api.updateOwnProfile({ userId: 'editor', actorId: 'owner', expectedVersion: 1, firstName: 'Other', lastName: 'User', profile: {} })).rejects.toThrow('only update their own profile')
+    await expect(api.updateOwnProfile({ userId: 'inactive', actorId: 'inactive', expectedVersion: 1, firstName: 'Inactive', lastName: 'User', profile: {} })).rejects.toThrow('No active account')
   })
 })

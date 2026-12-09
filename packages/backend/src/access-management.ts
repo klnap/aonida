@@ -28,6 +28,8 @@ export interface AccessManagementAPI {
   deleteRole(input: { readonly id: string; readonly actorId: string }): Promise<void>
   roleMembers(id: string): Promise<readonly { readonly id: string; readonly name: string; readonly email: string }[]>
   listUsers(query: AccessUserListQuery): Promise<{ readonly users: readonly AccessUserRecord[]; readonly total: number }>
+  getOwnProfile(userId: string): Promise<AccessUserRecord | null>
+  updateOwnProfile(input: { readonly userId: string; readonly expectedVersion: number; readonly firstName: string; readonly lastName: string; readonly profile: Readonly<Record<string, JsonValue>>; readonly actorId: string }): Promise<AccessUserRecord>
   /** Bounded active-recipient directory. Exposes only identity fields and rechecks status on every call. */
   lookupActiveUsers(input?: { readonly query?: string; readonly limit?: number }): Promise<readonly ActiveAccessUser[]>
   isEligibleRecipient(userId: string): Promise<boolean>
@@ -127,6 +129,25 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (query.status !== undefined && query.status !== 'active' && query.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'User status filter is invalid.')
       return requireStore().listUsers({ ...query, page, limit })
     },
+    async getOwnProfile(userId) {
+      const current = await resolveUser(userId)
+      if (!current || current.status !== 'active') throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      const profile = await requireStore().getUserProfile(userId)
+      if (!profile || profile.status !== 'active') throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      return profile
+    },
+    async updateOwnProfile(input) {
+      if (input.userId !== input.actorId) throw new OperationError('INVALID_OPERATION', 'Users may only update their own profile.')
+      const current = await resolveUser(input.userId)
+      if (!current || current.status !== 'active') throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
+      if (!validPersonName(input.firstName) || !validPersonName(input.lastName)) throw new OperationError('INVALID_OPERATION', 'First and last names must be at most 120 characters and cannot contain line breaks.')
+      const profile = validateUserProfile(input.profile, options)
+      const result = await requireStore().updateOwnUserProfile({ ...input, profile })
+      if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'Your profile changed. Reload it and apply your changes again.')
+      return result
+    },
     async lookupActiveUsers(input = {}) {
       const { limit = 50 } = input
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 120)) throw new OperationError('INVALID_OPERATION', 'Active-user lookup accepts at most 100 results and 120 search characters.')
@@ -184,18 +205,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       await requireOwner(input.actorId)
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
       if (!validPersonName(input.firstName) || !validPersonName(input.lastName)) throw new OperationError('INVALID_OPERATION', 'First and last names must be at most 120 characters and cannot contain line breaks.')
-      assertProfileJson(input.profile)
-      let serialized: string
-      try { serialized = JSON.stringify(input.profile) }
-      catch { throw new OperationError('INVALID_OPERATION', 'User profile fields must be serializable JSON.') }
-      if (serialized.length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
-      const profile = splitAndValidateDocument(options.userFields ?? [], input.profile, {
-        complete: false,
-        defaults: false,
-        scopes: ['document'],
-        ...(options.richText ? { richText: options.richText } : {}),
-        validateCustomField: (field, value, path) => options.fieldTypes?.validateValue(field.type, value, { field, path }),
-      }).document
+      const profile = validateUserProfile(input.profile, options)
       const result = await requireStore().updateUser({ ...input, profile })
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot be edited here.')
@@ -226,6 +236,20 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
 }
 
 function validPersonName(value: string): boolean { return typeof value === 'string' && value.trim().length <= 120 && !/[\r\n]/.test(value) }
+function validateUserProfile(value: Readonly<Record<string, JsonValue>>, options: AccessManagementOptions): Readonly<Record<string, JsonValue>> {
+  assertProfileJson(value)
+  let serialized: string
+  try { serialized = JSON.stringify(value) }
+  catch { throw new OperationError('INVALID_OPERATION', 'User profile fields must be serializable JSON.') }
+  if (serialized.length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
+  return splitAndValidateDocument(options.userFields ?? [], value, {
+    complete: false,
+    defaults: false,
+    scopes: ['document'],
+    ...(options.richText ? { richText: options.richText } : {}),
+    validateCustomField: (field, item, path) => options.fieldTypes?.validateValue(field.type, item, { field, path }),
+  }).document
+}
 function invitationTokenBytes(token: string): Uint8Array { return Uint8Array.from(token.match(/.{2}/g)!, pair => Number.parseInt(pair, 16)) }
 function assertProfileJson(value: unknown): asserts value is Readonly<Record<string, JsonValue>> {
   const active = new Set<object>()

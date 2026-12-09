@@ -192,6 +192,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const matched = matchManagementOperation(context.req.method, url.pathname)
     if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
     const rule = matched.operation.access
+    if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
     if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
     if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
       matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
@@ -349,6 +350,21 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/openapi.json', context => context.json(managementOpenApi()))
 
   app.get('/api/admin/management/v1/access/permissions', context => context.json({ contractVersion: 1, permissions: runtime.permissions.all() }))
+  app.get('/api/admin/management/v1/account/profile', async context => {
+    try {
+      const user = await runtime.accessManagement.getOwnProfile(humanIssuer())
+      if (!user) throw new OperationError('OPERATION_NOT_FOUND', 'No active account exists.')
+      return context.json({ contractVersion: 1, profile: ownProfile(user) })
+    } catch (error) { return handleError(context, error) }
+  })
+  app.put('/api/admin/management/v1/account/profile', async context => {
+    try {
+      const input = await managementBody(context.req.raw, 'accountProfileUpdate')
+      const actorId = humanIssuer()
+      const user = await runtime.accessManagement.updateOwnProfile({ ...input, userId: actorId, actorId })
+      return context.json({ contractVersion: 1, profile: ownProfile(user) })
+    } catch (error) { return handleError(context, error) }
+  })
   app.get('/api/admin/management/v1/access/roles', async context => {
     try { return context.json({ contractVersion: 1, roles: await runtime.accessManagement.listRoles() }) }
     catch (error) { return handleError(context, error) }
@@ -2439,6 +2455,13 @@ function managementMutationResult(model: string, document: LocalDocument): Manag
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
     ...(document.status === undefined ? {} : { status: document.status }),
+  }
+}
+
+function ownProfile(user: NonNullable<Awaited<ReturnType<Runtime['accessManagement']['getOwnProfile']>>>) {
+  return {
+    userId: user.userId, email: user.email, name: user.name, firstName: user.firstName,
+    lastName: user.lastName, profile: user.profile, version: user.version,
   }
 }
 

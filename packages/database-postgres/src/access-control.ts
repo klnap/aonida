@@ -100,6 +100,17 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true, roles: roleRows.map(role) }
       }, { isolationLevel: 'repeatable read', readOnly: true })
     },
+    async getUserProfile(userId) {
+      return db.transaction(async tx => {
+        const [row] = await tx.execute(sql`SELECT u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
+          c.version, c.created_at, c.updated_at,
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
+        if (!row) return null
+        const assigned = await rolesFor(tx, [userId])
+        return user(row, assigned.get(userId) ?? [])
+      }, { isolationLevel: 'repeatable read', readOnly: true })
+    },
     async listUsers(query) {
       if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1_000_000 || !Number.isSafeInteger(query.limit) || query.limit < 1 || query.limit > 100) throw new TypeError('Invalid user list bounds.')
       return db.transaction(async tx => {
@@ -223,6 +234,25 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
         const assigned = await rolesFor(tx, [input.userId])
         return user({ ...row, email: identity?.email, name: identity?.name, owner: false }, assigned.get(input.userId) ?? [])
+      })
+    },
+    async updateOwnUserProfile(input) {
+      return db.transaction(async tx => {
+        const [existing] = await tx.execute(sql`SELECT u.id FROM auth."user" u
+          JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${input.userId} AND c.status = 'active' FOR UPDATE OF u, c`)
+        if (!existing) return 'not-found'
+        const [row] = await tx.execute(sql`UPDATE public.cms_users
+          SET first_name = ${input.firstName.trim()}, last_name = ${input.lastName.trim()},
+              profile = ${JSON.stringify(input.profile)}::jsonb, version = version + 1, updated_at = clock_timestamp()
+          WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
+          RETURNING user_id, first_name, last_name, profile, status, version, created_at, updated_at`)
+        if (!row) return 'conflict'
+        const name = [input.firstName.trim(), input.lastName.trim()].filter(Boolean).join(' ')
+        await tx.execute(sql`UPDATE auth."user" SET name = ${name}, "updatedAt" = clock_timestamp() WHERE id = ${input.userId}`)
+        const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
+        const [owner] = await tx.execute(sql`SELECT 1 FROM public.cms_administrators WHERE user_id = ${input.userId}`)
+        const assigned = await rolesFor(tx, [input.userId])
+        return user({ ...row, email: identity?.email, name: identity?.name, owner: Boolean(owner) }, assigned.get(input.userId) ?? [])
       })
     },
     async setUserStatus(input) {
