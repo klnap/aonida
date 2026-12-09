@@ -352,8 +352,12 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     visibility.updatedAt = true
     return visibility
   }, [allLocales, configuredColumns, fields, model.admin?.columns, model.localization, model.publishing, titleField])
-  const [columnOverride, setColumnOverride] = useState<{ readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] }>()
-  const columnPreference = columnOverride ?? { visibility: defaultColumnVisibility, order: columnIds }
+  const [columnOverride, setColumnOverride] = useState<{ readonly modelId: string; readonly preference: { readonly visibility: Readonly<Record<string, boolean>>; readonly order: readonly string[] } }>()
+  const savedColumnPreference = columnOverride?.modelId === model.id ? columnOverride.preference : undefined
+  const columnPreference = {
+    visibility: { ...defaultColumnVisibility, ...savedColumnPreference?.visibility, [titleField]: true },
+    order: savedColumnPreference?.order ?? columnIds,
+  }
   const orderedColumnIds = [...new Set([...columnPreference.order.filter(id => columnIds.includes(id)), ...columnIds])]
   const tableColumnOrder = [...(writable ? ['select'] : []), ...orderedColumnIds.filter(id => id !== 'updatedAt'),
     ...(canOrder ? ['manual-order'] : []), ...(columnIds.includes('updatedAt') ? ['updatedAt'] : [])]
@@ -361,7 +365,7 @@ function CollectionTable({ allLocales, model, locale, stage, writable, result, p
     const visibility = { ...defaultColumnVisibility, ...next.visibility, [titleField]: true }
     const order = [...new Set([...next.order.filter(id => columnIds.includes(id)), ...columnIds])]
     const normalized = { visibility, order }
-    setColumnOverride(normalized)
+    setColumnOverride({ modelId: model.id, preference: normalized })
   }
   const rowData = useMemo(() => [...result.docs], [result.docs])
   const cells = {
