@@ -391,6 +391,8 @@ export interface Config {
   /** One provider-independent email adapter used by authentication, modules, and trusted application code. */
   readonly email?: import('./email.js').EmailConfig | import('./email.js').EmailAdapter
   readonly dashboard?: { readonly i18n?: DashboardI18nConfig }
+  /** Optional Field Engine schema for application-owned native user profile values stored in the IAM profile object. */
+  readonly accessManagement?: { readonly userFields?: readonly Field[] }
   readonly models: readonly Model[]
   readonly modules?: readonly Module[]
   /** Optional, one-time developer initialization input. Persisted project state always takes precedence. */

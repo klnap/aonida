@@ -6929,6 +6929,106 @@
         ],
         "additionalProperties": false
       },
+      "AccessProfileField": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "dataType": {
+            "type": "string"
+          },
+          "localized": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "defaultValue": {
+            "description": "Any JSON value."
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "minLength": {
+            "type": "integer"
+          },
+          "maxLength": {
+            "type": "integer"
+          },
+          "minRows": {
+            "type": "integer"
+          },
+          "maxRows": {
+            "type": "integer"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "admin": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "dashboardText": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "rendererModule": {
+            "type": "string"
+          },
+          "previousName": {
+            "type": "string"
+          },
+          "trackChanges": {
+            "type": "boolean"
+          },
+          "unique": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "type",
+          "dataType",
+          "localized",
+          "required"
+        ],
+        "additionalProperties": true
+      },
       "AccessUserListResponse": {
         "type": "object",
         "properties": {
@@ -6939,6 +7039,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AccessUser"
+            }
+          },
+          "profileFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessProfileField"
             }
           },
           "total": {
@@ -6954,6 +7060,7 @@
         "required": [
           "contractVersion",
           "users",
+          "profileFields",
           "total",
           "page",
           "limit"

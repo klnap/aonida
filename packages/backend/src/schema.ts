@@ -81,6 +81,37 @@ export interface CompiledSchema {
   readonly models: readonly CompiledModel[]
 }
 
+/** Compile JSON-backed IAM profile fields with the same registered Field Engine definitions used by content models. */
+export function compileAccessUserFields(fields: readonly Field[], fieldTypes: FieldRegistry, blocks: BlockRegistry): readonly CompiledField[] {
+  if (!Array.isArray(fields)) fail('INVALID_CONFIG', 'accessManagement.userFields must be an array.')
+  const modelId = 'access-user-profile'
+  const names = new Set<string>()
+  for (const field of fields) {
+    fieldTypes.validate(field, modelId)
+    if (names.has(field.name)) fail('DUPLICATE_FIELD', `User profile field "${field.name}" is declared more than once.`)
+    names.add(field.name)
+    assertProfileFieldStorage(field, blocks, new Set())
+  }
+  const compiled = fields.map(field => compileField(field, modelId, '', false, 'none', fieldTypes, blocks, new Set(), new Set()))
+  validateFieldConditions(compiled, compiled, modelId)
+  return compiled
+}
+
+function assertProfileFieldStorage(field: Field, blocks: BlockRegistry, active: Set<string>): void {
+  if (field.type === 'relationship' || field.type === 'assetUsage' || field.type === 'identifier') {
+    fail('INVALID_FIELD', `User profile field "${field.name}" uses ${field.type}, which requires native relational or document persistence.`)
+  }
+  if ('fields' in field) for (const child of field.fields) assertProfileFieldStorage(child, blocks, active)
+  if (isBlocksField(field)) for (const reference of field.blocks) {
+    const block = typeof reference === 'string' ? blocks.get(reference) : reference
+    if (!block) fail('INVALID_FIELD', `User profile field "${field.name}" references an unknown block "${reference}".`)
+    if (active.has(block.id)) fail('INVALID_FIELD', `Circular block definition in user profile field "${field.name}".`)
+    active.add(block.id)
+    for (const child of block.fields) assertProfileFieldStorage(child, blocks, active)
+    active.delete(block.id)
+  }
+}
+
 export function compileLogicalSchema(config: Config, models: ModelRegistry, fields: FieldRegistry, blocks: BlockRegistry = new BlockRegistry(), richTextFeatureNames: readonly string[] = []): CompiledSchema {
   validateRegisteredBlockGraph(blocks)
   const localization = config.localization

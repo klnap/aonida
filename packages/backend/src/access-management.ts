@@ -2,6 +2,16 @@ import type { AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, 
 import type { JsonValue } from './types.js'
 import { OperationError } from './errors.js'
 import type { PermissionRegistry } from './permissions.js'
+import { splitAndValidateDocument } from './operations/validation.js'
+import type { CompiledField } from './schema.js'
+import type { FieldRegistry } from './registry.js'
+import type { RichTextFeatureRegistry } from './rich-text/features.js'
+
+export interface AccessManagementOptions {
+  readonly userFields?: readonly CompiledField[]
+  readonly fieldTypes?: FieldRegistry
+  readonly richText?: RichTextFeatureRegistry
+}
 
 export interface EffectiveUserAccess extends AccessUserState {
   readonly permissions: readonly string[]
@@ -9,6 +19,7 @@ export interface EffectiveUserAccess extends AccessUserState {
 
 export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry
+  readonly userFields: readonly CompiledField[]
   resolveUser(userId: string): Promise<EffectiveUserAccess | null>
   canUser(userId: string, permission: string): Promise<boolean>
   listRoles(): Promise<readonly AccessRoleRecord[]>
@@ -35,7 +46,7 @@ export interface AccessManagementAPI {
  * permissions are ignored when resolving users, and the protected first administrator is the Owner with all currently
  * registered permissions. Administrative writes require the caller to resolve as that Owner on every call.
  */
-export function createAccessManagementAPI(database: DatabaseAdapter | undefined, permissions: PermissionRegistry): AccessManagementAPI {
+export function createAccessManagementAPI(database: DatabaseAdapter | undefined, permissions: PermissionRegistry, options: AccessManagementOptions = {}): AccessManagementAPI {
   const store = database?.accessControl
   const requireStore = () => {
     if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This database adapter does not support native access management.')
@@ -74,6 +85,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
 
   return {
     permissions,
+    userFields: options.userFields ?? [],
     resolveUser,
     async canUser(userId, permission) {
       if (!permissions.has(permission)) return false
@@ -172,8 +184,19 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       await requireOwner(input.actorId)
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) throw new OperationError('INVALID_OPERATION', 'expectedVersion must be a positive integer.')
       if (!validPersonName(input.firstName) || !validPersonName(input.lastName)) throw new OperationError('INVALID_OPERATION', 'First and last names must be at most 120 characters and cannot contain line breaks.')
-      if (!isJsonObject(input.profile) || JSON.stringify(input.profile).length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
-      const result = await requireStore().updateUser(input)
+      assertProfileJson(input.profile)
+      let serialized: string
+      try { serialized = JSON.stringify(input.profile) }
+      catch { throw new OperationError('INVALID_OPERATION', 'User profile fields must be serializable JSON.') }
+      if (serialized.length > 32_768) throw new OperationError('INVALID_OPERATION', 'User profile fields must be a JSON object no larger than 32 KB.')
+      const profile = splitAndValidateDocument(options.userFields ?? [], input.profile, {
+        complete: false,
+        defaults: false,
+        scopes: ['document'],
+        ...(options.richText ? { richText: options.richText } : {}),
+        validateCustomField: (field, value, path) => options.fieldTypes?.validateValue(field.type, value, { field, path }),
+      }).document
+      const result = await requireStore().updateUser({ ...input, profile })
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot be edited here.')
       if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This user changed. Reload the user and apply your changes again.')
@@ -204,4 +227,39 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
 
 function validPersonName(value: string): boolean { return typeof value === 'string' && value.trim().length <= 120 && !/[\r\n]/.test(value) }
 function invitationTokenBytes(token: string): Uint8Array { return Uint8Array.from(token.match(/.{2}/g)!, pair => Number.parseInt(pair, 16)) }
-function isJsonObject(value: unknown): value is Readonly<Record<string, JsonValue>> { return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype }
+function assertProfileJson(value: unknown): asserts value is Readonly<Record<string, JsonValue>> {
+  const active = new Set<object>()
+  const visit = (item: unknown, path: string, depth: number): void => {
+    if (depth > 32) throw new OperationError('INVALID_OPERATION', 'User profile fields exceed the maximum nesting depth.')
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return
+    if (typeof item === 'number' && Number.isFinite(item)) return
+    if (typeof item !== 'object') throw new OperationError('INVALID_OPERATION', `User profile value "${path}" is not JSON-compatible.`)
+    if (active.has(item)) throw new OperationError('INVALID_OPERATION', `User profile value "${path}" contains a cycle.`)
+    if (Object.getOwnPropertySymbols(item).length) throw new OperationError('INVALID_OPERATION', `User profile value "${path}" must not have symbol keys.`)
+    active.add(item)
+    if (Array.isArray(item)) {
+      for (let index = 0; index < item.length; index++) {
+        const descriptor = Object.getOwnPropertyDescriptor(item, String(index))
+        if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) throw new OperationError('INVALID_OPERATION', `User profile value "${path}[${index}]" must be an enumerable JSON value.`)
+        visit(descriptor.value, `${path}[${index}]`, depth + 1)
+      }
+      for (const key of Reflect.ownKeys(item)) if (key !== 'length' && (typeof key !== 'string' || !/^(0|[1-9]\d*)$/.test(key) || Number(key) >= item.length)) {
+        throw new OperationError('INVALID_OPERATION', `User profile value "${path}" contains a non-array property.`)
+      }
+    } else {
+      const prototype = Object.getPrototypeOf(item)
+      if (prototype !== Object.prototype && prototype !== null) throw new OperationError('INVALID_OPERATION', `User profile value "${path}" must be a plain object.`)
+      for (const key of Reflect.ownKeys(item)) {
+        if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key)) throw new OperationError('INVALID_OPERATION', `User profile value "${path}" has an invalid key.`)
+        const descriptor = Object.getOwnPropertyDescriptor(item, key)
+        if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) throw new OperationError('INVALID_OPERATION', `User profile value "${path}.${key}" must be an enumerable JSON value.`)
+        visit(descriptor.value, path ? `${path}.${key}` : key, depth + 1)
+      }
+    }
+    active.delete(item)
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+    throw new OperationError('INVALID_OPERATION', 'User profile fields must be a plain JSON object.')
+  }
+  visit(value, '', 0)
+}

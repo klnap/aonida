@@ -13,7 +13,7 @@ import type { CollectionChange, CollectionChangePreview } from '@aonida/backend/
 import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/backend/browser'
 import type { MediaRendition } from '@aonida/backend/media'
 import type { MediaRecipe } from '@aonida/backend/media'
-import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardField, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
 import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/browser'
 import type { ModelLocalePolicy } from '@aonida/backend/browser'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/backend/browser'
@@ -650,7 +650,7 @@ export class DashboardClient {
 
 interface AccessRole { id: string; name: string; description: string; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
 interface AccessUser { userId: string; email: string; name: string; firstName: string; lastName: string; profile: Record<string, unknown>; status: 'active' | 'inactive'; owner: boolean; roles: readonly AccessRole[]; permissions: readonly string[]; version: number; createdAt: string; updatedAt: string }
-interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; total: number; page: number; limit: number }
+interface AccessUserList { contractVersion: 1; users: readonly AccessUser[]; profileFields: readonly DashboardField[]; total: number; page: number; limit: number }
 interface AccessInvitation { id: string; email: string; roleIds: readonly string[]; status: 'pending' | 'accepted' | 'expired' | 'revoked'; expiresAt: string; createdAt: string; createdBy: string; acceptedAt: string | null }
 interface AccessInvitationList { contractVersion: 1; invitations: readonly AccessInvitation[]; total: number; page: number; limit: number }
 interface AccessUserSession { id: string; createdAt: string; expiresAt: string; ipAddress: string | null; userAgent: string | null }
@@ -678,7 +678,8 @@ function isAccessUser(value: unknown): value is AccessUser {
     Array.isArray(value.permissions) && value.permissions.every(isString) && isNumber(value.version) && isString(value.createdAt) && isString(value.updatedAt)
 }
 function isAccessUserList(value: unknown): value is AccessUserList {
-  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
+  return isRecord(value) && value.contractVersion === 1 && Array.isArray(value.users) && value.users.every(isAccessUser) &&
+    Array.isArray(value.profileFields) && value.profileFields.every(isDashboardField) && isNumber(value.total) && isNumber(value.page) && isNumber(value.limit)
 }
 
 function isErrorBody(value: unknown): value is DashboardErrorBody {

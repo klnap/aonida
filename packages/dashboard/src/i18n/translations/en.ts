@@ -301,6 +301,7 @@ export const en = {
     expiresOn: 'Expires {{date}}',
     ownerProtected: 'Protected Owner',
     details: 'Details',
+    profileFields: 'Profile fields',
     sessions: 'Sessions',
     sessionsDescription: 'Active sessions for this account. Revocation takes effect immediately.',
     sessionsFailed: 'Sessions could not be loaded.',

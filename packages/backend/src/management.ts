@@ -1,6 +1,7 @@
 import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
+import type { DashboardField } from './dashboard-contract/types.js'
 import type { ContentLocaleInput } from './localization.js'
 import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from './operations/types.js'
 import type { RevisionDocument, RevisionFindResult } from './operations/types.js'
@@ -79,7 +80,7 @@ export interface ManagementAccessUser {
   readonly createdAt: string
   readonly updatedAt: string
 }
-export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly total: number; readonly page: number; readonly limit: number }
+export interface ManagementAccessUserListResponse { readonly contractVersion: 1; readonly users: readonly ManagementAccessUser[]; readonly profileFields: readonly DashboardField[]; readonly total: number; readonly page: number; readonly limit: number }
 export interface ManagementAccessUserResponse { readonly contractVersion: 1; readonly user: ManagementAccessUser }
 export interface ManagementAccessRoleListResponse { readonly contractVersion: 1; readonly roles: readonly ManagementAccessRole[] }
 export interface ManagementAccessRoleResponse { readonly contractVersion: 1; readonly role: ManagementAccessRole }

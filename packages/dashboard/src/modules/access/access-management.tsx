@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { DashboardField } from '@aonida/backend/dashboard-contract'
 import { Alert } from '../../components/ui/alert.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'
@@ -58,7 +59,7 @@ export function AccessManagement() {
     } }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => <code key={permission} className="text-[10px]">{permission}</code>)}</div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
   ], [t, selectedRoles, roles.data, pending, client])
   const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading })
 
@@ -96,12 +97,13 @@ export function AccessManagement() {
   </div>
 }
 
-function UserDetails({ user }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; owner: boolean; version: number } }) {
+function UserDetails({ user, fields }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; owner: boolean; version: number }; fields: readonly DashboardField[] }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
   const [firstName, setFirstName] = useState(user.firstName)
   const [lastName, setLastName] = useState(user.lastName)
+  const [profile, setProfile] = useState(user.profile)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   return <details className="relative">
@@ -111,18 +113,73 @@ function UserDetails({ user }: { user: { userId: string; email: string; firstNam
       if (busy || user.owner) return
       setBusy(true); setError(false)
       try {
-        await client.updateAccessUser(user.userId, { expectedVersion: user.version, firstName, lastName, profile: user.profile })
+        await client.updateAccessUser(user.userId, { expectedVersion: user.version, firstName, lastName, profile })
         await queryClient.invalidateQueries({ queryKey: ['dashboard', 'access', 'users'] })
       } catch { setError(true) } finally { setBusy(false) }
     }}>
       <p className="truncate text-xs text-muted-foreground">{user.email}</p>
       <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.owner} onChange={event => setFirstName(event.target.value)} /></label>
       <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.owner} onChange={event => setLastName(event.target.value)} /></label>
-      {Object.keys(user.profile).length > 0 && <dl className="grid gap-1 border-t border-border pt-2">{Object.entries(user.profile).map(([key, value]) => <div key={key} className="grid grid-cols-[7rem_1fr] gap-2 text-xs"><dt className="truncate text-muted-foreground">{key}</dt><dd className="break-words text-foreground">{typeof value === 'string' ? value : JSON.stringify(value)}</dd></div>)}</dl>}
+      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-border pt-2"><legend className="text-xs font-medium text-foreground">{t('access.profileFields')}</legend><ProfileFieldList fields={fields} value={profile} disabled={busy || user.owner} onChange={setProfile} /></fieldset>}
       {error && <p role="alert" className="text-xs text-destructive">{t('access.saveFailed')}</p>}
       {!user.owner && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
     </form>
   </details>
+}
+
+function ProfileFieldList({ fields, value, disabled, onChange }: { fields: readonly DashboardField[]; value: Record<string, unknown>; disabled: boolean; onChange: (value: Record<string, unknown>) => void }) {
+  return <div className="grid gap-2">{fields.map(field => {
+    const current = value[field.name]
+    const label = field.label ?? field.name
+    if (field.type === 'group') {
+      const nested = isProfileRecord(current) ? current : {}
+      return <fieldset key={field.path} className="grid gap-2 rounded-md border border-border p-2">
+        <legend className="px-1 text-xs text-muted-foreground">{label}</legend>
+        <ProfileFieldList fields={field.fields ?? []} value={nested} disabled={disabled} onChange={next => onChange(withProfileValue(value, field.name, next))} />
+      </fieldset>
+    }
+    if (field.type === 'checkbox') return <label key={field.path} className="flex items-center gap-2 text-xs text-foreground">
+      <input type="checkbox" checked={current === true} disabled={disabled} onChange={event => onChange(withProfileValue(value, field.name, event.target.checked))} />{label}
+    </label>
+    if (field.type === 'select') return <label key={field.path} className="grid gap-1 text-xs text-muted-foreground">{label}
+      <select className="h-9 rounded-md border border-border bg-background px-2 text-foreground" value={typeof current === 'string' ? current : ''} disabled={disabled} onChange={event => onChange(withProfileValue(value, field.name, event.target.value || undefined))}>
+        <option value=""></option>{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    </label>
+    if (field.type === 'textarea' || ['json', 'array', 'blocks', 'richText'].includes(field.type)) return <JsonProfileField key={field.path} field={field} value={current} disabled={disabled} onChange={next => onChange(withProfileValue(value, field.name, next))} />
+    const inputType = field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'datetime' ? 'datetime-local' : 'text'
+    return <label key={field.path} className="grid gap-1 text-xs text-muted-foreground">{label}
+      <Input type={inputType} value={current === null || current === undefined ? '' : String(current)} min={field.min} max={field.max} maxLength={field.maxLength} disabled={disabled}
+        onChange={event => onChange(withProfileValue(value, field.name, field.type === 'number' ? event.target.value === '' ? null : Number(event.target.value) : event.target.value))} />
+    </label>
+  })}</div>
+}
+
+function JsonProfileField({ field, value, disabled, onChange }: { field: DashboardField; value: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
+  const [draft, setDraft] = useState(() => field.type === 'textarea' ? (typeof value === 'string' ? value : '') : value === undefined ? '' : JSON.stringify(value, null, 2))
+  const [invalid, setInvalid] = useState(false)
+  const label = field.label ?? field.name
+  return <label className="grid gap-1 text-xs text-muted-foreground">{label}
+    <Textarea value={draft} disabled={disabled} aria-invalid={invalid || undefined} rows={field.minRows ?? 3}
+      onChange={event => {
+        const next = event.target.value
+        setDraft(next)
+        if (field.type === 'textarea') { setInvalid(false); onChange(next); return }
+        try { onChange(JSON.parse(next) as unknown); setInvalid(false) } catch { setInvalid(true) }
+      }} />
+    {invalid && <span className="text-destructive">Enter valid JSON.</span>}
+  </label>
+}
+
+function isProfileRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function withProfileValue(profile: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
+  const next = { ...profile }
+  if (value === undefined) delete next[key]
+  else next[key] = value
+  return next
 }
 
 function UserSessions({ userId }: { userId: string }) {

@@ -399,7 +399,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         const effective = await runtime.accessManagement.resolveUser(user.userId)
         return { ...user, roles: effective?.roles ?? [], permissions: effective?.permissions ?? [] }
       }))
-      return context.json({ contractVersion: 1, users, total: result.total, page, limit })
+      return context.json({ contractVersion: 1, users, profileFields: runtime.accessManagement.userFields.map(projectField), total: result.total, page, limit })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/access/invitations', async context => {

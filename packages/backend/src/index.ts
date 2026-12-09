@@ -1,6 +1,6 @@
 import { resolveDashboardI18n } from './i18n.js'
 import { validateConfig, validateModuleContributions, resolveModules, registerBuiltinFields, BlockRegistry, FieldRegistry, ModelRegistry, ModuleRegistry } from './registry.js'
-import { compileLogicalSchema } from './schema.js'
+import { compileAccessUserFields, compileLogicalSchema } from './schema.js'
 import type { ArrayField, BlocksField, Config, Field, GroupField, MediaAPI, Model, Module, SelectField } from './types.js'
 import type { DatabaseAdapter, DatabaseTransaction } from './database/types.js'
 import type { CompiledSchema } from './schema.js'
@@ -36,7 +36,7 @@ export { authorizeAccess, authorizeHumanPermissions, isPermission, permissions }
 export type { AccessContext, AccessDecision, AccessRule, MachineAccess, Permission } from './authorization.js'
 export { PermissionRegistry, corePermissions } from './permissions.js'
 export { createAccessManagementAPI } from './access-management.js'
-export type { AccessManagementAPI, EffectiveUserAccess } from './access-management.js'
+export type { AccessManagementAPI, AccessManagementOptions, EffectiveUserAccess } from './access-management.js'
 export type { ActiveAccessUser } from './database/types.js'
 export { consoleEmailAdapter, createEmailService } from './email.js'
 export type { EmailAdapter, EmailAdapterResult, EmailAddress, EmailAttachment, EmailConfig, EmailInput, EmailMessage, EmailService, EmailTemplateContent, TransactionalEmailCopy, TransactionalEmailDataByKind, TransactionalEmailInput, TransactionalEmailKind, TransactionalEmailTemplateInput } from './email.js'
@@ -148,7 +148,8 @@ function compileRuntime(config: Omit<Config, 'database'>) {
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
   validateModuleContributions(orderedModules, models)
   const schema = compileLogicalSchema({ ...config, modules: orderedModules }, models, fields, blocks, richText.featureNames.filter(name => name !== 'table' && name !== 'taskList'))
-  return { orderedModules, permissions, fields, blocks, richText, models, schema }
+  const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
+  return { orderedModules, permissions, fields, blocks, richText, models, schema, userFields }
 }
 
 export function compileApplicationSchema(config: Omit<Config, 'database'>): CompiledSchema {
@@ -156,7 +157,7 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 }
 
 export async function createRuntime(config: Config): Promise<Runtime> {
-  const { orderedModules, permissions, fields, blocks, richText, models, schema } = compileRuntime(config)
+  const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields } = compileRuntime(config)
   const email = createEmailService(config.email, config.logger)
   let database: DatabaseAdapter | undefined
   let api: LocalAPI
@@ -199,6 +200,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const normalized: Config = {
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
+    ...(config.accessManagement ? { accessManagement: { userFields: structuredClone(config.accessManagement.userFields ?? []) } } : {}),
     ...(schema.translationDrift ? { translationDrift: schema.translationDrift } : {}),
     modules: orderedModules.map(copyModule),
     ...(config.database ? { database: config.database } : {}),
@@ -243,7 +245,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     models,
     modules: new ModuleRegistry(orderedModules),
     permissions,
-    accessManagement: createAccessManagementAPI(database, permissions),
+    accessManagement: createAccessManagementAPI(database, permissions, { userFields, fieldTypes: fields, richText }),
     email,
     blocks,
     schema,
