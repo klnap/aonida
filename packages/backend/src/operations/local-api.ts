@@ -1661,7 +1661,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         recordWhereByModel.push({ model: model.id, deny: true })
       } else if (typeof access === 'object') {
         const where = compileWhere(model, access)
-        if (where) recordWhereByModel.push(hasLocalizedPredicate(where) ? { model: model.id, deny: true } : { model: model.id, where })
+        if (where) recordWhereByModel.push({ model: model.id, where })
       } else recordWhereByModel.push({ model: model.id })
     }
     const result = await integrity.listTrash({ ...(input.model ? { model: input.model } : {}), ...(input.query ? { query: input.query.slice(0, 120) } : {}), recordWhereByModel, limit: 25, offset: (page - 1) * 25 })
@@ -1727,7 +1727,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireRecordAccess(model, 'restore', input.context, snapshot.working.data)
+    requireTrashRestoreAccess(model, input.context, snapshot)
     const version = snapshot.working.version
     if (model.publishing && (!Number.isSafeInteger(input.expectedVersion) || version !== input.expectedVersion)) {
       throw new OperationError('CONCURRENCY_CONFLICT', 'The trashed document version has changed.')
@@ -1765,7 +1765,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     if (!entry || entry.trashedAt !== input.trashedAt) throw new OperationError('CONCURRENCY_CONFLICT', 'The document Trash state has changed.')
     const snapshot = await integrity.readTrashed(identity)
     if (!snapshot?.working) throw new OperationError('OPERATION_NOT_FOUND', 'The trashed document is unavailable.')
-    requireRecordAccess(model, 'restore', input.context, snapshot.working.data)
+    requireTrashRestoreAccess(model, input.context, snapshot)
     assertImpact(await previewImpact({ ...identity, operation: 'restore' }, db), input.impactToken)
     const issues = await restorationIssues(db, model, snapshot, true)
     if (issues.length) throw new OperationError('RELATIONSHIP_CONFLICT', issues[0]!.message, { issues })
@@ -1784,6 +1784,24 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       ...(version === undefined ? {} : { versionBefore: version }), ...(after === undefined ? {} : { versionAfter: after }),
     })
     return true
+  }
+
+  function requireTrashRestoreAccess(model: CompiledModel, context: OperationContext | undefined, snapshot: LifecycleDocumentSnapshot): void {
+    const shared = snapshot.working!.data
+    if (model.localization === 'none') {
+      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      return
+    }
+    const workingLocales = snapshot.locales.filter(variant => variant.working)
+    if (!workingLocales.length) {
+      requireRecordAccess(model, 'restore', context, composeWithData(model, shared, {}, snapshot.id, ''))
+      return
+    }
+    for (const variant of workingLocales) {
+      const localized = variant.working!.data
+      const document = composeWithData(model, shared, localized, snapshot.id, variant.locale)
+      requireRecordAccess(model, 'restore', context, document, undefined, variant.locale)
+    }
   }
 
   async function findRevisions(input: RevisionQueryInput, transaction?: DatabaseTransaction): Promise<RevisionFindResult> {
@@ -2212,8 +2230,4 @@ function combinePredicates(...predicates: readonly (DatabasePredicate | undefine
   if (present.length === 0) return undefined
   if (present.length === 1) return present[0]
   return { kind: 'and', predicates: present }
-}
-
-function hasLocalizedPredicate(predicate: DatabasePredicate): boolean {
-  return predicate.kind === 'condition' ? predicate.localized : predicate.predicates.some(hasLocalizedPredicate)
 }

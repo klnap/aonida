@@ -478,21 +478,34 @@ function errorCode(error: unknown): string | undefined {
 }
 
 function trashRecordPredicateSql(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  const localized = containsLocalizedPredicate(predicate)
+  const expression = trashRecordPredicateExpression(predicate, model)
+  if (!localized) return expression
+  if (!model.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions require localized storage.')
+  return sql`EXISTS (SELECT 1 FROM ${sql.identifier(model.localized.name)} localized_candidate WHERE localized_candidate.parent_id = candidate.id AND ${expression})`
+}
+
+function containsLocalizedPredicate(predicate: DatabasePredicate): boolean {
+  return 'predicates' in predicate ? predicate.predicates.some(containsLocalizedPredicate) : predicate.localized
+}
+
+function trashRecordPredicateExpression(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
   if ('predicates' in predicate) {
     if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
-    return sql`(${sql.join(predicate.predicates.map(child => trashRecordPredicateSql(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+    return sql`(${sql.join(predicate.predicates.map(child => trashRecordPredicateExpression(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
   }
-  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in Trash queries.')
   const fieldPath = predicate.path.join('.')
-  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+  const table = predicate.localized ? model.localized : model.document
+  if (!table) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions require localized storage.')
+  const column = !predicate.localized && predicate.path.length === 1 && predicate.path[0] === 'id'
     ? 'id'
-    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+    : !predicate.localized && predicate.path.length === 1 && predicate.path[0] === 'createdAt'
       ? 'created_at'
-      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+      : !predicate.localized && predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
         ? 'updated_at'
-        : model.document.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
+        : table.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
   if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${fieldPath}".`)
-  return filterConditionSql(sql`candidate.${sql.identifier(column)}`, predicate.operator, predicate.value)
+  return filterConditionSql(sql`${sql.identifier(predicate.localized ? 'localized_candidate' : 'candidate')}.${sql.identifier(column)}`, predicate.operator, predicate.value)
 }
 
 function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic): DatabaseConnectionContext {

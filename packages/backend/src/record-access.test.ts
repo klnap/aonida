@@ -121,6 +121,47 @@ describe('native record access', () => {
     expect(queries).toBe(1)
   })
 
+  it('keeps localized record rules in Trash filtering and restores against every stored locale', async () => {
+    const localizedModel: CompiledModel = {
+      ...model, localization: 'document',
+      fields: [{ name: 'owner', path: 'owner', type: 'text', dataType: 'string', localized: true, required: true, unique: false, trackChanges: true }],
+      access: { read: ({ user }) => user ? { owner: { eq: user.id } } : false, restore: ({ user }) => user ? { owner: { eq: user.id } } : false },
+    }
+    let captured: Parameters<NonNullable<DatabaseOperations['integrity']>['listTrash']>[0] | undefined
+    const trashedAt = '2025-01-02T00:00:00.000Z'
+    const connection = {
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en', locales: [{ code: 'en', label: 'English', direction: 'ltr' as const }] }) },
+      integrity: {
+        async listTrash(input: Parameters<NonNullable<DatabaseOperations['integrity']>['listTrash']>[0]) {
+          captured = input
+          return { entries: [{ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt }], total: 1 }
+        },
+        async readTrashed() { return undefined },
+        async lock() {},
+      },
+    }
+    const database = { documents: connection } as unknown as DatabaseAdapter
+    const api = createLocalAPI({ version: 1, models: [localizedModel] }, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
+    await api.listTrash({ model: 'articles', context })
+    expect(captured?.recordWhereByModel).toEqual([{ model: 'articles', where: { kind: 'condition', path: ['owner'], localized: true, operator: 'eq', value: 'alice' } }])
+
+    const restoreConnection = {
+      ...connection,
+      integrity: {
+        ...connection.integrity,
+        async readTrashed() {
+          return { id: 'doc_01arz3ndektsv4rrffq69g5fav', working: { model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', data: {}, createdAt: '', updatedAt: '' },
+            locales: [{ locale: 'en', working: { model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', locale: 'en', parentId: 'doc_01arz3ndektsv4rrffq69g5fav', data: { owner: 'bob' }, createdAt: '', updatedAt: '' } }] }
+        },
+      },
+    }
+    const restoreApi = createLocalAPI({ version: 1, models: [localizedModel] }, [], {
+      documents: restoreConnection, transaction: async (run: (tx: typeof restoreConnection) => Promise<unknown>) => run(restoreConnection),
+    } as unknown as DatabaseAdapter,
+      undefined, undefined, fields(), undefined, {} as EmailService).api
+    await expect(restoreApi.restoreTrash({ model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', trashedAt, context })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+  })
+
   it('blocks activity and document diagnostics for records outside the read condition', async () => {
     const database = { documents: { findDocuments: async () => ({ records: [], totalDocs: 0 }) } } as unknown as DatabaseAdapter
     const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
