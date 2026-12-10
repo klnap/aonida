@@ -1,10 +1,8 @@
 import { fieldPermissionId, OperationError, principalActor } from '@aonida/backend'
 import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/backend'
-import { createAuthentication } from '@aonida/database-postgres/authentication'
 import type { PrincipalResult } from '@aonida/database-postgres/authentication'
-import { jsonLogger } from '@aonida/backend'
 import type { ApplicationConfig } from './config.js'
-import { createApplicationRuntime } from './runtime.js'
+import { createManagedResources } from './resources.js'
 
 type ContextInput<T> = T extends object ? Omit<T, 'context'> : T
 type BoundService<T> = {
@@ -36,19 +34,8 @@ export interface Application {
  * outside generic Runtime. Each authorized operation receives one transaction-bound Context and fresh authorization.
  */
 export async function createApplication(config: ApplicationConfig, options: { readonly root?: string; readonly production?: boolean } = {}): Promise<Application> {
-  const logger = config.logger ?? jsonLogger()
-  const production = options.production ?? process.env.NODE_ENV === 'production'
-  const originValue = config.authentication?.baseURL ?? process.env.AUTH_BASE_URL ??
-    (production ? undefined : 'http://127.0.0.1:4178')
-  if (!originValue) throw new OperationError('INVALID_CONFIG', 'Production requires authentication.baseURL or AUTH_BASE_URL with the public HTTPS origin.')
-  let origin: URL
-  try { origin = new URL(originValue) }
-  catch { throw new OperationError('INVALID_CONFIG', 'The authentication base URL must be an absolute HTTP(S) origin.') }
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash || production && origin.protocol !== 'https:') {
-    throw new OperationError('INVALID_CONFIG', 'The authentication base URL must be an HTTP(S) origin without credentials or a path; production requires HTTPS.')
-  }
-  const runtime = await createApplicationRuntime({ ...config, logger }, options.root ? { root: options.root } : {})
-  let authentication: ReturnType<typeof createAuthentication> | undefined
+  const resources = await createManagedResources(config, options)
+  const { runtime, authentication } = resources
   let lifecycle: 'active' | 'closing' | 'closed' = 'active'
   const executions = new Set<Promise<unknown>>()
   let closing: Promise<void> | undefined
@@ -59,34 +46,6 @@ export async function createApplication(config: ApplicationConfig, options: { re
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
   }
-  try {
-    if (production && runtime.schema.models.some(model => model.upload?.storage === 'local') &&
-      !config.storage?.some(provider => provider.id === 'local' && provider.durable === true)) {
-      throw new OperationError('INVALID_CONFIG', 'Production LocalStorage requires an explicitly configured durable filesystem provider.')
-    }
-    authentication = createAuthentication({
-      ...config.authentication,
-      databaseUrl: config.database.url,
-      baseURL: origin.origin,
-      trustedOrigins: config.authentication?.trustedOrigins ?? [origin.origin],
-      availablePermissions: runtime.permissions.all().map(permission => permission.id),
-      secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
-      production,
-      logger,
-      email: runtime.email,
-      ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
-    })
-    const [ready, authStatus, migration] = await Promise.all([
-      runtime.ready(), authentication.status(), runtime.database?.operations?.migrationStatus(),
-    ])
-    if (!ready.ready) throw new OperationError('DATABASE_OPERATION_ERROR', 'The application database is not ready.')
-    if (authStatus.schema !== 'available') throw new OperationError('DATABASE_MIGRATION_ERROR', 'The authentication schema is unavailable; apply application migrations before starting the application.')
-    if (migration && migration.state !== 'up-to-date') throw new OperationError('DATABASE_MIGRATION_ERROR', `Migration history is ${migration.state}. Apply reviewed application migrations before starting the application.`)
-  } catch (error) {
-    await Promise.allSettled([runtime.close(), authentication?.close()])
-    throw error
-  }
-
   const execute = <Input, Output>(operation: Operation<Input, Output>, input: Input, execution: { readonly principal: unknown; readonly locale?: string }): Promise<Output> => {
     return track(async () => {
       const current = await authentication!.currentPrincipal(execution.principal)
@@ -154,10 +113,8 @@ export async function createApplication(config: ApplicationConfig, options: { re
   const close = (): Promise<void> => closing ??= (async () => {
     lifecycle = 'closing'
     while (executions.size) await Promise.allSettled([...executions])
-    const results = await Promise.allSettled([runtime.close(), authentication?.close()])
     lifecycle = 'closed'
-    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-    if (failed) throw failed.reason
+    await resources.close()
   })()
   return Object.freeze({
     authenticate(request: Request) {

@@ -9,6 +9,9 @@
       "@aonida/modules/managed": [
         "./packages/modules/src/managed/index.ts"
       ],
+      "@aonida/modules/managed/internal": [
+        "./packages/modules/src/managed/resources.ts"
+      ],
       "@aonida/cms/database": [
         "./packages/cms/src/database.ts"
       ],
