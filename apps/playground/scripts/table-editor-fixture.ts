@@ -33,10 +33,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       } })),
     },
   } })).id
+  const fixturePrincipal = Object.freeze({ type: 'user' as const, id: 'user:table-fixture', name: 'Table fixture', email: 'table@example.test', administrator: true as const, permissions: Object.freeze([]) })
   const fixtureAuthentication = {
     recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
-    principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:table-fixture', name: 'Table fixture', email: 'table@example.test', administrator: true as const, permissions: [] } }),
-    humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:table-fixture', name: 'Table fixture', email: 'table@example.test', administrator: true as const, permissions: [] } }),
+    principal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
+    humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
+    isTrustedPrincipal: (value: unknown): value is typeof fixturePrincipal => value === fixturePrincipal,
+    currentPrincipal: async (value: unknown) => value === fixturePrincipal ? fixturePrincipal : undefined,
     listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') }, updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
     remote: undefined, handle: async () => new Response(null, { status: 404 }),
     status: async () => ({ schema: 'available' as const, administrator: 'provisioned' as const }),

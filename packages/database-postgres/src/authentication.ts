@@ -152,6 +152,12 @@ function parseScope(value: unknown): '*' | string[] {
   if (value === '*') return '*'
   return Array.isArray(value) && value.every(item => typeof item === 'string' && item.length <= 128) ? value.slice(0, 100) : []
 }
+function intersectScope(left: '*' | readonly string[], right: '*' | readonly string[]): '*' | string[] {
+  if (left === '*') return right === '*' ? '*' : [...right]
+  if (right === '*') return [...left]
+  const allowed = new Set(right)
+  return left.filter(value => allowed.has(value))
+}
 function parseContentGrants(raw: unknown): PublishableModelGrant[] {
   const value = typeof raw === 'string' ? safeJson(raw) : raw
   if (!Array.isArray(value)) return []
@@ -195,6 +201,19 @@ function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
 export function createAuthentication(options: AuthenticationOptions) {
+  // Principal identity belongs to this Authentication instance. A structural object supplied by a caller is never
+  // promoted into the trusted set, and frozen principals cannot have their authority changed after verification.
+  const trustedPrincipals = new WeakSet<object>()
+  const registerPrincipal = <T extends TrustedPrincipal>(principal: T): T => {
+    const freeze = (value: unknown): void => {
+      if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
+      for (const child of Object.values(value)) freeze(child)
+      Object.freeze(value)
+    }
+    freeze(principal)
+    trustedPrincipals.add(principal)
+    return principal
+  }
   const availablePermissions = new Set<string>([...knownPermissions, ...(options.availablePermissions ?? [])])
   const base = new URL(options.baseURL)
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
@@ -315,7 +334,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: { type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true, permissions: [] } }
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: registerPrincipal({ type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true, permissions: [] }) }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
@@ -347,14 +366,15 @@ export function createAuthentication(options: AuthenticationOptions) {
       // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
       // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
       const issuer = result.key.referenceId
-      if (!issuer || !(await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [issuer])).rowCount) return { status: 'forbidden' }
+      if (!issuer || !(await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+        WHERE a.user_id = $1 AND u.status = 'active'`, [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
       const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
       const fieldGrants = parseSecretFieldGrants(scope.fieldGrants)
       const access: MachineAccess = { permissions: parsePermissions(result.key.permissions, availablePermissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
         ...(scope.kind === 'publishable' ? { content: parseContentGrants(scope.contentGrants) } : {}),
         ...(fieldGrants !== undefined ? { fields: fieldGrants } : {}) }
-      const principal: MachinePrincipal = { type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access }
+      const principal: MachinePrincipal = registerPrincipal({ type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access })
       return { status: 'ok', setCookies: [], principal }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'credential.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
@@ -375,7 +395,9 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, administrator: async userId => Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount) }) : undefined
+  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerPrincipal,
+    administrator: async userId => Boolean((await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+      WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount) }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     let releaseError: Error | undefined
@@ -455,6 +477,57 @@ export function createAuthentication(options: AuthenticationOptions) {
       let pending = principals.get(request)
       if (!pending) { pending = resolvePrincipal(request); principals.set(request, pending) }
       return pending
+    },
+    /** Checks provenance without providing a way to issue or upgrade principals. */
+    isTrustedPrincipal(principal: unknown): principal is TrustedPrincipal {
+      return typeof principal === 'object' && principal !== null && trustedPrincipals.has(principal)
+    },
+    /** Re-checks revocation and current credential grants for an already issued identity. It cannot issue from caller data. */
+    async currentPrincipal(principal: unknown): Promise<TrustedPrincipal | undefined> {
+      if (typeof principal !== 'object' || principal === null || !trustedPrincipals.has(principal)) return undefined
+      const trusted = principal as TrustedPrincipal
+      if (trusted.type === 'user') {
+        const userId = trusted.id.replace(/^user:/, '')
+        const current = await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+          WHERE a.user_id = $1 AND u.status = 'active'`, [userId])
+        return current.rowCount ? registerPrincipal({ ...trusted }) : undefined
+      }
+      if (trusted.type === 'machine') {
+        const keyId = trusted.id.replace(/^key:/, '')
+        const { rows } = await pool.query(`SELECT k."referenceId", k.name, k.permissions, k.metadata
+          FROM apikey k JOIN public.cms_administrators a ON a.user_id = k."referenceId"
+          JOIN public.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
+          WHERE k.id = $1 AND k.enabled = true AND (k."expiresAt" IS NULL OR k."expiresAt" > now())`, [keyId])
+        const row = rows[0]
+        if (!row?.referenceId) return undefined
+        const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
+        const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
+        const fieldGrants = parseSecretFieldGrants(metadata?.fieldGrants)
+        return registerPrincipal({
+          type: 'machine', kind, id: trusted.id, name: typeof row.name === 'string' ? row.name : 'credential',
+          access: { permissions: parsePermissions(row.permissions, availablePermissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
+            ...(kind === 'publishable' ? { content: parseContentGrants(metadata?.contentGrants) } : {}),
+            ...(kind !== 'publishable' && fieldGrants !== undefined ? { fields: fieldGrants } : {}) },
+        })
+      }
+      if (!remote) return undefined
+      const userId = trusted.grantedBy.replace(/^user:/, '')
+      const { rows } = await pool.query(`SELECT g.permissions, g.models, g.locales, oc.name, a.user_id IS NOT NULL AS administrator
+        FROM mcp_grant g
+        JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
+        JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
+        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
+        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
+        WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, trusted.clientId])
+      const row = rows[0]
+      if (!row || row.administrator !== true) return undefined
+      const currentPermissions = new Set(parseGrantPermissions(row.permissions))
+      const permissions = trusted.access.permissions.filter((permission): permission is Permission =>
+        remote.permissions.includes(permission as Permission) && currentPermissions.has(permission as Permission))
+      if (!permissions.length) return undefined
+      return registerPrincipal({ type: 'delegated', id: trusted.id, name: typeof row.name === 'string' && row.name ? row.name : 'application',
+        clientId: trusted.clientId, grantedBy: trusted.grantedBy,
+        access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
     humanPrincipal(request: Request): Promise<HumanPrincipalResult> {
@@ -676,7 +749,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
@@ -722,7 +795,8 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
  */
 function remotePlugins(remote: ValidatedRemote | undefined, dashboardPath: string, pool: Pool): never[] {
   if (!remote) return []
-  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query('SELECT 1 FROM public.cms_administrators WHERE user_id = $1', [userId])).rowCount)
+  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+    WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount)
   return [
     jwt({ disableSettingJwtHeader: true }),
     mcp({
@@ -754,7 +828,7 @@ type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Requ
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; administrator(userId: string): Promise<boolean> }) {
+function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerPrincipal<T extends TrustedPrincipal>(principal: T): T; administrator(userId: string): Promise<boolean> }) {
   const { pool, remote, secret, logger } = context
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
@@ -771,10 +845,11 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
     try {
       // The token proves who and which client; this row decides what is still allowed, right now. Each condition is
       // independently revocable: the grant, the consent, the application and the administrator's own authority.
-      const { rows } = await pool.query(`SELECT g.permissions, g.models, g.locales, oc.name, a.user_id IS NOT NULL AS administrator
+        const { rows } = await pool.query(`SELECT g.permissions, g.models, g.locales, oc.name, a.user_id IS NOT NULL AS administrator
         FROM mcp_grant g
         JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
         JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
+        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
         LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
         WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, clientId])
       const row = rows[0]
@@ -785,7 +860,7 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
       // verified token scopes ∩ persisted grant ∩ installation policy; the administrator check above is the fourth bound.
       const permissions = granted.filter(permission => tokenScopes.has(permission) && remote.permissions.includes(permission))
       if (!permissions.length) return { status: 'forbidden' }
-      return { status: 'ok', principal: { type: 'delegated', id: `grant:${clientId}:${userId}`, name: typeof row.name === 'string' && row.name ? row.name : 'application', clientId, grantedBy: `user:${userId}`, access: { permissions, models: parseScope(row.models), locales: parseScope(row.locales) } } }
+      return { status: 'ok', principal: context.registerPrincipal({ type: 'delegated', id: `grant:${clientId}:${userId}`, name: typeof row.name === 'string' && row.name ? row.name : 'application', clientId, grantedBy: `user:${userId}`, access: { permissions, models: parseScope(row.models), locales: parseScope(row.locales) } }) }
     } catch (error) {
       logger({ level: 'error', component: 'authentication', event: 'grant.failed', code: isMissingRelationError(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }

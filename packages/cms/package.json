@@ -113,6 +113,7 @@
   },
   "dependencies": {
     "@aonida/backend": "workspace:*",
+    "@aonida/modules": "workspace:*",
     "@aonida/cli": "workspace:*",
     "@aonida/http": "workspace:*",
     "@aonida/mcp": "workspace:*",
@@ -122,6 +123,7 @@
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "react-email": "6.11.19",
     "@hono/bun": "1.0.1",
     "hono": "4.13.23",
     "vite": "8.4.1",

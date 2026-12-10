@@ -702,9 +702,9 @@ export interface OperationHookContext {
   readonly locale?: string
   readonly data: Readonly<Record<string, JsonValue>>
   readonly metadata?: Readonly<Record<string, JsonValue>>
-  /** Present on before hooks while the operation's database transaction is active. */
+  /** Present on before and after hooks while the operation's database transaction is active. */
   readonly transaction?: import('./database/types.js').DatabaseTransaction
-  /** Transaction-bound durable job registration, available to trusted before hooks. */
+  /** Transaction-bound durable job registration, available to trusted lifecycle hooks. */
   readonly jobs?: import('./jobs.js').JobTransactionAPI
 }
 export type OperationHook = (context: OperationHookContext) => void | Readonly<Record<string, JsonValue>> | Promise<void | Readonly<Record<string, JsonValue>>>

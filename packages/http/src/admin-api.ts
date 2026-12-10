@@ -806,7 +806,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.use('/api/admin/*', async (context, next) => {
     if (publicAdminPaths.has(new URL(context.req.url).pathname)) return next()
     const trusted = trustedRequests.get(context.req.raw)
-    let resolved = trusted ? { status: 'ok' as const, principal: trusted as TrustedPrincipal, setCookies: [] as readonly string[] } : await authentication.principal(context.req.raw)
+    let resolved = trusted
+      ? authentication.isTrustedPrincipal(trusted)
+        ? { status: 'ok' as const, principal: trusted, setCookies: [] as readonly string[] }
+        : { status: 'forbidden' as const }
+      : await authentication.principal(context.req.raw)
     const requestUrl = new URL(context.req.raw.url)
     const ownNotifications = context.req.method === 'GET' && (/^\/api\/admin\/notifications(?:\/[a-z0-9-]+)?$/.test(requestUrl.pathname) || requestUrl.pathname === '/api/admin/notification-preferences') ||
       context.req.method === 'POST' && requestUrl.pathname === '/api/admin/notifications/read-state' ||
@@ -820,10 +824,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (identity.status === 'ok') {
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
         if (effective?.status === 'active') {
-          const rolePrincipal: HumanPrincipal = {
+          const rolePrincipal: HumanPrincipal = Object.freeze({
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
-            administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id),
-          }
+            administrator: false, permissions: Object.freeze([...effective.permissions]), roles: Object.freeze(effective.roles.map(role => role.id)),
+          })
           let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
             .replace(/\/documents\/([^/]+)\/(?:activity|comparison)$/, '/documents/$1/revisions/role-check')

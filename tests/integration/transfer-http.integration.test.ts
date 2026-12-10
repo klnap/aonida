@@ -131,15 +131,15 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await readJob(rejectedJob.id)).toMatchObject({ result: { total: 1, created: 0, failed: 1 } })
         expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'restricted-nested-input' } } })).toBe(0)
 
-        const uncertain = await request(`${modelPath}/import-job`, form('unknown-input', 'never-processed'))
-        expect(uncertain.status).toBe(202)
-        const uncertainJob = (await uncertain.json() as { job: JobExecution }).job
+        const hookFailure = await request(`${modelPath}/import-job`, form('unknown-input', 'never-processed'))
+        expect(hookFailure.status).toBe(202)
+        const hookFailureJob = (await hookFailure.json() as { job: JobExecution }).job
         await worker.jobs.processBatch({ limit: 1 })
-        expect(await readJob(uncertainJob.id)).toMatchObject({ status: 'failed', error: { code: 'TRANSFER_OUTCOME_UNKNOWN' },
-          result: { total: 2, processed: 1, unknown: 1 } })
-        expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'unknown-input' } } })).toBe(1)
-        expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'never-processed' } } })).toBe(0)
-        await expect(worker.jobs.retry(uncertainJob.id)).rejects.toThrow()
+        expect(await readJob(hookFailureJob.id)).toMatchObject({ status: 'succeeded',
+          result: { total: 2, processed: 2, created: 1, failed: 1, unknown: 0 } })
+        expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'unknown-input' } } })).toBe(0)
+        expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'never-processed' } } })).toBe(1)
+        await expect(worker.jobs.retry(hookFailureJob.id)).rejects.toThrow()
 
         const cancelled = await request(`${modelPath}/import-job`, form('cancelled-input'))
         expect(cancelled.status).toBe(202)

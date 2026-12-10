@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { enqueuePublicChanges, snapshotPublicContent } from '../content/outbox.js'
 import { createHash } from 'node:crypto'
 import { inspectReferences, hasOpaqueReferences, referenceKey } from './references.js'
@@ -32,6 +33,14 @@ type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedA
 type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
+
+interface TransactionExecution {
+  state: 'active' | 'closing' | 'closed'
+  readonly pending: Set<Promise<unknown>>
+  readonly failures: unknown[]
+}
+interface TransactionOperationScope { readonly execution: TransactionExecution; active: boolean }
+const transactionOperationScope = new AsyncLocalStorage<TransactionOperationScope>()
 
 export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import('../types.js').ContentAPIOptions, email?: EmailService): { api: LocalAPI; withTransaction: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
@@ -410,11 +419,14 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return data
   }
 
-  const queueAfter = (queue: AfterCommit[], model: string, operation: OperationName, context: Omit<OperationHookContext, 'email'>): void => {
+  const runAfterHooks = async (transaction: DatabaseTransaction, model: string, operation: OperationName, context: Omit<OperationHookContext, 'email' | 'transaction' | 'jobs'>): Promise<void> => {
     for (const registration of hooks) {
       if (registration.model !== model) continue
       const hook = registration[`after${capitalize(operation)}` as keyof typeof registration] as OperationHook | undefined
-      if (hook) queue.push(async () => { await hook({ ...context, email }) })
+      if (hook) {
+        const transactionalJobs = transaction.jobs ? createJobTransactionAPI(jobDefinitions, transaction.jobs) : undefined
+        await hook({ ...context, email, transaction, ...(transactionalJobs ? { jobs: transactionalJobs } : {}) })
+      }
     }
   }
 
@@ -610,7 +622,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       await recordRevision(connection, model.id, id, locale ? 'locale' : 'document', locale, 'create', 1, locale ? localized : split.document, input.context?.operationId)
       if (locale && Object.keys(split.document).length) await recordRevision(connection, model.id, id, 'shared', undefined, 'create', 1, split.document, input.context?.operationId)
     }
-    queueAfter(after, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -646,7 +658,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const nextVersion = version === undefined ? undefined : await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
     const document = composeDocument(model, result, nextVersion)
     if (nextVersion !== undefined) await recordRevision(connection, model.id, input.id, 'locale', locale, 'createLocale', nextVersion, split.locale, input.context?.operationId)
-    queueAfter(after, model.id, 'create', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -703,7 +715,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (Object.keys(split.document).length) await recordRevision(connection, model.id, input.id, model.localization !== 'none' ? 'shared' : 'document', undefined, input.mode ?? 'save', nextVersion, updated.document.data, input.context?.operationId)
       if (Object.keys(split.locale).length) await recordRevision(connection, model.id, input.id, 'locale', locale, input.mode ?? 'save', nextVersion, updated.localeDocument?.data ?? {}, input.context?.operationId)
     }
-    queueAfter(after, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+    await runAfterHooks(connection, model.id, 'update', { operation: 'update', model: model.id, id: input.id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
     return document
   }
 
@@ -732,7 +744,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         await recordRevision(connection, model.id, id, locale ? 'locale' : 'document', locale, 'create', 1, locale ? localized : split.document, input.context?.operationId)
         if (locale && Object.keys(split.document).length) await recordRevision(connection, model.id, id, 'shared', undefined, 'create', 1, split.document, input.context?.operationId)
       }
-      queueAfter(after, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
+      await runAfterHooks(connection, model.id, 'create', { operation: 'create', model: model.id, id, ...(locale ? { locale } : {}), ...(input.metadata ? { metadata: input.metadata } : {}), data: contentData(model, document) })
       return document
     }
     if (locale && !current.localeDocument) throw new OperationError('OPERATION_NOT_FOUND', `Singleton "${model.id}" has no locale "${locale}"; use createLocale after the singleton exists.`)
@@ -770,7 +782,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       await media.putObject({ ...identity, objectKey: existing?.objectKey ?? input.id, storage: existing?.storage ?? model.upload.storage, state: 'pending', createdAt: new Date().toISOString() })
       const deleted = await connection.deleteDocument(identity)
       if (deleted && cleanupMedia) after.push(() => cleanupMedia(model.id, input.id))
-      if (deleted) queueAfter(after, model.id, 'delete', hook)
+      if (deleted) await runAfterHooks(connection, model.id, 'delete', hook)
       return deleted
     }
     const impact = await previewImpact({ ...identity, operation: 'trash' }, connection)
@@ -780,7 +792,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     const actorId = input.context?.actor?.id
     const entry = { ...identity, trashedAt: new Date().toISOString(), ...(actorId ? { actorId } : {}) }
     await requireIntegrity(connection).markTrash(entry)
-    queueAfter(after, model.id, 'delete', hook)
+    await runAfterHooks(connection, model.id, 'delete', hook)
     return true
   }
 
@@ -804,7 +816,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       const next = await connection.advanceLifecycleVersion({ model: model.id, id: input.id, expectedVersion: version })
       await recordRevision(connection, model.id, input.id, 'locale', locale, 'deleteLocale', next, current.localeDocument.data, input.context?.operationId)
     }
-    if (deleted) queueAfter(after, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
+    if (deleted) await runAfterHooks(connection, model.id, 'delete', { operation: 'delete', model: model.id, id: input.id, locale, ...(input.metadata ? { metadata: input.metadata } : {}), data })
     return deleted
   }
 
@@ -1115,6 +1127,10 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }, connection, queue)
 
   const makeAPI = (connection?: DatabaseTransaction, after?: AfterCommit[]): LocalTransactionAPI => ({
+    participate: operation => {
+      if (!connection) throw new OperationError('INVALID_OPERATION', 'Participating work requires an active transaction handle.')
+      return Promise.resolve().then(operation)
+    },
     assertRecordAccess: input => assertRecordAccess(input, connection),
     previewImpact: input => previewImpact(input, connection),
     inspectDependencies: input => inspectDependencies(input, connection),
@@ -1167,25 +1183,26 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   const withTransaction: RunLocalTransaction = async <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => {
     const after: AfterCommit[] = []
     const result = await requireDatabase().transaction<T>(async connection => {
-      let state: 'active' | 'closing' | 'closed' = 'active'
-      const pending = new Set<Promise<unknown>>()
-      const failures: unknown[] = []
+      const execution: TransactionExecution = { state: 'active', pending: new Set(), failures: [] }
       const transaction = makeTransactionAPI(connection, after)
       const scoped = new Proxy(transaction, {
         get(target, property, receiver) {
           const value = Reflect.get(target, property, receiver) as unknown
           if (!Object.hasOwn(target, property) || typeof value !== 'function') return value
           return (...args: unknown[]) => {
-            if (state !== 'active') {
+            const parent = transactionOperationScope.getStore()
+            const admittedChild = parent?.execution === execution && parent.active
+            if (execution.state !== 'active' && !admittedChild) {
               return Promise.reject(new OperationError('INVALID_OPERATION', 'This transaction execution is no longer accepting operations.'))
             }
             // Register synchronously before invoking the operation. This ensures commit cannot race
             // with an operation admitted by the callback, including one the callback did not await.
-            const operation = Promise.resolve().then(() => Reflect.apply(value, target, args))
-            pending.add(operation)
+            const operationScope: TransactionOperationScope = { execution, active: true }
+            const operation = transactionOperationScope.run(operationScope, () => Promise.resolve().then(() => Reflect.apply(value, target, args)))
+            execution.pending.add(operation)
             void operation.then(
-              () => pending.delete(operation),
-              error => { failures.push(error); pending.delete(operation) },
+              () => { operationScope.active = false; execution.pending.delete(operation) },
+              error => { operationScope.active = false; execution.failures.push(error); execution.pending.delete(operation) },
             )
             return operation
           }
@@ -1201,13 +1218,13 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
         callbackFailed = true
         callbackFailure = error
       }
-      state = 'closing'
+      execution.state = 'closing'
       // Work admitted before closing is allowed to settle. Its failure makes the whole shared
       // transaction rollback-only, even when the callback caught that operation's rejection.
-      while (pending.size) await Promise.allSettled([...pending])
-      state = 'closed'
+      while (execution.pending.size) await Promise.allSettled([...execution.pending])
+      execution.state = 'closed'
       if (callbackFailed) throw callbackFailure
-      if (failures.length) throw failures[0]
+      if (execution.failures.length) throw execution.failures[0]
       return result
     })
     for (const hook of after) await hook()

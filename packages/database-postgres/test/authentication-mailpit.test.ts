@@ -4,7 +4,7 @@ import { createEmailService } from '@aonida/backend'
 import { createAuthentication } from '../src/authentication.js'
 import { migrate } from '../src/migrations.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
-import { smtpAdapter } from '../../email-smtp/src/index.js'
+import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
 
 const smtpHost = process.env.MAILPIT_SMTP_HOST
 const smtpPort = Number(process.env.MAILPIT_SMTP_PORT ?? 1025)

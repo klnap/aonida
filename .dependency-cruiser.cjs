@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-cms', 'packages/cms', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/jobs-bullmq', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'apps/playground', 'apps/web', 'modules/example']
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {
@@ -107,7 +107,7 @@ module.exports = {
       name: 'product-not-apps',
       comment: 'Reusable product code never imports an application.',
       severity: 'error',
-      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/src/|packages/(cms|http|mcp|cli)/|modules/)' },
+      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/src/|packages/(cms|modules|http|mcp|cli)/|modules/)' },
       to: { path: '^apps/' },
     },
     ...packages.map(directory => ({

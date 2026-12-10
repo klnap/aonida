@@ -362,6 +362,8 @@ export interface RecordAccessCheckInput {
 }
 
 export interface LocalTransactionAPI {
+  /** @internal Runs participating application work inside this transaction's admission and failure scope. */
+  participate<T>(operation: () => T | Promise<T>): Promise<T>
   /** Apply the same authoritative record condition used by Local API operations; use inside transactions for module mutations. */
   assertRecordAccess(input: RecordAccessCheckInput): Promise<void>
   previewImpact(input: ImpactInput): Promise<ImpactResult>

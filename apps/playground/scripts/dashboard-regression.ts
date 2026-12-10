@@ -87,10 +87,13 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
     // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
+    const fixturePrincipal = Object.freeze({ type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: Object.freeze([]) })
     const fixtureAuthentication = {
       recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
-      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
-      humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: { type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', administrator: true as const, permissions: [] } }),
+      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
+      humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
+      isTrustedPrincipal: (value: unknown): value is typeof fixturePrincipal => value === fixturePrincipal,
+      currentPrincipal: async (value: unknown) => value === fixturePrincipal ? fixturePrincipal : undefined,
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
       updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
       remote: undefined,

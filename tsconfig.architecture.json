@@ -6,6 +6,9 @@
       "@aonida/cms": [
         "./packages/cms/src/index.ts"
       ],
+      "@aonida/modules/managed": [
+        "./packages/modules/src/managed/index.ts"
+      ],
       "@aonida/cms/database": [
         "./packages/cms/src/database.ts"
       ],
@@ -166,7 +169,7 @@
         "./packages/backend/src/media/image-processing.ts"
       ],
       "@aonida/jobs-bullmq": [
-        "./packages/jobs-bullmq/src/index.ts"
+        "./packages/providers/jobs/bullmq/src/index.ts"
       ],
       "@aonida/cms/dashboard": [
         "./packages/cms/src/dashboard.ts"

@@ -1,5 +1,4 @@
 import type { Logger } from './logging.js'
-import { renderReactEmail, renderTransactionalEmail } from './email-templates.js'
 import type { ReactElement } from 'react'
 
 export interface EmailAddress {
@@ -123,6 +122,7 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     let rendered: EmailMessage = message
     if (react !== undefined) {
       try {
+        const { renderReactEmail } = await import('./email-templates.js')
         rendered = { ...message, ...(await renderReactEmail(react)) }
       } catch {
         logger?.({ level: 'error', component: 'email', event: 'render.failed', code: 'EMAIL_RENDER_FAILED' })
@@ -136,6 +136,7 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     deliveryAvailable: adapter.delivers,
     send,
     async sendTemplate(input) {
+      const { renderTransactionalEmail } = await import('./email-templates.js')
       const { react, subject, to } = await renderTransactionalEmail(resolved, input)
       try { return await send({ to, subject, react }) }
       catch (error) {
