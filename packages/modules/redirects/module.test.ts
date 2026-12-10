@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { PermissionRegistry } from '@aonida/backend'
-import { redirectsModule } from './index.js'
+import { redirectsModule } from './module.js'
 
 describe('optional permission registration', () => {
   it('registers Redirects permissions only with the module', () => {

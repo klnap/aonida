@@ -37,7 +37,7 @@ function literalCatalog(node: ts.Expression): unknown {
 }
 
 const modules: { id: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
-for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/src/**/*.{ts,tsx}', 'packages/backend/src/**/*.{ts,tsx}']) {
+for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/backend/src/**/*.{ts,tsx}']) {
 for await (const file of new Bun.Glob(pattern).scan()) {
   const contents = await readFile(file, 'utf8')
   if (!contents.includes('dashboardTranslations')) continue

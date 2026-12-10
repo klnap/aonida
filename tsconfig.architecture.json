@@ -10,16 +10,16 @@
         "./packages/cms/src/internal.ts"
       ],
       "@aonida/modules/managed": [
-        "./packages/modules/src/managed/index.ts"
+        "./packages/modules/managed/index.ts"
       ],
       "@aonida/modules/redirects": [
-        "./packages/modules/src/redirects/index.ts"
+        "./packages/modules/redirects/module.ts"
       ],
-      "@aonida/modules/content-transfer": [
-        "./packages/modules/src/content-transfer/index.ts"
+      "@aonida/modules/import-export": [
+        "./packages/modules/import-export/module.ts"
       ],
       "@aonida/modules/managed/internal": [
-        "./packages/modules/src/managed/internal.ts"
+        "./packages/modules/managed/internal.ts"
       ],
       "@aonida/cms/database": [
         "./packages/cms/src/database.ts"

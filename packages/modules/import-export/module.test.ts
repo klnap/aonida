@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { PermissionRegistry, corePermissions, permissions } from '@aonida/backend'
-import { contentTransferModule } from './index.js'
+import { contentTransferModule } from './module.js'
 
 describe('PermissionRegistry', () => {
   test('projects every existing server permission exactly once', () => {
