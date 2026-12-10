@@ -327,11 +327,7 @@
         "@aonida/backend": "workspace:*",
       },
     },
-    "packages/sdk": {
-      "name": "@aonida/sdk",
-      "version": "0.1.0",
-    },
-    "workers/cloudflare-upload": {
+    "packages/providers/upload/cloudflare": {
       "name": "@aonida/cloudflare-upload",
       "dependencies": {
         "@aonida/cms": "workspace:*",
@@ -343,13 +339,17 @@
         "vitest": "^5.1.2",
       },
     },
+    "packages/sdk": {
+      "name": "@aonida/sdk",
+      "version": "0.1.0",
+    },
   },
   "packages": {
     "@aonida/backend": ["@aonida/backend@workspace:packages/backend"],
 
     "@aonida/cli": ["@aonida/cli@workspace:packages/cli"],
 
-    "@aonida/cloudflare-upload": ["@aonida/cloudflare-upload@workspace:workers/cloudflare-upload"],
+    "@aonida/cloudflare-upload": ["@aonida/cloudflare-upload@workspace:packages/providers/upload/cloudflare"],
 
     "@aonida/cms": ["@aonida/cms@workspace:packages/cms"],
 
