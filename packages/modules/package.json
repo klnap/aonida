@@ -34,7 +34,8 @@
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
     "pg": "8.23.1",
-    "better-auth": "1.7.29"
+    "better-auth": "1.7.29",
+    "openjsxl": "1.1.0"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",

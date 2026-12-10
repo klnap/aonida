@@ -596,6 +596,8 @@ export interface Module {
   readonly jobs?: readonly JobDefinition[]
   /** Configuration for the optional native Redirects module (module id must be `redirects`). */
   readonly redirects?: RedirectsConfiguration
+  /** @internal Native transfer lifecycle registration. */
+  readonly initializeContentTransfer?: import('./content-transfer-contracts.js').InitializeContentTransfer
 }
 
 export type RedirectPathOptions<TDocument extends Record<string, unknown> = Record<string, unknown>> =

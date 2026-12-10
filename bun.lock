@@ -5,6 +5,7 @@
     "": {
       "name": "aonida-workspace",
       "devDependencies": {
+        "@aonida/runtime": "workspace:*",
         "@types/node": "^26.6.11",
         "dependency-cruiser": "^18.9.0",
         "i18next-cli": "1.97.0",
@@ -268,6 +269,7 @@
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",
         "better-auth": "1.7.29",
+        "openjsxl": "1.1.0",
         "pg": "8.23.1",
       },
       "devDependencies": {
@@ -351,7 +353,6 @@
         "kysely": "0.29.9",
         "media-chrome": "4.19.5",
         "mediabunny": "1.66.5",
-        "openjsxl": "1.1.0",
         "pg": "8.23.1",
         "typeid-js": "^1.2.0",
       },

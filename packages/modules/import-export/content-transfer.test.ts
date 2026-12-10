@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { executeContentImport, exportContentTransfer, parseContentTransferJson, parseTransferCsv, serializeContentTransferJson, serializeTransferCsv } from './content-transfer.js'
 import { createContentTransferAPI } from './content-transfer.js'
-import { splitAndValidateDocument } from './operations/validation.js'
-import { RichTextFeatureRegistry } from './rich-text/features.js'
+import { splitAndValidateDocument } from '@aonida/runtime/internal'
+import { RichTextFeatureRegistry } from '@aonida/runtime'
 import { writeXlsx } from 'openjsxl'
 import { readFile } from 'node:fs/promises'
 
@@ -42,7 +42,7 @@ describe('content transfer formats', () => {
   })
 
   test('reads a separately generated OOXML workbook with shared strings, date cells and multiple sheets', async () => {
-    const bytes = new Uint8Array(await readFile(new URL('./test-fixtures/content-transfer-independent.xlsx', import.meta.url)))
+    const bytes = new Uint8Array(await readFile(new URL('./testing/content-transfer-independent.xlsx', import.meta.url)))
     const transfer = createContentTransferAPI({} as never, { models: [] } as never)
     const inspected = await transfer.inspect({ bytes, filename: 'independent.xlsx', worksheet: 'Data' })
     expect(inspected.worksheets).toEqual(['Data', 'Calc'])

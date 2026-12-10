@@ -45,6 +45,7 @@
     "@types/node": "^26.6.11",
     "dependency-cruiser": "^18.9.0",
     "i18next-cli": "1.97.0",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "@aonida/runtime": "workspace:*"
   }
 }

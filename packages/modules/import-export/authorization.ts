@@ -1,0 +1,101 @@
+import { authorizeRoleFieldWrite, fieldPermissionId, OperationError, roleHasEveryFieldGrant } from '@aonida/runtime'
+import type { AccessManagementAPI, CompiledSchema, LocalAPI, TransferAuthorization } from '@aonida/runtime'
+import { activeUserOperationContext } from '@aonida/runtime/internal'
+
+export async function currentTransferAuthorization(
+  access: AccessManagementAPI,
+  api: LocalAPI,
+  schema: CompiledSchema,
+  userId: string,
+  modelId: string,
+  locale: string | undefined,
+  stage: 'draft' | 'published',
+  operation: 'import' | 'export',
+  queryFields: readonly string[] = [],
+): Promise<TransferAuthorization> {
+  const user = await access.resolveUser(userId)
+  if (!user || user.status !== 'active') throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user is no longer active.')
+  const model = schema.models.find(candidate => candidate.id === modelId)
+  if (!model) throw new OperationError('TRANSFER_ACCESS_DENIED', 'The transfer model is no longer available.')
+  const context = await activeUserOperationContext(access, userId, 'content-transfer:' + operation)
+  function deny(): never { throw new OperationError('TRANSFER_ACCESS_DENIED', 'Current permissions do not allow this content transfer.') }
+  const has = (permission: string) => user.superAdmin || user.permissions.includes(permission)
+  const modelSegment = (id: string) => {
+    let segment = id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+    if (!/^[a-z]/.test(segment)) segment = 'x-' + segment
+    return segment
+  }
+  const allFields = (definitions: readonly CompiledSchema['models'][number]['fields'][number][]): readonly CompiledSchema['models'][number]['fields'][number][] =>
+    definitions.flatMap(field => [field, ...(field.fields ? allFields(field.fields) : []),
+      ...(field.blocks?.flatMap(block => allFields(block.fields)) ?? [])])
+  const action = operation === 'export' ? 'read' : 'write'
+  const requireBase = (needed: 'read' | 'write') => {
+    if (!has('transfer:' + operation) || !has(needed === 'read' ? 'documents:read' : 'documents:write')) deny()
+  }
+  const requireModel = (target: CompiledSchema['models'][number], action: 'read' | 'create' | 'update') => {
+    if (!has('model.' + modelSegment(target.id) + ':' + action)) deny()
+  }
+  const requireModelWrite = (target: CompiledSchema['models'][number]) => {
+    if (!has('model.' + modelSegment(target.id) + ':create') && !has('model.' + modelSegment(target.id) + ':update')) deny()
+  }
+  const requireField = (target: CompiledSchema['models'][number], path: string, action: 'read' | 'write', seen = new Set<string>()) => {
+    if (user.superAdmin) return
+    const field = allFields(target.fields).find(candidate => candidate.path === path)
+    if (!field) deny()
+    const blockId = path.match(/\{([^}]+)\}/)?.[1]
+    const logicalPath = path.replace(/\{[^}]+\}/g, '').replace(/\[\]/g, '')
+    const prefixes = logicalPath.split('.')
+    const blockStart = path.indexOf('{')
+    const splitAt = blockStart < 0 ? prefixes.length : path.slice(0, blockStart).replace(/\[\]/g, '').split('.').filter(Boolean).length
+    for (let index = 0; index < prefixes.length; index++) {
+      const currentPath = prefixes.slice(0, index + 1).join('.')
+      const inBlock = blockId && index >= splitAt
+      if (!user.superAdmin && !user.permissions.includes(fieldPermissionId(target.id, currentPath, action, inBlock ? blockId : undefined))) deny()
+    }
+    if (action !== 'read' || !field.relationTo) return
+    const targetModel = schema.models.find(candidate => candidate.id === field.relationTo)
+    if (!targetModel) deny()
+    if (seen.has(targetModel.id)) return
+    seen.add(targetModel.id)
+    requireModel(targetModel, 'read')
+    for (const related of allFields(targetModel.fields)) {
+      if (related.type === 'generated' || related.type === 'computed' || related.readOnly) continue
+      requireField(targetModel, related.path, 'read', seen)
+    }
+  }
+  requireBase(action)
+  if (action === 'read') requireModel(model, 'read')
+  else requireModelWrite(model)
+  if (operation === 'export') for (const path of queryFields) requireField(model, path, 'read')
+  return {
+    context,
+    assertModel(input) {
+      if (input.model !== modelId || input.locale && locale && input.locale !== locale) deny()
+      requireBase(input.operation === 'read' ? 'read' : 'write')
+      if (input.operation === 'read') requireModel(model, 'read')
+      if (input.operation === 'create') requireModel(model, 'create')
+      if (input.operation === 'update') requireModel(model, 'update')
+    },
+    async assertDocument(input) {
+      if (input.model !== modelId) deny()
+      requireBase(input.operation === 'read' ? 'read' : 'write')
+      requireModel(model, input.operation === 'read' ? 'read' : 'update')
+      await api.assertRecordAccess({ ...input, stage: input.stage ?? stage, context })
+    },
+    assertFields(input) {
+      if (input.model !== modelId || input.locale && locale && input.locale !== locale && operation === 'import') deny()
+      requireBase(input.operation === 'read' ? 'read' : 'write')
+      for (const path of input.fields) {
+        const field = model.fields.find(candidate => candidate.name === path) ?? allFields(model.fields).find(candidate => candidate.path === path)
+        if (!field) deny()
+        const blockId = path.match(/\{([^}]+)\}/)?.[1]
+        if (input.operation === 'read') {
+          requireField(model, path, 'read')
+          if (!user.superAdmin && !roleHasEveryFieldGrant(model.id, [field], user.permissions, 'read', path.split('.').slice(0, -1).join('.'))) deny()
+          for (const nested of allFields([field]).slice(1)) requireField(model, nested.path, 'read')
+        }
+        else if (!authorizeRoleFieldWrite(model.id, field, input.values?.[path], user.permissions, field.name, blockId)) deny()
+      }
+    },
+  }
+}

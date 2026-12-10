@@ -1,43 +1,10 @@
-import type { CompiledModel, CompiledSchema } from './schema.js'
-import type { JsonValue } from './types.js'
-import type { LocalAPI, LocalDocument, OperationContext } from './operations/types.js'
+import { defineJob, JobError, OperationError } from '@aonida/runtime'
+import type { CompiledModel, CompiledSchema, JobDefinition, JsonValue, LocalAPI, LocalDocument, RichTextFeatureRegistry, StorageAdapter } from '@aonida/runtime'
+import { splitAndValidateDocument } from '@aonida/runtime/internal'
+import type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ContentTransferOptions, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferFieldMapping, TransferFormat, TransferInspection, TransferIssue, TransferJobOptions, TransferLimits, TransferMode, TransferValidationResult } from '@aonida/runtime/internal'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
 import type { CellValue, Worksheet } from 'openjsxl'
-import { splitAndValidateDocument } from './operations/validation.js'
-import { OperationError } from './errors.js'
-import type { RichTextFeatureRegistry } from './rich-text/features.js'
-import { defineJob, JobError } from './jobs.js'
-import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
-import type { StorageAdapter } from './storage/types.js'
-import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from './database/transfer-artifacts.js'
 
-/** Versioned, database-independent interchange envelope. Values remain JSON values; precise numbers stay strings. */
-export interface ContentTransferDocument {
-  readonly model: string
-  readonly id?: string
-  readonly state?: 'draft' | 'published'
-  readonly shared?: Readonly<Record<string, JsonValue>>
-  readonly locales?: Readonly<Record<string, Readonly<Record<string, JsonValue>>>>
-  readonly data?: Readonly<Record<string, JsonValue>>
-}
-export interface ContentTransferFile {
-  readonly format: 'aonida-content'
-  readonly version: 1
-  readonly documents: readonly ContentTransferDocument[]
-}
-export interface TransferIssue {
-  readonly item: number
-  readonly path?: string
-  readonly code: string
-  readonly severity: 'error' | 'warning'
-  readonly message: string
-}
-export interface TransferLimits {
-  readonly maxBytes?: number
-  readonly maxDocuments?: number
-  readonly maxDepth?: number
-  readonly maxValueBytes?: number
-}
 const defaults = { maxBytes: 16 * 1024 * 1024, maxDocuments: 2_000, maxDepth: 32, maxValueBytes: 1024 * 1024 } as const
 
 export function parseContentTransferJson(text: string, limits: TransferLimits = {}): ContentTransferFile {
@@ -326,7 +293,7 @@ function xlsxCellValue(value: string): CellValue { return value }
 function getPath(source: Readonly<Record<string, JsonValue>>, path: string): JsonValue | undefined { return path.split('.').reduce<JsonValue | undefined>((value, segment) => value && typeof value === 'object' && !Array.isArray(value) ? (value as Readonly<Record<string, JsonValue>>)[segment] : undefined, source) }
 function fieldValue(model: CompiledModel, path: string): CompiledModel['fields'][number] { return allFields(model.fields).find(field => field.path === path)! }
 
-async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ContentTransferFile, input: { model: string; mode: TransferMode; matchField?: string; locale?: string; authorization: TransferAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: RichTextFeatureRegistry; validateCustomField?: (field: import('./schema.js').CompiledField, value: JsonValue, path: string) => import('./errors.js').OperationMessage | undefined }): Promise<TransferValidationResult> {
+async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ContentTransferFile, input: { model: string; mode: TransferMode; matchField?: string; locale?: string; authorization: TransferAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: RichTextFeatureRegistry; validateCustomField?: (field: import('@aonida/runtime').CompiledField, value: JsonValue, path: string) => import('@aonida/runtime').OperationMessage | undefined }): Promise<TransferValidationResult> {
   const model = schema.models.find(candidate => candidate.id === input.model)
   if (!model || model.singleton || model.upload) throw new TypeError('Transfer supports registered non-upload collections only.')
   const context = input.authorization.context
@@ -449,7 +416,7 @@ function assertWritableFields(fields: CompiledModel['fields'], values: Readonly<
   }
 }
 
-async function selectTransferDocuments(api: LocalAPI, model: string, input: { locale?: string; stage: 'draft' | 'published'; publication?: 'draft' | 'published' | 'modified'; translation?: import('./operations/types.js').TranslationFilter; ids?: readonly string[]; where?: import('./operations/types.js').Where; sort?: readonly string[]; maxDocuments: number; authorization: TransferAuthorization }): Promise<LocalDocument[]> {
+async function selectTransferDocuments(api: LocalAPI, model: string, input: { locale?: string; stage: 'draft' | 'published'; publication?: 'draft' | 'published' | 'modified'; translation?: import('@aonida/runtime').TranslationFilter; ids?: readonly string[]; where?: import('@aonida/runtime').Where; sort?: readonly string[]; maxDocuments: number; authorization: TransferAuthorization }): Promise<LocalDocument[]> {
   const documents: LocalDocument[] = []
   const context = input.authorization.context
   if (input.ids) {
@@ -475,95 +442,6 @@ async function selectTransferDocuments(api: LocalAPI, model: string, input: { lo
     if (page >= result.totalPages || result.docs.length === 0) break
   }
   return documents
-}
-
-export type TransferMode = 'create' | 'update' | 'upsert'
-export interface TransferAuthorization {
-  readonly context?: OperationContext
-  assertModel(input: { model: string; locale?: string; operation: 'read' | 'create' | 'update' | 'write' }): Promise<void> | void
-  assertDocument(input: { model: string; id: string; locale?: string; stage?: 'draft' | 'published'; operation: 'read' | 'update' }): Promise<void> | void
-  assertFields(input: { model: string; fields: readonly string[]; values?: Readonly<Record<string, JsonValue>>; locale?: string; operation: 'read' | 'write' }): Promise<void> | void
-}
-export type TransferFormat = 'json' | 'csv' | 'xlsx'
-export interface TransferFieldMapping { readonly column: string; readonly field: string | null }
-export interface TransferInspection { readonly format: TransferFormat; readonly headers?: readonly string[]; readonly worksheets?: readonly string[]; readonly items: number; readonly preview: readonly Readonly<Record<string, JsonValue>>[] }
-export interface TransferValidationResult {
-  readonly total: number
-  readonly valid: number
-  readonly invalid: number
-  readonly warnings: number
-  readonly creates: number
-  readonly updates: number
-  readonly issues: readonly TransferIssue[]
-  readonly schemaFingerprint: string
-}
-export interface ImportOptions {
-  readonly mode: TransferMode
-  readonly match?: { readonly field: string }
-  readonly locale?: string
-  readonly context?: OperationContext
-  readonly authorization: TransferAuthorization
-  readonly locales?: (model: CompiledModel) => Promise<readonly string[]>
-  readonly signal?: AbortSignal
-  readonly onProgress?: (progress: { readonly processed: number; readonly total: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number }) => void | Promise<void>
-}
-export interface ImportItemResult { readonly index: number; readonly id?: string; readonly outcome: 'created' | 'updated' | 'failed' | 'unknown' | 'not-processed'; readonly issues: readonly TransferIssue[] }
-export interface ImportResult { readonly total: number; readonly processed: number; readonly created: number; readonly updated: number; readonly failed: number; readonly unknown: number; readonly cancelled: boolean; readonly items: readonly ImportItemResult[] }
-export interface ContentTransferAPI {
-  importJson(input: { readonly text: string; readonly options: ImportOptions; readonly limits?: TransferLimits }): Promise<ImportResult>
-  exportJson(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly ids?: readonly string[]; readonly fields?: readonly string[]; readonly authorization: TransferAuthorization; readonly maxDocuments?: number }): Promise<ContentTransferFile>
-  inspect(input: { readonly bytes: Uint8Array; readonly filename: string; readonly worksheet?: string; readonly limits?: TransferLimits }): Promise<TransferInspection>
-  validate(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly TransferFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: TransferMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: TransferAuthorization; readonly limits?: TransferLimits }): Promise<TransferValidationResult>
-  importFile(input: { readonly bytes: Uint8Array; readonly filename: string; readonly model: string; readonly worksheet?: string; readonly mapping?: readonly TransferFieldMapping[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly mode: TransferMode; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null'; readonly authorization: TransferAuthorization; readonly context?: OperationContext; readonly signal?: AbortSignal; readonly limits?: TransferLimits; readonly onProgress?: ImportOptions['onProgress'] }): Promise<ImportResult>
-  exportFile(input: TransferExportInput & { readonly authorization: TransferAuthorization }): Promise<{ readonly bytes: Uint8Array; readonly contentType: string; readonly filename: string; readonly count: number }>
-}
-
-export interface TransferExportInput {
-  readonly model: string
-  readonly format: TransferFormat
-  readonly locale?: string
-  readonly locales?: readonly string[]
-  readonly stage?: 'draft' | 'published'
-  readonly publication?: 'draft' | 'published' | 'modified'
-  readonly translation?: import('./operations/types.js').TranslationFilter
-  readonly ids?: readonly string[]
-  readonly where?: import('./operations/types.js').Where
-  readonly sort?: readonly string[]
-  readonly fields?: readonly string[]
-  readonly maxDocuments?: number
-}
-
-export interface TransferJobOptions {
-  readonly storage: readonly StorageAdapter[]
-  readonly artifacts: TransferArtifactDatabaseOperations
-  readonly databaseJobs: NonNullable<import('./database/types.js').DatabaseAdapter['jobs']>
-  readonly jobs: () => JobsAPI
-  readonly authorize: (ownerId: string, model: string, locale: string | undefined, stage: 'draft' | 'published', operation: 'import' | 'export', queryFields?: readonly string[]) => Promise<TransferAuthorization>
-  readonly onCleanupError?: (error: unknown) => void
-}
-
-export interface ContentTransferBackgroundAPI {
-  enqueueImport(input: {
-    readonly ownerId: string
-    readonly bytes: Uint8Array
-    readonly filename: string
-    readonly model: string
-    readonly worksheet?: string
-    readonly mapping?: readonly TransferFieldMapping[]
-    readonly idColumn?: string
-    readonly localeColumn?: string
-    readonly locale?: string
-    readonly mode: TransferMode
-    readonly matchField?: string
-    readonly emptyCell?: 'omit' | 'empty-string' | 'null'
-    readonly authorization: TransferAuthorization
-  }): Promise<JobExecution>
-  enqueueExport(input: { readonly ownerId: string; readonly request: TransferExportInput; readonly authorization: TransferAuthorization }): Promise<JobExecution>
-  get(input: { readonly jobId: string; readonly ownerId: string }): Promise<JobExecution | null>
-  cancel(input: { readonly jobId: string; readonly ownerId: string }): Promise<boolean>
-  download(input: { readonly jobId: string; readonly ownerId: string }): Promise<{ readonly body: ReadableStream<Uint8Array>; readonly size: number; readonly filename: string; readonly contentType: string } | null>
-  getOutput(input: { readonly jobId: string; readonly ownerId: string }): Promise<TransferArtifactRecord | null>
-  cleanupExpired(now?: Date, limit?: number): Promise<number>
 }
 
 export function createContentTransferBackgroundAPI(transfer: ContentTransferAPI, options: TransferJobOptions): {
@@ -837,7 +715,7 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 /** Fields that influence selection are protected as reads just like exported values. */
 function transferQueryFields(input: TransferExportInput): readonly string[] {
   const paths = new Set<string>()
-  const visit = (where: import('./operations/types.js').Where | undefined): void => {
+  const visit = (where: import('@aonida/runtime').Where | undefined): void => {
     if (!where) return
     for (const [path, condition] of Object.entries(where)) {
       if (path === 'and' || path === 'or') {
@@ -853,7 +731,7 @@ function transferQueryFields(input: TransferExportInput): readonly string[] {
   return [...paths]
 }
 
-export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, options: { readonly richText?: RichTextFeatureRegistry; readonly validateCustomField?: (field: import('./schema.js').CompiledField, value: JsonValue, path: string) => import('./errors.js').OperationMessage | undefined; readonly locales?: (model: CompiledModel) => Promise<readonly string[]> } = {}): ContentTransferAPI {
+export function createContentTransferAPI(api: LocalAPI, schema: CompiledSchema, options: ContentTransferOptions = {}): ContentTransferAPI {
   return {
     async inspect(input) {
       const source = await readTransferFile(input.bytes, input.filename, input.limits, input.worksheet, false)

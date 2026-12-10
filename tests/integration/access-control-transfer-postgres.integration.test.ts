@@ -1,8 +1,7 @@
-import { createRuntime } from '../../packages/runtime/src/internal-runtime.js'
+import { createRuntime } from '@aonida/runtime/internal'
 import { expect, test } from 'bun:test'
 import { contentTransferModule } from '../../packages/modules/import-export/module.js'
-import { postgres } from '../../packages/runtime/src/postgres/index.js'
-import { migrate } from '../../packages/runtime/src/postgres/migrations.js'
+import { migrate, postgres } from '@aonida/runtime/postgres'
 import { migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('native user references resolve active identities and preserve historical values after deactivation', async () => {

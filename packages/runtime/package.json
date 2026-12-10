@@ -150,7 +150,6 @@
     "image-meta": "0.3.1",
     "media-chrome": "4.19.5",
     "mediabunny": "1.66.5",
-    "openjsxl": "1.1.0",
     "typeid-js": "^1.2.0"
   },
   "scripts": {

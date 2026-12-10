@@ -8,15 +8,13 @@ import type { RunLocalTransaction } from './operations/local-api.js'
 import { createLocalAPI } from './operations/local-api.js'
 import type { LocalAPI, LocalDocument } from './operations/types.js'
 import { RichTextFeatureRegistry } from './rich-text/features.js'
-import { PermissionRegistry, authorizeRoleFieldWrite, roleHasEveryFieldGrant } from './permissions.js'
+import { PermissionRegistry } from './permissions.js'
 import { createAccessManagementAPI } from './access-management.js'
 import { createPublicationScheduling } from './publication-scheduling.js'
 import type { PublicationScheduleAPI } from './publication-scheduling.js'
 import { createContentReleases } from './content-releases.js'
 import type { ContentReleaseAPI } from './content-releases.js'
-import { activeUserOperationContext } from './access-management.js'
 import type { AccessManagementAPI } from './access-management.js'
-import { fieldPermissionId } from './permissions.js'
 import { createMediaAPI } from './media/api.js'
 import { createContentSearch } from './search.js'
 import type { ContentSearchInput, ContentSearchResult } from './search.js'
@@ -31,8 +29,7 @@ import type { Logger } from './logging.js'
 import { createEmailService } from './email.js'
 import type { EmailService } from './email.js'
 import type { TranslationAPI } from './translation.js'
-import { createContentTransferAPI, createContentTransferBackgroundAPI } from './content-transfer.js'
-import type { ContentTransferAPI, ContentTransferBackgroundAPI, TransferAuthorization, TransferExportInput } from './content-transfer.js'
+import type { ContentTransferAPI, ContentTransferBackgroundAPI } from './content-transfer-contracts.js'
 import type { ConfigurationAPI } from './configuration.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import { createRedirectAPI, validateRedirectConfiguration } from './redirects.js'
@@ -133,8 +130,7 @@ export type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResul
 export type { ActivityFindResult, ActivityQueryInput, ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FieldCondition, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LifecycleStatus, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordAccessCheckInput, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, SingletonUpdateInput, LocalizationWorkspace, LocalizationVariant, TranslationReviewState, TranslationReviewInput, TranslationFilter, TranslationCounts, TranslationDetails, UpdateInput, Where } from './operations/types.js'
 export { diffContent } from './operations/diff.js'
 export type { ContentChange, ContentDiff, DiffPathSegment, DiffValue } from './operations/diff.js'
-export { executeContentImport, exportContentTransfer, parseContentTransferJson, parseTransferCsv, serializeContentTransferJson, serializeTransferCsv } from './content-transfer.js'
-export type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferIssue, TransferLimits, TransferMode } from './content-transfer.js'
+export type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferIssue, TransferLimits, TransferMode } from './content-transfer-contracts.js'
 export { RichTextFeatureRegistry } from './rich-text/features.js'
 export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './storage/types.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'
@@ -226,6 +222,9 @@ function compileRuntime(config: Omit<Config, 'database'>) {
     if (module.id !== 'redirects') throw new OperationError('INVALID_CONFIG', 'Redirects configuration must belong to the "redirects" module.')
     validateRedirectConfiguration(module.redirects, new Map(schema.models.map(model => [model.id, model])))
   }
+  if (orderedModules.some(module => module.initializeContentTransfer && module.id !== 'content-transfer')) {
+    throw new OperationError('INVALID_CONFIG', 'Content Transfer implementations must belong to the "content-transfer" module.')
+  }
   const userFields = compileAccessUserFields(config.accessManagement?.userFields ?? [], fields, blocks)
   return { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications }
 }
@@ -298,21 +297,18 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
     database ? callback => database.transaction(callback) : undefined)
   let jobs!: import('./jobs.js').JobsAPI
-  const transferEnabled = orderedModules.some(module => module.id === 'content-transfer')
-  const transfer = transferEnabled
-    ? createContentTransferAPI(api, schema, { richText, locales: async model => effectiveModelLocales(model, await project.get()),
-      validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) })
-    : undefined
-  const backgroundStorageAvailable = storage.some(adapter => adapter.durable === true && adapter.capabilities.publiclyReadable === false)
-  const transferBackground = transfer && database?.transferArtifacts && database.jobs && backgroundStorageAvailable
-    ? createContentTransferBackgroundAPI(transfer, {
+  const initializeTransfer = orderedModules.find(module => module.id === 'content-transfer')?.initializeContentTransfer
+  const transfer = initializeTransfer?.({
+    api, schema, accessManagement,
+    options: { richText, locales: async model => effectiveModelLocales(model, await project.get()),
+      validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) },
+    ...(database?.transferArtifacts && database.jobs ? { background: {
       storage, artifacts: database.transferArtifacts, databaseJobs: database.jobs, jobs: () => jobs,
-      authorize: (ownerId, modelId, locale, stage, operation, queryFields) => currentTransferAuthorization(
-        accessManagement, api, schema, ownerId, modelId, locale, stage, operation, queryFields),
       onCleanupError: error => logger({ level: 'warn', component: 'content-transfer', event: 'artifact.cleanup.failed',
         error: error instanceof Error ? error.name : 'unknown' }),
-    })
-    : undefined
+    } } : {}),
+  })
+  const transferBackground = transfer?.background
   const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
   const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
   const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
@@ -413,7 +409,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     jobs,
     publicationSchedules: publicationScheduling.api,
     contentReleases: contentReleases.api,
-    ...(transfer ? { transfer } : {}),
+    ...(transfer ? { transfer: transfer.api } : {}),
     ...(transferBackground ? { transferBackground: transferBackground.api } : {}),
     content,
     search: createContentSearch(schema, database?.search, database?.localization),
@@ -493,104 +489,6 @@ function isGroupField(field: Field): field is GroupField { return field.type ===
 function isArrayField(field: Field): field is ArrayField { return field.type === 'array' && 'fields' in field }
 function isBlocksField(field: Field): field is BlocksField { return field.type === 'blocks' && 'blocks' in field }
 function isSelectField(field: Field): field is SelectField { return field.type === 'select' && 'options' in field }
-
-async function currentTransferAuthorization(
-  access: AccessManagementAPI,
-  api: LocalAPI,
-  schema: CompiledSchema,
-  userId: string,
-  modelId: string,
-  locale: string | undefined,
-  stage: 'draft' | 'published',
-  operation: 'import' | 'export',
-  queryFields: readonly string[] = [],
-): Promise<TransferAuthorization> {
-  const user = await access.resolveUser(userId)
-  if (!user || user.status !== 'active') throw new OperationError('TRANSFER_ACCESS_DENIED', 'The initiating user is no longer active.')
-  const model = schema.models.find(candidate => candidate.id === modelId)
-  if (!model) throw new OperationError('TRANSFER_ACCESS_DENIED', 'The transfer model is no longer available.')
-  const context = await activeUserOperationContext(access, userId, 'content-transfer:' + operation)
-  function deny(): never { throw new OperationError('TRANSFER_ACCESS_DENIED', 'Current permissions do not allow this content transfer.') }
-  const has = (permission: string) => user.superAdmin || user.permissions.includes(permission)
-  const modelSegment = (id: string) => {
-    let segment = id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-    if (!/^[a-z]/.test(segment)) segment = 'x-' + segment
-    return segment
-  }
-  const allFields = (definitions: readonly CompiledSchema['models'][number]['fields'][number][]): readonly CompiledSchema['models'][number]['fields'][number][] =>
-    definitions.flatMap(field => [field, ...(field.fields ? allFields(field.fields) : []),
-      ...(field.blocks?.flatMap(block => allFields(block.fields)) ?? [])])
-  const action = operation === 'export' ? 'read' : 'write'
-  const requireBase = (needed: 'read' | 'write') => {
-    if (!has('transfer:' + operation) || !has(needed === 'read' ? 'documents:read' : 'documents:write')) deny()
-  }
-  const requireModel = (target: CompiledSchema['models'][number], action: 'read' | 'create' | 'update') => {
-    if (!has('model.' + modelSegment(target.id) + ':' + action)) deny()
-  }
-  const requireModelWrite = (target: CompiledSchema['models'][number]) => {
-    if (!has('model.' + modelSegment(target.id) + ':create') && !has('model.' + modelSegment(target.id) + ':update')) deny()
-  }
-  const requireField = (target: CompiledSchema['models'][number], path: string, action: 'read' | 'write', seen = new Set<string>()) => {
-    if (user.superAdmin) return
-    const field = allFields(target.fields).find(candidate => candidate.path === path)
-    if (!field) deny()
-    const blockId = path.match(/\{([^}]+)\}/)?.[1]
-    const logicalPath = path.replace(/\{[^}]+\}/g, '').replace(/\[\]/g, '')
-    const prefixes = logicalPath.split('.')
-    const blockStart = path.indexOf('{')
-    const splitAt = blockStart < 0 ? prefixes.length : path.slice(0, blockStart).replace(/\[\]/g, '').split('.').filter(Boolean).length
-    for (let index = 0; index < prefixes.length; index++) {
-      const currentPath = prefixes.slice(0, index + 1).join('.')
-      const inBlock = blockId && index >= splitAt
-      if (!user.superAdmin && !user.permissions.includes(fieldPermissionId(target.id, currentPath, action, inBlock ? blockId : undefined))) deny()
-    }
-    if (action !== 'read' || !field.relationTo) return
-    const targetModel = schema.models.find(candidate => candidate.id === field.relationTo)
-    if (!targetModel) deny()
-    if (seen.has(targetModel.id)) return
-    seen.add(targetModel.id)
-    requireModel(targetModel, 'read')
-    for (const related of allFields(targetModel.fields)) {
-      if (related.type === 'generated' || related.type === 'computed' || related.readOnly) continue
-      requireField(targetModel, related.path, 'read', seen)
-    }
-  }
-  requireBase(action)
-  if (action === 'read') requireModel(model, 'read')
-  else requireModelWrite(model)
-  if (operation === 'export') for (const path of queryFields) requireField(model, path, 'read')
-  return {
-    context,
-    assertModel(input) {
-      if (input.model !== modelId || input.locale && locale && input.locale !== locale) deny()
-      requireBase(input.operation === 'read' ? 'read' : 'write')
-      if (input.operation === 'read') requireModel(model, 'read')
-      if (input.operation === 'create') requireModel(model, 'create')
-      if (input.operation === 'update') requireModel(model, 'update')
-    },
-    async assertDocument(input) {
-      if (input.model !== modelId) deny()
-      requireBase(input.operation === 'read' ? 'read' : 'write')
-      requireModel(model, input.operation === 'read' ? 'read' : 'update')
-      await api.assertRecordAccess({ ...input, stage: input.stage ?? stage, context })
-    },
-    assertFields(input) {
-      if (input.model !== modelId || input.locale && locale && input.locale !== locale && operation === 'import') deny()
-      requireBase(input.operation === 'read' ? 'read' : 'write')
-      for (const path of input.fields) {
-        const field = model.fields.find(candidate => candidate.name === path) ?? allFields(model.fields).find(candidate => candidate.path === path)
-        if (!field) deny()
-        const blockId = path.match(/\{([^}]+)\}/)?.[1]
-        if (input.operation === 'read') {
-          requireField(model, path, 'read')
-          if (!user.superAdmin && !roleHasEveryFieldGrant(model.id, [field], user.permissions, 'read', path.split('.').slice(0, -1).join('.'))) deny()
-          for (const nested of allFields([field]).slice(1)) requireField(model, nested.path, 'read')
-        }
-        else if (!authorizeRoleFieldWrite(model.id, field, input.values?.[path], user.permissions, field.name, blockId)) deny()
-      }
-    },
-  }
-}
 
 export { localeFlagUrl } from './schema.js'
 export { commentAnchorKey } from './comments/types.js'
