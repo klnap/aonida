@@ -6,9 +6,6 @@
       "aonida": [
         "./packages/aonida/src/index.ts"
       ],
-      "@aonida/modules/managed": [
-        "./packages/modules/managed/index.ts"
-      ],
       "@aonida/modules/redirects": [
         "./packages/modules/redirects/module.ts"
       ],
@@ -17,9 +14,6 @@
       ],
       "@aonida/modules/import-export": [
         "./packages/modules/import-export/module.ts"
-      ],
-      "@aonida/modules/managed/internal": [
-        "./packages/modules/managed/internal.ts"
       ],
       "aonida/database": [
         "./packages/aonida/src/database.ts"

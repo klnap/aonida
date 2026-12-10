@@ -3,6 +3,7 @@ import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@a
 import type { PrincipalResult } from '@aonida/modules/auth'
 import type { ApplicationConfig } from './config.js'
 import { createManagedResources } from './resources.js'
+import type { ManagedResources } from './resources.js'
 
 type ContextInput<T> = T extends object ? Omit<T, 'context'> : T
 type BoundService<T> = {
@@ -38,8 +39,14 @@ export async function createApplication(config: ApplicationConfig, options: { re
   return application
 }
 
+interface ManagedApplication extends ManagedResources {
+  readonly application: Application
+  dispatch<T>(work: () => T | Promise<T>): Promise<T>
+  processJobs: ManagedResources['runtime']['jobs']['processBatch']
+}
+
 /** Framework entry points share application admission and shutdown. */
-export async function createManagedApplication(config: ApplicationConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number } = {}) {
+export async function createManagedApplication(config: ApplicationConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number } = {}): Promise<ManagedApplication> {
   const resources = await createManagedResources(config, options)
   const { runtime, authentication } = resources
   let lifecycle: 'active' | 'closing' | 'closed' = 'active'

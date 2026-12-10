@@ -7,8 +7,8 @@ import { resolve } from 'node:path'
 import { createHealthHandler } from '@aonida/runtime'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@aonida/api'
 import { dashboardRedirect } from './dashboard-redirect.js'
-import { createManagedApplication } from '@aonida/modules/managed/internal'
-import type { ApplicationConfig } from './config.js'
+import { createManagedApplication } from './managed/application-instance.js'
+import type { ApplicationConfig } from './managed/config.js'
 
 export interface ApplicationOptions {
   readonly root: string

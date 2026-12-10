@@ -8,7 +8,7 @@ import { dashboardRedirect } from './dashboard-redirect.js'
 import { createDashboardOverlay } from './vite-overlay.js'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import type { ApplicationConfig } from './config.js'
+import type { ApplicationConfig } from './managed/config.js'
 
 function developmentOverlay(): PluginOption {
   return [

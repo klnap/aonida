@@ -265,7 +265,6 @@
       "version": "0.1.0",
       "dependencies": {
         "@aonida/runtime": "workspace:*",
-        "@aonida/storage-local": "workspace:*",
         "@better-auth/api-key": "1.7.29",
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",

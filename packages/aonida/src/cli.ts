@@ -53,7 +53,7 @@ async function run(): Promise<number> {
   const acceptsArgument = command === 'migration:create' || command === 'types:generate' || command === 'jobs:process' || localPreview
   if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('aonida dev requires a development environment.')
-  const { defineConfig, migrationOptions } = await import('./config.js')
+  const { defineConfig, migrationOptions } = await import('./managed/config.js')
   const [{ compileApplicationSchema }, { generateContentTypes }, { compilePostgresSchema, createMigration, migrate, postgres }] = await Promise.all([
     import('@aonida/runtime'),
     import('@aonida/runtime/sdk/typegen'),
@@ -92,7 +92,7 @@ async function run(): Promise<number> {
   }
   if (command === 'outbox:process') {
     if (!config.delivery?.outbox) throw new Error('Configure delivery.outbox before processing queued deliveries.')
-    const { createApplicationRuntime } = await import('./runtime.js')
+    const { createApplicationRuntime } = await import('./managed/runtime.js')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)
@@ -110,7 +110,7 @@ async function run(): Promise<number> {
   if (command === 'jobs:process' || command === 'jobs:worker') {
     const limit = argument === undefined ? 10 : Number(argument)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Job batch limit must be between 1 and 100.')
-    const { createManagedApplication } = await import('@aonida/modules/managed/internal')
+    const { createManagedApplication } = await import('./managed/application-instance.js')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)

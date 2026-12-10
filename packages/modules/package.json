@@ -17,19 +17,10 @@
     "./redirects": {
       "types": "./dist/redirects/module.d.ts",
       "import": "./dist/redirects/module.js"
-    },
-    "./managed": {
-      "types": "./dist/managed/index.d.ts",
-      "import": "./dist/managed/index.js"
-    },
-    "./managed/internal": {
-      "types": "./dist/managed/internal.d.ts",
-      "import": "./dist/managed/internal.js"
     }
   },
   "dependencies": {
     "@aonida/runtime": "workspace:*",
-    "@aonida/storage-local": "workspace:*",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
