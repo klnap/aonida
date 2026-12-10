@@ -204,6 +204,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   // Principal identity belongs to this Authentication instance. A structural object supplied by a caller is never
   // promoted into the trusted set, and frozen principals cannot have their authority changed after verification.
   const trustedPrincipals = new WeakSet<object>()
+  const principalSessions = new WeakMap<HumanPrincipal, string>()
   const registerPrincipal = <T extends TrustedPrincipal>(principal: T): T => {
     const freeze = (value: unknown): void => {
       if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
@@ -334,7 +335,11 @@ export function createAuthentication(options: AuthenticationOptions) {
         WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: registerPrincipal({ type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [] }) }
+      const principal = registerPrincipal<HumanPrincipal>({
+        type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [],
+      })
+      principalSessions.set(principal, session.session.id)
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
@@ -485,10 +490,14 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (typeof principal !== 'object' || principal === null || !trustedPrincipals.has(principal)) return undefined
       const trusted = principal as TrustedPrincipal
       if (trusted.type === 'user') {
+        const sessionId = principalSessions.get(trusted)
+        if (!sessionId) return undefined
         const userId = trusted.id.replace(/^user:/, '')
-        const current = await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
-          WHERE a.user_id = $1 AND u.status = 'active'`, [userId])
-        return current.rowCount ? registerPrincipal({ ...trusted }) : undefined
+        const current = await pool.query(`SELECT 1 FROM "session" s
+          JOIN public.cms_administrators a ON a.user_id = s."userId"
+          JOIN public.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
+          WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > now()`, [sessionId, userId])
+        return current.rowCount ? trusted : undefined
       }
       if (trusted.type === 'machine') {
         const keyId = trusted.id.replace(/^key:/, '')
