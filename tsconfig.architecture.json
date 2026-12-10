@@ -12,6 +12,12 @@
       "@aonida/modules/managed": [
         "./packages/modules/src/managed/index.ts"
       ],
+      "@aonida/modules/redirects": [
+        "./packages/modules/src/redirects/index.ts"
+      ],
+      "@aonida/modules/content-transfer": [
+        "./packages/modules/src/content-transfer/index.ts"
+      ],
       "@aonida/modules/managed/internal": [
         "./packages/modules/src/managed/internal.ts"
       ],

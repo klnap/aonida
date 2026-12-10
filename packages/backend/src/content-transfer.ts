@@ -1,5 +1,5 @@
 import type { CompiledModel, CompiledSchema } from './schema.js'
-import type { JsonValue, Module } from './types.js'
+import type { JsonValue } from './types.js'
 import type { LocalAPI, LocalDocument, OperationContext } from './operations/types.js'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
 import type { CellValue, Worksheet } from 'openjsxl'
@@ -39,12 +39,6 @@ export interface TransferLimits {
   readonly maxValueBytes?: number
 }
 const defaults = { maxBytes: 16 * 1024 * 1024, maxDocuments: 2_000, maxDepth: 32, maxValueBytes: 1024 * 1024 } as const
-
-/** Register this module in Config.modules to expose the runtime transfer service. */
-export const contentTransferModule: Module = { id: 'content-transfer', permissions: [
-  { id: 'transfer:import', resource: 'transfer', action: 'import', label: 'Import content', group: 'content' },
-  { id: 'transfer:export', resource: 'transfer', action: 'export', label: 'Export content', group: 'content' },
-] }
 
 export function parseContentTransferJson(text: string, limits: TransferLimits = {}): ContentTransferFile {
   const bound = { ...defaults, ...limits }

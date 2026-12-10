@@ -1,6 +1,6 @@
 import { OperationError } from './errors.js'
 import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './database/types.js'
-import type { Module, RedirectPathOptions, RedirectsConfiguration } from './types.js'
+import type { RedirectPathOptions, RedirectsConfiguration } from './types.js'
 
 export const MAX_REDIRECT_CHAIN_HOPS = 1000
 const graphLockKey = 'aonida:redirect-rule-graph'
@@ -232,65 +232,6 @@ export function createRedirectAPI(database: { transaction<T>(callback: (tx: { re
       })
     },
   }
-}
-
-export function redirectsModule(configuration: RedirectsConfiguration = {}): Module {
-  return { id: 'redirects', redirects: configuration, permissions: [
-    { id: 'redirects:read', resource: 'redirects', action: 'read', label: 'Read redirects', group: 'redirects' },
-    { id: 'redirects:create', resource: 'redirects', action: 'create', label: 'Create redirects', group: 'redirects' },
-    { id: 'redirects:update', resource: 'redirects', action: 'update', label: 'Update redirects', group: 'redirects' },
-    { id: 'redirects:delete', resource: 'redirects', action: 'delete', label: 'Delete redirects', group: 'redirects' },
-    { id: 'redirects:resolve', resource: 'redirects', action: 'resolve', label: 'Resolve redirects', group: 'redirects' },
-    { id: 'redirects:scopes-read', resource: 'redirects', action: 'scopes-read', label: 'Read redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-create', resource: 'redirects', action: 'scopes-create', label: 'Create redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-update', resource: 'redirects', action: 'scopes-update', label: 'Update redirect scopes', group: 'redirects' },
-    { id: 'redirects:scopes-delete', resource: 'redirects', action: 'scopes-delete', label: 'Delete redirect scopes', group: 'redirects' },
-  ], dashboardTranslations: { en: {
-    title: 'Redirects', create: 'Create redirect', edit: 'Edit redirect', source: 'Source path', destination: 'Destination path',
-    status: 'Status', origin: 'Origin', enabled: 'Enabled', updated: 'Updated', actions: 'Actions', save: 'Save redirect', cancel: 'Cancel',
-    notes: 'Editorial notes', preview: 'Preview', sourcePlaceholder: '/old-path', destinationPlaceholder: '/new-path',
-    relativeOnly: 'Redirect destinations must be site-relative paths.', ownership: 'Saving edits to this automatic rule changes its ownership to manual. Future publications will preserve the manual rule.',
-    noRules: 'No redirects yet', noMatches: 'No matching redirects', search: 'Search redirects', statusFilter: 'Filter by status',
-    originFilter: 'Filter by origin', enabledFilter: 'Filter by enabled state', allStatuses: 'All statuses', allOrigins: 'All origins',
-    allEnabled: 'Enabled and disabled', manual: 'Manual', automatic: 'Automatic', permanent: 'Permanent', temporary: 'Temporary',
-    permanentStatus: '301 · Permanent', temporaryStatus: '302 · Temporary',
-    delete: 'Delete', deleteTitle: 'Delete redirect?', deleteSelected: 'Delete {{count}} selected redirect rules?',
-    deleteSelectedButton: 'Delete selected ({{count}})', bulkOutcome: '{{deleted}} deleted; {{unknown}} need review. No uncertain request was retried.',
-    previewEmpty: 'Enter both paths to preview the redirect.', originLabel: 'Origin: {{origin}}', disabled: 'Disabled', yes: 'Yes',
-    of: 'of', results: 'redirects', pages: 'pages', previous: 'Previous', next: 'Next',
-    readPermission: 'Read redirect rules', createPermission: 'Create manual redirects', updatePermission: 'Update redirects',
-    deletePermission: 'Delete redirects', resolvePermission: 'Resolve redirects', scopes: 'Scopes', allScopes: 'All scopes',
-    scopesReadPermission: 'Read redirect scopes', scopesCreatePermission: 'Create redirect scopes', scopesUpdatePermission: 'Update redirect scopes', scopesDeletePermission: 'Delete redirect scopes',
-    scope: 'Scope', scopeKey: 'Stable key', scopeName: 'Scope name', scopeDescription: 'Description',
-    scopeKeyPlaceholder: 'website',
-    createScope: 'Create scope', editScope: 'Edit scope', deleteScope: 'Delete scope', deleteScopeTitle: 'Delete redirect scope?',
-    scopeKeyHelp: 'Keys are stable identifiers used by applications and configuration; they cannot be edited later.',
-    scopeDeleteHelp: 'Deletion is blocked while rules remain or automatic path configuration references this key.',
-    scopeSelectionHelp: 'Select which independent application URL namespace will serve this redirect.',
-    sourceHelp: 'Enter the old site-relative path, including any query string to match. The server normalizes repeated slashes, dot segments, and trailing slashes.',
-    destinationHelp: 'Enter the new site-relative path. The server normalizes repeated slashes, dot segments, and trailing slashes; query strings and fragments are preserved.',
-    pathRequired: 'Enter a path.', pathInvalid: 'Use a site-relative path without a URL scheme, host, backslash, or control character.',
-    permanentHelp: 'Browsers and search engines may cache a permanent redirect.',
-    temporaryHelp: 'A temporary redirect is intended for a short-lived change.',
-    enable: 'Enable', disable: 'Disable', ownershipTitle: 'Change automatic redirect?',
-    ownershipToggle: 'Changing its enabled state makes this rule manual. Future publications will preserve your decision.',
-    continue: 'Continue', discardTitle: 'Discard redirect changes?',
-    discardDescription: 'The values entered in this Drawer have not been saved.', discardChanges: 'Discard changes', keepEditing: 'Keep editing',
-    selfReference: 'A redirect cannot point to the same normalized source path.',
-    sourceFragment: 'A source path cannot contain a URL fragment.',
-    invalidStatus: 'Choose permanent (301) or temporary (302).',
-    notesTooLong: 'Editorial notes are limited to 2,000 characters.',
-    duplicateSource: 'This scope already has a redirect for that source path, including disabled rules.',
-    redirectCycle: 'This destination would create or enter a redirect cycle in this scope.',
-    graphLimit: 'The redirect chain exceeds the safe validation limit and cannot be verified.',
-    duplicateScopeKey: 'That stable scope key is already in use.',
-    invalidScopeKey: 'Use a lowercase scope key beginning with a letter and containing only letters, digits, or hyphens.',
-    invalidScopeName: 'Enter a scope name of at most 120 characters.',
-    invalidScopeDescription: 'Scope descriptions are limited to 500 characters.',
-    scopeDefault: 'The default scope cannot be deleted because legacy lookups use it.',
-    scopeConfigured: 'Remove this scope’s automatic path mappings from developer configuration before deleting it.',
-    scopeHasRules: 'Delete or move this scope’s redirect rules before deleting the scope.',
-  } } }
 }
 
 export function validateRedirectConfiguration(configuration: RedirectsConfiguration, modelMap: ReadonlyMap<string, { readonly publishing: boolean; readonly localization?: string; readonly fields?: readonly { readonly path: string }[] }>): void {

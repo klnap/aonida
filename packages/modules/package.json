@@ -4,6 +4,14 @@
   "type": "module",
   "files": ["dist"],
   "exports": {
+    "./content-transfer": {
+      "types": "./dist/content-transfer/index.d.ts",
+      "import": "./dist/content-transfer/index.js"
+    },
+    "./redirects": {
+      "types": "./dist/redirects/index.d.ts",
+      "import": "./dist/redirects/index.js"
+    },
     "./managed": {
       "types": "./dist/managed/index.d.ts",
       "import": "./dist/managed/index.js"
@@ -26,6 +34,7 @@
   "peerDependenciesMeta": { "react-email": { "optional": true } },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
+    "test": "bun test src",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

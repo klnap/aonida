@@ -1,17 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { PermissionRegistry, corePermissions } from './permissions.js'
-import { permissions } from './authorization.js'
-import { contentTransferModule } from './content-transfer.js'
 import { authorizeAccess } from './authorization.js'
 
 describe('PermissionRegistry', () => {
-  test('projects every existing server permission exactly once', () => {
-    const optional = permissions.filter(permission => permission.startsWith('transfer:') || permission.startsWith('redirects:'))
-    expect(corePermissions.map(permission => permission.id)).toEqual(permissions.filter(permission => !optional.includes(permission)))
-    expect(new PermissionRegistry([contentTransferModule]).ownerOf('transfer:export')).toBe('content-transfer')
-    expect(new PermissionRegistry().has('transfer:export')).toBe(false)
-  })
-
   test('combines core and module metadata without granting capabilities', () => {
     const registry = new PermissionRegistry([{ id: 'assets', permissions: [
       { id: 'assets:process', resource: 'assets', action: 'process', label: { en: 'Process assets', pl: 'Przetwarzaj zasoby' }, group: 'assets' },

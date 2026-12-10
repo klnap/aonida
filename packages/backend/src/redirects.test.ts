@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'bun:test'
-import { configuredRedirectTransition, createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, persistAutomaticRedirectBatch, redirectRequestKey, redirectsModule, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
+import { configuredRedirectTransition, createRedirectAPI, MAX_REDIRECT_CHAIN_HOPS, normalizeRedirectSourcePath, normalizeRelativeRedirectPath, persistAutomaticRedirect, persistAutomaticRedirectBatch, redirectRequestKey, resolveConfiguredPath, validateRedirectConfiguration } from './redirects.js'
 import type { RedirectDatabaseOperations, RedirectRecord, RedirectRecordInput, RedirectScopeRecord } from './database/types.js'
 import type { RedirectsConfiguration } from './types.js'
-import { PermissionRegistry } from './permissions.js'
 
 function fixture(configuration: RedirectsConfiguration = {}) {
   const rows = new Map<string, RedirectRecord>()
@@ -219,15 +218,5 @@ describe('configured published paths', () => {
       .toEqual({ sourcePath: '/old-section/old-en', destinationPath: '/new-section/old-en' })
     expect(configuredRedirectTransition(options, before, after, 'fr', options.localePrefixes))
       .toEqual({ sourcePath: '/fr/old-section/old-fr', destinationPath: '/fr/new-section/old-fr' })
-  })
-})
-
-describe('optional permission registration', () => {
-  it('registers Redirects permissions only with the module', () => {
-    expect(new PermissionRegistry().has('redirects:read')).toBe(false)
-    const active = new PermissionRegistry([redirectsModule()])
-    expect(active.has('redirects:read')).toBe(true)
-    expect(active.has('redirects:resolve')).toBe(true)
-    expect(active.has('redirects:scopes-delete')).toBe(true)
   })
 })
