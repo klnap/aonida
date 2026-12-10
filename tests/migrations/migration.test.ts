@@ -156,7 +156,7 @@ test('the default consumer migrates private transfer storage and provisions an a
   const project = await mkdtemp(join(tmpdir(), 'aonida-starter-migrations-'))
   const folder = join(project, 'migrations')
   try {
-    await cp(resolve(aonidaRepositoryRoot, 'starters/default/migrations'), folder, { recursive: true })
+    await cp(resolve(aonidaRepositoryRoot, 'packages/create-aonida/starter/migrations'), folder, { recursive: true })
     const packages = join(project, 'node_modules', '@aonida')
     await mkdir(packages, { recursive: true })
     await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), join(packages, 'cms'), 'dir')

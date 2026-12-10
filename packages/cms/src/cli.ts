@@ -3,12 +3,7 @@
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { compileApplicationSchema } from '@aonida/runtime'
-import { generateContentTypes } from '@aonida/runtime/sdk/typegen'
-import { compilePostgresSchema, createMigration, migrate, postgres } from '@aonida/database-postgres'
-import { runManagementCLI } from '@aonida/cli'
-import { defineConfig } from './config.js'
-import { migrationOptions } from './config.js'
+import { updateAgentRules } from './agent-rules.js'
 
 const commands = [
   'dev [--built]       Run the development Dashboard and API.',
@@ -21,6 +16,7 @@ const commands = [
   'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
   'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
   'types:generate      Generate Content API types (optionally provide an output file).',
+  'agents:update       Refresh the managed aonida section in AGENTS.md.',
 ]
 
 const root = process.cwd()
@@ -37,13 +33,25 @@ async function run(): Promise<number> {
     console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
     return 0
   }
-  if (command === 'management') return runManagementCLI(args.slice(1))
-  if (!commands.some(line => line.startsWith(`${command} `))) return runManagementCLI(args)
+  if (command === 'agents:update') {
+    if (argument || extra.length) throw new Error('agents:update takes no arguments. Run it from the consumer project root.')
+    await updateAgentRules(root)
+    console.log('Updated the aonida managed section in AGENTS.md.')
+    return 0
+  }
+  if (command === 'management') return (await import('@aonida/cli')).runManagementCLI(args.slice(1))
+  if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(args)
 
   const localPreview = command === 'dev' && argument === '--built'
   const acceptsArgument = command === 'migration:create' || command === 'types:generate' || command === 'jobs:process' || localPreview
   if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run aonida --help.`)
   if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('aonida dev requires a development environment.')
+  const { defineConfig, migrationOptions } = await import('./config.js')
+  const [{ compileApplicationSchema }, { generateContentTypes }, { compilePostgresSchema, createMigration, migrate, postgres }] = await Promise.all([
+    import('@aonida/runtime'),
+    import('@aonida/runtime/sdk/typegen'),
+    import('@aonida/database-postgres'),
+  ])
   const useBuild = command === 'start' || localPreview
   const filename = useBuild ? resolve(built, 'aonida.config.js') : source
   if (!await Bun.file(filename).exists()) {

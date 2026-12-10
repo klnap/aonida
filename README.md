@@ -43,7 +43,7 @@ export default defineConfig({
 })
 ```
 
-Model definitions use the exported native `Collection` / `Singleton` contracts. Modules are registered explicitly in `modules`; they can provide models, field types, model extensions and lifecycle hooks. See `starters/default/src/models/` for the starter examples. Application-owned migrations live in `migrations/orm/`. The framework records its initial schema in the same migration history.
+Model definitions use the exported native `Collection` / `Singleton` contracts. Modules are registered explicitly in `modules`; they can provide models, field types, model extensions and lifecycle hooks. See `packages/create-aonida/starter/src/models/` for the starter examples. Application-owned migrations live in `migrations/orm/`. The framework records its initial schema in the same migration history.
 
 ## Transactional email
 
@@ -198,7 +198,7 @@ Public reads use the published representation and honor explicit grants on model
 
 ## Maintainer workspace
 
-The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, the example module in `modules/example/`, and the default starter in `starters/default/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes backend, HTTP, CLI, MCP, Dashboard and PostgreSQL packages. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
+The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes API, CLI, MCP, Dashboard, Runtime, Modules and Providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
 

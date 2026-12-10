@@ -144,7 +144,7 @@
     "@types/bun": "^1.4.5"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && cp src/dashboard.css dist/dashboard.css && chmod +x dist/cli.js"
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp -R ../../docs/aonida dist/docs && cp src/dashboard.html dist/dashboard.html && cp src/dashboard.css dist/dashboard.css && chmod +x dist/cli.js"
   },
   "description": "The modern headless CMS for editors, developers, and agents."
 }

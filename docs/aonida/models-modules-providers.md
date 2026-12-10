@@ -1,0 +1,9 @@
+# Models, modules, and providers
+
+Define content with the `Collection` and `Singleton` contracts exported by `@aonida/cms`. Pass model declarations through `models` in `aonida.config.ts`. The canonical schema compiler derives persistence and Content API behavior from these declarations.
+
+Register modules explicitly in `modules`. A module may contribute models, field types, model extensions, lifecycle hooks, translations, or Dashboard contributions when those contracts are implemented by the module. Native contributions keep their module ID stable across code moves.
+
+Providers implement capability contracts. For example, an email adapter is configured as `email`, and storage adapters are registered by named storage instance. Provider credentials belong in server configuration and must not enter browser bundles. Install an optional provider only when the application uses that capability.
+
+Runtime composition accepts declarations and provider instances; importing module or provider declarations does not activate unrelated application resources. The `@aonida/cms` facade supplies the supported managed defaults for a normal consumer application.

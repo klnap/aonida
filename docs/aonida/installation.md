@@ -1,0 +1,23 @@
+# Install and configure
+
+Generate a consumer project with `bun create aonida my-project`, then install dependencies with Bun. The generated `aonida.config.ts` is the code-first application configuration. Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `AONIDA_SETUP_TOKEN` in the private `.env` file.
+
+```ts
+import { defineConfig } from '@aonida/cms'
+import { articles } from './src/models/articles.js'
+
+export default defineConfig({
+  database: { url: process.env.DATABASE_URL! },
+  models: [articles],
+})
+```
+
+Apply schema changes explicitly, then start the application:
+
+```sh
+bun run aonida migration:create initial
+bun run aonida migrate
+bun dev
+```
+
+Startup checks readiness and refuses pending migrations. It does not apply schema changes. The default local listener is intended to sit behind a TLS-terminating reverse proxy in production; configure the public `AUTH_BASE_URL` and preserve the original `Host` header.
