@@ -2,6 +2,7 @@ import type { JobDefinition, Module } from '@aonida/runtime'
 import { currentTransferAuthorization } from './authorization.js'
 import { createContentTransferAPI, createContentTransferBackgroundAPI } from './content-transfer.js'
 
+export { transferAuthorization } from './authorization.js'
 export { executeContentImport, exportContentTransfer, parseContentTransferJson, parseTransferCsv, serializeContentTransferJson, serializeTransferCsv } from './content-transfer.js'
 
 /** Register in Config.modules to enable Content Transfer. */

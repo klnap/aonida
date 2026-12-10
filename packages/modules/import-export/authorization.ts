@@ -1,6 +1,9 @@
-import { authorizeRoleFieldWrite, fieldPermissionId, OperationError, roleHasEveryFieldGrant } from '@aonida/runtime'
-import type { AccessManagementAPI, CompiledSchema, LocalAPI, TransferAuthorization } from '@aonida/runtime'
-import { activeUserOperationContext } from '@aonida/runtime/internal'
+import { authorizeAccess, authorizeHumanPermissions, authorizeRoleFieldWrite, fieldPermissionId, OperationError, roleHasEveryFieldGrant } from '@aonida/runtime'
+import type { AccessManagementAPI, CompiledField, CompiledSchema, LocalAPI, OperationContext, PermissionRegistry, TransferAuthorization, TrustedPrincipal } from '@aonida/runtime'
+import {
+  activeUserOperationContext, allSecretFieldPermissions, containsReadableRelationship, permissionSegment,
+  principalFieldPermissions, roleCanReadRelationshipTargets, roleReadPermission,
+} from '@aonida/runtime/internal'
 
 export async function currentTransferAuthorization(
   access: Pick<AccessManagementAPI, 'resolveUser'>,
@@ -95,6 +98,62 @@ export async function currentTransferAuthorization(
           for (const nested of allFields([field]).slice(1)) requireField(model, nested.path, 'read')
         }
         else if (!authorizeRoleFieldWrite(model.id, field, input.values?.[path], user.permissions, field.name, blockId)) deny()
+      }
+    },
+  }
+}
+
+export function transferAuthorization(runtime: {
+  readonly schema: Pick<CompiledSchema, 'models'>
+  readonly permissions: Pick<PermissionRegistry, 'ownerOf'>
+  readonly api: Pick<LocalAPI, 'assertRecordAccess'>
+}, context: OperationContext, principal: TrustedPrincipal | undefined,
+  modelId: string, defaultLocale: string | undefined, stage: 'draft' | 'published', mode: 'import' | 'export'): TransferAuthorization {
+  const model = runtime.schema.models.find(candidate => candidate.id === modelId)
+  if (!principal || !model || runtime.permissions.ownerOf(`transfer:${mode}`) !== 'content-transfer') {
+    throw new OperationError('TRANSFER_ACCESS_DENIED', 'Content Transfer is unavailable to this principal.')
+  }
+  const transferPermission = `transfer:${mode}` as const
+  const deny = () => { throw new OperationError('TRANSFER_ACCESS_DENIED', 'This operation would access content outside the current transfer grant.') }
+  const fields = principalFieldPermissions(principal, modelId, model)
+  const check = (operation: 'read' | 'create' | 'update' | 'write', locale?: string) => {
+    const permission = operation === 'read' ? 'documents:read' : 'documents:write'
+    const selectedLocale = locale ?? defaultLocale
+    if (!authorizeAccess(principal, { permission: transferPermission, model: true, locale: 'query' }, { model: modelId, ...(selectedLocale ? { locale: selectedLocale } : {}) }).allowed ||
+        !authorizeAccess(principal, { permission, model: true, locale: 'query', ...(operation === 'read' ? { draft: true } : {}) }, { model: modelId, stage, ...(selectedLocale ? { locale: selectedLocale } : {}) }).allowed ||
+        principal.type === 'user' && operation !== 'write' && !authorizeHumanPermissions(principal, [`model.${permissionSegment(modelId)}:${operation}`]).allowed) deny()
+  }
+  return {
+    context,
+    assertModel: input => check(input.operation, input.locale),
+    async assertDocument(input) {
+      check(input.operation, input.locale)
+      await runtime.api.assertRecordAccess({ ...input, stage: input.stage ?? stage, context })
+    },
+    assertFields(input) {
+      check(input.operation, input.locale)
+      if (!fields) return
+      for (const path of input.fields) {
+        const segments = path.split('.')
+        let candidates = model.fields
+        let field: CompiledField | undefined
+        for (const [index, segment] of segments.entries()) {
+          field = candidates.find(candidate => candidate.name === segment)
+          if (!field || input.operation === 'read' && !roleReadPermission(modelId, segments.slice(0, index + 1).join('.'), fields)) {
+            deny()
+            break
+          }
+          candidates = field.type === 'group' ? field.fields ?? [] : []
+        }
+        if (!field) continue
+        if (input.operation === 'write') {
+          if (principal.type !== 'user' && principal.access.locales !== '*' && model.localization === 'field' &&
+            (!field.localized || field.type === 'group')) deny()
+          if (!input.values || !authorizeRoleFieldWrite(modelId, field, input.values[path], fields)) deny()
+        } else if (!roleHasEveryFieldGrant(modelId, [field], fields, 'read', segments.slice(0, -1).join('.'))) deny()
+        if (containsReadableRelationship(modelId, [field], fields) &&
+          (principal.type !== 'user' && principal.access.locales !== '*' ||
+            !roleCanReadRelationshipTargets([field], runtime.schema.models, principal.type === 'machine' ? allSecretFieldPermissions(runtime.schema.models, principal) : fields))) deny()
       }
     },
   }

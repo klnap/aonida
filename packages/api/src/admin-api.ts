@@ -1,13 +1,19 @@
-import { canReadLocalComputation } from '@aonida/runtime'
+import {
+  allSecretFieldPermissions, canonicalLocale, containsReadableRelationship, createManagementPolicy, isRoleSupportedField,
+  isRoleQueryablePath, permissionSegment, principalFieldPermissions, principalOperationContext, projectRoleDocument,
+  roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, whereFieldNames,
+} from '@aonida/runtime/internal'
+export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from '@aonida/runtime/internal'
 import { parseMediaFilterExpression } from '@aonida/runtime/browser'
 import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/runtime/dashboard-contract'
 import type { FilterExpression } from '@aonida/runtime/dashboard-contract'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { transferAuthorization } from '@aonida/modules/import-export'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
 import type { AdminAuthentication } from '@aonida/modules/auth'
-import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/runtime'
+import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation } from '@aonida/runtime'
 import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/runtime'
 import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/runtime'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/runtime'
@@ -34,37 +40,10 @@ export { authorizeRoleFieldWrite }
 
 class PayloadTooLargeError extends Error {}
 
-function translationFieldPermissions(runtime: Runtime, operation: string, modelId: string, body: Record<string, unknown>) {
-  const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-  if (!model) return []
-  const selected = operation === 'translateField'
-    ? typeof body.field === 'string' ? [body.field] : []
-    : body.fields !== undefined
-      ? Array.isArray(body.fields) && body.fields.every((name): name is string => typeof name === 'string') ? body.fields : []
-      : runtime.translation.eligibleFields(modelId)
-  const result: { read: string; write: string }[] = []
-  result.push({ read: `model.${permissionSegment(modelId)}:read`, write: `model.${permissionSegment(modelId)}:update` })
-  const visit = (field: CompiledField, path: string, block?: string): void => {
-    result.push({ read: fieldPermissionId(modelId, path, 'read', block), write: fieldPermissionId(modelId, path, 'write', block) })
-    if (field.type === 'group' || field.type === 'array') {
-      for (const child of field.fields ?? []) if (child.localized) visit(child, `${path}.${child.name}`, block)
-    }
-    if (field.type === 'blocks') for (const definition of field.blocks ?? []) {
-      for (const child of definition.fields) if (child.localized) visit(child, `${path}.${child.name}`, definition.id)
-    }
-  }
-  for (const name of selected) {
-    const field = model.fields.find(candidate => candidate.name === name)
-    if (!field) return []
-    visit(field, field.name)
-  }
-  return result
-}
+
 
 // One server-generated id per request. A caller-supplied X-Request-Id is never trusted as an identity.
 const requests = new AsyncLocalStorage<{ id: string; logger: Runtime['logger'] }>()
-// The authenticated administrator of the current request, set once by the gate below. Core never sees a session.
-const principals = new AsyncLocalStorage<TrustedPrincipal>()
 // Requests the server itself built after authenticating a principal elsewhere (Remote MCP). Membership is by object
 // identity, so nothing a caller sends, in any header or body, can place a request here.
 const trustedRequests = new WeakMap<Request, RestrictedPrincipal>()
@@ -135,24 +114,12 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     throw new Error('AONIDA_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
   }
   const authentication = options.authentication
-  // The actor is always the authenticated principal. Reading it outside an authenticated request fails closed.
-  const dashboardContext = { source: 'studio' as const, get actor() {
-    const principal = principals.getStore()
-    if (!principal) throw new Error('An authenticated principal is required.')
-    return principalActor(principal)
-  }, get authorization() {
-    const principal = principals.getStore()
-    if (!principal) throw new Error('An authenticated principal is required.')
-    return principal.type === 'user' ? {
-      roles: principal.roles ?? [], permissions: principal.permissions, superAdmin: principal.superAdmin,
-    } : {
-      roles: [],
-      permissions: allSecretFieldPermissions(runtime.schema.models, principal),
-      superAdmin: false,
-      models: principal.access.models,
-      locales: principal.access.locales,
-    }
-  } }
+  const currentPrincipal = () => runtime.execution.current()?.principal
+  const dashboardContext = {
+    source: 'studio' as const,
+    get actor() { return activeDashboardContext(runtime).actor },
+    get authorization() { return activeDashboardContext(runtime).authorization },
+  }
   const recordCapabilities = async (model: string, id: string, locale: string | undefined, stage: 'draft' | 'published', trashed = false) => {
     const compiled = runtime.schema.models.find(candidate => candidate.id === model)
     const can = async (operation: 'update' | 'delete' | 'restore' | 'publish' | 'unpublish'): Promise<boolean> => {
@@ -293,511 +260,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   // 401, a valid session without an administrator grant is 403. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above
   // only restrict further; none of them grants identity.
   const publicAdminPaths = new Set(['/api/admin/bootstrap', '/api/admin/setup', '/api/admin/setup/administrator'])
-  const canonicalLocale = (value: unknown): string | undefined => { try { return typeof value === 'string' ? Intl.getCanonicalLocales(value)[0] : undefined } catch { return undefined } }
-  /** Machine credentials may only call classified Management operations, and only within their permissions, models and locales. */
-  async function authorizeRestricted(context: { req: { raw: Request; method: string } }, principal: RestrictedPrincipal): Promise<AccessDecision> {
-    const url = new URL(context.req.raw.url)
-    const matched = matchManagementOperation(context.req.method, url.pathname)
-    // Dashboard routes, setup and anything unclassified stay with signed-in administrators.
-    if (!matched) return { allowed: false, reason: 'This route is available to signed-in administrators only.' }
-    const rule = matched.operation.access
-    if (rule.humanOnly) return { allowed: false, reason: 'This operation requires a signed-in user.' }
-    let body: Record<string, unknown> = {}
-    if (!matched.operation.multipartBody && (rule.locale === 'body' || rule.locales || rule.shared || rule.fieldAccess || principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && ['POST', 'PUT', 'PATCH'].includes(context.req.method))) {
-      const length = Number(context.req.raw.headers.get('content-length') ?? 0)
-      if (length <= 1_048_576) {
-        try { const parsed: unknown = JSON.parse(await context.req.raw.clone().text()); if (isRecord(parsed)) body = parsed } catch { /* the handler answers invalid JSON */ }
-      }
-    }
-    const locale = rule.locale === 'query' ? canonicalLocale(url.searchParams.get('locale')) : rule.locale === 'path' ? canonicalLocale(matched.params.locale) : rule.locale === 'body' ? canonicalLocale(body.locale) : undefined
-    const locales = rule.locales ? [canonicalLocale(body.sourceLocale), canonicalLocale(body.targetLocale)].filter((value): value is string => value !== undefined) : undefined
-    const fieldPermissions = rule.fieldAccess && matched.params.model
-      ? translationFieldPermissions(runtime, matched.operation.id, matched.params.model, body)
-      : undefined
-    const grantedFieldPermissions = rule.fieldAccess && principal.type === 'machine' && principal.kind === 'secret' && principal.access.fields !== undefined && matched.params.model
-      ? secretFieldPermissions(matched.params.model, runtime.schema.models.find(model => model.id === matched.params.model)?.fields ?? [], principal.access.fields.find(grant => grant.model === matched.params.model)?.fields ?? [], runtime.schema.models, principal.access.fields, principal.access.models)
-      : undefined
-    const decision = authorizeAccess(principal, rule, {
-      ...(matched.params.model ? { model: matched.params.model } : {}),
-      ...(locale ? { locale } : {}), ...(locales ? { locales } : {}),
-      ...(fieldPermissions ? { fieldPermissions } : {}),
-      ...(grantedFieldPermissions ? { grantedFieldPermissions } : {}),
-      ...(url.searchParams.get('stage') ? { stage: url.searchParams.get('stage')! } : {}),
-      ...(rule.mediaModels ? { models: (url.searchParams.get('models') ?? '').split(',').filter(Boolean) } : {}),
-      ...(typeof body.scope === 'string' ? { scope: body.scope } : {}), includeShared: body.includeShared === true,
-    })
-    if (!decision.allowed || principal.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return decision
-    if (rule.permission === 'transfer:import' || rule.permission === 'transfer:export') return decision
-    const fieldGrants = principal.access.fields
-    const operation = matched.operation.id
-    if (operation === 'listTrash') {
-      const modelId = url.searchParams.get('model')
-      const model = modelId && runtime.schema.models.find(candidate => candidate.id === modelId)
-      if (!model || model.upload || model.singleton || !roleHasEveryFieldGrant(model.id, model.fields,
-        secretFieldPermissions(model.id, model.fields, principal.access.fields.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, principal.access.fields, principal.access.models), 'read')) {
-        return { allowed: false, reason: 'Secret Key Trash reads require one model and read grants for every field.' }
-      }
-      return { allowed: true }
-    }
-    if (operation === 'listMedia') {
-      const modelIds = (url.searchParams.get('models') ?? '').split(',').filter(Boolean)
-      if (!modelIds.length || modelIds.some(id => {
-        const model = runtime.schema.models.find(candidate => candidate.id === id)
-        return !model?.upload || !roleHasEveryFieldGrant(model.id, model.fields,
-          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read')
-      })) return { allowed: false, reason: 'Secret Key Media reads require explicit upload models and read grants for every asset field.' }
-      return { allowed: true }
-    }
-    if (operation === 'getMediaUsage') {
-      const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
-        secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read'))
-      return allReadable ? { allowed: true } : { allowed: false, reason: 'Media usage reads require read grants for every field in every model.' }
-    }
-    if (!matched.params.model) {
-      if (operation === 'listDocumentDependencies' || operation === 'previewDocumentImpact') {
-        const allReadable = runtime.schema.models.every(model => roleHasEveryFieldGrant(model.id, model.fields,
-          secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models), 'read'))
-        return allReadable ? { allowed: true } : { allowed: false, reason: 'This cross-model operation requires read grants for every field in every model.' }
-      }
-      return decision
-    }
-    const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
-    if (!model) return { allowed: false, reason: 'The credential model no longer exists.' }
-    const grants = secretFieldPermissions(model.id, model.fields, fieldGrants.find(grant => grant.model === model.id)?.fields ?? [], runtime.schema.models, fieldGrants, principal.access.models)
-    if (operation === 'listDocuments') {
-      const readable = new Set(roleReadableFields(model.id, model.fields, grants))
-      const requested = url.searchParams.get('fields')?.split(',') ?? [...readable]
-      if (requested.some(field => !readable.has(field))) return { allowed: false, reason: 'The Secret Key cannot read one or more requested fields.' }
-      let where: Where | undefined
-      try { where = url.searchParams.has('where') ? parseWhereParameter(url.searchParams.get('where')!) : undefined }
-      catch { return { allowed: false, reason: 'The Secret Key query filter is invalid.' } }
-      if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, model.fields, path, grants))) return { allowed: false, reason: 'The Secret Key cannot filter by one or more fields.' }
-      const sort = url.searchParams.get('sort')?.split(',') ?? []
-      if (sort.some(value => { const path = value.startsWith('-') ? value.slice(1) : value; return !['id', 'createdAt', 'updatedAt'].includes(path) && !isRoleQueryablePath(model.id, model.fields, path, grants) })) {
-        return { allowed: false, reason: 'The Secret Key cannot sort by one or more fields.' }
-      }
-      if (containsReadableRelationship(model.id, model.fields, grants) && !roleCanReadRelationshipTargets(model.fields, runtime.schema.models, allSecretFieldPermissions(runtime.schema.models, principal))) {
-        return { allowed: false, reason: 'Relationship projections require read grants on every target model and field.' }
-      }
-      return { allowed: true }
-    }
-    if (operation === 'getDocument' || operation === 'getSingleton') {
-      if (containsReadableRelationship(model.id, model.fields, grants) && !roleCanReadRelationshipTargets(model.fields, runtime.schema.models, allSecretFieldPermissions(runtime.schema.models, principal))) {
-        return { allowed: false, reason: 'Relationship projections require read grants on every target model and field.' }
-      }
-      return { allowed: true }
-    }
-    if (operation === 'createDocument' || operation === 'updateDocument' || operation === 'saveSingleton') {
-      if (!isRecord(body.data)) return { allowed: false, reason: 'A Secret Key content write requires a data object.' }
-      const localizedScope = body.scope === 'localized' ? true : body.scope === 'shared' ? false : undefined
-      for (const [key, value] of Object.entries(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
-          !authorizeRoleFieldWrite(model.id, field, value, grants, field.name, undefined, localizedScope)) {
-          return { allowed: false, reason: `The Secret Key cannot write the ${key} field or one of its nested fields.` }
-        }
-      }
-      return { allowed: true }
-    }
-    if (operation === 'updateMediaMetadata') {
-      if (!isRecord(body.data)) return { allowed: false, reason: 'A Secret Key media update requires a data object.' }
-      for (const [key, value] of Object.entries(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        if (!field || !authorizeRoleFieldWrite(model.id, field, value, grants)) return { allowed: false, reason: `The Secret Key cannot write the ${key} asset field or one of its nested fields.` }
-      }
-      return { allowed: true }
-    }
-    if (operation === 'uploadMediaFile' || operation === 'createMediaRendition' || operation === 'downloadMediaFile' || operation === 'deleteMedia') return { allowed: true }
-    if (operation === 'publishDocument' || operation === 'publishAllDocumentLocales') {
-      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read') && roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
-        ? { allowed: true }
-        : { allowed: false, reason: 'Publishing requires read and write grants for every model field.' }
-    }
-    if (operation === 'unpublishDocument') return { allowed: true }
-    if (operation === 'getDocumentLocalization' || operation === 'getDocumentQuality' || operation === 'getDocumentLifecycle' || operation === 'getDocumentRevision' || operation === 'listDocumentRevisions') {
-      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
-        ? { allowed: true }
-        : { allowed: false, reason: 'This operation returns model-wide content and requires read grants for every field.' }
-    }
-    if (rule.permission === 'documents:delete' || rule.permission === 'trash:write' || rule.permission === 'revisions:restore') {
-      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'write')
-        ? { allowed: true }
-        : { allowed: false, reason: 'This operation may replace or restore model content and requires write grants for every field.' }
-    }
-    if (rule.permission === 'documents:read' || rule.permission === 'revisions:read' || rule.permission === 'references:read' || rule.permission === 'media:read') {
-      return roleHasEveryFieldGrant(model.id, model.fields, grants, 'read')
-        ? { allowed: true }
-        : { allowed: false, reason: 'This operation may expose model content and requires read grants for every field.' }
-    }
-    return { allowed: false, reason: 'This Management operation is not available with a field-restricted Secret Key.' }
-  }
-  /**
-   * Role users are admitted only to explicitly classified, safe Management operations. Until the rest of the operation
-   * surface has field, locale, relationship and module visibility policies, it stays Super Admin-only.
-   */
-  async function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): Promise<AccessDecision> {
-    const url = new URL(context.req.raw.url)
-    if (context.req.method === 'POST' && url.pathname === '/api/admin/media/delete') {
-      const body = await readBoundedJson(context.req.raw, 1_048_576)
-      if (!isRecord(body) || !Array.isArray(body.assets) || body.assets.length < 1 || body.assets.length > 100) {
-        return { allowed: false, reason: 'Media deletion requires 1 to 100 explicit asset identities.' }
-      }
-      const grant = authorizeHumanPermissions(principal, ['media:delete'])
-      if (!grant.allowed) return grant
-      for (const asset of body.assets) {
-        if (!isRecord(asset) || typeof asset.model !== 'string' || typeof asset.id !== 'string') {
-          return { allowed: false, reason: 'Every media deletion item must name a model and asset id.' }
-        }
-        const model = runtime.schema.models.find(candidate => candidate.id === asset.model)
-        if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:delete`]).allowed) {
-          return { allowed: false, reason: 'The user cannot delete one or more selected assets.' }
-        }
-      }
-      return { allowed: true }
-    }
-    const matched = matchManagementOperation(context.req.method, url.pathname)
-    if (!matched) return { allowed: false, reason: 'This route remains available to the protected Super Admin only.' }
-    const rule = matched.operation.access
-    if (matched.operation.id === 'listEditorialCalendar') {
-      const required = ['publication:schedule-manage', 'documents:read']
-      const modelId = url.searchParams.get('model')
-      if (modelId) required.push(`model.${permissionSegment(modelId)}:read`)
-      return authorizeHumanPermissions(principal, required)
-    }
-    if (matched.operation.id === 'lookupActiveIdentities') {
-      if (principal.type !== 'user') return { allowed: false, reason: 'Identity directory lookup requires a signed-in human user.' }
-      const modelId = url.searchParams.get('model')
-      const path = url.searchParams.get('field')
-      const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-      const field = model && path ? nativeUserReferencePermission(model.fields, path) : undefined
-      if (!model || !field) return { allowed: false, reason: 'Identity lookup requires a registered native user-reference field.' }
-      const modelWrite = authorizeHumanPermissions(principal,
-        [`model.${permissionSegment(model.id)}:create`, `model.${permissionSegment(model.id)}:update`], true)
-      if (!modelWrite.allowed) return modelWrite
-      return authorizeHumanPermissions(principal, [fieldPermissionId(model.id, field.path, 'write', field.block)])
-    }
-    if (matched.operation.id === 'getOwnProfile' || matched.operation.id === 'updateOwnProfile') return { allowed: true }
-    if (['getContentTransferJob', 'cancelContentTransferJob', 'downloadContentTransferJob'].includes(matched.operation.id)) {
-      return authorizeHumanPermissions(principal, ['transfer:import', 'transfer:export'], true)
-    }
-    if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Super Admin only.' }
-    if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
-    if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAssignableTeamRoles' || matched.operation.id === 'listAccessRoleTeams' || matched.operation.id === 'listAccessUserTeams' ||
-      matched.operation.id === 'createAccessTeam' || matched.operation.id === 'updateAccessTeam' || matched.operation.id === 'deleteAccessTeam' ||
-      matched.operation.id === 'changeAccessTeamMembers' || matched.operation.id === 'changeAccessTeamRoles' || matched.operation.id === 'changeAccessUserTeams') {
-      return authorizeHumanPermissions(principal, [rule.permission])
-    }
-    if (matched.operation.id === 'listModels' || matched.operation.id === 'getModel' ||
-      matched.operation.id === 'getProject' || matched.operation.id === 'listAccessPermissions' || matched.operation.id === 'getOpenApi') {
-      return authorizeHumanPermissions(principal, [rule.permission])
-    }
-    if (rule.permission === 'transfer:import' || rule.permission === 'transfer:export') {
-      return authorizeHumanPermissions(principal, [rule.permission])
-    }
-    const operationId = matched.operation.id
-    if (operationId === 'translateField' || operationId === 'translateDocument' || operationId === 'translateMissing') {
-      const modelId = matched.params.model
-      const model = modelId ? runtime.schema.models.find(candidate => candidate.id === modelId) : undefined
-      if (!model) return { allowed: false, reason: 'The translation model is unavailable.' }
-      const body = await readBoundedJson(context.req.raw, 1_048_576)
-      if (!isRecord(body)) return { allowed: false, reason: 'A translation request body is required.' }
-      const fields = translationFieldPermissions(runtime, operationId, model.id, body)
-      const required = ['translation:generate', 'documents:read', 'documents:write',
-        `model.${permissionSegment(model.id)}:read`, `model.${permissionSegment(model.id)}:update`,
-        ...fields.flatMap(field => [field.read, field.write])]
-      return authorizeHumanPermissions(principal, required)
-    }
-    const mediaOperations = new Set(['listMedia', 'getMediaMetadata', 'getMediaUsage', 'listMediaRenditions', 'createMediaRendition',
-      'downloadMediaFile', 'uploadMediaFile', 'updateMediaMetadata', 'deleteMedia'])
-    if (mediaOperations.has(operationId)) {
-      const needs: 'media:read' | 'media:write' | 'media:delete' = operationId === 'uploadMediaFile' || operationId === 'createMediaRendition' || operationId === 'updateMediaMetadata'
-        ? 'media:write' : operationId === 'deleteMedia' ? 'media:delete' : 'media:read'
-      const mediaGrant = authorizeHumanPermissions(principal, [needs])
-      if (!mediaGrant.allowed) return mediaGrant
-      if (operationId === 'listMedia') {
-        const selected = (url.searchParams.get('models') ?? '').split(',').filter(Boolean)
-        if (!selected.length || new Set(selected).size !== selected.length) return { allowed: false, reason: 'Role-authorized Media queries must name unique upload collections.' }
-        for (const id of selected) {
-          const model = runtime.schema.models.find(candidate => candidate.id === id)
-          if (!model?.upload || !authorizeHumanPermissions(principal, [`model.${permissionSegment(id)}:read`]).allowed) {
-            return { allowed: false, reason: 'The user cannot read one or more selected upload collections.' }
-          }
-          if (!roleHasEveryFieldGrant(id, model.fields, principal.permissions, 'read')) {
-            return { allowed: false, reason: 'Media catalogs require read grants for every asset metadata field.' }
-          }
-        }
-        return { allowed: true }
-      }
-      const model = runtime.schema.models.find(candidate => candidate.id === matched.params.model)
-      if (!model?.upload) return { allowed: false, reason: 'Media access requires an upload collection.' }
-      const action = operationId === 'uploadMediaFile' ? 'create' : operationId === 'deleteMedia' ? 'delete' : operationId === 'updateMediaMetadata' || operationId === 'createMediaRendition' ? 'update' : 'read'
-      const modelGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${action}`])
-      if (!modelGrant.allowed) return modelGrant
-      if (action === 'read' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
-        return { allowed: false, reason: 'Media reads require read grants for every asset metadata field.' }
-      }
-      if (operationId === 'getMediaUsage') {
-        if (!authorizeHumanPermissions(principal, ['references:read']).allowed ||
-          runtime.schema.models.some(candidate => candidate.upload && !authorizeHumanPermissions(principal, ['media:read']).allowed ||
-            !authorizeHumanPermissions(principal, [`model.${permissionSegment(candidate.id)}:read`]).allowed ||
-            !roleHasEveryFieldGrant(candidate.id, candidate.fields, principal.permissions, 'read'))) {
-          return { allowed: false, reason: 'Media usage spans models and requires read access to every model and references.' }
-        }
-      }
-      if (operationId === 'getMediaMetadata' && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
-        return { allowed: false, reason: 'Media metadata requires read grants for every asset field.' }
-      }
-      if (operationId === 'updateMediaMetadata') {
-        const body = await readBoundedJson(context.req.raw, 1_048_576)
-        if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized metadata update requires a data object.' }
-        for (const [key, value] of Object.entries(body.data)) {
-          const field = model.fields.find(candidate => candidate.name === key)
-          if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions)) {
-            return { allowed: false, reason: `The user cannot write the ${key} asset field or one of its nested fields.` }
-          }
-        }
-      }
-      return { allowed: true }
-    }
-    if (operationId === 'listTrash') {
-      const modelId = url.searchParams.get('model')
-      if (!modelId) return { allowed: false, reason: 'Role-authorized Trash queries must name one permitted model.' }
-      const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-      if (!model || model.upload || model.singleton || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
-        return { allowed: false, reason: 'This model does not have a supported role-authorized Trash policy.' }
-      }
-      const trashRead = authorizeHumanPermissions(principal, [rule.permission])
-      if (!trashRead.allowed) return trashRead
-      const modelRead = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:read`])
-      if (!modelRead.allowed) return modelRead
-      if (!roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
-        return { allowed: false, reason: 'Trash titles require read access to every field in this model.' }
-      }
-      return { allowed: true }
-    }
-    if (!['listDocuments', 'getDocument', 'createDocument', 'updateDocument',
-      'getSingleton', 'saveSingleton',
-      'getDocumentLocalization', 'getDocumentQuality', 'getDocumentLifecycle', 'listDocumentRevisions',
-      'getDocumentRevision', 'restoreDocumentRevision', 'publishDocument', 'publishAllDocumentLocales',
-      'unpublishDocument', 'discardDocumentDraft', 'trashDocument', 'restoreTrashedDocument', 'previewDocumentImpact',
-      'createDocumentLocale', 'deleteDocumentLocale'].includes(operationId)) {
-      return { allowed: false, reason: 'This Management operation does not yet have a complete human visibility policy.' }
-    }
-    const modelId = matched.params.model
-    const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-    if (!model || model.hierarchy || model.fields.some(field => !isRoleSupportedField(field))) {
-      return { allowed: false, reason: 'Role-based content requires supported scalar or structured fields without hierarchy or upload behavior.' }
-    }
-    if (!roleCanReadRelationshipTargets(model.fields, runtime.schema.models, principal.permissions)) {
-      return { allowed: false, reason: 'Relationship access requires read grants for every referenced model and its fields.' }
-    }
-    const hasModelGrant = (action: string, corePermission: string) => authorizeHumanPermissions(principal, [corePermission, `model.${permissionSegment(model.id)}:${action}`], true)
-    const requireAllFields = (action: 'read' | 'write') => roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, action)
-    if (model.upload && (operationId === 'getDocument' || operationId === 'updateDocument')) {
-      const mediaGrant = authorizeHumanPermissions(principal, [operationId === 'getDocument' ? 'media:read' : 'media:write'])
-      if (!mediaGrant.allowed) return mediaGrant
-      const actionGrant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${operationId === 'getDocument' ? 'read' : 'update'}`])
-      if (!actionGrant.allowed) return actionGrant
-      if (operationId === 'getDocument') {
-        if (!requireAllFields('read')) return { allowed: false, reason: 'Reading asset records requires read grants for every asset field.' }
-        return { allowed: true }
-      }
-      const body = await readBoundedJson(context.req.raw, 1_048_576)
-      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'Asset metadata writes require a data object.' }
-      for (const [key, value] of Object.entries(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions)) {
-          return { allowed: false, reason: `The user cannot write the ${key} asset field or one of its nested fields.` }
-        }
-      }
-      return { allowed: true }
-    }
-    if (model.upload) return { allowed: false, reason: 'Upload collections are available only through the Media operations.' }
-    if (operationId === 'getSingleton') {
-      if (!model.singleton) return { allowed: false, reason: 'Singleton access requires a singleton model.' }
-      const grant = hasModelGrant('read', rule.permission)
-      if (!grant.allowed) return grant
-      if (!requireAllFields('read')) return { allowed: false, reason: 'Reading a singleton requires read grants for every field.' }
-      if (model.localization !== 'none' && !canonicalLocale(url.searchParams.get('locale')) && url.searchParams.get('workspace') !== 'all') {
-        return { allowed: false, reason: 'Localized singleton reads require an explicit locale or all-locales workspace.' }
-      }
-      if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
-        !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
-        return { allowed: false, reason: 'Published singleton reads require publication access for this model.' }
-      }
-      if (model.localization !== 'none' && url.searchParams.get('locale')) {
-        const locale = canonicalLocale(url.searchParams.get('locale'))
-        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
-          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
-        }
-      }
-      return { allowed: true }
-    }
-    if (operationId === 'saveSingleton') {
-      if (!model.singleton) return { allowed: false, reason: 'Singleton writes require a singleton model.' }
-      const body = await readBoundedJson(context.req.raw, 1_048_576)
-      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A singleton write requires a data object.' }
-      const grant = hasModelGrant('update', rule.permission)
-      if (!grant.allowed) return grant
-      const scope = body.scope
-      if (model.localization === 'none' && (scope !== undefined || body.locale !== undefined)) {
-        return { allowed: false, reason: 'A nonlocalized singleton does not accept locale or scope overrides.' }
-      }
-      if (model.localization !== 'none' && scope !== undefined && scope !== 'localized' && scope !== 'shared') {
-        return { allowed: false, reason: 'Singleton writes require a valid shared or localized scope.' }
-      }
-      if ((scope === 'shared' && body.locale !== undefined) || (scope === 'localized' && !canonicalLocale(body.locale))) {
-        return { allowed: false, reason: 'Singleton write locale and scope do not match.' }
-      }
-      if (typeof body.locale === 'string') {
-        const locale = canonicalLocale(body.locale)
-        if (!locale || !(await runtime.project.get()).locales.some(entry => entry.code === locale)) {
-          return { allowed: false, reason: 'The requested singleton locale is not registered.' }
-        }
-      }
-      for (const [key, value] of Object.entries(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        const localizedScope = scope === 'shared' ? false : scope === 'localized' ? true : model.localization === 'none' ? undefined : field?.localized
-        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
-          !authorizeRoleFieldWrite(model.id, field, value, principal.permissions, field.name, undefined, localizedScope)) {
-          return { allowed: false, reason: `The user cannot write the ${key} singleton field or one of its nested fields.` }
-        }
-      }
-      return { allowed: true }
-    }
-    if (operationId === 'getDocumentQuality' || operationId === 'getDocumentLifecycle' || operationId === 'listDocumentRevisions' ||
-      operationId === 'getDocumentRevision' || operationId === 'restoreDocumentRevision' || operationId === 'publishDocument' ||
-      operationId === 'publishAllDocumentLocales' || operationId === 'unpublishDocument' || operationId === 'discardDocumentDraft' ||
-      operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' || operationId === 'getDocumentLocalization' || operationId === 'previewDocumentImpact' ||
-      operationId === 'createDocumentLocale' || operationId === 'deleteDocumentLocale') {
-      const permission = rule.permission
-      const impact = operationId === 'previewDocumentImpact' ? url.searchParams.get('operation') : undefined
-      if (operationId === 'previewDocumentImpact' && !['publish', 'publish-all', 'unpublish', 'trash', 'restore'].includes(impact ?? '')) {
-        return { allowed: false, reason: 'Unsupported impact previews require Super Admin authorization.' }
-      }
-      const action = operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales' || impact === 'publish' || impact === 'publish-all' ? 'publish'
-        : operationId === 'unpublishDocument' || impact === 'unpublish' ? 'unpublish'
-          : operationId === 'trashDocument' || impact === 'trash' ? 'delete'
-            : operationId === 'restoreTrashedDocument' || impact === 'restore' || operationId === 'restoreDocumentRevision' ? 'update'
-              : operationId === 'discardDocumentDraft' || operationId === 'deleteDocumentLocale' ? 'delete'
-                : operationId === 'createDocumentLocale' ? 'update' : 'read'
-      const separateModelAction = operationId === 'listDocumentRevisions' || operationId === 'getDocumentRevision' ||
-        operationId === 'restoreDocumentRevision' || operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales' ||
-        operationId === 'unpublishDocument' || operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' ||
-        operationId === 'previewDocumentImpact'
-      let grant = hasModelGrant(action, permission)
-      if (separateModelAction) {
-        grant = authorizeHumanPermissions(principal, [permission])
-        if (grant.allowed) grant = authorizeHumanPermissions(principal, [`model.${permissionSegment(model.id)}:${action}`])
-      }
-      if (grant.allowed && operationId === 'previewDocumentImpact') {
-        const impactPermission = impact === 'publish' || impact === 'publish-all' ? 'publication:publish'
-          : impact === 'unpublish' ? 'publication:unpublish' : 'trash:write'
-        grant = authorizeHumanPermissions(principal, [impactPermission])
-      }
-      if (!grant.allowed) return grant
-      if ((operationId.includes('Revision') || operationId === 'restoreDocumentRevision') && !model.publishing) {
-        return { allowed: false, reason: 'Revision operations require a publishing model.' }
-      }
-      if ((operationId.startsWith('publish') || operationId === 'unpublishDocument' || operationId === 'getDocumentLifecycle') && !model.publishing) {
-        return { allowed: false, reason: 'Publication operations require a publishing model.' }
-      }
-      if ((operationId === 'getDocumentLocalization' || operationId === 'publishAllDocumentLocales') && model.localization === 'none') {
-        return { allowed: false, reason: 'This model has no locale variants.' }
-      }
-      if (operationId === 'getDocumentRevision' && !requireAllFields('read') ||
-        operationId === 'restoreDocumentRevision' && !requireAllFields('write') ||
-        (operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales') && !requireAllFields('write') ||
-        operationId === 'previewDocumentImpact' && (impact === 'publish' || impact === 'publish-all') && !requireAllFields('write') ||
-        operationId === 'getDocumentLocalization' && !requireAllFields('read') ||
-        operationId === 'getDocumentQuality' && !requireAllFields('read') ||
-        operationId === 'previewDocumentImpact' && (impact === 'trash' || impact === 'restore') && (!requireAllFields('read') || !requireAllFields('write')) ||
-        (operationId === 'trashDocument' || operationId === 'restoreTrashedDocument' || operationId === 'discardDocumentDraft') && !requireAllFields('write')) {
-        return { allowed: false, reason: 'This operation exposes or changes the full document and requires grants for every field.' }
-      }
-      if (operationId === 'publishAllDocumentLocales' || operationId === 'getDocumentLocalization') {
-        const stage = url.searchParams.get('stage')
-        if (stage === 'published' && !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed) {
-          return { allowed: false, reason: 'Reading every locale at the published stage requires publication access for this model.' }
-        }
-      }
-      if ((operationId === 'createDocumentLocale' || operationId === 'deleteDocumentLocale') && model.localization === 'none') {
-        return { allowed: false, reason: 'Locale variants require a localized model.' }
-      }
-      if (operationId === 'createDocumentLocale') {
-        const body = await readBoundedJson(context.req.raw, 1_048_576)
-        if (!isRecord(body) || !isRecord(body.data) || !canonicalLocale(body.locale)) return { allowed: false, reason: 'Creating a locale variant requires one locale and a data object.' }
-        for (const [key, value] of Object.entries(body.data)) {
-          const field = model.fields.find(candidate => candidate.name === key)
-          if (!field || !authorizeRoleFieldWrite(model.id, field, value, principal.permissions, field.name, undefined, true)) {
-            return { allowed: false, reason: `The user cannot write the localized ${key} field or one of its nested fields.` }
-          }
-        }
-      }
-      if (operationId === 'deleteDocumentLocale' && !requireAllFields('write')) {
-        return { allowed: false, reason: 'Deleting a locale variant requires write access to every model field.' }
-      }
-      return { allowed: true }
-    }
-    if ((operationId === 'listDocuments' || operationId === 'createDocument') && model.singleton) {
-      return { allowed: false, reason: 'This operation requires a collection model.' }
-    }
-    if (model.localization === 'none' && url.searchParams.has('locale')) {
-      return { allowed: false, reason: 'This model does not accept a locale override.' }
-    }
-    if (url.searchParams.get('stage') === 'published' && (!model.publishing ||
-      !authorizeHumanPermissions(principal, ['publication:publish', `model.${permissionSegment(model.id)}:publish`]).allowed)) {
-      return { allowed: false, reason: 'Published content requires publication access for this model.' }
-    }
-    if (model.localization !== 'none') {
-      const allLocales = url.searchParams.get('workspace') === 'all' || url.searchParams.get('allLocales') === 'true'
-      const locale = canonicalLocale(url.searchParams.get('locale'))
-      if (!locale && !allLocales) return { allowed: false, reason: 'Role-authorized reads of localized content require one explicit locale or the all-locales workspace.' }
-      const project = await runtime.project.get()
-      if (locale && !project.locales.some(entry => entry.code === locale)) return { allowed: false, reason: 'The requested locale is not registered.' }
-      if (allLocales && !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
-        return { allowed: false, reason: 'The all-locales workspace requires read grants for every model field.' }
-      }
-    }
-    if (operationId === 'createDocument' || operationId === 'updateDocument') {
-      const body = await readBoundedJson(context.req.raw, 1_048_576)
-      if (!isRecord(body) || !isRecord(body.data)) return { allowed: false, reason: 'A role-authorized content write requires a data object.' }
-      if (body.includeShared !== undefined) return { allowed: false, reason: 'Role-authorized writes cannot override shared-field inclusion.' }
-      if (model.localization === 'none' && (body.locale !== undefined || body.scope !== undefined)) {
-        return { allowed: false, reason: 'This model does not accept locale or scope overrides.' }
-      }
-      if (model.localization !== 'none') {
-        if (operationId === 'createDocument') {
-          const locale = canonicalLocale(body.locale)
-          if (!locale) return { allowed: false, reason: 'Creating a localized document requires one explicit locale.' }
-        } else if (body.scope !== 'shared' && body.scope !== 'localized') {
-          return { allowed: false, reason: 'Updating localized content requires an explicit shared or localized scope.' }
-        }
-        if (body.scope === 'shared' && body.locale !== undefined) return { allowed: false, reason: 'Shared-field updates must omit locale.' }
-        if (body.scope === 'localized' && !canonicalLocale(body.locale)) return { allowed: false, reason: 'Localized-field updates require one explicit locale.' }
-      }
-      const action = operationId === 'createDocument' ? 'create' : 'update'
-      const actionGrant = authorizeHumanPermissions(principal, [rule.permission, `model.${permissionSegment(model.id)}:${action}`], true)
-      if (!actionGrant.allowed) return actionGrant
-      for (const key of Object.keys(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        const localizedScope = body.scope === 'localized' ? true : body.scope === 'shared' ? false : undefined
-        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
-          !authorizeRoleFieldWrite(model.id, field, body.data[key], principal.permissions, field.name, undefined, localizedScope)) {
-          return { allowed: false, reason: `The user cannot write the ${key} field or one of its nested fields.` }
-        }
-      }
-      return { allowed: true }
-    }
-    const modelPermission = `model.${permissionSegment(model.id)}:read`
-    const modelGrant = authorizeHumanPermissions(principal, [rule.permission, modelPermission], true)
-    if (!modelGrant.allowed) return modelGrant
-    const readable = roleReadableFields(model.id, model.fields, principal.permissions)
-    if (readable.length !== model.fields.length || !roleHasEveryFieldGrant(model.id, model.fields, principal.permissions, 'read')) {
-      return { allowed: false, reason: 'This operation returns full records and requires read access to every field in the model.' }
-    }
-    return { allowed: true }
-  }
+  const managementPolicy = createManagementPolicy(runtime, readBoundedJson, parseWhereParameter)
   // Authorization gate. Everything under /api/admin requires a trusted principal: a signed-in administrator, or a machine
   // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
   // token-protected setup routes are open. Status mapping: 401 no valid credential (or an ambiguous session-plus-key),
@@ -870,7 +333,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
           const roleContext = requestUrl.pathname.startsWith('/api/admin/models/') || requestUrl.pathname.startsWith('/api/admin/media') || requestUrl.pathname === '/api/admin/trash'
             ? { req: { raw: new Request(new URL(`${rolePath}${requestUrl.search}`, requestUrl), context.req.raw.clone()), method: roleMethod } }
             : context
-          const decision = personalTablePreference || ownNotifications || commentRequest ? { allowed: true as const } : await authorizeRoleManagement(roleContext, rolePrincipal)
+          const decision = personalTablePreference || ownNotifications || commentRequest ? { allowed: true as const } : await managementPolicy.authorizeRoleManagement(roleContext.req.raw, roleContext.req.method, rolePrincipal)
           if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
           resolved = { status: 'ok', principal: rolePrincipal, setCookies: identity.setCookies }
         }
@@ -882,10 +345,13 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if (resolved.status === 'forbidden') return errorResponse(context, 403, 'FORBIDDEN', 'This account is not authorized to manage the CMS.')
     if (resolved.status === 'unavailable') return errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', 'Authentication is unavailable. Check that the authentication migrations have been applied.')
     if (resolved.principal.type !== 'user') {
-      const decision = await authorizeRestricted(context, resolved.principal)
+      const decision = await managementPolicy.authorizeRestricted(context.req.raw, context.req.method, resolved.principal)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
-    await principals.run(resolved.principal, next)
+    const principal = resolved.principal
+    const operationContext = principalOperationContext(principal, 'studio',
+      principal.type === 'user' ? undefined : allSecretFieldPermissions(runtime.schema.models, principal))
+    await runtime.execution.run({ principal, context: operationContext }, next)
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
   })
 
@@ -1281,7 +747,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   // Credential management is for signed-in administrators only (the operation table marks it human, and machines are
   // refused above). A credential acts as itself; the issuer is recorded as owner but is never its actor.
   const humanIssuer = (): string => {
-    const principal = principals.getStore()
+    const principal = currentPrincipal()
     if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Credentials are managed by signed-in administrators.')
     return principal.id.replace(/^user:/, '')
   }
@@ -1473,7 +939,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.post('/api/admin/oauth/consent', async context => {
     try {
       const remote = remoteOf()
-      const human = principals.getStore()
+      const human = currentPrincipal()
       if (human?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Connections are approved by signed-in administrators.')
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['oauthQuery', 'accept', 'permissions', 'models', 'locales', 'offlineAccess'])
@@ -1892,7 +1358,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     context.header('Cache-Control', 'private, no-store')
     try {
       const project = await runtime.project.get()
-      const principal = principals.getStore()
+      const principal = currentPrincipal()
       const visible = principal && principal.type !== 'user' && principal.access.models !== '*' ? new Set(principal.access.models) : undefined
       const models = managementModelSummaries(runtime.schema, project).filter(model => !visible || visible.has(model.id))
       const response: ManagementModelListResponse = { contractVersion: 1, models, total: models.length }
@@ -2271,7 +1737,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const where = params.has('where') ? parseWhereParameter(params.get('where')!) : undefined
       const sort = params.get('sort')?.split(',')
       if (sort && (sort.length > 8 || sort.some(field => !field || field.length > 128))) throw new OperationError('QUERY_VALIDATION_ERROR', 'sort must contain at most eight schema field names.')
-      const readPrincipal = principals.getStore()
+      const readPrincipal = currentPrincipal()
       const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.superAdmin ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
@@ -2329,7 +1795,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
-      const readPrincipal = principals.getStore()
+      const readPrincipal = currentPrincipal()
       const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.superAdmin ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
@@ -2354,7 +1820,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const locale = await requestedLocale(model, params.get('locale') ?? undefined, runtime)
       const document = await runtime.api.get({ model: model.id, stage, ...(locale ? { locale } : {}), context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested singleton is unavailable.')
-      const principal = principals.getStore()
+      const principal = currentPrincipal()
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const fieldPermissions = principalFieldPermissions(principal, model.id, compiledModel, runtime.schema.models)
       const projected = fieldPermissions
@@ -2662,7 +2128,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   })
 
   const transferOwner = () => {
-    const principal = principals.getStore()
+    const principal = currentPrincipal()
     if (principal?.type !== 'user') throw new OperationError('TRANSFER_ACCESS_DENIED', 'Background transfers require a signed-in editor.')
     return principal.id.replace(/^user:/, '')
   }
@@ -2685,7 +2151,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         const locale = context.req.query('locale') === undefined ? undefined : canonicalLocaleCode(context.req.query('locale'))
         const config = action === 'inspect' ? undefined : parseTransferConfig(form.get('config'))
         const bytes = new Uint8Array(await file.arrayBuffer())
-        const authorization = transferAuthorization(runtime, dashboardContext, principals.getStore(), model.id, locale, 'draft', 'import')
+        const authorization = transferAuthorization(runtime, dashboardContext, currentPrincipal(), model.id, locale, 'draft', 'import')
         if (action === 'inspect') {
           await authorization.assertModel({ model: model.id, ...(locale ? { locale } : {}), operation: 'write' })
           return context.json({ contractVersion: 1, ...await runtime.transfer.inspect({ bytes, filename: file.name }) })
@@ -2712,9 +2178,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (input.scope === 'selected' && !input.ids?.length) throw new OperationError('INVALID_OPERATION', 'Select one or more documents for selected export.')
       if (input.scope !== 'selected' && input.ids) throw new OperationError('INVALID_OPERATION', 'Document IDs are only valid for selected export.')
       const locale = input.locale ?? (context.req.query('locale') === undefined ? undefined : canonicalLocaleCode(context.req.query('locale')))
-      const authorization = transferAuthorization(runtime, dashboardContext, principals.getStore(), model.id, locale, input.stage ?? 'draft', 'export')
+      const authorization = transferAuthorization(runtime, dashboardContext, currentPrincipal(), model.id, locale, input.stage ?? 'draft', 'export')
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)!
-      const grants = principalFieldPermissions(principals.getStore(), model.id, compiled, runtime.schema.models)
+      const grants = principalFieldPermissions(currentPrincipal(), model.id, compiled, runtime.schema.models)
       if (grants) {
         const queryPaths = [...(input.scope === 'filtered' && input.where ? whereFieldNames(input.where) : []),
           ...(input.sort ?? []).map(path => path.replace(/^-/, ''))]
@@ -2946,7 +2412,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
 
   app.on(['GET', 'POST'], '/api/admin/query-playground', async context => {
     context.header('Cache-Control', 'private, no-store')
-    const actorId = principals.getStore()?.id
+    const actorId = currentPrincipal()?.id
     if (!presetStore || !actorId || !await installation) {
       return errorResponse(context, 404, 'QUERY_PLAYGROUND_UNAVAILABLE', 'Query Playground is unavailable.')
     }
@@ -3070,7 +2536,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const model = requireModel(models, context.req.param('model'))
       const stage = resolveStage(model, context.req.query('stage'))
-      const principal = principals.getStore()
+      const principal = currentPrincipal()
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
       const access = principal?.type === 'user' && compiled && canReadNotificationModel(principal, compiled, stage)
         ? await options.comments?.(context.req.raw, principal) : undefined
@@ -3089,14 +2555,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   })
 
   const notificationRecipient = () => {
-    const principal = principals.getStore()
+    const principal = currentPrincipal()
     return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id)
       ? principal.id.slice('user:'.length) : undefined
   }
   const withNotificationAccess = async <T>(request: Request, recipientId: string,
     selection: { ids?: readonly string[]; unread?: boolean },
     run: (store: NonNullable<import('@aonida/runtime/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/runtime').NotificationResource[]) => Promise<T>) => {
-    const principal = principals.getStore()
+    const principal = currentPrincipal()
     if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Notifications require a signed-in user.')
     const commentAccess = await options.comments?.(request, principal)
     return runtime.api.transaction(async (api, database) => {
@@ -3332,7 +2798,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['model', 'filename', 'contentType', 'size'])
       if (typeof body.size !== 'number' || !Number.isSafeInteger(body.size)) throw new OperationError('INVALID_OPERATION', 'The upload size is invalid.', { errorReason: 'uploadTooLarge' })
-      const principal = principals.getStore()
+      const principal = currentPrincipal()
       if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required.')
       context.header('Cache-Control', 'private, no-store')
       return context.json(await runtime.media.createUploadTransfer({ model: requiredString(body.model, 'model'), filename: requiredString(body.filename, 'filename'),
@@ -3368,7 +2834,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const ticket = requiredString(body.ticket, 'ticket')
       const receipt = requiredString(body.receipt, 'receipt')
       const modelId = context.req.param('model'), id = context.req.param('id')
-      const principal = principals.getStore()
+      const principal = currentPrincipal()
       if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required.')
       await runtime.media.completeUploadTransfer({ model: modelId, id, ticket, receipt, subject: principal.id })
       const model = models.get(modelId)
@@ -4408,7 +3874,7 @@ function workspaceRequested(value: string | undefined): boolean {
 }
 
 async function readLocalization(runtime: Runtime, model: DashboardModel, id: string, stage: 'draft' | 'published') {
-  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage, context: activeDashboardContext() })
+  const workspace = await runtime.api.getLocalization({ model: model.id, id, stage, context: activeDashboardContext(runtime) })
   if (!workspace) throw new OperationError('OPERATION_NOT_FOUND', 'Document does not exist.')
   return { document: null, translations: [], workspace }
 }
@@ -4442,7 +3908,7 @@ function resolveStage(model: DashboardModel, requested: string | undefined): 'dr
 }
 
 async function readDocumentResult(runtime: Runtime, model: DashboardModel, id: string, locale: string | undefined, stage: 'draft' | 'published') {
-  const context = activeDashboardContext()
+  const context = activeDashboardContext(runtime)
   const document = model.singleton
     ? await runtime.api.get({ model: model.id, ...(locale ? { locale } : {}), stage, context })
     : await runtime.api.findById({ model: model.id, id, ...(locale ? { locale } : {}), stage, context })
@@ -4452,16 +3918,12 @@ async function readDocumentResult(runtime: Runtime, model: DashboardModel, id: s
   return { document, translations, ...(lifecycle ? { lifecycle } : {}), ...(workspace ? { workspace } : {}) }
 }
 
-function activeDashboardContext() {
-  const principal = principals.getStore()
-  if (!principal) throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required for Dashboard operations.')
-  return {
-    source: 'studio' as const,
-    actor: principalActor(principal),
-    authorization: principal.type === 'user'
-      ? { roles: principal.roles ?? [], permissions: principal.permissions, superAdmin: principal.superAdmin }
-      : { roles: [], permissions: [], superAdmin: false },
+function activeDashboardContext(runtime: Runtime) {
+  const execution = runtime.execution.current()
+  if (!execution?.principal || !execution.context.actor || !execution.context.authorization) {
+    throw new OperationError('INVALID_OPERATION', 'An authenticated principal is required for Dashboard operations.')
   }
+  return { ...execution.context, actor: execution.context.actor, authorization: execution.context.authorization }
 }
 
 async function managementBody<K extends ManagementInputName>(request: Request, name: K) {
@@ -4750,58 +4212,6 @@ function humanize(value: string): string {
   return value.replace(/[-_]+/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
 }
 
-function transferAuthorization(runtime: Runtime, context: import('@aonida/runtime').OperationContext, principal: TrustedPrincipal | undefined,
-  modelId: string, defaultLocale: string | undefined, stage: 'draft' | 'published', mode: 'import' | 'export'): TransferAuthorization {
-  const model = runtime.schema.models.find(candidate => candidate.id === modelId)
-  if (!principal || !model || runtime.permissions.ownerOf(`transfer:${mode}`) !== 'content-transfer') {
-    throw new OperationError('TRANSFER_ACCESS_DENIED', 'Content Transfer is unavailable to this principal.')
-  }
-  const transferPermission = `transfer:${mode}` as const
-  const deny = () => { throw new OperationError('TRANSFER_ACCESS_DENIED', 'This operation would access content outside the current transfer grant.') }
-  const fields = principalFieldPermissions(principal, modelId, model)
-  const check = (operation: 'read' | 'create' | 'update' | 'write', locale?: string) => {
-    const permission = operation === 'read' ? 'documents:read' : 'documents:write'
-    const selectedLocale = locale ?? defaultLocale
-    if (!authorizeAccess(principal, { permission: transferPermission, model: true, locale: 'query' }, { model: modelId, ...(selectedLocale ? { locale: selectedLocale } : {}) }).allowed ||
-        !authorizeAccess(principal, { permission, model: true, locale: 'query', ...(operation === 'read' ? { draft: true } : {}) }, { model: modelId, stage, ...(selectedLocale ? { locale: selectedLocale } : {}) }).allowed ||
-        principal.type === 'user' && operation !== 'write' && !authorizeHumanPermissions(principal, [`model.${permissionSegment(modelId)}:${operation}`]).allowed) deny()
-  }
-  return {
-    context,
-    assertModel: input => check(input.operation, input.locale),
-    async assertDocument(input) {
-      check(input.operation, input.locale)
-      await runtime.api.assertRecordAccess({ ...input, stage: input.stage ?? stage, context })
-    },
-    assertFields(input) {
-      check(input.operation, input.locale)
-      if (!fields) return
-      for (const path of input.fields) {
-        const segments = path.split('.')
-        let candidates = model.fields
-        let field: CompiledField | undefined
-        for (const [index, segment] of segments.entries()) {
-          field = candidates.find(candidate => candidate.name === segment)
-          if (!field || input.operation === 'read' && !roleReadPermission(modelId, segments.slice(0, index + 1).join('.'), fields)) {
-            deny()
-            break
-          }
-          candidates = field.type === 'group' ? field.fields ?? [] : []
-        }
-        if (!field) continue
-        if (input.operation === 'write') {
-          if (principal.type !== 'user' && principal.access.locales !== '*' && model.localization === 'field' &&
-            (!field.localized || field.type === 'group')) deny()
-          if (!input.values || !authorizeRoleFieldWrite(modelId, field, input.values[path], fields)) deny()
-        } else if (!roleHasEveryFieldGrant(modelId, [field], fields, 'read', segments.slice(0, -1).join('.'))) deny()
-        if (containsReadableRelationship(modelId, [field], fields) &&
-          (principal.type !== 'user' && principal.access.locales !== '*' ||
-            !roleCanReadRelationshipTargets([field], runtime.schema.models, principal.type === 'machine' ? allSecretFieldPermissions(runtime.schema.models, principal) : fields))) deny()
-      }
-    },
-  }
-}
-
 async function boundedTransferForm(request: Request, maxBytes: number): Promise<FormData> {
   const reader = request.body?.getReader()
   if (!reader) throw new OperationError('INVALID_OPERATION', 'Transfer request body is required.')
@@ -5008,277 +4418,4 @@ async function readBoundedJson(request: Request, maxBytes: number): Promise<unkn
   } finally {
     reader.releaseLock()
   }
-}
-
-function permissionSegment(value: string): string {
-  let segment = value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-  if (!/^[a-z]/.test(segment)) segment = `x-${segment}`
-  return segment
-}
-
-function principalFieldPermissions(principal: TrustedPrincipal | undefined, modelId: string, model: CompiledModel,
-  schemaModels?: readonly CompiledModel[]): readonly string[] | undefined {
-  if (principal?.type === 'user' && !principal.superAdmin) return principal.permissions
-  if (principal?.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return undefined
-  return secretFieldPermissions(modelId, model.fields, principal.access.fields.find(grant => grant.model === modelId)?.fields ?? [],
-    schemaModels, principal.access.fields, principal.access.models)
-}
-
-export function secretFieldPermissions(modelId: string, fields: readonly CompiledField[], grants: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[],
-  schemaModels?: readonly CompiledModel[], allGrants?: readonly { readonly model: string; readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[] }[],
-  modelScope?: '*' | readonly string[]): string[] {
-  const byPath = new Map(grants.map(grant => [grant.path, grant]))
-  const permissions: string[] = []
-  const visit = (items: readonly CompiledField[], parent = '', blockId?: string) => {
-    for (const field of items) {
-      const path = parent ? `${parent}.${field.name}` : field.name
-      const grant = byPath.get(field.path)
-      const fieldPath = blockId ? `${blockId}.${path}` : path
-      const dependenciesReadable = schemaModels && allGrants && modelScope
-        ? canReadKeyComputation(modelId, field, schemaModels, allGrants, modelScope)
-        : canReadLocalComputation(fields, field, dependency => dependency.split('.').every((_segment, index, parts) => byPath.get(parts.slice(0, index + 1).join('.'))?.read === true))
-      if (grant?.read && dependenciesReadable) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`)
-      if (grant?.write) permissions.push(`field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:write`)
-      visit(field.fields ?? [], path, blockId)
-      for (const block of field.blocks ?? []) visit(block.fields, path, block.id)
-    }
-  }
-  visit(fields)
-  return permissions
-}
-
-function canReadKeyComputation(modelId: string, field: CompiledField, models: readonly CompiledModel[],
-  grants: readonly { readonly model: string; readonly fields: readonly { readonly path: string; readonly read: boolean; readonly write: boolean }[] }[],
-  modelScope: '*' | readonly string[]): boolean {
-  const modelMap = new Map(models.map(model => [model.id, model]))
-  const inScope = (id: string) => modelScope === '*' || modelScope.includes(id)
-  const hasRead = (id: string, path: string) => {
-    const grantMap = new Map((grants.find(item => item.model === id)?.fields ?? []).map(item => [item.path, item.read]))
-    return path.split('.').every((_segment, index, parts) => grantMap.get(parts.slice(0, index + 1).join('.')) === true)
-  }
-  const fieldAt = (model: CompiledModel, path: string): CompiledField | undefined => {
-    let candidates = model.fields
-    let result: CompiledField | undefined
-    for (const part of path.split('.')) {
-      result = candidates.find(item => item.name === part)
-      if (!result) return undefined
-      candidates = result.fields ?? []
-    }
-    return result
-  }
-  const visitField = (model: CompiledModel, dependency: CompiledField, visiting: Set<string>): boolean => {
-    const identity = `${model.id}.${dependency.path}`
-    if (visiting.has(identity)) return true
-    if (dependency.type !== 'computed' && dependency.type !== 'generated') return hasRead(model.id, dependency.path)
-    if (!dependency.expression || !hasRead(model.id, dependency.path)) return false
-    visiting.add(identity)
-    const readable = visitExpression(model, dependency.expression as unknown as Record<string, unknown>, visiting)
-    visiting.delete(identity)
-    return readable
-  }
-  const visitExpression = (owner: CompiledModel, expression: Record<string, unknown>, visiting: Set<string>): boolean => {
-    const operation = expression.op
-    if (operation === 'literal') return true
-    if (operation === 'field') {
-      const path = expression.path
-      const dependency = typeof path === 'string' ? fieldAt(owner, path) : undefined
-      return Boolean(dependency && visitField(owner, dependency, visiting))
-    }
-    if (operation === 'lookup' || operation === 'aggregate') {
-      const relationPath = expression.relation
-      const relation = typeof relationPath === 'string' ? fieldAt(owner, relationPath) : undefined
-      if (!relation || relation.type !== 'relationship' || !hasRead(owner.id, relation.path)) return false
-      const target = relation.relationTo ? modelMap.get(relation.relationTo) : undefined
-      if (!target || !inScope(target.id)) return false
-      if (operation === 'lookup' || expression.field !== undefined) {
-        const targetField = typeof expression.field === 'string' ? fieldAt(target, expression.field) : undefined
-        if (!targetField || !visitField(target, targetField, visiting)) return false
-      }
-      return true
-    }
-    const children = Object.values(expression).flatMap(value =>
-      Array.isArray(value) ? value.filter(isRecord) : isRecord(value) && typeof value.op === 'string' ? [value] : [])
-    return children.every(child => visitExpression(owner, child, visiting))
-  }
-  const source = modelMap.get(modelId)
-  return Boolean(source && visitField(source, field, new Set()))
-}
-
-function allSecretFieldPermissions(models: readonly CompiledModel[], principal: { readonly access: MachineAccess }): string[] {
-  const permissions: string[] = [...principal.access.permissions]
-  for (const model of models) {
-    if (principal.access.models !== '*' && !principal.access.models.includes(model.id)) continue
-    permissions.push(`model.${permissionSegment(model.id)}:read`)
-    const grant = principal.access.fields?.find(item => item.model === model.id)
-    permissions.push(...secretFieldPermissions(model.id, model.fields, grant?.fields ?? [], models, principal.access.fields, principal.access.models))
-  }
-  return permissions
-}
-
-function containsReadableRelationship(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): boolean {
-  const visit = (items: readonly CompiledField[], parent = '', blockId?: string): boolean => items.some(field => {
-    const path = parent ? `${parent}.${field.name}` : field.name
-    return field.type === 'relationship' && roleReadPermission(modelId, path, grants, blockId) ||
-      visit(field.fields ?? [], path, blockId) || (field.blocks ?? []).some(block => visit(block.fields, path, block.id))
-  })
-  return visit(fields)
-}
-
-const roleScalarTypes = new Set(['text', 'textarea', 'number', 'checkbox', 'select', 'date', 'datetime', 'identifier'])
-
-function isRoleSupportedField(field: CompiledField): boolean {
-  if (roleScalarTypes.has(field.type)) return true
-  if (field.type === 'userReference' && field.nativeUserDirectory) return true
-  if (field.type === 'relationship') return Boolean(field.relationTo && field.path === field.name)
-  if (field.type === 'group' || field.type === 'array') return (field.fields ?? []).every(isRoleSupportedField)
-  if (field.type === 'blocks') return (field.blocks ?? []).every(block => block.fields.every(isRoleSupportedField))
-  return false
-}
-
-function nativeUserReferencePermission(fields: readonly CompiledField[], requestedPath: string,
-  permissionPath = '', block?: string): { path: string; block?: string } | undefined {
-  for (const field of fields) {
-    const path = permissionPath ? `${permissionPath}.${field.name}` : field.name
-    if (field.type === 'userReference' && field.nativeUserDirectory && field.path === requestedPath) {
-      return { path, ...(block ? { block } : {}) }
-    }
-    if (field.type === 'group' || field.type === 'array') {
-      const nested = nativeUserReferencePermission(field.fields ?? [], requestedPath, path, block)
-      if (nested) return nested
-    }
-    if (field.type === 'blocks') for (const definition of field.blocks ?? []) {
-      const nested = nativeUserReferencePermission(definition.fields, requestedPath, path, definition.id)
-      if (nested) return nested
-    }
-  }
-  return undefined
-}
-
-function roleCanReadRelationshipTargets(fields: readonly CompiledField[], models: readonly CompiledModel[], grants: readonly string[]): boolean {
-  const targets = new Set<string>()
-  const collect = (field: CompiledField) => {
-    if (field.type === 'relationship' && field.relationTo) targets.add(field.relationTo)
-    for (const child of field.fields ?? []) collect(child)
-    for (const block of field.blocks ?? []) for (const child of block.fields) collect(child)
-  }
-  fields.forEach(collect)
-  return [...targets].every(id => {
-    const target = models.find(candidate => candidate.id === id)
-    const segment = permissionSegment(id)
-    const modelRead = target?.upload
-      ? grants.includes('media:read') && grants.includes(`model.${segment}:read`)
-      : grants.includes('documents:read') || grants.includes(`model.${segment}:read`)
-    return Boolean(target && !target.singleton && !target.hierarchy && target.fields.every(isRoleSupportedField) && modelRead &&
-      roleHasEveryFieldGrant(id, target.fields, grants, 'read'))
-  })
-}
-
-function roleReadableFields(modelId: string, fields: readonly CompiledField[], grants: readonly string[]): string[] {
-  return fields.filter(field => hasAnyRoleRead(modelId, field, grants)).map(field => field.name)
-}
-
-function roleReadPermission(modelId: string, path: string, grants: readonly string[], blockId?: string): boolean {
-  const fieldPath = blockId ? `${blockId}.${path}` : path
-  const permission = `field.${permissionSegment(modelId)}.${permissionSegment(fieldPath)}:read`
-  return grants.includes(permission)
-}
-
-function hasAnyRoleRead(modelId: string, field: CompiledField, grants: readonly string[], path = field.name, blockId?: string): boolean {
-  if (!roleReadPermission(modelId, path, grants, blockId)) return false
-  if (field.type === 'group' || field.type === 'array') {
-    return (field.fields ?? []).some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, blockId))
-  }
-  if (field.type === 'blocks') {
-    return (field.blocks ?? []).some(block => block.fields.some(child => hasAnyRoleRead(modelId, child, grants, `${path}.${child.name}`, block.id)))
-  }
-  return true
-}
-
-export function isRoleQueryablePath(modelId: string, fields: readonly CompiledField[], path: string, grants: readonly string[]): boolean {
-  const segments = path.split('.')
-  let candidates = fields
-  let prefix = ''
-  for (const [index, segment] of segments.entries()) {
-    const field = candidates.find(candidate => candidate.name === segment)
-    if (!field) return false
-    prefix = prefix ? `${prefix}.${segment}` : segment
-    if (!roleReadPermission(modelId, prefix, grants)) return false
-    if (index === segments.length - 1) return roleScalarTypes.has(field.type)
-    if (field.type !== 'group') return false
-    candidates = field.fields ?? []
-  }
-  return false
-}
-
-function* whereFieldNames(where: Where): Generator<string> {
-  for (const [key, value] of Object.entries(where)) {
-    if ((key === 'and' || key === 'or') && Array.isArray(value)) {
-      for (const child of value) if (isRecord(child)) yield* whereFieldNames(child as Where)
-    } else yield key
-  }
-}
-
-export function projectRoleDocument<T extends Readonly<Record<string, JsonValue>>>(modelId: string, document: T, fields: readonly CompiledField[], grants: readonly string[]): T {
-  const projection = Object.create(null) as Record<string, JsonValue>
-  for (const key of ['id', 'createdAt', 'updatedAt', 'locale', 'localeId', 'version', 'status']) {
-    const value = document[key]
-    if (value !== undefined) projection[key] = value
-  }
-  for (const field of fields) {
-    const value = document[field.name]
-    if (value === undefined) continue
-    const projected = projectRoleField(field, value, grants, field.name, undefined, modelId)
-    if (projected !== undefined) projection[field.name] = projected
-  }
-  return projection as T
-}
-
-function projectRoleField(field: CompiledField, value: unknown, grants: readonly string[], path: string, blockId: string | undefined, modelId: string): JsonValue | undefined {
-  if (!roleReadPermission(modelId, path, grants, blockId)) return undefined
-  if (field.type === 'group') {
-    if (!isRecord(value)) return undefined
-    const nested = Object.create(null) as Record<string, JsonValue>
-    for (const child of field.fields ?? []) {
-      const childValue = value[child.name]
-      if (childValue === undefined) continue
-      const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
-      if (projected !== undefined) nested[child.name] = projected
-    }
-    return Object.keys(nested).length ? nested : undefined
-  }
-  if (field.type === 'array') {
-    if (!Array.isArray(value)) return undefined
-    return value.flatMap(item => {
-      if (!isRecord(item)) return []
-      const row = Object.create(null) as Record<string, JsonValue>
-      if (typeof item.id === 'string') row.id = item.id
-      for (const child of field.fields ?? []) {
-        const childValue = item[child.name]
-        if (childValue === undefined) continue
-        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, blockId, modelId)
-        if (projected !== undefined) row[child.name] = projected
-      }
-      return Object.keys(row).length ? [row] : []
-    })
-  }
-  if (field.type === 'blocks') {
-    if (!Array.isArray(value)) return undefined
-    return value.flatMap(item => {
-      if (!isRecord(item) || typeof item.type !== 'string') return []
-      const block = field.blocks?.find(candidate => candidate.id === item.type)
-      if (!block) return []
-      const instance = Object.create(null) as Record<string, JsonValue>
-      if (typeof item.id === 'string') instance.id = item.id
-      instance.type = item.type
-      let included = false
-      for (const child of block.fields) {
-        const childValue = item[child.name]
-        if (childValue === undefined) continue
-        const projected = projectRoleField(child, childValue, grants, `${path}.${child.name}`, block.id, modelId)
-        if (projected !== undefined) { instance[child.name] = projected; included = true }
-      }
-      return included ? [instance] : []
-    })
-  }
-  return value as JsonValue
 }

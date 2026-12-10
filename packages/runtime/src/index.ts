@@ -1,3 +1,6 @@
+import { createExecutionScope } from './execution/scope.js'
+import type { TrustedPrincipal } from './principal.js'
+import type { OperationContext } from '../../modules/native/content/types.js'
 import { createHierarchyAPI } from '../../modules/native/taxonomy/operations.js'
 import { createOrderingAPI } from '../../modules/native/ordering/operations.js'
 import { resolveDashboardI18n } from './i18n.js'
@@ -11,7 +14,7 @@ import { createLocalAPI } from '../../modules/native/content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../../modules/native/content/types.js'
 import { RichTextFeatureRegistry } from '../../modules/native/content/rich-text/features.js'
 import { PermissionRegistry } from '../../modules/native/iam/permissions.js'
-import { createAccessManagementAPI } from '../../modules/native/iam/access-management.js'
+import { activeUserOperationContext, createAccessManagementAPI } from '../../modules/native/iam/access-management.js'
 import { createPublicationScheduling } from '../../modules/native/content/publication/publication-scheduling.js'
 import type { PublicationScheduleAPI } from '../../modules/native/content/publication/publication-scheduling.js'
 import { createContentReleases } from '../../modules/native/content/publication/content-releases.js'
@@ -122,7 +125,14 @@ export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjec
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from '../../modules/native/media/framing.js'
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from '../../modules/native/media/framing.js'
 
+interface ApplicationExecution {
+  readonly context: OperationContext
+  readonly principal?: TrustedPrincipal
+}
+
 export interface Runtime {
+  /** @internal Execution shared by managed operations, HTTP adapters and the background runner. */
+  readonly execution: ReturnType<typeof createExecutionScope<ApplicationExecution>>
   readonly content: ContentAPI
   search(input: ContentSearchInput): Promise<ContentSearchResult>
   readonly config: Config
@@ -256,6 +266,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const storage = normalized.storage ?? []
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
+  const execution = createExecutionScope<ApplicationExecution>()
   const accessManagement = createAccessManagementAPI(database, permissions, { userFields, fieldTypes: fields, richText })
   const notificationAPI = createNotificationAPI(notifications, database?.documents.notifications,
     database ? callback => database.transaction(callback) : undefined)
@@ -278,7 +289,12 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   const reservedJobs = [publicationScheduling.job, contentReleases.job]
   const transferJobs = transferBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...transferJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native CMS feature.`)
-  jobs = createJobsAPI([...registeredJobs, ...transferJobs, ...reservedJobs] as import('../../modules/native/jobs/jobs.js').JobDefinition[], database, lifecycle.signal, logger, async (job, status) => {
+  jobs = createJobsAPI([...registeredJobs, ...transferJobs, ...reservedJobs] as import('../../modules/native/jobs/jobs.js').JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
+    const context: OperationContext = actor.type === 'user' && actor.id
+      ? await activeUserOperationContext(accessManagement, actor.id, record.id)
+      : Object.freeze({ source: 'system', actor: Object.freeze({ type: 'system' }), correlationId: record.id })
+    return execution.run({ context }, run)
+  }, async (job, status) => {
     if (!database?.documents.notifications || job.actorType !== 'user' || !job.actorId) return
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
     await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
@@ -291,6 +307,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
   cleanupMedia = cleanup
   return {
     config: normalized,
+    execution,
     fields,
     models,
     modules: new ModuleRegistry(orderedModules),

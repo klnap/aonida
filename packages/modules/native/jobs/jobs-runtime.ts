@@ -33,8 +33,10 @@ export function createJobTransactionAPI(definitions: readonly JobDefinition[], j
 }
 
 export function createJobsAPI(definitions: readonly JobDefinition[], database: DatabaseAdapter | undefined, signal: AbortSignal, logger: Logger,
+  execute: <Result>(record: StoredJobExecution, actor: { readonly type: 'user' | 'system'; readonly id?: string }, run: () => Promise<Result>) => Promise<Result>,
   onTerminal?: (record: StoredJobExecution, status: 'succeeded' | 'failed') => Promise<void>,
-  onMaintenance?: () => Promise<void>): JobsAPI {
+  onMaintenance?: () => Promise<void>,
+): JobsAPI {
   const jobs = database?.jobs
   const store = () => {
     if (!jobs) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'This runtime has no durable job store.')
@@ -109,33 +111,37 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       let timeout: ReturnType<typeof setTimeout> | undefined
       try {
         const parsedInput = parseJobInput(definition, record.input)
-        const actor = record.actorType === 'user' && record.actorId ? { type: 'user' as const, id: record.actorId } : { type: 'system' as const }
-        if (actor.type === 'user' && (!definition.authorize || !(await definition.authorize({ input: parsedInput, actor })))) {
-          throw new OperationError('INVALID_OPERATION', 'The initiating user is no longer authorized to run this job.')
-        }
-        const handlerRun = definition.run({ input: parsedInput, executionId: record.id, attempt: record.attempts,
-          signal: controller.signal, idempotencyKey: record.id, actor, async reportProgress(progress) {
-            if (controller.signal.aborted) throw controller.signal.reason
-            validateProgress(progress)
-            const now = Date.now()
-            if (now - lastProgressAt < 1000) return
-            lastProgressAt = now
-            if (!(await databaseJobs.progress({ id: record.id, owner, progress: JSON.parse(encodeJson(progress, maxProgressBytes, 'Job progress')) as JsonValue }))) {
-              lost = true; controller.abort(new Error('Job lease ownership was lost.')); throw controller.signal.reason
-            }
-          },
+        if (record.actorType === 'user' && !record.actorId) throw new OperationError('RECORD_ACCESS_DENIED', 'The job has no initiating user.')
+        const actor = record.actorType === 'user' ? { type: 'user' as const, id: record.actorId! } : { type: 'system' as const }
+        const handlerResult = await execute(record, actor, async () => {
+          if (actor.type === 'user' && (!definition.authorize || !(await definition.authorize({ input: parsedInput, actor })))) {
+            throw new OperationError('INVALID_OPERATION', 'The initiating user is no longer authorized to run this job.')
+          }
+          if (controller.signal.aborted) throw controller.signal.reason
+          const handlerRun = definition.run({ input: parsedInput, executionId: record.id, attempt: record.attempts,
+            signal: controller.signal, idempotencyKey: record.id, actor, async reportProgress(progress) {
+              if (controller.signal.aborted) throw controller.signal.reason
+              validateProgress(progress)
+              const now = Date.now()
+              if (now - lastProgressAt < 1000) return
+              lastProgressAt = now
+              if (!(await databaseJobs.progress({ id: record.id, owner, progress: JSON.parse(encodeJson(progress, maxProgressBytes, 'Job progress')) as JsonValue }))) {
+                lost = true; controller.abort(new Error('Job lease ownership was lost.')); throw controller.signal.reason
+              }
+            },
+          })
+          return definition.timeoutMs === undefined ? handlerRun : Promise.race([
+            handlerRun,
+            new Promise<never>((_resolve, reject) => {
+              timeout = setTimeout(() => {
+                const error = new JobError('The job exceeded its configured execution time limit.', { code: 'JOB_TIMEOUT', retryable: true })
+                controller.abort(error)
+                reject(error)
+              }, definition.timeoutMs)
+              timeout.unref?.()
+            }),
+          ])
         })
-        const handlerResult = definition.timeoutMs === undefined ? await handlerRun : await Promise.race([
-          handlerRun,
-          new Promise<never>((_resolve, reject) => {
-            timeout = setTimeout(() => {
-              const error = new JobError('The job exceeded its configured execution time limit.', { code: 'JOB_TIMEOUT', retryable: true })
-              controller.abort(error)
-              reject(error)
-            }, definition.timeoutMs)
-            timeout.unref?.()
-          }),
-        ])
         if (controller.signal.aborted) throw controller.signal.reason ?? new Error('Job cancelled.')
         let result = handlerResult
         if (definition.result) {

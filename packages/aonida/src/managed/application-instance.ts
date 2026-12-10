@@ -1,5 +1,6 @@
-import { fieldPermissionId, OperationError, principalActor } from '@aonida/runtime'
+import { fieldPermissionId, OperationError } from '@aonida/runtime'
 import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/runtime'
+import { principalOperationContext } from '@aonida/runtime/internal'
 import type { PrincipalResult } from '@aonida/modules/auth'
 import type { ApplicationConfig } from './config.js'
 import { createManagedResources } from './resources.js'
@@ -66,10 +67,10 @@ export async function createManagedApplication(config: ApplicationConfig, option
       const operationContext = await resolveOperationContext(current)
       let contextActive = true
       try {
-        return await runtime.api.transaction(async transaction => {
+        return await runtime.execution.run({ principal: current, context: operationContext }, () => runtime.api.transaction(async transaction => {
           const ctx = makeContext(transaction, operationContext, current, execution.locale, () => contextActive)
           return transaction.participate(() => operation.execute({ input, ctx }))
-        })
+        }))
       } finally { contextActive = false }
     })
   }
@@ -79,19 +80,15 @@ export async function createManagedApplication(config: ApplicationConfig, option
       const userId = principal.id.replace(/^user:/, '')
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access || access.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
-      return Object.freeze({ source: 'local-api', actor: principalActor(principal), authorization: Object.freeze({
-        roles: Object.freeze(access.roles.map(role => role.id)), permissions: Object.freeze([...access.permissions]), superAdmin: access.superAdmin,
-      }) })
+      return principalOperationContext({ ...principal, superAdmin: access.superAdmin,
+        roles: access.roles.map(role => role.id), permissions: access.permissions }, 'local-api')
     }
     const access = principal.access
     const fieldPermissions = principal.type === 'machine' ? (access.fields ?? []).flatMap(grant => grant.fields.flatMap(field => [
       ...(field.read ? [fieldPermissionId(grant.model, field.path, 'read')] : []),
       ...(field.write ? [fieldPermissionId(grant.model, field.path, 'write')] : []),
     ])) : []
-    return Object.freeze({ source: 'local-api', actor: principalActor(principal), authorization: Object.freeze({
-      roles: Object.freeze([]), permissions: Object.freeze([...new Set([...access.permissions, ...fieldPermissions])]), superAdmin: false,
-      models: access.models, locales: access.locales,
-    }) })
+    return principalOperationContext(principal, 'local-api', [...new Set([...access.permissions, ...fieldPermissions])])
   }
 
   function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, principal: TrustedPrincipal, locale: string | undefined, isActive: () => boolean): Context {

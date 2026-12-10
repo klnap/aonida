@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import type { Runtime } from '@aonida/runtime'
+import { createExecutionScope } from '@aonida/runtime/internal'
 import { createContentHTTPAPI } from './content-api.js'
 
 function fixture(principal: (request: Request) => Promise<unknown>, query: (context?: unknown) => Promise<unknown>, anonymous = true, models: unknown[] = []) {
   let calls = 0
   let observedContext: unknown
   const runtime = {
+    execution: createExecutionScope(),
     content: {
       query: async (_input: unknown, context?: unknown) => { calls++; observedContext = context; return query(context) },
       getLocalizationConfig: async () => ({ defaultLocale: 'en', locales: [
@@ -114,6 +116,7 @@ describe('Content API key boundary', () => {
 
 test('redirect lookup requires its own project-wide grant when a key is supplied', async () => {
   const runtime = {
+    execution: createExecutionScope(),
     content: { resolveRedirect: async () => ({ destinationPath: '/target', statusCode: 301 }) },
     permissions: { has: (permission: string) => permission === 'redirects:resolve' },
   } as unknown as Runtime

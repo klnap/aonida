@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { CompiledField, Runtime } from '@aonida/runtime'
+import { createExecutionScope } from '@aonida/runtime/internal'
 import { createAdminAPI } from './admin-api.js'
 
 const reviewer: CompiledField = {
@@ -9,6 +10,7 @@ const reviewer: CompiledField = {
 
 function fixture(permissions: readonly string[]) {
   const runtime = {
+    execution: createExecutionScope(),
     logger: () => {},
     config: { dashboard: {} },
     modules: { ordered: [] },

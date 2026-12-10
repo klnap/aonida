@@ -99,7 +99,11 @@ async function run(): Promise<number> {
     process.once('SIGTERM', stop)
     try {
       const runtime = await createApplicationRuntime(config, { root })
-      try { console.log(JSON.stringify(await runtime.database!.outbox!.process({ signal: controller.signal }))) }
+      try {
+        const batch = await runtime.execution.run({ context: { source: 'system', actor: { type: 'system' } } },
+          () => runtime.database!.outbox!.process({ signal: controller.signal }))
+        console.log(JSON.stringify(batch))
+      }
       finally { await runtime.close() }
     } finally {
       process.off('SIGINT', stop)
