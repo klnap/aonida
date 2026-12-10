@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/http', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'apps/playground', 'apps/web', 'modules/example']
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {

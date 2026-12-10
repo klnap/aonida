@@ -114,6 +114,15 @@
       "@aonida/backend/internal": [
         "./packages/backend/src/internal-runtime.ts"
       ],
+      "@aonida/backend/errors": [
+        "./packages/backend/src/errors.ts"
+      ],
+      "@aonida/backend/storage": [
+        "./packages/backend/src/storage/index.ts"
+      ],
+      "@aonida/storage-local": [
+        "./packages/providers/storage/local/src/index.ts"
+      ],
       "@aonida/backend/notifications": [
         "./packages/backend/src/notifications/index.ts"
       ],
@@ -152,9 +161,6 @@
       ],
       "@aonida/backend/storage": [
         "./packages/backend/src/storage/index.ts"
-      ],
-      "@aonida/backend/storage/local": [
-        "./packages/backend/src/storage/local.ts"
       ],
       "@aonida/backend/storage/sanity": [
         "./packages/backend/src/storage/sanity.ts"

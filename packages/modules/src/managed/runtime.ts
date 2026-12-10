@@ -1,6 +1,7 @@
 import { jsonLogger } from '@aonida/backend'
 import { createRuntime } from '@aonida/backend/internal'
 import { postgres } from '@aonida/database-postgres'
+import { localStorage } from '@aonida/storage-local'
 import { migrationOptions } from './config.js'
 import type { ApplicationConfig } from './config.js'
 
@@ -9,8 +10,17 @@ export function createApplicationRuntime(config: ApplicationConfig, options: { r
   const { url, folder } = migrationOptions(config, options.root ?? process.cwd())
   const { database, dashboard, administration, authentication, delivery, remoteMcp, ...native } = config
   const logger = native.logger ?? jsonLogger()
+  const configuredStorage = native.storage ?? []
+  const uploadModels = native.models.filter((model): model is typeof model & { readonly upload: boolean | import('@aonida/backend').UploadOptions } =>
+    'upload' in model && Boolean(model.upload))
+  const hasUploads = uploadModels.length > 0
+  const needsLocal = uploadModels.some(model => typeof model.upload === 'object' && model.upload.storage === 'local')
+  const storage = needsLocal && !configuredStorage.some(provider => provider.id === 'local')
+    ? [...configuredStorage, localStorage()]
+    : configuredStorage.length ? configuredStorage : hasUploads ? [localStorage()] : []
   return createRuntime({
     ...native,
+    ...(storage.length ? { storage } : {}),
     ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
     logger,
     database: postgres({

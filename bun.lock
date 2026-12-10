@@ -127,6 +127,7 @@
         "@aonida/http": "workspace:*",
         "@aonida/mcp": "workspace:*",
         "@aonida/modules": "workspace:*",
+        "@aonida/storage-local": "workspace:*",
         "@better-auth/api-key": "1.7.29",
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",
@@ -276,6 +277,7 @@
       "dependencies": {
         "@aonida/backend": "workspace:*",
         "@aonida/database-postgres": "workspace:*",
+        "@aonida/storage-local": "workspace:*",
         "@better-auth/api-key": "1.7.29",
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",
@@ -307,6 +309,13 @@
       },
       "peerDependencies": {
         "@aonida/cms": "workspace:*",
+      },
+    },
+    "packages/providers/storage/local": {
+      "name": "@aonida/storage-local",
+      "version": "0.1.0",
+      "dependencies": {
+        "@aonida/backend": "workspace:*",
       },
     },
     "packages/sdk": {
@@ -354,6 +363,8 @@
     "@aonida/playground": ["@aonida/playground@workspace:apps/playground"],
 
     "@aonida/sdk": ["@aonida/sdk@workspace:packages/sdk"],
+
+    "@aonida/storage-local": ["@aonida/storage-local@workspace:packages/providers/storage/local"],
 
     "@aonida/web": ["@aonida/web@workspace:apps/web"],
 

@@ -1,1 +1,1 @@
-export * from '@aonida/backend/storage/local'
+export * from '@aonida/storage-local'

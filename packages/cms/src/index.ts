@@ -1,3 +1,5 @@
 export * from '@aonida/backend'
+export { localStorage } from '@aonida/storage-local'
+export type { LocalStorageOptions } from '@aonida/storage-local'
 export { defineConfig, createApplication } from '@aonida/modules/managed'
 export type { ApplicationConfig, OutboxDelivery, Application, Context, Operation } from '@aonida/modules/managed'

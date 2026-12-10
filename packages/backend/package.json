@@ -18,6 +18,10 @@
       "types": "./dist/database/index.d.ts",
       "import": "./dist/database/index.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js"
+    },
     "./notifications": {
       "types": "./dist/notifications/index.d.ts",
       "import": "./dist/notifications/index.js"
@@ -69,10 +73,6 @@
     "./storage": {
       "types": "./dist/storage/index.d.ts",
       "import": "./dist/storage/index.js"
-    },
-    "./storage/local": {
-      "types": "./dist/storage/local.d.ts",
-      "import": "./dist/storage/local.js"
     },
     "./storage/sanity": {
       "types": "./dist/storage/sanity.d.ts",

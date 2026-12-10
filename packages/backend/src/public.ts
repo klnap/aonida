@@ -73,8 +73,6 @@ export { contentTransferModule, executeContentImport, exportContentTransfer, par
 export type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferIssue, TransferLimits, TransferMode } from './content-transfer.js'
 export { RichTextFeatureRegistry } from './rich-text/features.js'
 export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './storage/types.js'
-export { localStorage } from './storage/local.js'
-export type { LocalStorageOptions } from './storage/local.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from './media/framing.js'
 export { compileApplicationSchema } from './index.js'

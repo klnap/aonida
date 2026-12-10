@@ -18,8 +18,6 @@ import { activeUserOperationContext } from './access-management.js'
 import type { AccessManagementAPI } from './access-management.js'
 import { fieldPermissionId } from './permissions.js'
 import { createMediaAPI } from './media/api.js'
-import { localStorage } from './storage/local.js'
-import type { StorageAdapter } from './storage/types.js'
 import { createContentSearch } from './search.js'
 import type { ContentSearchInput, ContentSearchResult } from './search.js'
 import { createContentAPI } from './content/index.js'
@@ -139,8 +137,6 @@ export { contentTransferModule, executeContentImport, exportContentTransfer, par
 export type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferIssue, TransferLimits, TransferMode } from './content-transfer.js'
 export { RichTextFeatureRegistry } from './rich-text/features.js'
 export type { StorageAdapter, StorageCapabilities, StorageGetInput, StorageObjectBody, StorageObjectMetadata, StorageProvider, StoragePutInput } from './storage/types.js'
-export { localStorage } from './storage/local.js'
-export type { LocalStorageOptions } from './storage/local.js'
 export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from './media/framing.js'
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from './media/framing.js'
 
@@ -295,12 +291,7 @@ export async function createRuntime(config: Config): Promise<Runtime> {
     ...(config.uploadTransport ? { uploadTransport: config.uploadTransport } : {}),
     ...(config.email ? { email: config.email } : {}),
   }
-  const uploadEnabled = schema.models.some(model => model.upload)
-  const configured = normalized.storage ?? []
-  const needsLocal = schema.models.some(model => model.upload?.storage === 'local')
-  const storage: readonly StorageAdapter[] = needsLocal && !configured.some(adapter => adapter.id === 'local')
-    ? [...configured, localStorage()]
-    : configured.length ? configured : uploadEnabled ? [localStorage()] : []
+  const storage = normalized.storage ?? []
   const logger: Logger = config.logger ?? (() => undefined)
   const lifecycle = new AbortController()
   const accessManagement = createAccessManagementAPI(database, permissions, { userFields, fieldTypes: fields, richText })
