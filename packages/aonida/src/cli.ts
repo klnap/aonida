@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { updateAgentRules } from './agent-rules.js'
@@ -28,6 +28,13 @@ const watchWorker = argv[0] === '__dev-worker'
 const args = watchWorker ? ['dev', ...argv.slice(1)] : argv
 const [command, argument, ...extra] = args
 
+async function isFile(path: string): Promise<boolean> {
+  const info = await stat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  return info?.isFile() ?? false
+}
+
 async function run(): Promise<number> {
   if (!command || command === '--help' || command === 'help') {
     console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
@@ -54,7 +61,7 @@ async function run(): Promise<number> {
   ])
   const useBuild = command === 'start' || localPreview
   const filename = useBuild ? resolve(built, 'aonida.config.js') : source
-  if (!await Bun.file(filename).exists()) {
+  if (!await isFile(filename)) {
     throw new Error(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing aonida.config.ts.')
   }
   if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
@@ -126,7 +133,7 @@ async function run(): Promise<number> {
   }
   if (command === 'types:generate') {
     const types = generateContentTypes(compileApplicationSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
-    if (argument) await Bun.write(resolve(root, argument), types)
+    if (argument) await writeFile(resolve(root, argument), types)
     else process.stdout.write(types)
     return 0
   }
@@ -136,7 +143,7 @@ async function run(): Promise<number> {
     await mkdir(state, { recursive: true })
     const staging = await mkdtemp(join(state, 'build-'))
     try {
-      const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'bun', packages: 'external' })
+      const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'node', packages: 'external' })
       if (!result.success) throw new Error('Could not compile aonida.config.ts and its server modules.')
       await buildDashboard(config, root, join(staging, 'dashboard'))
       const previous = `${staging}-previous`
@@ -160,7 +167,7 @@ async function run(): Promise<number> {
   const { startApplication } = await import('./application.js')
   const production = command === 'start'
   const assets = resolve(built, 'dashboard')
-  if (useBuild && !await Bun.file(resolve(assets, 'index.html')).exists()) throw new Error('Dashboard assets are missing. Run aonida build.')
+  if (useBuild && !await isFile(resolve(assets, 'index.html'))) throw new Error('Dashboard assets are missing. Run aonida build.')
   const application = await startApplication(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
   let dashboard: { close(): Promise<void> } | undefined
   try {

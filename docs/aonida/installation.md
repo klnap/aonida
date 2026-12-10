@@ -21,3 +21,9 @@ bun dev
 ```
 
 Startup checks readiness and refuses pending migrations. It does not apply schema changes. The default local listener is intended to sit behind a TLS-terminating reverse proxy in production; configure the public `AUTH_BASE_URL` and preserve the original `Host` header.
+
+Use Bun to install, develop, and build. A built application can run in production with Bun or with Node.js. For Node.js, supply the project environment and run:
+
+```sh
+node node_modules/aonida/dist/cli.js start
+```

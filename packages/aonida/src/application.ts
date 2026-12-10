@@ -1,4 +1,7 @@
-import { serveStatic } from '@hono/bun'
+import { getRequestListener } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
 import { createHealthHandler } from '@aonida/runtime'
@@ -23,11 +26,15 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
   let application: Awaited<ReturnType<typeof createManagedApplication>> | undefined
   let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
-  let server: ReturnType<typeof Bun.serve> | undefined
+  let server: ReturnType<typeof createServer> | undefined
   let closed: Promise<void> | undefined
 
   const close = () => closed ??= (async () => {
-    const serverResult = await Promise.allSettled([Promise.resolve().then(() => server?.stop(true))])
+    const stopped = server?.listening ? new Promise<void>((done, reject) => {
+      server!.close(error => error ? reject(error) : done())
+      server!.closeAllConnections()
+    }) : Promise.resolve()
+    const serverResult = await Promise.allSettled([stopped])
     const endpointResult = await Promise.allSettled([endpoint?.close()])
     const resourceResult = await Promise.allSettled([application?.close()])
     for (const result of [...serverResult, ...endpointResult, ...resourceResult]) if (result.status === 'rejected') throw result.reason
@@ -81,15 +88,24 @@ export async function startApplication(config: ApplicationConfig, options: Appli
       }), context => context.notFound())
       app.on(['GET', 'HEAD'], ['/dashboard', '/dashboard/*'], async context => {
         context.header('Cache-Control', 'no-cache')
-        return context.html(await Bun.file(resolve(assets, 'index.html')).text())
+        return context.html(await readFile(resolve(assets, 'index.html'), 'utf8'))
       })
     }
-    server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: options.developmentProxy ? 0 : options.port,
-      fetch: (request, socket) => managed.dispatch(() => app.fetch(request, socket)),
+    const hostname = '127.0.0.1'
+    const listener = server = createServer(getRequestListener((request, { incoming }) => {
+      const address = incoming.socket.remoteAddress
+      return managed.dispatch(() => app.fetch(request, { requestIP: () => address ? { address } : null }))
+    }))
+    await new Promise<void>((ready, reject) => {
+      listener.once('error', reject)
+      listener.listen(options.developmentProxy ? 0 : options.port, hostname, () => {
+        listener.off('error', reject)
+        ready()
+      })
     })
-    return { url: server.url, close }
+    const address = listener.address()
+    if (!address || typeof address === 'string') throw new Error('The local API did not open a TCP listener.')
+    return { url: new URL(`http://${hostname}:${address.port}`), close }
   } catch (error) {
     await close().catch(() => undefined)
     throw error

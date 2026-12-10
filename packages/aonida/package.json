@@ -128,7 +128,7 @@
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
-    "@hono/bun": "1.0.1",
+    "@hono/node-server": "2.1.11",
     "@jimp/core": "2.2.2",
     "@jimp/js-jpeg": "2.2.2",
     "@jimp/js-png": "2.2.2",
