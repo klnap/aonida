@@ -2,8 +2,12 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyMediaImageAdjustments, validateMediaRecipe } from './recipe.js'
-import type { MediaRecipe } from './recipe.js'
+import { validateMediaRecipe } from '@aonida/runtime/media'
+import { applyMediaImageAdjustments } from '@aonida/runtime/internal'
+import type { MediaRecipe } from '@aonida/runtime/media'
+import type { ServerMediaProcessControl, ServerMediaProcessor } from '@aonida/runtime/internal'
+
+export type { ServerMediaProcessControl, ServerMediaProcessor } from '@aonida/runtime/internal'
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024
 const MAX_AV_BYTES = 100 * 1024 * 1024
@@ -17,17 +21,6 @@ export interface ServerMediaProcessingOptions {
   readonly ffmpegPath: string
   /** Absolute path to its matching administrator-provisioned ffprobe executable. */
   readonly ffprobePath: string
-}
-
-export interface ServerMediaProcessControl {
-  readonly signal?: AbortSignal
-  readonly onProgress?: (progress: number) => void
-}
-
-/** Server implementation of the shared, validated media recipe contract. */
-export interface ServerMediaProcessor {
-  process(source: Blob, recipe: MediaRecipe, control?: ServerMediaProcessControl): Promise<Blob>
-  captureVideoPoster(source: Blob, time: number, control?: ServerMediaProcessControl): Promise<Blob>
 }
 
 /** Create an explicit server processor. Sharp is loaded only when an image is processed. */

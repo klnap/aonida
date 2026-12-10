@@ -757,7 +757,7 @@ export interface Config {
   readonly storage?: readonly import('./storage/types.js').StorageAdapter[]
   readonly defaultStorage?: string
   /** Explicit optional server-side rendition processor; browser processing remains the default. */
-  readonly serverMediaProcessor?: import('./media/server-processing.js').ServerMediaProcessor
+  readonly serverMediaProcessor?: import('./media/processor.js').ServerMediaProcessor
   /** Optional external transfer transport. Native Upload remains active when omitted. */
   readonly uploadTransport?: import('./media/upload-transport.js').UploadTransport
   readonly contentAPI?: ContentAPIOptions

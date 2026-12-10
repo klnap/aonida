@@ -62,10 +62,6 @@
       "types": "./dist/media/av-processing.d.ts",
       "import": "./dist/media/av-processing.js"
     },
-    "./media/server-processing": {
-      "types": "./dist/media/server-processing.d.ts",
-      "import": "./dist/media/server-processing.js"
-    },
     "./sdk": {
       "types": "./dist/sdk/index.d.ts",
       "import": "./dist/sdk/index.js"
@@ -106,7 +102,6 @@
   "peerDependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sharp": "^0.35.6",
     "react-email": "6.11.19"
   },
   "peerDependenciesMeta": {
@@ -114,9 +109,6 @@
       "optional": true
     },
     "react-dom": {
-      "optional": true
-    },
-    "sharp": {
       "optional": true
     },
     "react-email": {

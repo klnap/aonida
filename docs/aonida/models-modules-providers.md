@@ -9,3 +9,5 @@ Providers implement capability contracts. For example, an email adapter is confi
 Runtime composition accepts declarations and provider instances; importing module or provider declarations does not activate unrelated application resources. Managed Application supplies the supported managed defaults for a normal consumer application.
 
 The optional Content Transfer module owns JSON, CSV and XLSX import and export, plus its background jobs. Register `contentTransferModule` in `modules`. Background transfer requires the native PostgreSQL job store and explicitly private, durable artifact storage.
+
+Use `createServerMediaProcessor` from `aonida/media/server-processing` for explicitly configured server media conversion. Image processing uses the optional Sharp dependency. Audio, video and poster processing use administrator-provisioned FFmpeg and ffprobe executables.

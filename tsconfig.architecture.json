@@ -156,9 +156,6 @@
       "@aonida/runtime/media/upload-protocol": [
         "./packages/runtime/src/media/protocol/sanity-upload.ts"
       ],
-      "@aonida/runtime/media/server-processing": [
-        "./packages/runtime/src/media/server-processing.ts"
-      ],
       "@aonida/runtime/sdk": [
         "./packages/runtime/src/sdk/index.ts"
       ],
@@ -197,6 +194,9 @@
       ],
       "aonida/email/smtp": [
         "./packages/providers/email/smtp/src/index.ts"
+      ],
+      "aonida/media/server-processing": [
+        "./packages/aonida/src/providers/media-processing.ts"
       ]
     }
   }

@@ -25,7 +25,7 @@ import { SANITY_UPLOAD_PROTOCOL_VERSION, signSanityUploadTicket, verifyFinalizab
 export type MediaMetadata = Omit<StorageObjectMetadata, 'key'> & Pick<MediaFileDetails, 'width' | 'height' | 'duration' | 'format' | 'orientation' | 'rotation' | 'videoCodec' | 'audioCodec' | 'trackCount'> & { readonly kind: 'image' | 'video' | 'audio' | 'file' }
 
 export function createMediaAPI(schema: CompiledSchema, api: LocalAPI, storageAdapters: readonly StorageAdapter[], transaction: RunLocalTransaction,
-  database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./server-processing.js').ServerMediaProcessor,
+  database?: DatabaseAdapter, contentOptions?: ContentAPIOptions, serverProcessor?: import('./processor.js').ServerMediaProcessor,
   uploadTransport?: UploadTransport) {
   const models = new Map(schema.models.map(model => [model.id, model]))
   const adapters = new Map(storageAdapters.map(adapter => [adapter.id, adapter]))
