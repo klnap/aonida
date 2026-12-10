@@ -1,5 +1,5 @@
 import { Queue, Worker } from 'bullmq'
-import type { JobsAPI } from '@aonida/cms'
+import type { JobsAPI } from 'aonida'
 
 const wakeName = 'aonida.process-due-jobs'
 const schedulerId = 'aonida-native-jobs-poll'

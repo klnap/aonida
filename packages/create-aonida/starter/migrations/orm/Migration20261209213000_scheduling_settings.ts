@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Adds the optional project default used by newly created schedules. */
 export class Migration20261209213000_scheduling_settings extends Migration {

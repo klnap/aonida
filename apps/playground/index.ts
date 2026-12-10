@@ -1,4 +1,4 @@
-import { createRuntime } from '@aonida/cms/internal'
+import { createRuntime } from '@aonida/runtime/internal'
 import { config } from './config.js'
 
 const runtime = await createRuntime(config)

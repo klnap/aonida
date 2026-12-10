@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Brings the original framework baseline up to the media storage already installed by the Playground SQL journal. */
 export class Migration20261209231000_media_storage extends Migration {

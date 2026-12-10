@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { signSanityUploadTicket, verifySanityUploadReceipt } from '@aonida/cms/media/upload-protocol'
+import { signSanityUploadTicket, verifySanityUploadReceipt } from 'aonida/media/upload-protocol'
 import worker from '../src/index.js'
 import { network } from './network.js'
 

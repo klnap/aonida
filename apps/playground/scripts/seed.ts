@@ -1,8 +1,8 @@
-import { createRuntime } from '@aonida/cms/internal'
+import { createRuntime } from '@aonida/runtime/internal'
 import { createHash } from 'node:crypto'
 import { SQL } from 'bun'
 
-import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, Runtime } from '@aonida/cms'
+import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, Runtime } from '@aonida/runtime'
 import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { seedMedia } from './seed-media.js'

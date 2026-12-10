@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Invitations can establish optional direct roles and memberships without introducing a second account workflow. */
 export class Migration20261209130000_access_invitation_teams extends Migration {

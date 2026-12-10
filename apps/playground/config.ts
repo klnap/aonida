@@ -1,5 +1,5 @@
-import { contentTransferModule, deterministicTranslationProvider, localStorage, redirectsModule } from '@aonida/cms'
-import type { Config } from '@aonida/cms'
+import { contentTransferModule, deterministicTranslationProvider, localStorage, redirectsModule } from 'aonida'
+import type { Config } from 'aonida'
 import { Example } from '@aonida/example-module'
 import { Articles } from './models/articles.js'
 import { Categories } from './models/categories.js'

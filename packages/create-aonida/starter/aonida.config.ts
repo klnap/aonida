@@ -1,4 +1,4 @@
-import { defineConfig } from '@aonida/cms'
+import { defineConfig } from 'aonida'
 import { env } from './src/env.server.js'
 import { articles } from './src/models/articles.js'
 import { pages } from './src/models/pages.js'

@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Tracks private files owned by durable content transfer jobs. */
 export class Migration20261209232000_transfer_artifacts extends Migration {

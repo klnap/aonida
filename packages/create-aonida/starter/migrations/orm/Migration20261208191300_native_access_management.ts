@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Native user lifecycle and RBAC state. Better Auth remains the authority for credentials and sessions. */
 export class Migration20261208191300_native_access_management extends Migration {

@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/api', 'packages/runtime', 'packages/dashboard', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-aonida', 'packages/aonida', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/api', 'packages/runtime', 'packages/dashboard', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'modules/example']
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {
@@ -51,10 +51,10 @@ module.exports = {
       to: { path: '^packages/(?!sdk/)' },
     },
     {
-      name: 'playground-consumes-public-facade',
+      name: 'playground-consumes-framework-exports',
       severity: 'error',
       from: { path: '^apps/playground/(?:aonida\\.config\\.ts|config\\.ts|dashboard/|models/)' },
-      to: { path: '^packages/(?!cms/|sdk/)' },
+      to: { path: '^packages/(?!aonida/|sdk/|dashboard/src/index\.ts|providers/email/smtp/src/index\.ts|runtime/src/rich-text/index\.ts|runtime/src/ui/table\.ts|runtime/src/media/(?:index|react|image-processing)\.[tj]sx?)' },
     },
     {
       name: 'backend-not-dashboard',

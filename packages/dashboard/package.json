@@ -85,5 +85,6 @@
     "generate-icon-catalog": "bun scripts/generate-icon-catalog.ts",
     "build:styles": "bun scripts/build-styles.ts",
     "test": "bun test src"
-  }
+  },
+  "private": true
 }

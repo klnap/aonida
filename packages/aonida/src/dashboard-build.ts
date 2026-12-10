@@ -46,8 +46,8 @@ function browserBoundary(): PluginOption {
     resolveId(source) {
       const specifier = source.split('?')[0]!
       if (/^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
-        /^@aonida\/(?:cms|backend)(?:\/|$)/.test(specifier) &&
-        !browserEntries.test(specifier.replace(/^@aonida\/(?:cms|backend)\/?/, ''))) {
+        /^aonida(?:\/|$)/.test(specifier) &&
+        !browserEntries.test(specifier.replace(/^aonida\/?/, ''))) {
         this.error(`Server package ${specifier} cannot be imported by the Dashboard.`)
       }
     },
@@ -77,7 +77,7 @@ async function dashboardConfig(project: ApplicationConfig, root: string, sourceD
   const extension = browserEntry
     ? `import config from ${JSON.stringify(await browserPath(root, host, browserEntry, 'dashboard.entry'))}\n`
     : ''
-  const css = stylesheet ? await browserPath(root, host, stylesheet, 'dashboard.styles') : '@aonida/cms/dashboard.css'
+  const css = stylesheet ? await browserPath(root, host, stylesheet, 'dashboard.styles') : 'aonida/dashboard.css'
   const favicon = project.dashboard?.favicon
   const icon = favicon
     ? resolve(host, await browserPath(root, host, favicon, 'dashboard.favicon'))
@@ -92,7 +92,7 @@ async function dashboardConfig(project: ApplicationConfig, root: string, sourceD
   await Promise.all([
     writeFile(resolve(host, iconName), await readFile(icon)),
     writeFile(resolve(host, 'index.html'), html.replace('__AONIDA_FAVICON__', `./${iconName}`)),
-    writeFile(resolve(host, 'main.js'), `import { mountDashboard } from '@aonida/cms/dashboard'\nimport ${JSON.stringify(css)}\n${extension}mountDashboard(document.getElementById('root')${browserEntry ? ', config' : ''})\n`),
+    writeFile(resolve(host, 'main.js'), `import { mountDashboard } from 'aonida/dashboard'\nimport ${JSON.stringify(css)}\n${extension}mountDashboard(document.getElementById('root')${browserEntry ? ', config' : ''})\n`),
   ])
   return {
     configFile: false,
@@ -100,15 +100,15 @@ async function dashboardConfig(project: ApplicationConfig, root: string, sourceD
     envPrefix: ['PUBLIC_', 'TBD_PUBLIC_'],
     publicDir: false,
     // Let Vite resolve the packaged Dashboard’s SVG asset glob before serving it.
-    optimizeDeps: { exclude: ['@aonida/cms/dashboard', '@aonida/dashboard'] },
+    optimizeDeps: { exclude: ['aonida/dashboard'] },
     root: host,
     base: '/dashboard/',
     plugins: [browserBoundary(), react(), stylesheet || sourceDirectory ? tailwindcss() : false],
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: sourceDirectory ? {
-        '@aonida/cms/dashboard': resolve(sourceDirectory, 'index.ts'),
-        '@aonida/cms/dashboard.css': resolve(sourceDirectory, 'styles/styles.css'),
+        'aonida/dashboard': resolve(sourceDirectory, 'index.ts'),
+        'aonida/dashboard.css': resolve(sourceDirectory, 'styles/styles.css'),
       } : {},
     },
   }

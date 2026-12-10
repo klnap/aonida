@@ -1,9 +1,9 @@
 # Install and configure
 
-Generate a consumer project with `bun create aonida my-project`, then install dependencies with Bun. The generated `aonida.config.ts` is the code-first application configuration. Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `AONIDA_SETUP_TOKEN` in the private `.env` file.
+Generate a consumer project with `bun create aonida my-project`, then install dependencies with Bun. For an existing Bun project, run `bun add aonida` to install the framework, Dashboard, CLI and integrated SDK. The generated `aonida.config.ts` is the code-first application configuration. Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, and `AONIDA_SETUP_TOKEN` in the private `.env` file.
 
 ```ts
-import { defineConfig } from '@aonida/cms'
+import { defineConfig } from 'aonida'
 import { articles } from './src/models/articles.js'
 
 export default defineConfig({

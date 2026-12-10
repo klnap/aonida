@@ -1,9 +1,9 @@
-import { createCMS } from '@aonida/cms/internal'
+import { createCMS } from '@aonida/runtime/internal'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { localStorage } from '@aonida/cms'
+import { localStorage } from 'aonida'
 import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
@@ -13,7 +13,7 @@ const ffprobePath = process.env.AONIDA_FFPROBE_PATH
 if (!ffmpegPath?.startsWith('/') || !ffprobePath?.startsWith('/')) {
   throw new Error('Set AONIDA_FFMPEG_PATH and AONIDA_FFPROBE_PATH to administrator-provisioned absolute executable paths.')
 }
-const { createServerMediaProcessor } = await import('@aonida/cms/media/server-processing')
+const { createServerMediaProcessor } = await import('aonida/media/server-processing')
 const processor = createServerMediaProcessor({ ffmpegPath, ffprobePath })
 
 await withIsolatedFixture(async ({ url, storageDirectory }) => {

@@ -1,4 +1,4 @@
-import type { Collection } from '@aonida/cms'
+import type { Collection } from 'aonida'
 import { Hero } from '@aonida/example-module'
 
 export const Articles: Collection = {

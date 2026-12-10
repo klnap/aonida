@@ -33,7 +33,7 @@ Open the Dashboard at the local address reported by the CLI and complete protect
 The generated project has one primary configuration, `aonida.config.ts`:
 
 ```ts
-import { defineConfig } from '@aonida/cms'
+import { defineConfig } from 'aonida'
 import { articles } from './src/models/articles.js'
 import { pages } from './src/models/pages.js'
 
@@ -49,15 +49,11 @@ Model definitions use the exported native `Collection` / `Singleton` contracts. 
 
 The runtime exposes one provider-independent Email Service. Without an adapter it uses a safe console sink that logs only recipient and subject and reports that it did not deliver the message. Password recovery and email OTP are enabled only when the configured adapter declares delivery capability.
 
-Install the optional SMTP adapter only when SMTP is needed:
-
-```sh
-bun add @aonida/email-smtp
-```
+Use the SMTP provider when the project needs mail delivery.
 
 ```ts
-import { defineConfig } from '@aonida/cms'
-import { smtpAdapter } from '@aonida/email-smtp'
+import { defineConfig } from 'aonida'
+import { smtpAdapter } from 'aonida/email/smtp'
 
 export default defineConfig({
   database: { url: process.env.DATABASE_URL! },
@@ -81,10 +77,10 @@ Use `bun run aonida migration:create <name>` to generate a reviewed migration, `
 
 ## Dashboard and application extensions
 
-The built-in Dashboard is part of the installed framework. Consumer browser code is registered through `dashboard.entry`; that module exports a typed `DashboardConfig` from `@aonida/cms/dashboard`:
+The built-in Dashboard is part of the installed framework. Consumer browser code is registered through `dashboard.entry`; that module exports a typed `DashboardConfig` from `aonida/dashboard`:
 
 ```tsx
-import type { DashboardConfig, DashboardExtension, DashboardPage } from '@aonida/cms/dashboard'
+import type { DashboardConfig, DashboardExtension, DashboardPage } from 'aonida/dashboard'
 
 function EditorialPage() {
   return <h1>Editorial overview</h1>
@@ -109,7 +105,7 @@ export default { pages, extensions } satisfies DashboardConfig
 Set `dashboard: { entry: './src/dashboard/index.tsx' }` in `aonida.config.ts`. Add the server-side module to `modules` with the same stable ID and its interface translations.
 
 ```ts
-import type { Module } from '@aonida/cms'
+import type { Module } from 'aonida'
 
 export const example = {
   id: 'example',
@@ -198,7 +194,7 @@ Public reads use the published representation and honor explicit grants on model
 
 ## Maintainer workspace
 
-The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `@aonida/cms`, `@aonida/sdk` and the creator `create-aonida`; the facade composes API, CLI, MCP, Dashboard, Runtime, Modules and Providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
+The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `aonida`, `@aonida/sdk` and the creator `create-aonida`; `aonida` ships API, CLI, MCP, Dashboard, Runtime, Modules and Providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
 
@@ -206,9 +202,9 @@ The frozen Medusa reference and the [historical Playground guide](docs/archive/p
 
 The default starter keeps server environment validation in `src/env.server.ts` with T3 Env Core and Zod. Dashboard code can access explicitly public `PUBLIC_*` environment values. The browser build rejects imports from server-only files and framework server entry points.
 
-Register `src/dashboard/global.css` as `dashboard.styles`. Import `@aonida/cms/dashboard.css` first for the built-in Dashboard, then add application styles and Tailwind utility sources. The framework supplies the Vite and Tailwind pipeline. Keep custom styles in the application and use explicit `@source` entries when extension code lives outside its Dashboard directory.
+Register `src/dashboard/global.css` as `dashboard.styles`. Import `aonida/dashboard.css` first for the built-in Dashboard, then add application styles and Tailwind utility sources. The framework supplies the Vite and Tailwind pipeline. Keep custom styles in the application and use explicit `@source` entries when extension code lives outside its Dashboard directory.
 
-Dashboard extensions can compose `Page` and `Section` from `@aonida/cms/dashboard`. The Dashboard uses the Base UI Rhea preset `b1au696eW`, the official `sidebar-08` inset layout, and the light and dark colors from Medusa v2.23.1. Override semantic tokens in your global CSS. Field fills use `--field-background` and field borders use `--input`. The Dashboard uses standard rounded corners based on `--radius: 0.6rem` and the preset’s derived radius tokens. [shadcn preset](https://ui.shadcn.com/create?preset=b1au696eW) · [sidebar-08](https://ui.shadcn.com/blocks/sidebar#sidebar-08) · [Medusa color tokens](https://github.com/medusajs/medusa/blob/c2e715d7ee2aafae72bf7d4866b8795536e968c5/packages/design-system/ui-preset/src/theme/tokens/colors.ts)
+Dashboard extensions can compose `Page` and `Section` from `aonida/dashboard`. The Dashboard uses the Base UI Rhea preset `b1au696eW`, the official `sidebar-08` inset layout, and the light and dark colors from Medusa v2.23.1. Override semantic tokens in your global CSS. Field fills use `--field-background` and field borders use `--input`. The Dashboard uses standard rounded corners based on `--radius: 0.6rem` and the preset’s derived radius tokens. [shadcn preset](https://ui.shadcn.com/create?preset=b1au696eW) · [sidebar-08](https://ui.shadcn.com/blocks/sidebar#sidebar-08) · [Medusa color tokens](https://github.com/medusajs/medusa/blob/c2e715d7ee2aafae72bf7d4866b8795536e968c5/packages/design-system/ui-preset/src/theme/tokens/colors.ts)
 
 Set `branding: { name, logo }` in the browser-side Dashboard config to supply the application identity. Both properties are optional. A name by itself replaces the default logo with the application name. Set `dashboard.favicon` in `aonida.config.ts` to an application SVG, PNG or ICO file. The default wordmark uses outlined Chillax Medium glyphs by Indian Type Foundry, and the interface uses Inter. [Chillax on Fontshare](https://www.fontshare.com/fonts/chillax)
 

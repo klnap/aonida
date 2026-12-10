@@ -1,5 +1,5 @@
-import { defineConfig } from '@aonida/cms'
-import { smtpAdapter } from '@aonida/email-smtp'
+import { defineConfig } from 'aonida'
+import { smtpAdapter } from 'aonida/email/smtp'
 import { config } from './config.js'
 import migration from './migrations.config.js'
 

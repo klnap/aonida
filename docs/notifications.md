@@ -7,7 +7,7 @@ Notifications are persistent, recipient-owned records. The existing Sonner toast
 Modules register stable semantic types through the existing `Module` contract:
 
 ```ts
-import { defineNotification } from '@aonida/cms'
+import { defineNotification } from 'aonida'
 
 const mentioned = defineNotification({
   name: 'example.review-requested',

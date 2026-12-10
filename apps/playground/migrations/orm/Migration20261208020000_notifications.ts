@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 export class Migration20261208020000_notifications extends Migration {
   override up(): void {

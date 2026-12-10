@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Index every status by the instants used by the bounded editorial calendar range queries. */
 export class Migration20261209224500_calendar_range_indexes extends Migration {

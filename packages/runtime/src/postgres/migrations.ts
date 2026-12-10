@@ -340,7 +340,7 @@ export async function createMigration(options: CreateMigrationOptions): Promise<
   const lines = (statements: readonly string[]) => statements.map(statement => `    this.addSql(${JSON.stringify(`${statement};`)})`).join('\n')
   const file = join(options.folder, 'orm', `${name}.ts`)
   await mkdir(join(options.folder, 'orm'), { recursive: true })
-  await writeFile(file, `import { Migration } from '${options.publicEntrypoint ? '@aonida/cms/migrations' : '@aonida/runtime/postgres'}'
+  await writeFile(file, `import { Migration } from '${options.publicEntrypoint ? 'aonida/migrations' : '@aonida/runtime/postgres'}'
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class ${name} extends Migration {

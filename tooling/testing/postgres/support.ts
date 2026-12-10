@@ -39,7 +39,7 @@ export async function migrationFolder(prefix?: number, withOrm = false): Promise
     // reproduce the workspace package resolution a real consumer migration receives.
     const packages = join(nodeModules, '@aonida')
     await mkdir(packages)
-    await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), join(packages, 'cms'), 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/aonida'), join(nodeModules, 'aonida'), 'dir')
     await symlink(resolve(aonidaRepositoryRoot, 'packages/runtime'), join(packages, 'runtime'), 'dir')
   }
   // The frozen history alone; tests add application migrations explicitly.

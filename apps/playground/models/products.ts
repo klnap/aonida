@@ -1,5 +1,5 @@
-import { identifier, table } from '@aonida/cms'
-import type { Collection } from '@aonida/cms'
+import { identifier, table } from 'aonida'
+import type { Collection } from 'aonida'
 
 export const Products: Collection = {
   id: 'products',

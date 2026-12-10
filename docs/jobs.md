@@ -5,7 +5,7 @@ Jobs use a trusted handler registry and PostgreSQL execution records. They are s
 ## Register a handler
 
 ```ts
-import { defineJob } from '@aonida/cms'
+import { defineJob } from 'aonida'
 
 export const rebuildIndex = defineJob({
   name: 'search.rebuild-index',

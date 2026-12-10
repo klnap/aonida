@@ -1,6 +1,6 @@
 # aonida. documentation
 
-This documentation ships with the installed `@aonida/cms` version at `node_modules/@aonida/cms/dist/docs/`. It describes the consumer contracts implemented by that release.
+This documentation ships with the installed `aonida` version at `node_modules/aonida/dist/docs/`. It describes the consumer contracts implemented by that release.
 
 ## Start here
 

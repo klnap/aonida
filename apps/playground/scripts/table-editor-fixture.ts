@@ -1,8 +1,8 @@
-import { createCMS } from '@aonida/cms/internal'
+import { createCMS } from '@aonida/runtime/internal'
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
-import { createTableColumnId, localStorage } from '@aonida/cms'
-import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
+import { createTableColumnId, localStorage } from 'aonida'
+import type { LayoutPreference } from 'aonida/dashboard-contract'
 import { postgres } from '@aonida/runtime/postgres'
 import { createAdminAPI } from '@aonida/api'
 import { config } from '../aonida.config.js'
@@ -50,7 +50,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
     layouts: {
       getTable: async () => ({ preference: { version: 1 as const, items: [] }, revision: null }),
-      saveTable: async (_scope: string, _user: string, preference: import('@aonida/cms/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
+      saveTable: async (_scope: string, _user: string, preference: import('aonida/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
       get: async () => ({}),
       savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
       deletePersonal: async () => undefined,

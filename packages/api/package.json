@@ -23,5 +23,6 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "test": "bun test src"
-  }
+  },
+  "private": true
 }

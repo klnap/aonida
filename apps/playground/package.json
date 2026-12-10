@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@aonida/cms": "workspace:*",
+    "aonida": "workspace:*",
     "@aonida/example-module": "workspace:*",
     "@aonida/sdk": "workspace:*",
     "@tabler/icons-react": "3.55.0",

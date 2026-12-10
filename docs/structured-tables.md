@@ -7,7 +7,7 @@
 Provide `columns` to define a fixed schema. Column definitions use supported scalar field types, and the column `name` is its stable cell key. Editors can change row order and values but cannot change the columns.
 
 ```ts
-import { table } from '@aonida/cms'
+import { table } from 'aonida'
 
 table({
   name: 'sizeChart',
@@ -58,7 +58,7 @@ Select a table as a complete field (`select: { specifications: true }`). Both pu
 
 TypeGen keeps fixed cell values typed by their declared columns. Dynamic columns are returned as runtime `DynamicTableValue` data because their schema is editor-owned. The independent SDK package has no Dashboard dependency.
 
-Read-only React consumers can import the isolated renderer from `@aonida/cms/ui/table`:
+Read-only React consumers can import the isolated renderer from `aonida/ui/table`:
 
 ```tsx
 <StructuredTable data={product.specifications} />

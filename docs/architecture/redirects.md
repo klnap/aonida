@@ -3,7 +3,7 @@
 Redirects are an optional native module. Register `redirectsModule()` for manual management, or pass typed path configuration to enable publication-driven rules. PostgreSQL creates the additive scope registry and rule table through the normal reviewed migration flow. Runtime startup never applies migrations.
 
 ```ts
-import { redirectsModule } from '@aonida/cms'
+import { redirectsModule } from 'aonida'
 
 export default {
   modules: [redirectsModule()], // manual-only
@@ -72,7 +72,7 @@ Publishable and Secret Key work is being integrated on a separate branch. The ha
 
 ## Consumer integration and cache responsibility
 
-Add the Dashboard extension to trusted consumer code with `extensions: [redirectsDashboardExtension]` from `@aonida/cms/dashboard` so the navigation destination is registered only when the server reports the module. For a Next.js consumer, keep request matching and response construction in the website:
+Add the Dashboard extension to trusted consumer code with `extensions: [redirectsDashboardExtension]` from `aonida/dashboard` so the navigation destination is registered only when the server reports the module. For a Next.js consumer, keep request matching and response construction in the website:
 
 ```ts
 import { createClient } from '@aonida/sdk'

@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Simple user grouping. Team membership has no relationship to CMS role assignments. */
 export class Migration20261209110000_native_teams extends Migration {

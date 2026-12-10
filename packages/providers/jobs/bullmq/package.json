@@ -18,6 +18,6 @@
     "bullmq": "5.81.6"
   },
   "peerDependencies": {
-    "@aonida/cms": "workspace:*"
+    "aonida": "workspace:*"
   }
 }

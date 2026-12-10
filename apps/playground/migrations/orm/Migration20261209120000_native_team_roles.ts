@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 /** Team role links reuse existing native roles; effective permissions are resolved at request time. */
 export class Migration20261209120000_native_team_roles extends Migration {

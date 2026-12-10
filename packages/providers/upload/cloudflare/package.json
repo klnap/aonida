@@ -9,7 +9,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "@aonida/cms": "workspace:*"
+    "aonida": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.0",

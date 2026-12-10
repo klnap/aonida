@@ -1,4 +1,4 @@
-import { jsonLogger } from '@aonida/cms'
+import { jsonLogger } from 'aonida'
 import { createAuthentication } from '@aonida/modules/auth'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 

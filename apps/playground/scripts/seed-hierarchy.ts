@@ -1,4 +1,4 @@
-import type { JsonValue, LocalTransactionAPI, Runtime } from '@aonida/cms'
+import type { JsonValue, LocalTransactionAPI, Runtime } from '@aonida/runtime'
 import { seedMedia } from './seed-media.js'
 
 type Translation = readonly [title: string, slug: string]

@@ -13,7 +13,7 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
   readonly dashboard?: Config['dashboard'] & {
     /** Path to the browser module that exports the Dashboard extension configuration. */
     readonly entry?: string
-    /** Application stylesheet importing @aonida/cms/dashboard.css. */
+    /** Application stylesheet importing aonida/dashboard.css. */
     readonly styles?: string
     /** Application favicon path relative to the project root. */
     readonly favicon?: string

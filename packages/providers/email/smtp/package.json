@@ -2,7 +2,9 @@
   "name": "@aonida/email-smtp",
   "version": "0.1.0",
   "type": "module",
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -21,5 +23,6 @@
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2"
-  }
+  },
+  "private": true
 }

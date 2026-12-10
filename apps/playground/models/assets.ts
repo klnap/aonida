@@ -1,4 +1,4 @@
-import type { Collection } from '@aonida/cms'
+import type { Collection } from 'aonida'
 
 export const Assets: Collection = {
   id: 'assets',

@@ -1,4 +1,4 @@
-import type { Runtime } from '@aonida/cms'
+import type { Runtime } from '@aonida/runtime'
 
 const illustrations = [
   ['architecture-lines', 'Architecture in lines'],

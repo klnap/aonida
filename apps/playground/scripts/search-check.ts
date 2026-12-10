@@ -1,5 +1,5 @@
-import { createCMS } from '@aonida/cms/internal'
-import { localStorage } from '@aonida/cms'
+import { createCMS } from '@aonida/runtime/internal'
+import { localStorage } from 'aonida'
 import { backfillPostgresSearch, postgres, preparePostgresSearch } from '@aonida/runtime/postgres'
 import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'

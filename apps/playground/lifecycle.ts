@@ -1,7 +1,7 @@
-import { createCMS } from '@aonida/cms/internal'
-import { createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@aonida/cms'
+import { createCMS } from '@aonida/runtime/internal'
+import { createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from 'aonida'
 import { postgres } from '@aonida/runtime/postgres'
-import { validateRichText } from '@aonida/cms/rich-text'
+import { validateRichText } from 'aonida/rich-text'
 import { renameExampleRecord } from '@aonida/example-module'
 import { config } from './aonida.config.js'
 
@@ -45,7 +45,7 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
     assert(firstRichSnapshot?.snapshot?.richContent !== undefined, 'Rich Text revisions preserve the original ProseMirror snapshot')
     const compiledRichModel = cms.schema.models.find(model => model.id === 'articles')
     if (!compiledRichModel) throw new Error('Articles compiled schema is unavailable.')
-    const richDiff = diffContent(compiledRichModel, firstRichSnapshot!.snapshot!, richChanged as unknown as Record<string, import('@aonida/cms').JsonValue>, { stage: 'draft', locale: 'pl' })
+    const richDiff = diffContent(compiledRichModel, firstRichSnapshot!.snapshot!, richChanged as unknown as Record<string, import('aonida').JsonValue>, { stage: 'draft', locale: 'pl' })
     assert(richDiff.changes.some(change => change.path.some(segment => segment.type === 'richTextNode')), 'schema-aware diff identifies ProseMirror structure and stable node paths')
     const richRestored = await cms.api.restoreRevision({ model: 'articles', id: richDraft.id, locale: 'pl', revisionId: firstRichRevision.id, expectedVersion: requiredVersion(richChanged) })
     assert(nestedNodeId(richRestored.richContent as unknown as { content: readonly unknown[] }, 'heading') === originalHeadingId, 'Rich Text restore preserves historical node IDs')

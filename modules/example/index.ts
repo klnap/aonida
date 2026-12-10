@@ -1,5 +1,5 @@
-import { table } from '@aonida/cms'
-import type { Block, Collection, LocalAPI, Module } from '@aonida/cms'
+import { table } from 'aonida'
+import type { Block, Collection, LocalAPI, Module } from 'aonida'
 import { CalloutFeature } from './rich-text.js'
 export { CalloutFeature, CalloutNode } from './rich-text.js'
 

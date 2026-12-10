@@ -8,7 +8,7 @@
     "start": "aonida start"
   },
   "dependencies": {
-    "@aonida/cms": "0.1.0",
+    "aonida": "0.1.0",
     "@t3-oss/env-core": "^0.13.10",
     "zod": "^4.1.12",
     "tailwindcss": "4.3.5"

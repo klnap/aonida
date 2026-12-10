@@ -4,7 +4,7 @@ import {
   type SanityUploadTicketClaims,
   signSanityUploadReceipt,
   verifySanityUploadTicket,
-} from '@aonida/cms/media/upload-protocol'
+} from 'aonida/media/upload-protocol'
 import { MAX_CLOUDFLARE_SANITY_UPLOAD_BYTES } from './limits'
 
 const DEFAULT_SANITY_API_VERSION = '2026-01-01'

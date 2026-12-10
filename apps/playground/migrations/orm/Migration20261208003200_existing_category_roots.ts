@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 export class Migration20261208003200_existing_category_roots extends Migration {
   override up(): void {

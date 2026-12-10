@@ -1,6 +1,6 @@
-import { createRuntime } from '@aonida/cms/internal'
+import { createRuntime } from '@aonida/runtime/internal'
 import { postgres } from '@aonida/runtime/postgres'
-import type { Config } from '@aonida/cms'
+import type { Config } from 'aonida'
 import { config } from './config.js'
 
 const databaseUrl = process.env.DATABASE_URL

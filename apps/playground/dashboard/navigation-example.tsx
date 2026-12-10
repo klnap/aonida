@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { Page, dashboardRoutes } from '@aonida/cms/dashboard'
+import { Page, dashboardRoutes } from 'aonida/dashboard'
 
 export function ExampleHome() {
   const { t } = useTranslation('dashboard')

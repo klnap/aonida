@@ -3,7 +3,7 @@
 Create a managed application from the consumer configuration. Application owns initialization and the resources it creates; call `close()` during orderly shutdown.
 
 ```ts
-import { createApplication } from '@aonida/cms'
+import { createApplication } from 'aonida'
 
 const app = await createApplication(config)
 try {

@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/cms/migrations'
+import { Migration } from 'aonida/migrations'
 
 export class Migration20261208000000_hierarchy extends Migration {
   override async up(): Promise<void> {

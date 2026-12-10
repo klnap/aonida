@@ -1,12 +1,12 @@
-import { createCMS } from '@aonida/cms/internal'
-import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
+import { createCMS } from '@aonida/runtime/internal'
+import type { LayoutPreference } from 'aonida/dashboard-contract'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { serveStatic } from '@hono/bun'
-import { localStorage } from '@aonida/cms'
-import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
+import { localStorage } from 'aonida'
+import { sanityStorage, type SanityStorageClient } from 'aonida/storage/sanity'
 import { postgres } from '@aonida/runtime/postgres'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'
 import { config } from '../aonida.config.js'
@@ -108,7 +108,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       resolveClientAddress: (_request: Request, socketAddress: string | undefined) => socketAddress,
       layouts: {
         getTable: async () => ({ preference: { version: 1 as const, items: [] }, revision: null }),
-        saveTable: async (_scope: string, _user: string, preference: import('@aonida/cms/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
+        saveTable: async (_scope: string, _user: string, preference: import('aonida/dashboard-contract').TablePerspectives) => ({ preference, revision: 1 }),
         get: async () => ({}),
         savePersonal: async (_scope: string, _user: string, preference: LayoutPreference) => ({ preference, revision: 1 }),
         deletePersonal: async () => undefined,

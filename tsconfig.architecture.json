@@ -3,11 +3,8 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "paths": {
-      "@aonida/cms": [
-        "./packages/cms/src/index.ts"
-      ],
-      "@aonida/cms/internal": [
-        "./packages/cms/src/internal.ts"
+      "aonida": [
+        "./packages/aonida/src/index.ts"
       ],
       "@aonida/modules/managed": [
         "./packages/modules/managed/index.ts"
@@ -24,56 +21,56 @@
       "@aonida/modules/managed/internal": [
         "./packages/modules/managed/internal.ts"
       ],
-      "@aonida/cms/database": [
-        "./packages/cms/src/database.ts"
+      "aonida/database": [
+        "./packages/aonida/src/database.ts"
       ],
-      "@aonida/cms/dashboard-contract": [
-        "./packages/cms/src/dashboard-contract.ts"
+      "aonida/dashboard-contract": [
+        "./packages/aonida/src/dashboard-contract.ts"
       ],
-      "@aonida/cms/rich-text": [
-        "./packages/cms/src/rich-text.ts"
+      "aonida/rich-text": [
+        "./packages/aonida/src/rich-text.ts"
       ],
-      "@aonida/cms/rich-text/react": [
-        "./packages/cms/src/rich-text/react.ts"
+      "aonida/rich-text/react": [
+        "./packages/aonida/src/rich-text/react.ts"
       ],
-      "@aonida/cms/rich-text/toc": [
-        "./packages/cms/src/rich-text/toc.ts"
+      "aonida/rich-text/toc": [
+        "./packages/aonida/src/rich-text/toc.ts"
       ],
-      "@aonida/cms/media": [
-        "./packages/cms/src/media.ts"
+      "aonida/media": [
+        "./packages/aonida/src/media.ts"
       ],
-      "@aonida/cms/media/react": [
-        "./packages/cms/src/media/react.ts"
+      "aonida/media/react": [
+        "./packages/aonida/src/media/react.ts"
       ],
-      "@aonida/cms/sdk": [
-        "./packages/cms/src/sdk.ts"
+      "aonida/sdk": [
+        "./packages/aonida/src/sdk.ts"
       ],
-      "@aonida/cms/sdk/typegen": [
-        "./packages/cms/src/sdk/typegen.ts"
+      "aonida/sdk/typegen": [
+        "./packages/aonida/src/sdk/typegen.ts"
       ],
-      "@aonida/cms/storage": [
-        "./packages/cms/src/storage.ts"
+      "aonida/storage": [
+        "./packages/aonida/src/storage.ts"
       ],
-      "@aonida/cms/storage/local": [
-        "./packages/cms/src/storage/local.ts"
+      "aonida/storage/local": [
+        "./packages/aonida/src/storage/local.ts"
       ],
-      "@aonida/cms/ui": [
-        "./packages/cms/src/ui.ts"
+      "aonida/ui": [
+        "./packages/aonida/src/ui.ts"
       ],
-      "@aonida/cms/ui/table": [
-        "./packages/cms/src/ui-table.ts"
+      "aonida/ui/table": [
+        "./packages/aonida/src/ui-table.ts"
       ],
-      "@aonida/cms/ui/react": [
-        "./packages/cms/src/ui/react.ts"
+      "aonida/ui/react": [
+        "./packages/aonida/src/ui/react.ts"
       ],
-      "@aonida/cms/management-contracts": [
-        "./packages/cms/src/management-contracts.ts"
+      "aonida/management-contracts": [
+        "./packages/aonida/src/management-contracts.ts"
       ],
-      "@aonida/cms/browser": [
-        "./packages/cms/src/browser.ts"
+      "aonida/browser": [
+        "./packages/aonida/src/browser.ts"
       ],
-      "@aonida/cms/media/image-processing": [
-        "./packages/cms/src/media/image-processing.ts"
+      "aonida/media/image-processing": [
+        "./packages/aonida/src/media/image-processing.ts"
       ],
       "@aonida/dashboard": [
         "./packages/dashboard/src/index.ts"
@@ -168,9 +165,6 @@
       "@aonida/runtime/sdk/typegen": [
         "./packages/runtime/src/sdk/typegen.ts"
       ],
-      "@aonida/runtime/storage": [
-        "./packages/runtime/src/storage/index.ts"
-      ],
       "@aonida/runtime/ui": [
         "./packages/runtime/src/ui/index.ts"
       ],
@@ -192,14 +186,17 @@
       "@aonida/jobs-bullmq": [
         "./packages/providers/jobs/bullmq/src/index.ts"
       ],
-      "@aonida/cms/dashboard": [
-        "./packages/cms/src/dashboard.ts"
+      "aonida/dashboard": [
+        "./packages/aonida/src/dashboard.ts"
       ],
-      "@aonida/cms/mcp": [
-        "./packages/cms/src/mcp.ts"
+      "aonida/mcp": [
+        "./packages/aonida/src/mcp.ts"
       ],
-      "@aonida/cms/migrations": [
-        "./packages/cms/src/migrations.ts"
+      "aonida/migrations": [
+        "./packages/aonida/src/migrations.ts"
+      ],
+      "aonida/email/smtp": [
+        "./packages/providers/email/smtp/src/index.ts"
       ]
     }
   }

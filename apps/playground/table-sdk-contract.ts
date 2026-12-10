@@ -1,7 +1,7 @@
 import { createClient } from '@aonida/sdk'
-import { table } from '@aonida/cms'
-import type { Module } from '@aonida/cms'
-import { StructuredTable } from '@aonida/cms/ui/table'
+import { table } from 'aonida'
+import type { Module } from 'aonida'
+import { StructuredTable } from 'aonida/ui/table'
 import type { ContentSchema } from './.generated/cms.generated.js'
 
 const client = createClient<ContentSchema>({ url: 'https://cms.example.test' })
