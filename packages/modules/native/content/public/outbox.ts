@@ -173,3 +173,37 @@ export async function enqueuePublicMediaChange(db: DatabaseTransaction, model: s
     type: 'tbd.cms.content.changed.v1', time: new Date().toISOString(), subject: `${model}/${id}`,
     data: { model, id, locale: null, change, before, after } }])
 }
+
+/** A count that stops at a bound so inspecting a large queue stays cheap. */
+export interface BoundedCount { readonly count: number; readonly capped: boolean }
+
+export interface OutboxStatus {
+  readonly pending: BoundedCount
+  /** Pending deliveries whose lease is currently held by a processor. */
+  readonly claimed: BoundedCount
+  readonly accepted: BoundedCount
+  readonly skipped: BoundedCount
+  readonly rejected: BoundedCount
+  readonly exhausted: BoundedCount
+  /** Age of the oldest pending delivery that is already due, or null when none is due. */
+  readonly oldestDueSeconds: number | null
+}
+
+export interface OutboxFailure {
+  readonly eventId: string
+  readonly target: string
+  readonly status: 'rejected' | 'exhausted'
+  readonly attempts: number
+  readonly eventType: string | null
+  readonly subject: string | null
+  readonly lastOutcome: string | null
+  readonly lastErrorCode: string | null
+  readonly lastHttpStatus: number | null
+  readonly finishedAt: string | null
+}
+
+export interface OutboxFailurePage { readonly failures: readonly OutboxFailure[]; readonly page: number; readonly limit: number; readonly hasMore: boolean }
+
+export type OutboxRetryResult =
+  | { readonly retried: true }
+  | { readonly retried: false; readonly reason: 'not-found' | 'not-terminal' | 'active' }

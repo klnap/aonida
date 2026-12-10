@@ -1,0 +1,49 @@
+import type { JsonValue } from '../../../runtime/src/types.js'
+import type { JobRecurrence } from './jobs.js'
+
+export interface StoredJobExecution {
+  readonly id: string
+  readonly name: string
+  readonly input: JsonValue
+  readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  readonly scheduledAt: string
+  readonly startedAt?: string
+  readonly completedAt?: string
+  readonly attempts: number
+  readonly attemptsInBudget: number
+  readonly maxAttempts: number
+  readonly progress?: JsonValue
+  readonly result?: JsonValue
+  readonly error?: { readonly code: string; readonly message: string }
+  readonly actorType?: 'user' | 'system'
+  readonly actorId?: string
+}
+
+export interface StoredJobAttempt {
+  readonly attempt: number
+  readonly startedAt: string
+  readonly finishedAt?: string
+  readonly status: 'running' | 'succeeded' | 'retrying' | 'failed' | 'cancelled' | 'lease_lost'
+  readonly error?: { readonly code: string; readonly message: string }
+}
+
+export interface JobsDatabaseOperations {
+  enqueue(input: { id: string; name: string; input: JsonValue; scheduledAt: string; maxAttempts: number; idempotencyKey?: string; actorType?: 'user' | 'system'; actorId?: string }): Promise<StoredJobExecution>
+  get(id: string): Promise<StoredJobExecution | null>
+  attempts(id: string): Promise<readonly StoredJobAttempt[]>
+  list(input: { limit: number; before?: string; status?: StoredJobExecution['status'] }): Promise<readonly StoredJobExecution[]>
+  requestCancel(id: string): Promise<boolean>
+  retry(id: string): Promise<StoredJobExecution | null>
+  claim(input: { owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>
+  heartbeat(input: { id: string; owner: string; leaseMs: number }): Promise<{ readonly owned: boolean; readonly cancelRequested: boolean }>
+  progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
+  complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>
+  fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string; result?: JsonValue }): Promise<boolean>
+  createSchedule(input: { id: string; name: string; input: JsonValue; recurrence: JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number; nextRunAt: string }): Promise<{ id: string; nextRunAt: string }>
+  setScheduleActive(id: string, active: boolean): Promise<boolean>
+  updateSchedule(id: string, input: { input?: JsonValue; recurrence?: JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>
+  cancelSchedule(id: string): Promise<boolean>
+  listSchedules(): Promise<readonly { id: string; name: string; recurrence: JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
+  processSchedules(input: { now: string; limit: number; nextRun(schedule: { recurrence: JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
+  pruneExecutions(input: { before: string; limit: number }): Promise<number>
+}

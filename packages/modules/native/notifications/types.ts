@@ -85,3 +85,21 @@ export interface NotificationQuery {
   readonly cursor?: string
   readonly limit?: number
 }
+
+/** Recipient-scoped persistence. Implementations must include recipient identity in every read and mutation predicate. */
+export interface NotificationStorage {
+  create(input: StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
+  list(input: NotificationQuery): Promise<NotificationPage>
+  linkedResources(input: {
+    readonly recipientId: string
+    readonly after?: NotificationResource
+    readonly ids?: readonly string[]
+    readonly unread?: boolean
+    readonly limit: number
+  }): Promise<readonly NotificationResource[]>
+  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly visibleResources?: readonly NotificationResource[] }): Promise<number>
+  markAllRead(recipientId: string, visibleResources?: readonly NotificationResource[]): Promise<number>
+  preferences(recipientId: string): Promise<readonly NotificationPreference[]>
+  savePreferences(recipientId: string, preferences: readonly NotificationPreference[]): Promise<void>
+  prune(cutoff: string, limit: number): Promise<number>
+}

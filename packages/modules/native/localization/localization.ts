@@ -1,7 +1,8 @@
 import { OperationError } from '../../../runtime/src/errors.js'
 import { hasFlag } from 'country-flag-icons'
 import type { CompiledModel } from '../../../runtime/src/schema.js'
-import type { ContentLocale, DatabaseAdapter, DatabaseTransaction, ModelLocalePolicy, ProjectLocalizationState } from '../../../runtime/src/database/types.js'
+import type { DatabaseAdapter, DatabaseTransaction } from '../../../runtime/src/database/types.js'
+import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './persistence.js'
 
 const rightToLeftLanguages = new Set(['ar', 'arc', 'dv', 'fa', 'he', 'ku', 'ps', 'sd', 'ug', 'ur', 'yi'])
 const rightToLeftScripts = new Set(['Adlm', 'Arab', 'Hebr', 'Nkoo', 'Rohg', 'Syrc', 'Thaa'])

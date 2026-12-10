@@ -1,5 +1,5 @@
 import { OperationError } from '../../../runtime/src/errors.js'
-import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from '../../../runtime/src/database/types.js'
+import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from './persistence.js'
 import type { RedirectPathOptions, RedirectsConfiguration } from '../../../runtime/src/types.js'
 
 export const MAX_REDIRECT_CHAIN_HOPS = 1000

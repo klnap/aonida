@@ -1,7 +1,7 @@
 import { OperationError } from '../../../runtime/src/errors.js'
 import type { CompiledField, CompiledModel } from '../../../runtime/src/schema.js'
 import type { JsonValue } from '../../../runtime/src/types.js'
-import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from '../../../runtime/src/database/types.js'
+import type { DatabasePredicate, DatabasePredicateCondition, DatabaseSort, QueryOperator } from './persistence.js'
 import type { FindInput, Where } from './types.js'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from '../../../runtime/src/exact-number.js'
 

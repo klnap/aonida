@@ -1,7 +1,6 @@
 import { sql } from '../../../../runtime/src/postgres/orm/index.js'
 import type { Executor, SQL } from '../../../../runtime/src/postgres/orm/index.js'
-import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput } from '@aonida/runtime/notifications'
-import type { NotificationStorage } from '@aonida/runtime/database'
+import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput, NotificationStorage } from '../types.js'
 
 type Row = Record<string, unknown>
 const rows = async (db: Executor, query: SQL) => await db.execute(query) as Row[]

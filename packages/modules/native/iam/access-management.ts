@@ -1,4 +1,5 @@
-import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamAssignment, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser, DatabaseAdapter } from '../../../runtime/src/database/types.js'
+import type { DatabaseAdapter } from '../../../runtime/src/database/types.js'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleRecord, AccessRoleTeamListQuery, AccessTeamListQuery, AccessTeamMemberListQuery, AccessTeamRecord, AccessTeamMembershipResult, AccessTeamMember, AccessTeamRoleChangeResult, AccessUserTeamAssignment, AccessUserTeamListQuery, AccessUserListQuery, AccessUserRecord, AccessUserState, ActiveAccessUser } from './persistence.js'
 import type { JsonValue } from '../../../runtime/src/types.js'
 import { OperationError } from '../../../runtime/src/errors.js'
 import type { PermissionRegistry } from './permissions.js'

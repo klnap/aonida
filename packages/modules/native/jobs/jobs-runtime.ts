@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseAdapter, StoredJobExecution } from '../../../runtime/src/database/types.js'
+import type { DatabaseAdapter } from '../../../runtime/src/database/types.js'
+import type { StoredJobExecution } from './persistence.js'
 import { JobError } from './jobs.js'
 import type { JobDefinition, JobExecution, JobProgress, JobRecurrence, JobsAPI } from './jobs.js'
 import type { JobTransactionAPI } from './jobs.js'

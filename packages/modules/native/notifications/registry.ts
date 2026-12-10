@@ -1,5 +1,6 @@
 import { OperationError } from '../../../runtime/src/errors.js'
-import type { DatabaseTransaction, NotificationStorage } from '../../../runtime/src/database/types.js'
+import type { DatabaseTransaction } from '../../../runtime/src/database/types.js'
+import type { NotificationStorage } from './types.js'
 import type { NotificationDefinition, NotificationSendInput, NotificationResource, StoredNotificationInput, NotificationTypeInfo } from './types.js'
 
 const namePattern = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,5}$/

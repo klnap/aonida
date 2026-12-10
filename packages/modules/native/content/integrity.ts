@@ -1,6 +1,7 @@
 import { OperationError } from '../../../runtime/src/errors.js'
 import type { FieldIssue } from '../../../runtime/src/errors.js'
-import type { DatabaseOperations, DocumentReference, LifecycleDocumentSnapshot } from '../../../runtime/src/database/types.js'
+import type { DatabaseOperations } from '../../../runtime/src/database/types.js'
+import type { DocumentReference, LifecycleDocumentSnapshot } from './persistence.js'
 import type { CompiledModel, CompiledSchema } from '../../../runtime/src/schema.js'
 import type { JsonValue } from '../../../runtime/src/types.js'
 import { overlayFields } from './localization.js'

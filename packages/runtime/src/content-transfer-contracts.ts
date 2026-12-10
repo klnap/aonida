@@ -6,7 +6,7 @@ import type { OperationMessage } from './errors.js'
 import type { RichTextFeatureRegistry } from '../../modules/native/content/rich-text/features.js'
 import type { JobDefinition, JobExecution, JobsAPI } from '../../modules/native/jobs/jobs.js'
 import type { StorageAdapter } from './storage/types.js'
-import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from './database/transfer-artifacts.js'
+import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from '../../modules/native/transfer/persistence.js'
 
 /** Versioned, database-independent interchange envelope. Values remain JSON values; precise numbers stay strings. */
 export interface ContentTransferDocument {

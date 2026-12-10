@@ -2,7 +2,8 @@ import { sql } from '../../../../runtime/src/postgres/orm/index.js'
 import type { Executor, SQL } from '../../../../runtime/src/postgres/orm/index.js'
 import { commentAnchorKey } from '../comments/types.js'
 import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from '../comments/types.js'
-import type { CommentStorage, DocumentReference } from '@aonida/runtime/database'
+import type { CommentStorage } from '../comments/storage.js'
+import type { DocumentReference } from '../../content/persistence.js'
 
 type Row = Record<string, unknown>
 

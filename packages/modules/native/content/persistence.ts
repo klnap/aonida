@@ -1,0 +1,189 @@
+import type { JsonValue } from '../../../runtime/src/types.js'
+import type { TranslationFilter } from './types.js'
+
+export type DatabaseValue = JsonValue
+export type DocumentData = Readonly<Record<string, DatabaseValue>>
+
+export interface DocumentReference {
+  readonly model: string
+  readonly id: string
+}
+
+export interface LocalizedDocumentReference extends DocumentReference {
+  readonly locale: string
+}
+
+export interface StoredDocument extends DocumentReference {
+  readonly data: DocumentData
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version?: number
+  readonly publishedAt?: string
+}
+
+export interface StoredLocalizedDocument extends LocalizedDocumentReference {
+  readonly parentId: string
+  readonly data: DocumentData
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly version?: number
+  readonly publishedAt?: string
+}
+
+export type QueryOperator = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'notIn' | 'contains' | 'notContains' | 'startsWith' | 'endsWith' | 'containsInsensitive' | 'isNull'
+export interface DatabasePredicateCondition {
+  readonly kind: 'condition'
+  readonly path: readonly string[]
+  readonly localized: boolean
+  readonly operator: QueryOperator
+  readonly value?: DatabaseValue | readonly DatabaseValue[]
+}
+export interface DatabasePredicateGroup {
+  readonly kind: 'and' | 'or'
+  readonly predicates: readonly DatabasePredicate[]
+}
+export type DatabasePredicate = DatabasePredicateCondition | DatabasePredicateGroup
+
+export interface DatabaseSort {
+  readonly path: readonly string[]
+  readonly localized: boolean
+  readonly direction: 'asc' | 'desc'
+}
+
+export interface StoredDocumentResult {
+  readonly document: StoredDocument
+  readonly localeDocument?: StoredLocalizedDocument
+}
+
+export interface DatabaseFindResult {
+  readonly records: readonly StoredDocumentResult[]
+  readonly totalDocs: number
+}
+
+export interface StoredTranslationCount {
+  readonly id: string
+  readonly count: number
+}
+
+export interface StoredTranslationDetails {
+  readonly id: string
+  readonly locales: readonly { readonly locale: string; readonly localeId: string }[]
+}
+
+export interface LifecycleLocaleSnapshot {
+  readonly locale: string
+  readonly working?: StoredLocalizedDocument
+  readonly published?: StoredLocalizedDocument
+}
+
+export interface LifecycleDocumentSnapshot {
+  readonly trashed?: boolean
+  readonly id: string
+  readonly working?: StoredDocument
+  readonly published?: StoredDocument
+  readonly locales: readonly LifecycleLocaleSnapshot[]
+}
+
+export interface StoredTrashEntry extends DocumentReference {
+  readonly trashedAt: string
+  readonly actorId?: string
+}
+
+export interface DatabaseContentIntegrity {
+  lock(input: DocumentReference, exclusive: boolean): Promise<void>
+  pageIds(input: { readonly model: string; readonly after?: string; readonly limit: number; readonly includeTrash?: boolean }): Promise<readonly string[]>
+  listTrash(input: { readonly model?: string; readonly id?: string; readonly query?: string; readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<{ readonly entries: readonly StoredTrashEntry[]; readonly total: number }>
+  markTrash(input: StoredTrashEntry): Promise<void>
+  clearTrash(input: DocumentReference): Promise<void>
+  readTrashed(input: DocumentReference): Promise<LifecycleDocumentSnapshot | null>
+  readonly permanentDeletion?: {
+    wasDeleted(input: DocumentReference): Promise<boolean>
+    ownedHistory(input: DocumentReference): Promise<{ revisions: number; checkpoints: number; comments: number; threads: number }>
+    revisionPage(input: { model: string; excludeDocument?: string; after?: string; limit: number }): Promise<readonly RevisionRecord[]>
+    removeEditorialData(input: DocumentReference): Promise<void>
+  }
+}
+
+export interface DocumentDatabaseOperations {
+  readonly integrity?: DatabaseContentIntegrity
+  createDocument(input: { readonly model: string; readonly id: string; readonly data: DocumentData }): Promise<DocumentReference>
+  getDocument(input: DocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocument | null>
+  /** Lock the logical record for policy-checked mutations in the active transaction. */
+  lockDocument?(input: DocumentReference): Promise<void>
+  updateDocument(input: DocumentReference & { readonly data: DocumentData }): Promise<StoredDocument>
+  createLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly id: string; readonly locale: string; readonly data: DocumentData }): Promise<StoredLocalizedDocument>
+  getLocalizedDocument(input: LocalizedDocumentReference): Promise<StoredLocalizedDocument | null>
+  updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData }): Promise<StoredLocalizedDocument>
+  getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
+  findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
+  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
+  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<StoredTranslationDetails>
+  getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean }): Promise<readonly LifecycleDocumentSnapshot[]>
+  deleteDocument(input: DocumentReference): Promise<boolean>
+  deleteLocalizedDocument(input: { readonly model: string; readonly parentId: string; readonly locale: string }): Promise<boolean>
+  lockLifecycleDocument(input: DocumentReference): Promise<number>
+  advanceLifecycleVersion(input: DocumentReference & { readonly expectedVersion: number }): Promise<number>
+  writePublishedState(input: { readonly model: string; readonly id: string; readonly shared: DocumentData; readonly locale?: string; readonly localeId?: string; readonly localized?: DocumentData; readonly includeShared: boolean; readonly publishedAt: string }): Promise<void>
+  deletePublishedLocale(input: { readonly model: string; readonly id: string; readonly locale?: string }): Promise<boolean>
+  listPublishedLocales(input: DocumentReference): Promise<readonly string[]>
+  insertRevision(input: { readonly id: string; readonly model: string; readonly documentId: string; readonly scope: 'document' | 'shared' | 'locale'; readonly locale?: string; readonly operation: string; readonly version: number; readonly snapshot: DocumentData; readonly createdAt: string; readonly operationId?: string }): Promise<void>
+  listRevisions(input: DocumentReference & { readonly locale?: string; readonly scope?: 'document' | 'shared' | 'locale'; readonly operationId?: string; readonly includeSnapshot?: boolean; readonly limit: number; readonly offset: number }): Promise<{ readonly docs: readonly (Omit<RevisionRecord, 'snapshot'> & { readonly snapshot?: DocumentData })[]; readonly totalDocs: number }>
+  getRevision(input: DocumentReference & { readonly revisionId: string }): Promise<RevisionRecord | null>
+  deleteRevisions(input: DocumentReference): Promise<void>
+  insertOperationRecord(record: StoredOperationRecord): Promise<void>
+  listOperationRecords(input: OperationRecordQuery): Promise<{ readonly docs: readonly StoredOperationRecord[]; readonly totalDocs: number }>
+  getOperationRecord(input: { readonly id: string; readonly resourceType: string; readonly resourceModel?: string; readonly resourceId: string }): Promise<StoredOperationRecord | null>
+}
+
+export interface RevisionRecord {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'document' | 'shared' | 'locale'
+  readonly locale?: string
+  readonly operation: string
+  readonly operationId?: string
+  readonly version: number
+  readonly snapshot: DocumentData
+  readonly createdAt: string
+}
+
+export interface StoredOperationRecord {
+  readonly id: string
+  readonly operationId: string
+  readonly correlationId?: string
+  readonly action: string
+  readonly actorType: 'user' | 'system' | 'integration' | 'unknown'
+  readonly actorId?: string | null
+  readonly source: 'studio' | 'local-api' | 'system'
+  readonly resourceType: string
+  readonly resourceModel?: string
+  readonly resourceId: string
+  readonly locale?: string
+  readonly scope?: 'shared' | 'localized' | 'document'
+  readonly versionBefore?: number
+  readonly versionAfter?: number
+  readonly changedFields: readonly string[]
+  readonly changes: readonly JsonValue[]
+  readonly revisionReferences: readonly string[]
+  readonly createdAt: string
+}
+
+export interface OperationRecordQuery {
+  readonly operationIds?: readonly string[]
+  readonly latestForResourceIds?: readonly string[]
+  readonly operationId?: string
+  readonly resourceType?: string
+  readonly resourceModel?: string
+  readonly resourceId?: string
+  readonly locale?: string
+  readonly shared?: boolean
+  readonly action?: string
+  readonly changedField?: string
+  readonly fieldIdentity?: readonly string[]
+  readonly from?: string
+  readonly to?: string
+  readonly limit: number
+  readonly offset: number
+}

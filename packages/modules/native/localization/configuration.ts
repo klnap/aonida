@@ -5,7 +5,8 @@ import {
   projectTransactions, sameLocale, sameModelLocalePolicy,
 } from './localization.js'
 import type { CompiledModel } from '../../../runtime/src/schema.js'
-import type { ContentLocale, DatabaseAdapter, DatabaseTransaction, ModelLocalePolicy, ProjectLocalizationState } from '../../../runtime/src/database/types.js'
+import type { DatabaseAdapter, DatabaseTransaction } from '../../../runtime/src/database/types.js'
+import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './persistence.js'
 
 /** Portable runtime configuration. Only explicitly present values are managed; omission never deletes or resets. */
 export interface CmsConfiguration {
