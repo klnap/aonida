@@ -10,7 +10,7 @@ Install `aonida` for the integrated framework, Dashboard, SDK entry points, and 
 - Install the headless client independently as `@aonida/sdk`. It must not depend on the CMS runtime, Dashboard, CLI or PostgreSQL infrastructure. The Dashboard extension entry is configured by `dashboard.entry` and returns a typed `DashboardConfig` from `aonida/dashboard`.
 - Preserve the frozen Medusa reference as historical comparison material. Do not claim that the Layout Composer UI or the full Base UI migration is complete without verified implementation evidence.
 
-- Use Bun and the single root Bun workspace; do not add another package manager or task orchestrator.
+- Use the single Bun workspace for dependency management and local execution. Vite Task coordinates the maintainer build graph. Keep stateful tasks uncached.
 - Use declared public exports for consumer code. The framework tarball includes compiled workspace implementations, declarations, Dashboard assets, and version-matched documentation.
 - Consumer apps and optional modules must import CMS contracts through `aonida`; do not reach into `packages/runtime/src`.
 - Keep application composition explicit and instance-local. Runtime remains independent of HTTP frameworks and native modules. PostgreSQL is the supported persistence foundation; do not add another database provider.

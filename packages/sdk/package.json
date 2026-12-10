@@ -16,7 +16,11 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
-    "test": "bun test test"
+    "build": "vp pack",
+    "test": "bun test test",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "vite-plus": "1.10.0"
   }
 }

@@ -1,4 +1,4 @@
-/// <reference types="vite/client" />
+/// <reference types="vite-plus/client" />
 
 import { Icon } from './ui/icon.js'
 import { icons } from './icons.js'

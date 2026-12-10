@@ -198,6 +198,10 @@ The Bun workspace contains framework packages in `packages/`, the reference cons
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.
 
+Run `bun install --frozen-lockfile` and `bun run build` from the workspace root. The project-local Vite+ CLI schedules independent builds through the graph in `vite.config.ts`. SDK builds use `vp pack`. The maintained Dashboard stylesheet build uses Vite+. Installed projects use the framework's Vite-based Dashboard commands and have no `vp` dependency.
+
+Run `bun run check:tooling` for Vite+ formatting and type-aware lint checks on maintained build configuration. This deterministic check uses the local task cache. Builds that replace output trees and stateful commands run without caching. TypeScript still emits declarations and checks the framework's file-level module boundaries. Bun runs existing Bun-specific suites. The Cloudflare provider keeps Vitest with its Workers plugin. Dependency Cruiser, Graphify, and the Next.js website keep their existing responsibilities.
+
 ## Dashboard styles and compatibility
 
 The default starter keeps server environment validation in `src/env.server.ts` with T3 Env Core and Zod. Dashboard code can access explicitly public `PUBLIC_*` environment values. The browser build rejects imports from server-only files and framework server entry points.

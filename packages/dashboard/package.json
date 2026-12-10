@@ -76,8 +76,8 @@
     "react-dom": "19.3.1",
     "react-hook-form": "7.92.0",
     "tailwindcss": "4.3.5",
-    "vite": "8.4.1",
-    "@aonida/runtime": "workspace:*"
+    "@aonida/runtime": "workspace:*",
+    "vite-plus": "1.10.0"
   },
   "scripts": {
     "build": "rm -rf dist && bun run generate-icon-catalog && tsc -p tsconfig.json && bun run build:styles",
