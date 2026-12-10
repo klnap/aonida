@@ -1,5 +1,6 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { describe, expect, test } from 'bun:test'
-import { contentTransferModule, createRuntime } from '@aonida/backend'
+import { contentTransferModule } from '@aonida/backend'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
 import { postgresAccessControl } from '../src/access-control.js'

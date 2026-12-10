@@ -1,4 +1,4 @@
-import { createRuntime } from '@aonida/cms'
+import { createRuntime } from '@aonida/cms/internal'
 import { backfillPostgresSearch, preparePostgresSearch } from '@aonida/database-postgres'
 import { config } from '../config.js'
 import { playgroundDatabaseUrl } from '../local-postgres.js'

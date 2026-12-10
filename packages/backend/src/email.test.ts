@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { consoleEmailAdapter, createEmailService } from './email.js'
-import { createRuntime } from './index.js'
+import { createRuntime } from './internal-runtime.js'
 import type { LogEntry } from './logging.js'
 
 describe('native Email Service', () => {

@@ -134,7 +134,7 @@ admin: {
 }
 ```
 
-Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Trusted application scripts can open the same PostgreSQL runtime with `createApplicationRuntime(config)` and close it in a `finally` block.
+Application storage and translation adapters implement the exported `StorageAdapter` and `TranslationAdapter` contracts. Consumer code composes an `Application` with `createApplication(config)` and performs document work through `app.execute(operation, input, { principal })`. Low-level Runtime creation is reserved for framework internals and trusted repository tooling.
 
 In **Settings → Localization**, pick a language preset or enter a custom BCP 47 code. aonida suggests a display name and a local Circle Flag. Administrators can change or clear the flag independently of the content locale. The workspace locale and publication perspective are separate controls.
 

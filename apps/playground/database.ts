@@ -1,4 +1,4 @@
-import { createRuntime } from '@aonida/cms'
+import { createRuntime } from '@aonida/cms/internal'
 import { postgres } from '@aonida/database-postgres'
 import type { Config } from '@aonida/cms'
 import { config } from './config.js'

@@ -1,6 +1,7 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { createRuntime, defineJob } from '@aonida/backend'
+import { defineJob } from '@aonida/backend'
 import type { JobRecurrence } from '@aonida/backend'
 import { CronExpressionParser } from 'cron-parser'
 import { postgres } from '../src/index.js'

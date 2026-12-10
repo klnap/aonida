@@ -1,5 +1,6 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { expect, test } from 'bun:test'
-import { createRuntime, createTableRowId, deterministicTranslationProvider, table } from '@aonida/backend'
+import { createTableRowId, deterministicTranslationProvider, table } from '@aonida/backend'
 import type { OperationContext, TranslationProvider } from '@aonida/backend'
 import { createAdminAPI } from '../../http/src/admin-api.js'
 import type { AdminAuthentication } from '../src/authentication.js'

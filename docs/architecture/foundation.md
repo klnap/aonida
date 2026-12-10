@@ -25,7 +25,7 @@ Personal layout preferences take precedence over project defaults and developer 
 ### Foundation and module system
 
 - `@aonida/cms` is the ESM consumer facade. PostgreSQL, Dashboard, backend, HTTP, CLI, MCP and SDK responsibilities have explicit package boundaries. Consumers use declared package exports; the facade supplies the default runtime composition.
-- `createRuntime` creates isolated registries and compiles one database-neutral `CompiledSchema`. Module dependencies are ordered deterministically; modules can register models, field types, blocks, and model field extensions.
+- The internal Runtime factory creates isolated registries and compiles one `CompiledSchema`. Module dependencies are ordered deterministically; modules can register models, field types, blocks, and model field extensions.
 - Input definitions are copied. Collections and singletons use the same model registry and persistence engine.
 
 ### Model, field, and logical schema engine
@@ -96,7 +96,7 @@ const updated = await runtime.project.setModelLocalePolicy(
 
 ### Operations Engine and Local API
 
-- `createRuntime` exposes `runtime.api`, which routes all document operations through one Operations Engine and the configured database-neutral adapter contract. The API does not expose ORM or Kysely clients, EntityManagers, tables, or physical rows.
+- The internal Runtime exposes `runtime.api` to trusted framework code. Consumer applications use managed, principal-authorized Context services; the public CMS facade does not export the raw Runtime factory.
 - Public operations: `create`, `createLocale`, `find`, `findOne`, `findById`, `update`, `delete`, `deleteLocale`, `count`, singleton `get`, and callback `transaction`.
 - Public documents use `id` for the stable parent TypeID, `localeId` for a localized record TypeID (omitted for `localization: 'none'`), and `locale` for the exact returned language (also omitted for non-localized models). `createdAt` is the parent creation time. `updatedAt` is the later of parent and selected locale update times, so shared-field changes are visible in every locale's timestamp. A locale-only edit changes only that locale's effective `updatedAt`.
 - Localized reads require an exact locale row and do not fall back. Omitted locale uses the persisted default; unknown explicit locales are rejected. `none` models reject an explicit locale. Creating another locale never copies data or defaults from existing locales and does not change parent ID. `deleteLocale` removes only that row; the parent may remain with no locales. `delete` moves eligible content to Trash. `purgeTrash` removes the trashed logical document and all locale rows. `findById` and `findOne` return `null` when not found.
@@ -559,7 +559,7 @@ Acceptance should exercise English with no settings, partial overrides including
 
 Name implementation identifiers for their responsibilities. Package and module boundaries provide context. The Local API and its transaction coordinator live in `packages/backend/src/operations/local-api.ts`. The media API implementation lives in `packages/backend/src/media/api.ts`. Internal Dashboard files name the editorial components and collection surface they provide. Keep the existing package and workspace names, repository identity, supported public subpaths, and HTTP and Dashboard routes.
 
-The core entrypoint exposes `createRuntime`, `Runtime`, and `OperationError`. The deprecated `createCMS`, `CMS`, and `CMSError` exports preserve consumer compatibility. Existing error consumers still observe the original instance name and constructor identity, error codes, and structured field details.
+The public CMS entrypoint exposes managed Application composition, domain declarations and `OperationError`; it does not export the raw Runtime factories. The `Runtime` and deprecated `CMS` types remain available for inspecting framework internals, but no public CMS factory returns one. Existing error consumers still observe the original instance name and constructor identity, error codes, and structured field details.
 
 Use `apps/playground/config.ts` for local configuration. `apps/playground/aonida.config.ts` is the primary entry point and imports the sample models from `config.ts`. `DASHBOARD_LOCAL_MUTATIONS` is the canonical local server flag. `TBD_CMS_LOCAL_MUTATIONS` remains a compatibility input, and startup rejects disagreements. Regression scripts use `AONIDA_DASHBOARD_*` for their isolated fixture configuration. The dedicated local database, role, container, volume, and Docker ownership label retain their names. The PostgreSQL content-integrity lock namespace stays byte-for-byte compatible so concurrently deployed versions acquire the same locks.
 

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { createRuntime, defineNotification } from '../../packages/backend/src/index.js'
+import { defineNotification } from '../../packages/backend/src/index.js'
+import { createRuntime } from '../../packages/backend/src/internal-runtime.js'
 import type { NotificationPage, NotificationResource } from '../../packages/backend/src/index.js'
 import { createAdminAPI } from '../../packages/http/src/admin-api.js'
 import type { AdminAuthentication } from '../../packages/database-postgres/src/authentication.js'

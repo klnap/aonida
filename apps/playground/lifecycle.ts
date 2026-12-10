@@ -1,4 +1,5 @@
-import { createCMS, createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@aonida/cms'
+import { createCMS } from '@aonida/cms/internal'
+import { createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'
 import { validateRichText } from '@aonida/cms/rich-text'
 import { renameExampleRecord } from '@aonida/example-module'

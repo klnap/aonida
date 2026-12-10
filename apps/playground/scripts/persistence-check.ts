@@ -1,5 +1,6 @@
+import { createCMS, createRuntime } from '@aonida/cms/internal'
 import { SQL } from 'bun'
-import { createCMS, createRuntime, createTableColumnId, localStorage, OperationError } from '@aonida/cms'
+import { createTableColumnId, localStorage, OperationError } from '@aonida/cms'
 import { diffContent, equalContent as equalValue } from '@aonida/cms/browser'
 import type { JsonValue } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'

@@ -1,5 +1,6 @@
+import { createCMS } from '@aonida/cms/internal'
 import assert from 'node:assert/strict'
-import { createCMS } from '@aonida/cms'
+
 import type { StorageObjectBody, StorageObjectMetadata, StorageProvider } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'

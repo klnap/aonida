@@ -1,4 +1,4 @@
-import { createRuntime } from '@aonida/cms'
+import { createRuntime } from '@aonida/cms/internal'
 import { compilePostgresSchema, createMigration, postgres } from '@aonida/database-postgres'
 import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'

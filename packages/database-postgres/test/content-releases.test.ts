@@ -1,6 +1,7 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { createDocumentId, createRuntime } from '@aonida/backend'
+import { createDocumentId } from '@aonida/backend'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'

@@ -1,3 +1,4 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { describe, expect, test } from 'bun:test'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
@@ -15,7 +16,7 @@ describe('PostgreSQL private transfer artifacts', () => {
       await sql`INSERT INTO cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, actor_type, actor_id)
         VALUES (${jobId}::uuid, 'content.transfer', '{}'::jsonb, 'succeeded', now(), 1, 'user', ${ownerId})`
       const database = postgres({ url })
-      const runtime = await import('@aonida/backend').then(({ createRuntime }) => createRuntime({ models: [], database }))
+      const runtime = await import('@aonida/backend/internal').then(({ createRuntime }) => createRuntime({ models: [], database }))
       const artifact = {
         id: crypto.randomUUID(), jobId, ownerId, storageId: 'private-store', storageKey: crypto.randomUUID(),
         purpose: 'output' as const, filename: 'export.json', contentType: 'application/json', size: 12,

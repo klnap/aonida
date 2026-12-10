@@ -7,8 +7,12 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "types": "./dist/public.d.ts",
+      "import": "./dist/public.js"
+    },
+    "./internal": {
+      "types": "./dist/internal-runtime.d.ts",
+      "import": "./dist/internal-runtime.js"
     },
     "./database": {
       "types": "./dist/database/index.d.ts",

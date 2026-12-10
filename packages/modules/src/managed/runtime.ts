@@ -1,4 +1,5 @@
-import { createRuntime, jsonLogger } from '@aonida/backend'
+import { jsonLogger } from '@aonida/backend'
+import { createRuntime } from '@aonida/backend/internal'
 import { postgres } from '@aonida/database-postgres'
 import { migrationOptions } from './config.js'
 import type { ApplicationConfig } from './config.js'

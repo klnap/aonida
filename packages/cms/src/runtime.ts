@@ -1,1 +1,1 @@
-export { createApplicationRuntime } from '@aonida/modules/managed'
+export { createApplicationRuntime } from '@aonida/modules/managed/internal'

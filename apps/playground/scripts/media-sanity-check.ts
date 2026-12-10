@@ -1,9 +1,10 @@
+import { createCMS } from '@aonida/cms/internal'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { createCMS } from '@aonida/cms'
+
 import { createServerMediaProcessor } from '@aonida/cms/media/server-processing'
 import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
 import { postgres } from '@aonida/database-postgres'

@@ -1,6 +1,7 @@
+import { createRuntime } from '@aonida/cms/internal'
 import { createHash } from 'node:crypto'
 import { SQL } from 'bun'
-import { createRuntime } from '@aonida/cms'
+
 import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, Runtime } from '@aonida/cms'
 import { postgres } from '@aonida/database-postgres'
 import { config } from '../config.js'

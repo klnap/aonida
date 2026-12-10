@@ -1,6 +1,7 @@
+import { createCMS } from '@aonida/cms/internal'
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
-import { createCMS, createTableColumnId, localStorage } from '@aonida/cms'
+import { createTableColumnId, localStorage } from '@aonida/cms'
 import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import { postgres } from '@aonida/database-postgres'
 import { createAdminAPI } from '@aonida/http'

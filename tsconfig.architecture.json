@@ -6,11 +6,14 @@
       "@aonida/cms": [
         "./packages/cms/src/index.ts"
       ],
+      "@aonida/cms/internal": [
+        "./packages/cms/src/internal.ts"
+      ],
       "@aonida/modules/managed": [
         "./packages/modules/src/managed/index.ts"
       ],
       "@aonida/modules/managed/internal": [
-        "./packages/modules/src/managed/resources.ts"
+        "./packages/modules/src/managed/internal.ts"
       ],
       "@aonida/cms/database": [
         "./packages/cms/src/database.ts"
@@ -106,7 +109,10 @@
         "./packages/http/src/index.ts"
       ],
       "@aonida/backend": [
-        "./packages/backend/src/index.ts"
+        "./packages/backend/src/public.ts"
+      ],
+      "@aonida/backend/internal": [
+        "./packages/backend/src/internal-runtime.ts"
       ],
       "@aonida/backend/notifications": [
         "./packages/backend/src/notifications/index.ts"

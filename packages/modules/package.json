@@ -9,8 +9,8 @@
       "import": "./dist/managed/index.js"
     },
     "./managed/internal": {
-      "types": "./dist/managed/resources.d.ts",
-      "import": "./dist/managed/resources.js"
+      "types": "./dist/managed/internal.d.ts",
+      "import": "./dist/managed/internal.js"
     }
   },
   "dependencies": {

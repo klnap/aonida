@@ -1,5 +1,6 @@
+import { createRuntime } from '@aonida/backend/internal'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { createRuntime, defineNotification } from '@aonida/backend'
+import { defineNotification } from '@aonida/backend'
 import { postgres } from '../src/index.js'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
