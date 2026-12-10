@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { SQL } from 'bun'
 import { playgroundPostgres, playgroundPostgresBinding } from '../../../apps/playground/local-postgres.js'
 
@@ -28,15 +29,18 @@ interface JournalEntry { idx: number; version: string; when: number; tag: string
 
 /** A copy of the migration folder that can be truncated or extended without touching the real one. */
 export async function migrationFolder(prefix?: number, withOrm = false): Promise<{ folder: string; entries: JournalEntry[]; dispose(): Promise<void> }> {
-  const folder = await mkdtemp(join(aonidaRepositoryRoot, 'packages/database-postgres/test/.tmp-migrations-'))
+  const folder = await mkdtemp(join(tmpdir(), 'aonida-migrations-'))
   await cp(playgroundMigrations, folder, { recursive: true })
+  const nodeModules = join(folder, 'node_modules')
+  await mkdir(nodeModules)
+  await symlink(resolve(aonidaRepositoryRoot, 'packages/runtime/node_modules/@mikro-orm'), join(nodeModules, '@mikro-orm'), 'dir')
   if (withOrm) {
     // Public migration entrypoints are imported from the copied temporary folder;
     // reproduce the workspace package resolution a real consumer migration receives.
-    const linkPath = join(folder, 'node_modules', '@aonida', 'cms')
-    await mkdir(join(folder, 'node_modules', '@aonida'), { recursive: true })
-    await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), linkPath, 'dir')
-    await symlink(resolve(aonidaRepositoryRoot, 'packages/database-postgres'), join(folder, 'node_modules', '@aonida', 'database-postgres'), 'dir')
+    const packages = join(nodeModules, '@aonida')
+    await mkdir(packages)
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), join(packages, 'cms'), 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/runtime'), join(packages, 'runtime'), 'dir')
   }
   // The frozen history alone; tests add application migrations explicitly.
   if (!withOrm) await rm(join(folder, 'orm'), { recursive: true, force: true })

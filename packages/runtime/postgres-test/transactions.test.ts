@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { EntitySchema, MikroORM } from '@mikro-orm/postgresql'
 import { sql } from 'kysely'
-import { createOrm, databaseOf, sql as tagged } from '../src/orm/index.js'
+import { createOrm, databaseOf, sql as tagged } from '../src/postgres/orm/index.js'
 import { playgroundAdminUrl, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 interface Note { id: string; title: string; body: string }

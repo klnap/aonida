@@ -27,7 +27,6 @@
   },
   "dependencies": {
     "@aonida/runtime": "workspace:*",
-    "@aonida/database-postgres": "workspace:*",
     "@aonida/storage-local": "workspace:*",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",

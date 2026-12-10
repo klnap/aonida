@@ -1,4 +1,5 @@
-import { OperationError, hierarchySegment } from '@aonida/runtime'
+import { OperationError } from '../errors.js'
+import { hierarchySegment } from '../hierarchy.js'
 import type { CompiledModel, HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from '@aonida/runtime/database'
 import type { Executor, SQL } from './orm/index.js'
 import { sql } from './orm/index.js'

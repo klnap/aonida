@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { createOrm, databaseOf } from '../src/orm/index.js'
-import { postgresPublicationSchedules } from '../src/publication-schedules.js'
-import { postgresContentReleases } from '../src/content-releases.js'
-import { migrate } from '../src/migrations.js'
+import { createOrm, databaseOf } from '../src/postgres/orm/index.js'
+import { postgresPublicationSchedules } from '../src/postgres/publication-schedules.js'
+import { postgresContentReleases } from '../src/postgres/content-releases.js'
+import { migrate } from '../src/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL publication schedules', () => {

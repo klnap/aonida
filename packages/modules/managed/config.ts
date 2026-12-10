@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import type { Config, Permission } from '@aonida/runtime'
-import type { PostgresOptions } from '@aonida/database-postgres'
+import type { PostgresOptions } from '@aonida/runtime/postgres'
 
 export type OutboxDelivery = NonNullable<PostgresOptions['outbox']>
 

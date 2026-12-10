@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { localStorage } from '@aonida/cms'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 

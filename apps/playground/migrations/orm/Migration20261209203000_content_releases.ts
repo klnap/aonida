@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/database-postgres'
+import { Migration } from '@aonida/cms/migrations'
 
 /** Durable release definitions. Content remains owned by the document and publication tables. */
 export class Migration20261209203000_content_releases extends Migration {

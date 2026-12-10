@@ -1,7 +1,7 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createRuntime } from '../src/internal-runtime.js'
 import { describe, expect, test } from 'bun:test'
-import { postgres } from '../src/index.js'
-import { migrate } from '../src/migrations.js'
+import { postgres } from '../src/postgres/index.js'
+import { migrate } from '../src/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL private transfer artifacts', () => {

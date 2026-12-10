@@ -2,7 +2,7 @@ import { createCMS } from '@aonida/cms/internal'
 import assert from 'node:assert/strict'
 
 import type { StorageObjectBody, StorageObjectMetadata, StorageProvider } from '@aonida/cms'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 

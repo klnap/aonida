@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createAuthentication } from '../../packages/database-postgr../../modules/auth/authentication.js'
-import { migrate, readMigrationStatus } from '../../packages/database-postgres/src/migrations.js'
-import { createOrm, databaseOf } from '../../packages/database-postgres/src/orm/index.js'
+import { createAuthentication } from '../../packages/modules/auth/authentication.js'
+import { migrate, readMigrationStatus } from '../../packages/runtime/src/postgres/migrations.js'
+import { createOrm, databaseOf } from '../../packages/runtime/src/postgres/orm/index.js'
 import { aonidaRepositoryRoot, applyLegacy, fingerprint, migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 const status = async (url: string, folder: string) => {
@@ -160,7 +160,7 @@ test('the default consumer migrates private transfer storage and provisions an a
     const packages = join(project, 'node_modules', '@aonida')
     await mkdir(packages, { recursive: true })
     await symlink(resolve(aonidaRepositoryRoot, 'packages/cms'), join(packages, 'cms'), 'dir')
-    await symlink(resolve(aonidaRepositoryRoot, 'packages/database-postgres'), join(packages, 'database-postgres'), 'dir')
+    await symlink(resolve(aonidaRepositoryRoot, 'packages/runtime'), join(packages, 'runtime'), 'dir')
     const ormFiles = (await readdir(join(folder, 'orm'))).filter(name => /^Migration\d{14}_.+\.ts$/.test(name)).sort()
     await withDatabase(async (url, sql) => {
       const installed = await migrate({ url, folder })

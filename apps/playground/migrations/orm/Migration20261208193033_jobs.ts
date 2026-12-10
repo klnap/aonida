@@ -1,4 +1,4 @@
-import { Migration } from '@aonida/database-postgres'
+import { Migration } from '@aonida/cms/migrations'
 
 /** Generated from the compiled schema. Review it before applying. Migrations are forward-only: undo a change with a new migration. */
 export class Migration20261208193033_jobs extends Migration {

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { CompiledModel } from '@aonida/runtime/database'
 import type { ContentQuery, OutboxEvent, ProjectLocalizationState } from '@aonida/runtime/database'
-import { databaseOf, createOrm, sql } from '../src/orm/index.js'
-import { postgresContentSession } from '../src/content.js'
-import type { PostgresModelSchema } from '../src/schema.js'
-import { orderableSchemaStatements, orderableRootStatements } from '../src/orderable-schema.js'
-import { postgresOrderable } from '../src/orderable.js'
-import { migrate } from '../src/migrations.js'
+import { databaseOf, createOrm, sql } from '../src/postgres/orm/index.js'
+import { postgresContentSession } from '../src/postgres/content.js'
+import type { PostgresModelSchema } from '../src/postgres/schema.js'
+import { orderableSchemaStatements, orderableRootStatements } from '../src/postgres/orderable-schema.js'
+import { postgresOrderable } from '../src/postgres/orderable.js'
+import { migrate } from '../src/postgres/migrations.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const gap = 1n << 32n

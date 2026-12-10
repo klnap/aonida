@@ -1,4 +1,4 @@
-import { OperationError } from '@aonida/runtime'
+import { OperationError } from '../errors.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from '@aonida/runtime/database'
 
 export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 
 import { createServerMediaProcessor } from '@aonida/cms/media/server-processing'
 import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 

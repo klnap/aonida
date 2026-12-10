@@ -1,6 +1,6 @@
 import { createCMS } from '@aonida/cms/internal'
 import { createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from '@aonida/cms'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { validateRichText } from '@aonida/cms/rich-text'
 import { renameExampleRecord } from '@aonida/example-module'
 import { config } from './aonida.config.js'

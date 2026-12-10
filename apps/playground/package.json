@@ -18,7 +18,7 @@
     "@types/react-dom": "19.3.0",
     "@hono/bun": "1.0.1",
     "@aonida/cloudflare-upload": "workspace:*",
-    "@aonida/database-postgres": "workspace:*",
+    "@aonida/runtime": "workspace:*",
     "@aonida/email-smtp": "workspace:*",
     "@aonida/api": "workspace:*"
   },

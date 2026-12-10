@@ -26,8 +26,8 @@
       "devDependencies": {
         "@aonida/api": "workspace:*",
         "@aonida/cloudflare-upload": "workspace:*",
-        "@aonida/database-postgres": "workspace:*",
         "@aonida/email-smtp": "workspace:*",
+        "@aonida/runtime": "workspace:*",
         "@hono/bun": "1.0.1",
         "@types/bun": "^1.4.5",
         "@types/react": "19.3.3",
@@ -63,7 +63,6 @@
       "name": "@aonida/api",
       "version": "0.1.0",
       "dependencies": {
-        "@aonida/database-postgres": "workspace:*",
         "@aonida/mcp": "workspace:*",
         "@aonida/modules": "workspace:*",
         "@aonida/runtime": "workspace:*",
@@ -91,7 +90,6 @@
         "@aonida/api": "workspace:*",
         "@aonida/cli": "workspace:*",
         "@aonida/dashboard": "workspace:*",
-        "@aonida/database-postgres": "workspace:*",
         "@aonida/mcp": "workspace:*",
         "@aonida/modules": "workspace:*",
         "@aonida/runtime": "workspace:*",
@@ -186,24 +184,6 @@
         "react-hook-form": "^7.92.0",
       },
     },
-    "packages/database-postgres": {
-      "name": "@aonida/database-postgres",
-      "version": "0.1.0",
-      "dependencies": {
-        "@aonida/runtime": "workspace:*",
-        "@mikro-orm/core": "7.2.13",
-        "@mikro-orm/migrations": "7.2.13",
-        "@mikro-orm/postgresql": "7.2.13",
-        "kysely": "0.29.9",
-        "pg": "8.23.1",
-      },
-      "devDependencies": {
-        "@aonida/jobs-bullmq": "workspace:*",
-        "@aonida/modules": "workspace:*",
-        "@types/pg": "8.23.1",
-        "cron-parser": "5.10.7",
-      },
-    },
     "packages/mcp": {
       "name": "@aonida/mcp",
       "version": "0.1.0",
@@ -216,7 +196,6 @@
       "name": "@aonida/modules",
       "version": "0.1.0",
       "dependencies": {
-        "@aonida/database-postgres": "workspace:*",
         "@aonida/runtime": "workspace:*",
         "@aonida/storage-local": "workspace:*",
         "@better-auth/api-key": "1.7.29",
@@ -293,6 +272,9 @@
         "@jimp/js-png": "2.2.2",
         "@jimp/plugin-crop": "2.2.2",
         "@jimp/plugin-resize": "2.2.2",
+        "@mikro-orm/core": "7.2.13",
+        "@mikro-orm/migrations": "7.2.13",
+        "@mikro-orm/postgresql": "7.2.13",
         "@tiptap/core": "3.35.1",
         "@tiptap/extension-placeholder": "3.35.1",
         "@tiptap/extension-table": "3.35.1",
@@ -306,12 +288,15 @@
         "country-flag-icons": "1.6.20",
         "cron-parser": "5.10.7",
         "image-meta": "0.3.1",
+        "kysely": "0.29.9",
         "media-chrome": "4.19.5",
         "mediabunny": "1.66.5",
         "openjsxl": "1.1.0",
+        "pg": "8.23.1",
         "typeid-js": "^1.2.0",
       },
       "devDependencies": {
+        "@types/pg": "8.23.1",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
         "react-email": "6.11.19",
@@ -344,8 +329,6 @@
     "@aonida/cms": ["@aonida/cms@workspace:packages/cms"],
 
     "@aonida/dashboard": ["@aonida/dashboard@workspace:packages/dashboard"],
-
-    "@aonida/database-postgres": ["@aonida/database-postgres@workspace:packages/database-postgres"],
 
     "@aonida/email-smtp": ["@aonida/email-smtp@workspace:packages/providers/email/smtp"],
 

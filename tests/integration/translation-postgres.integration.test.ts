@@ -1,12 +1,12 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createRuntime } from '../../packages/runtime/src/internal-runtime.js'
 import { expect, test } from 'bun:test'
-import { createTableRowId, deterministicTranslationProvider, table } from '@aonida/runtime'
-import type { OperationContext, TranslationProvider } from '@aonida/runtime'
-import { createAdminAPI } from '../../api/src/admin-api.js'
-import type { AdminAuthentication } from '../../modules/auth/authentication.js'
-import { postgres } from '../src/index.js'
-import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { createTableRowId, deterministicTranslationProvider, table } from '../../packages/runtime/src/index.js'
+import type { OperationContext, TranslationProvider } from '../../packages/runtime/src/index.js'
+import { createAdminAPI } from '../../packages/api/src/admin-api.js'
+import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
+import { postgres } from '../../packages/runtime/src/postgres/index.js'
+import { migrate } from '../../packages/runtime/src/postgres/migrations.js'
+import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('translation authorizes both locale snapshots and reviews selected structures without saving', async () => {
   await withDatabase(async (url, sql) => {

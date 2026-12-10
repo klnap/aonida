@@ -1,5 +1,5 @@
 import { createRuntime } from '@aonida/cms/internal'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../config.js'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 

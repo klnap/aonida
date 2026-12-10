@@ -1,9 +1,9 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createRuntime } from '../src/internal-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { createDocumentId } from '@aonida/runtime'
-import { postgres } from '../src/index.js'
-import { migrate } from '../src/migrations.js'
+import { createDocumentId } from '../src/identity.js'
+import { postgres } from '../src/postgres/index.js'
+import { migrate } from '../src/postgres/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL content releases', () => {

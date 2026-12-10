@@ -1,1 +1,1 @@
-export { Migration } from '@aonida/database-postgres'
+export { Migration } from '@aonida/runtime/postgres'

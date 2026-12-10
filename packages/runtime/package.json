@@ -18,6 +18,10 @@
       "types": "./dist/database/index.d.ts",
       "import": "./dist/database/index.js"
     },
+    "./postgres": {
+      "types": "./dist/postgres/index.d.ts",
+      "import": "./dist/postgres/index.js"
+    },
     "./errors": {
       "types": "./dist/errors.d.ts",
       "import": "./dist/errors.js"
@@ -121,6 +125,11 @@
   },
   "dependencies": {
     "@aonida/sdk": "workspace:*",
+    "@mikro-orm/core": "7.2.13",
+    "@mikro-orm/migrations": "7.2.13",
+    "@mikro-orm/postgresql": "7.2.13",
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
     "@jimp/core": "2.2.2",
     "@jimp/js-jpeg": "2.2.2",
     "@jimp/js-png": "2.2.2",
@@ -145,11 +154,13 @@
     "typeid-js": "^1.2.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/postgres/framework-schema.sql dist/postgres/framework-schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test src"
+    "test": "bun test src",
+    "test:postgres": "bun test --timeout=30000 --max-concurrency=1 postgres-test"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "react-email": "6.11.19"

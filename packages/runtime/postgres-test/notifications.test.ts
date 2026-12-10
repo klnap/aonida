@@ -1,10 +1,10 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createRuntime } from '../src/internal-runtime.js'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { defineNotification } from '@aonida/runtime'
-import { postgres } from '../src/index.js'
+import { defineNotification } from '../src/notifications/index.js'
+import { postgres } from '../src/postgres/index.js'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { migrate } from '../src/migrations.js'
+import { migrate } from '../src/postgres/migrations.js'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const migrationNames = [

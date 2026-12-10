@@ -14,7 +14,6 @@
   "dependencies": {
     "@aonida/mcp": "workspace:*",
     "@aonida/modules": "workspace:*",
-    "@aonida/database-postgres": "workspace:*",
     "hono": "4.13.23",
     "@aonida/runtime": "workspace:*"
   },

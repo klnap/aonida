@@ -1,6 +1,6 @@
 import { jsonLogger } from '@aonida/runtime'
 import { createRuntime } from '@aonida/runtime/internal'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { localStorage } from '@aonida/storage-local'
 import { migrationOptions } from './config.js'
 import type { ApplicationConfig } from './config.js'

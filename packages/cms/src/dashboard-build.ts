@@ -45,7 +45,7 @@ function browserBoundary(): PluginOption {
     enforce: 'pre',
     resolveId(source) {
       const specifier = source.split('?')[0]!
-      if (/^@aonida\/(?:database-postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
+      if (/^@aonida\/(?:runtime\/postgres|http|cli|mcp)(?:\/|$)/.test(specifier) ||
         /^@aonida\/(?:cms|backend)(?:\/|$)/.test(specifier) &&
         !browserEntries.test(specifier.replace(/^@aonida\/(?:cms|backend)\/?/, ''))) {
         this.error(`Server package ${specifier} cannot be imported by the Dashboard.`)

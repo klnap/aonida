@@ -11,7 +11,8 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test --max-concurrency=1 test"
   },
   "dependencies": {
     "bullmq": "5.81.6"

@@ -3,7 +3,7 @@ import { SQL } from 'bun'
 import { createTableColumnId, localStorage, OperationError } from '@aonida/cms'
 import { diffContent, equalContent as equalValue } from '@aonida/cms/browser'
 import type { JsonValue } from '@aonida/cms'
-import { postgres } from '@aonida/database-postgres'
+import { postgres } from '@aonida/runtime/postgres'
 import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 

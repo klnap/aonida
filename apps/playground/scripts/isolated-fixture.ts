@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SQL } from 'bun'
-import { migrate } from '@aonida/database-postgres'
+import { migrate } from '@aonida/runtime/postgres'
 import { playgroundPostgres, playgroundPostgresBinding } from '../local-postgres.js'
 
 /** Only create and drop a fresh database in the labelled local Playground container. */

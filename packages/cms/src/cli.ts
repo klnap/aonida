@@ -50,7 +50,7 @@ async function run(): Promise<number> {
   const [{ compileApplicationSchema }, { generateContentTypes }, { compilePostgresSchema, createMigration, migrate, postgres }] = await Promise.all([
     import('@aonida/runtime'),
     import('@aonida/runtime/sdk/typegen'),
-    import('@aonida/database-postgres'),
+    import('@aonida/runtime/postgres'),
   ])
   const useBuild = command === 'start' || localPreview
   const filename = useBuild ? resolve(built, 'aonida.config.js') : source

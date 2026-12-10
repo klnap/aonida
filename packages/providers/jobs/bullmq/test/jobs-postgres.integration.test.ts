@@ -1,11 +1,11 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createRuntime } from '../../../../runtime/src/internal-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { createBullMQRunner } from '@aonida/jobs-bullmq'
-import { defineJob } from '@aonida/runtime'
-import { postgres } from '../src/index.js'
-import { migrate } from '../src/migrations.js'
-import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+import { createBullMQRunner } from '../src/index.js'
+import { defineJob } from '../../../../runtime/src/public.js'
+import { postgres } from '../../../../runtime/src/postgres/index.js'
+import { migrate } from '../../../../runtime/src/postgres/migrations.js'
+import { playgroundMigrations, withDatabase } from '../../../../../tooling/testing/postgres/support.js'
 
 const redisUrl = process.env.AONIDA_JOBS_REDIS_URL
 

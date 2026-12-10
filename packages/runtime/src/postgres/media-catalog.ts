@@ -1,4 +1,4 @@
-import { OperationError } from '@aonida/runtime'
+import { OperationError } from '../errors.js'
 import { filterConditionSql } from './filter-condition.js'
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'

@@ -81,9 +81,6 @@
       "@aonida/dashboard/i18n": [
         "./packages/dashboard/src/i18n/index.ts"
       ],
-      "@aonida/database-postgres": [
-        "./packages/database-postgres/src/index.ts"
-      ],
       "@/*": [
         "./apps/web/src/*"
       ],
@@ -116,6 +113,9 @@
       ],
       "@aonida/runtime": [
         "./packages/runtime/src/public.ts"
+      ],
+      "@aonida/runtime/postgres": [
+        "./packages/runtime/src/postgres/index.ts"
       ],
       "@aonida/runtime/internal": [
         "./packages/runtime/src/internal-runtime.ts"
