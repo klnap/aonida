@@ -6,7 +6,7 @@ import { contentTransferModule } from '../../packages/modules/import-export/modu
 import { localStorage } from '../../packages/providers/storage/local/src/index.js'
 import { createRuntime } from '../../packages/backend/src/internal-runtime.js'
 import type { Config, JobExecution } from '../../packages/backend/src/index.js'
-import { createAdminAPI } from '../../packages/http/src/admin-api.js'
+import { createAdminAPI } from '../../packages/api/src/admin-api.js'
 import type { AdminAuthentication } from '../../packages/database-postgres/src/authentication.js'
 import { postgres } from '../../packages/database-postgres/src/index.js'
 import { migrate } from '../../packages/database-postgres/src/migrations.js'

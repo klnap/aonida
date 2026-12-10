@@ -24,10 +24,10 @@
         "react-i18next": "17.1.13",
       },
       "devDependencies": {
+        "@aonida/api": "workspace:*",
         "@aonida/cloudflare-upload": "workspace:*",
         "@aonida/database-postgres": "workspace:*",
         "@aonida/email-smtp": "workspace:*",
-        "@aonida/http": "workspace:*",
         "@hono/bun": "1.0.1",
         "@types/bun": "^1.4.5",
         "@types/react": "19.3.3",
@@ -57,6 +57,19 @@
       "dependencies": {
         "@aonida/cms": "workspace:*",
         "@tiptap/core": "3.35.1",
+      },
+    },
+    "packages/api": {
+      "name": "@aonida/api",
+      "version": "0.1.0",
+      "dependencies": {
+        "@aonida/backend": "workspace:*",
+        "@aonida/database-postgres": "workspace:*",
+        "@aonida/mcp": "workspace:*",
+        "hono": "4.13.23",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
       },
     },
     "packages/backend": {
@@ -120,11 +133,11 @@
         "aonida": "./dist/cli.js",
       },
       "dependencies": {
+        "@aonida/api": "workspace:*",
         "@aonida/backend": "workspace:*",
         "@aonida/cli": "workspace:*",
         "@aonida/dashboard": "workspace:*",
         "@aonida/database-postgres": "workspace:*",
-        "@aonida/http": "workspace:*",
         "@aonida/mcp": "workspace:*",
         "@aonida/modules": "workspace:*",
         "@aonida/storage-local": "workspace:*",
@@ -252,19 +265,6 @@
         "better-auth",
       ],
     },
-    "packages/http": {
-      "name": "@aonida/http",
-      "version": "0.1.0",
-      "dependencies": {
-        "@aonida/backend": "workspace:*",
-        "@aonida/database-postgres": "workspace:*",
-        "@aonida/mcp": "workspace:*",
-        "hono": "4.13.23",
-      },
-      "devDependencies": {
-        "@types/bun": "^1.4.5",
-      },
-    },
     "packages/mcp": {
       "name": "@aonida/mcp",
       "version": "0.1.0",
@@ -345,6 +345,8 @@
     },
   },
   "packages": {
+    "@aonida/api": ["@aonida/api@workspace:packages/api"],
+
     "@aonida/backend": ["@aonida/backend@workspace:packages/backend"],
 
     "@aonida/cli": ["@aonida/cli@workspace:packages/cli"],
@@ -360,8 +362,6 @@
     "@aonida/email-smtp": ["@aonida/email-smtp@workspace:packages/providers/email/smtp"],
 
     "@aonida/example-module": ["@aonida/example-module@workspace:modules/example"],
-
-    "@aonida/http": ["@aonida/http@workspace:packages/http"],
 
     "@aonida/jobs-bullmq": ["@aonida/jobs-bullmq@workspace:packages/providers/jobs/bullmq"],
 

@@ -111,8 +111,8 @@
       "@aonida/cli": [
         "./packages/cli/src/index.ts"
       ],
-      "@aonida/http": [
-        "./packages/http/src/index.ts"
+      "@aonida/api": [
+        "./packages/api/src/index.ts"
       ],
       "@aonida/backend": [
         "./packages/backend/src/public.ts"

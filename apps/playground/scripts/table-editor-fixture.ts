@@ -4,7 +4,7 @@ import { serveStatic } from '@hono/bun'
 import { createTableColumnId, localStorage } from '@aonida/cms'
 import type { LayoutPreference } from '@aonida/cms/dashboard-contract'
 import { postgres } from '@aonida/database-postgres'
-import { createAdminAPI } from '@aonida/http'
+import { createAdminAPI } from '@aonida/api'
 import { config } from '../aonida.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 

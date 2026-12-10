@@ -6,7 +6,7 @@ import { type StorageObjectBody, type StorageObjectMetadata, type StorageProvide
 import { createServerMediaProcessor } from '@aonida/cms/media/server-processing'
 import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/sanity'
 import { postgres } from '@aonida/database-postgres'
-import { createAdminAPI } from '@aonida/http'
+import { createAdminAPI } from '@aonida/api'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'

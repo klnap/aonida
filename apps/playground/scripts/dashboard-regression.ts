@@ -10,7 +10,7 @@ import { sanityStorage, type SanityStorageClient } from '@aonida/cms/storage/san
 import { postgres } from '@aonida/database-postgres'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'
 import { config } from '../aonida.config.js'
-import { createAdminAPI } from '@aonida/http'
+import { createAdminAPI } from '@aonida/api'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 const playwrightModule = process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE

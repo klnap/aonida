@@ -20,7 +20,7 @@
     "@aonida/cloudflare-upload": "workspace:*",
     "@aonida/database-postgres": "workspace:*",
     "@aonida/email-smtp": "workspace:*",
-    "@aonida/http": "workspace:*"
+    "@aonida/api": "workspace:*"
   },
   "scripts": {
     "start": "aonida start",

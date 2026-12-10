@@ -1,5 +1,5 @@
 {
-  "name": "@aonida/http",
+  "name": "@aonida/api",
   "version": "0.1.0",
   "type": "module",
   "files": [

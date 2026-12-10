@@ -119,7 +119,7 @@
     "@aonida/backend": "workspace:*",
     "@aonida/modules": "workspace:*",
     "@aonida/cli": "workspace:*",
-    "@aonida/http": "workspace:*",
+    "@aonida/api": "workspace:*",
     "@aonida/mcp": "workspace:*",
     "@aonida/dashboard": "workspace:*",
     "@aonida/database-postgres": "workspace:*",
