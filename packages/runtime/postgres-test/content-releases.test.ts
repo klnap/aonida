@@ -12,10 +12,10 @@ describe('PostgreSQL content releases', () => {
       await migrate({ url, folder: playgroundMigrations })
       const ownerId = `release-owner-${randomUUID()}`
       const editorId = `release-editor-${randomUUID()}`
-      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${ownerId}, 'Release Owner', ${`${ownerId}@example.test`}, false)`
+      await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${ownerId}, 'Release Super Admin', ${`${ownerId}@example.test`}, false)`
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${editorId}, 'Release Editor', ${`${editorId}@example.test`}, false)`
       await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES (${ownerId}, 'first-administrator')`
-      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Owner', 'active')`
+      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${ownerId}, 'Release', 'Super Admin', 'active')`
       await sql`INSERT INTO public.cms_users (user_id, first_name, last_name, status) VALUES (${editorId}, 'Release', 'Editor', 'active')`
 
       let editorCanPublishEnglish = true

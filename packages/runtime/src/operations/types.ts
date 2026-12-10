@@ -26,7 +26,7 @@ export interface OperationContext {
   readonly authorization?: {
     readonly roles: readonly string[]
     readonly permissions: readonly string[]
-    readonly owner: boolean
+    readonly superAdmin: boolean
     readonly models?: '*' | readonly string[]
     readonly locales?: '*' | readonly string[]
   }

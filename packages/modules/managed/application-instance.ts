@@ -67,7 +67,7 @@ export async function createApplication(config: ApplicationConfig, options: { re
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access || access.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
       return Object.freeze({ source: 'local-api', actor: principalActor(principal), authorization: Object.freeze({
-        roles: Object.freeze(access.roles.map(role => role.id)), permissions: Object.freeze([...access.permissions]), owner: access.owner,
+        roles: Object.freeze(access.roles.map(role => role.id)), permissions: Object.freeze([...access.permissions]), superAdmin: access.superAdmin,
       }) })
     }
     const access = principal.access
@@ -76,7 +76,7 @@ export async function createApplication(config: ApplicationConfig, options: { re
       ...(field.write ? [fieldPermissionId(grant.model, field.path, 'write')] : []),
     ])) : []
     return Object.freeze({ source: 'local-api', actor: principalActor(principal), authorization: Object.freeze({
-      roles: Object.freeze([]), permissions: Object.freeze([...new Set([...access.permissions, ...fieldPermissions])]), owner: false,
+      roles: Object.freeze([]), permissions: Object.freeze([...new Set([...access.permissions, ...fieldPermissions])]), superAdmin: false,
       models: access.models, locales: access.locales,
     }) })
   }

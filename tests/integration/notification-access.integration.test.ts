@@ -28,7 +28,7 @@ test('notification routes apply current document, locale, comment and team grant
     })
     const authentication = {
       principal: async (request: Request) => request.headers.get('x-fixture-user') === 'inbox-owner'
-        ? { status: 'ok', principal: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', administrator: true, permissions: [] }, setCookies: [] }
+        ? { status: 'ok', principal: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', superAdmin: true, permissions: [] }, setCookies: [] }
         : { status: 'forbidden' },
       sessionIdentity: async (request: Request) => {
         const id = request.headers.get('x-fixture-user') ?? 'inbox-user'
@@ -49,7 +49,7 @@ test('notification routes apply current document, locale, comment and team grant
       return await response.json() as NotificationPage
     }
     const actorId = 'inbox-owner'
-    const ownerContext = { actor: { type: 'user' as const, id: 'user:inbox-owner' }, authorization: { owner: true, roles: [], permissions: [] } }
+    const ownerContext = { actor: { type: 'user' as const, id: 'user:inbox-owner' }, authorization: { superAdmin: true, roles: [], permissions: [] } }
     try {
       const role = await runtime.accessManagement.createRole({ name: 'Inbox reader', permissions: [
         'documents:read', 'model.categories:read', 'field.categories.name:read',

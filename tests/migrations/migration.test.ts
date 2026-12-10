@@ -152,7 +152,7 @@ test('fresh application migration history installs only the framework schema and
   } finally { await rm(folder, { recursive: true, force: true }) }
 })
 
-test('the default consumer migrates private transfer storage and provisions an active native Owner', async () => {
+test('the default consumer migrates private transfer storage and provisions an active native Super Admin', async () => {
   const project = await mkdtemp(join(tmpdir(), 'aonida-starter-migrations-'))
   const folder = join(project, 'migrations')
   try {
@@ -171,17 +171,20 @@ test('the default consumer migrates private transfer storage and provisions an a
       const [schema] = await sql`SELECT to_regclass('public.cms_transfer_artifact')::text AS artifacts`
       expect(schema?.artifacts).toBe('cms_transfer_artifact')
 
-      const email = 'starter-owner@example.test'
+      const email = 'starter-super-admin@example.test'
       const auth = createAuthentication({
         databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'],
         production: false, logger: () => {},
       })
       try {
-        await auth.provisionFirstAdministrator({ name: 'Starter Owner', email, password: 'Starter Fixture 2026 Password!' })
+        await auth.provisionSuperAdmin({ name: 'Starter Super Admin', email, password: 'Starter Fixture 2026 Password!' })
         const users = await sql`SELECT u.status, a.origin
           FROM cms_users u JOIN cms_administrators a ON a.user_id = u.user_id
           JOIN auth."user" account ON account.id = u.user_id WHERE account.email = ${email}`
         expect(users).toEqual([{ status: 'active', origin: 'first-administrator' }])
+        expect(await auth.status()).toMatchObject({ schema: 'available', superAdmin: 'provisioned' })
+        await expect(auth.provisionSuperAdmin({ name: 'Duplicate', email: 'duplicate@example.test', password: 'Duplicate Fixture 2026 Password!' }))
+          .rejects.toMatchObject({ code: 'ALREADY_PROVISIONED' })
       } finally { await auth.close() }
     })
   } finally { await rm(project, { recursive: true, force: true }) }

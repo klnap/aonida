@@ -17,7 +17,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     userId: String(row.user_id), email: String(row.email), name: String(row.name),
     firstName: String(row.first_name ?? ''), lastName: String(row.last_name ?? ''),
     profile: parseProfile(row.profile), status: row.status === 'active' ? 'active' : 'inactive',
-    owner: row.owner === true,
+    superAdmin: row.superAdmin === true,
     roles: assignments.filter(assignment => assignment.direct).map(assignment => assignment.role),
     effectiveRoleAssignments: assignments,
     teamMemberships,
@@ -90,7 +90,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
   }
   const canDelegateRoles = async (tx: Database, actorId: string, roleIds: readonly string[], registeredPermissionIds: readonly string[], protectedPermissionIds: readonly string[]) => {
     const [actor] = await tx.execute(sql`SELECT c.status,
-      EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = c.user_id) AS owner
+      EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = c.user_id) AS "superAdmin"
       FROM public.cms_users c WHERE c.user_id = ${actorId}`)
     if (!actor || actor.status !== 'active') return false
     const requestedIds = [...new Set(roleIds)]
@@ -101,7 +101,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     const knownPermissions = new Set(registeredPermissionIds)
     const targetPermissions = new Set(targetRows.flatMap(row => parsePermissionIds(row.permissions)))
     if ([...targetPermissions].some(permission => protectedPermissions.has(permission) || !knownPermissions.has(permission))) return false
-    if (actor.owner === true) return true
+    if (actor.superAdmin === true) return true
     const assignments = await rolesFor(tx, [actorId])
     const actorPermissions = new Set((assignments.get(actorId) ?? []).flatMap(assignment => assignment.role.permissions)
       .filter(permission => knownPermissions.has(permission) && !protectedPermissions.has(permission)))
@@ -166,13 +166,13 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     async getUserAuthorization(userId) {
       return db.transaction(async tx => {
         const [row] = await tx.execute(sql`SELECT u.id, coalesce(c.status, 'inactive') AS status,
-          EXISTS (SELECT 1 FROM public.cms_administrators owner WHERE owner.user_id = u.id) AS owner
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u LEFT JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
         if (!row) return null
         const assignments = await rolesFor(tx, [userId])
         const teamMemberships = await teamsFor(tx, [userId])
         const effectiveRoleAssignments = assignments.get(userId) ?? []
-        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', owner: row.owner === true,
+        return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', superAdmin: row.superAdmin === true,
           roles: effectiveRoleAssignments.filter(assignment => assignment.direct).map(assignment => assignment.role), effectiveRoleAssignments,
           teamMemberships: teamMemberships.get(userId) ?? [] }
       }, { isolationLevel: 'repeatable read', readOnly: true })
@@ -181,7 +181,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       return db.transaction(async tx => {
         const [row] = await tx.execute(sql`SELECT u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
           c.version, c.created_at, c.updated_at,
-          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
         if (!row) return null
         const assigned = await rolesFor(tx, [userId])
@@ -210,7 +210,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
           JOIN public.cms_users c ON c.user_id = u.id WHERE ${where}`)
         const rows = await tx.execute(sql`SELECT u.id AS user_id, u.email, u.name, c.first_name, c.last_name, c.profile, c.status,
           c.version, c.created_at, c.updated_at,
-          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE ${where}
           ORDER BY lower(c.last_name), lower(c.first_name), lower(u.email), u.id
           LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}`)
@@ -319,10 +319,10 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     },
     async updateUser(input) {
       return db.transaction(async tx => {
-        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${input.userId} FOR UPDATE OF u, c`)
         if (!existing) return 'not-found'
-        if (existing.owner === true) return 'protected-owner'
+        if (existing.superAdmin === true) return 'protected-super-admin'
         const [row] = await tx.execute(sql`UPDATE public.cms_users SET first_name = ${input.firstName.trim()}, last_name = ${input.lastName.trim()},
           profile = ${JSON.stringify(input.profile)}::jsonb, version = version + 1, updated_at = clock_timestamp()
           WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
@@ -333,7 +333,7 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
         const assigned = await rolesFor(tx, [input.userId])
         const memberships = await teamsFor(tx, [input.userId])
-        return user({ ...row, email: identity?.email, name: identity?.name, owner: false }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
+        return user({ ...row, email: identity?.email, name: identity?.name, superAdmin: false }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
       })
     },
     async updateOwnUserProfile(input) {
@@ -350,18 +350,18 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const name = [input.firstName.trim(), input.lastName.trim()].filter(Boolean).join(' ')
         await tx.execute(sql`UPDATE auth."user" SET name = ${name}, "updatedAt" = clock_timestamp() WHERE id = ${input.userId}`)
         const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
-        const [owner] = await tx.execute(sql`SELECT 1 FROM public.cms_administrators WHERE user_id = ${input.userId}`)
+        const [grant] = await tx.execute(sql`SELECT 1 FROM public.cms_administrators WHERE user_id = ${input.userId}`)
         const assigned = await rolesFor(tx, [input.userId])
         const memberships = await teamsFor(tx, [input.userId])
-        return user({ ...row, email: identity?.email, name: identity?.name, owner: Boolean(owner) }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
+        return user({ ...row, email: identity?.email, name: identity?.name, superAdmin: Boolean(grant) }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
       })
     },
     async setUserStatus(input) {
       return db.transaction(async tx => {
-        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+        const [existing] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.id = ${input.userId} FOR UPDATE OF u, c`)
         if (!existing) return 'not-found'
-        if (existing.owner === true) return 'protected-owner'
+        if (existing.superAdmin === true) return 'protected-super-admin'
         const [row] = await tx.execute(sql`UPDATE public.cms_users SET status = ${input.status}, version = version + 1, updated_at = clock_timestamp()
           WHERE user_id = ${input.userId} AND version = ${input.expectedVersion}
           RETURNING user_id, first_name, last_name, profile, status, version, created_at, updated_at`)
@@ -369,15 +369,15 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         const [identity] = await tx.execute(sql`SELECT email, name FROM auth."user" WHERE id = ${input.userId}`)
         const assigned = await rolesFor(tx, [input.userId])
         const memberships = await teamsFor(tx, [input.userId])
-        return user({ ...row, email: identity?.email, name: identity?.name, owner: false }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
+        return user({ ...row, email: identity?.email, name: identity?.name, superAdmin: false }, assigned.get(input.userId) ?? [], memberships.get(input.userId) ?? [])
       })
     },
     async replaceUserRoles(input) {
       return db.transaction(async tx => {
-        const [target] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+        const [target] = await tx.execute(sql`SELECT u.id, EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
           FROM auth."user" u WHERE u.id = ${input.userId} FOR UPDATE`)
         if (!target) return 'not-found'
-        if (target.owner === true) return 'protected-owner'
+        if (target.superAdmin === true) return 'protected-super-admin'
         const ids = [...new Set(input.roleIds)]
         const existing = ids.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(ids.map(id => sql`${id}`))}) ORDER BY id FOR KEY SHARE`) : []
         if (existing.length !== ids.length) return 'role-not-found'
@@ -391,10 +391,10 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
       return db.transaction(async tx => {
         const userIds = [...new Set(input.userIds)]
         const users = await tx.execute(sql`SELECT c.user_id,
-          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = c.user_id) AS owner
+          EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = c.user_id) AS "superAdmin"
           FROM public.cms_users c WHERE c.user_id IN (${sql.join(userIds.map(id => sql`${id}`))}) ORDER BY c.user_id FOR UPDATE OF c`)
         if (users.length !== userIds.length) return 'user-not-found'
-        if (users.some(row => row.owner === true)) return 'protected-owner'
+        if (users.some(row => row.superAdmin === true)) return 'protected-super-admin'
         const roleIds = [...new Set([...input.addRoleIds, ...input.removeRoleIds])]
         const roles = roleIds.length ? await tx.execute(sql`SELECT id FROM public.cms_roles WHERE id IN (${sql.join(roleIds.map(id => sql`${id}`))}) ORDER BY id FOR KEY SHARE`) : []
         if (roles.length !== roleIds.length) return 'role-not-found'

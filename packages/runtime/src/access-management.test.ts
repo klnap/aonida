@@ -19,14 +19,14 @@ const store = {
   async deleteRole() { return 'deleted' as const },
   async listRoleMembers() { return [] },
   async listUsers() { return { users: [
-    { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
-    { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, owner: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
-    { userId: 'owner', email: 'owner@example.test', name: 'Owner', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: true, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
-    { userId: 'inherited', email: 'inherited@example.test', name: 'Inherited', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, owner: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'editor', email: 'editor@example.test', name: 'Editor', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'inactive', email: 'inactive@example.test', name: 'Inactive', firstName: 'Test', lastName: 'User', profile: {}, status: 'inactive' as const, superAdmin: false, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'owner', email: 'owner@example.test', name: 'Super Admin', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: true, roles, teamMemberships: [], effectiveRoleAssignments: directAssignments, version: 1, createdAt: '', updatedAt: '' },
+    { userId: 'inherited', email: 'inherited@example.test', name: 'Inherited', firstName: 'Test', lastName: 'User', profile: {}, status: 'active' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }], version: 1, createdAt: '', updatedAt: '' },
   ], total: 3 } },
   async getUserProfile(id: string) {
     if (id === 'missing') return null
-    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
+    return { userId: id, email: `${id}@example.test`, name: id, firstName: 'Test', lastName: 'User', profile: {}, status: id === 'inactive' ? 'inactive' as const : 'active' as const, superAdmin: id === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 1, createdAt: '', updatedAt: '' }
   },
   async listEligibleUsers() { return [{ id: 'editor', name: 'Editor', email: 'editor@example.test' }] },
   async listInvitations() { return { invitations: [], total: 0 } },
@@ -39,14 +39,14 @@ const store = {
   async acceptInvitation() { return 'invalid' as const },
   async updateUser() { throw new Error('not used') },
   async updateOwnUserProfile(input: { userId: string; firstName: string; lastName: string; profile: Readonly<Record<string, import('./types.js').JsonValue>> }) {
-    return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, owner: input.userId === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 2, createdAt: '', updatedAt: '' }
+    return { userId: input.userId, email: `${input.userId}@example.test`, name: `${input.firstName} ${input.lastName}`.trim(), firstName: input.firstName, lastName: input.lastName, profile: input.profile, status: 'active' as const, superAdmin: input.userId === 'owner', roles: [], teamMemberships: [], effectiveRoleAssignments: [], version: 2, createdAt: '', updatedAt: '' }
   },
   async setUserStatus() { throw new Error('not used') },
   async getUserAuthorization(id: string) {
     if (id === 'missing') return null
-    if (id === 'inherited') return { userId: id, status: 'active' as const, owner: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }] }] }
-    if (id === 'inactive-inherited') return { userId: id, status: 'inactive' as const, owner: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }] }
-    return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, owner: id === 'owner', roles: id === 'owner' ? [] : roles, teamMemberships: [], effectiveRoleAssignments: id === 'owner' ? [] : directAssignments }
+    if (id === 'inherited') return { userId: id, status: 'active' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }, { id: 'team-design', name: 'Design' }] }] }
+    if (id === 'inactive-inherited') return { userId: id, status: 'inactive' as const, superAdmin: false, roles: [], teamMemberships: [{ id: 'team-marketing', name: 'Marketing' }], effectiveRoleAssignments: [{ role: roles[0]!, direct: false, teams: [{ id: 'team-marketing', name: 'Marketing' }] }] }
+    return { userId: id, status: id === 'inactive' ? 'inactive' as const : 'active' as const, superAdmin: id === 'owner', roles: id === 'owner' ? [] : roles, teamMemberships: [], effectiveRoleAssignments: id === 'owner' ? [] : directAssignments }
   },
   async replaceUserRoles() { return 'updated' as const },
   async changeUserRoleAssignments() { return 'updated' as const },
@@ -109,15 +109,15 @@ describe('native access management', () => {
     expect((await api.resolveUser('inactive-inherited'))?.permissions).toEqual([])
   })
 
-  test('the protected Owner resolves all registered permissions and only Owner can mutate roles', async () => {
+  test('the protected Super Admin resolves all registered permissions and only Super Admin can mutate roles', async () => {
     const owner = await api.resolveUser('owner')
     expect(owner?.permissions).toEqual(api.permissions.all().map(permission => permission.id))
-    await expect(api.createRole({ name: 'Reviewers', permissions: [], actorId: 'editor' })).rejects.toThrow('protected Owner')
+    await expect(api.createRole({ name: 'Reviewers', permissions: [], actorId: 'editor' })).rejects.toThrow('protected Super Admin')
   })
 
-  test('self-service profile updates are identity-bound and allow the protected Owner to edit their own profile', async () => {
-    const updated = await api.updateOwnProfile({ userId: 'owner', actorId: 'owner', expectedVersion: 1, firstName: 'Owner', lastName: 'One', profile: {} })
-    expect(updated.owner).toBe(true)
+  test('self-service profile updates are identity-bound and allow the protected Super Admin to edit their own profile', async () => {
+    const updated = await api.updateOwnProfile({ userId: 'owner', actorId: 'owner', expectedVersion: 1, firstName: 'Super Admin', lastName: 'One', profile: {} })
+    expect(updated.superAdmin).toBe(true)
     await expect(api.updateOwnProfile({ userId: 'editor', actorId: 'owner', expectedVersion: 1, firstName: 'Other', lastName: 'User', profile: {} })).rejects.toThrow('only update their own profile')
     await expect(api.updateOwnProfile({ userId: 'inactive', actorId: 'inactive', expectedVersion: 1, firstName: 'Inactive', lastName: 'User', profile: {} })).rejects.toThrow('No active account')
   })

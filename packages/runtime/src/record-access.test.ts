@@ -22,16 +22,16 @@ const model: CompiledModel = {
   },
 }
 const schema: CompiledSchema = { version: 1, models: [model] }
-const principal: HumanPrincipal = { type: 'user', id: 'user:alice', name: 'Alice', email: 'alice@example.test', administrator: false,
+const principal: HumanPrincipal = { type: 'user', id: 'user:alice', name: 'Alice', email: 'alice@example.test', superAdmin: false,
   roles: ['editors'], permissions: ['documents:read'] }
-const context = { actor: { type: 'user' as const, id: principal.id }, authorization: { owner: false, roles: ['editors'], permissions: principal.permissions } }
+const context = { actor: { type: 'user' as const, id: principal.id }, authorization: { superAdmin: false, roles: ['editors'], permissions: principal.permissions } }
 const fields = () => { const registry = new FieldRegistry(); registerBuiltinFields(registry); return registry }
 
 describe('native record access', () => {
   it('composes user and relationship assignment rules as typed query conditions', () => {
     const assigned = resolveRecordAccessRule(({ user }) => user ? {
       or: [{ owner: { eq: user.id } }, { assignee: { eq: 'doc_01arz3ndektsv4rrffq69g5fav' } }],
-    } : false, { operation: 'read', model: 'articles', user: { id: 'alice', roles: ['editors'], permissions: ['documents:read'], owner: false } })
+    } : false, { operation: 'read', model: 'articles', user: { id: 'alice', roles: ['editors'], permissions: ['documents:read'], superAdmin: false } })
     expect(assigned).not.toBe(false)
     const predicate = compileWhere(model as never, assigned as never)
     expect(predicate).toEqual({ kind: 'or', predicates: [
@@ -103,7 +103,7 @@ describe('native record access', () => {
     await api.count({ model: 'articles', context })
     expect(queries[1]!.where).toEqual({ kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'alice' })
     const before = queries.length
-    await api.find({ model: 'articles', context: { actor: { type: 'user', id: 'user:bob' }, authorization: { owner: false, roles: [], permissions: [] } } })
+    await api.find({ model: 'articles', context: { actor: { type: 'user', id: 'user:bob' }, authorization: { superAdmin: false, roles: [], permissions: [] } } })
     expect(queries).toHaveLength(before + 1)
     expect(queries[2]!.where).toEqual({ kind: 'condition', path: ['owner'], localized: false, operator: 'eq', value: 'bob' })
   })
@@ -165,7 +165,7 @@ describe('native record access', () => {
   it('blocks activity and document diagnostics for records outside the read condition', async () => {
     const database = { documents: { findDocuments: async () => ({ records: [], totalDocs: 0 }) } } as unknown as DatabaseAdapter
     const api = createLocalAPI(schema, [], database, undefined, undefined, fields(), undefined, {} as EmailService).api
-    const deniedContext = { actor: { type: 'user' as const, id: 'user:bob' }, authorization: { owner: false, roles: [], permissions: [] } }
+    const deniedContext = { actor: { type: 'user' as const, id: 'user:bob' }, authorization: { superAdmin: false, roles: [], permissions: [] } }
     const target = { model: 'articles', id: 'doc_01arz3ndektsv4rrffq69g5fav', context: deniedContext }
     await expect(api.findActivity({ resourceType: 'document', resourceModel: target.model, resourceId: target.id, context: deniedContext })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
     await expect(api.inspectQuality({ ...target, stage: 'draft' })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
@@ -200,9 +200,9 @@ describe('native record access', () => {
     expect(data.assignee).toBeNull()
   })
 
-  it('preserves the protected Owner bypass for model record conditions', () => {
+  it('preserves the protected Super Admin bypass for model record conditions', () => {
     expect(resolveRecordAccessRule(false, { operation: 'delete', model: 'articles', user: {
-      id: 'owner', roles: [], permissions: [], owner: true,
+      id: 'owner', roles: [], permissions: [], superAdmin: true,
     } })).toBe(true)
   })
 })

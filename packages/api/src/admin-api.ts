@@ -144,11 +144,11 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     const principal = principals.getStore()
     if (!principal) throw new Error('An authenticated principal is required.')
     return principal.type === 'user' ? {
-      roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator,
+      roles: principal.roles ?? [], permissions: principal.permissions, superAdmin: principal.superAdmin,
     } : {
       roles: [],
       permissions: allSecretFieldPermissions(runtime.schema.models, principal),
-      owner: false,
+      superAdmin: false,
       models: principal.access.models,
       locales: principal.access.locales,
     }
@@ -433,7 +433,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   }
   /**
    * Role users are admitted only to explicitly classified, safe Management operations. Until the rest of the operation
-   * surface has field, locale, relationship and module visibility policies, it stays Owner-only.
+   * surface has field, locale, relationship and module visibility policies, it stays Super Admin-only.
    */
   async function authorizeRoleManagement(context: { req: { raw: Request; method: string } }, principal: HumanPrincipal): Promise<AccessDecision> {
     const url = new URL(context.req.raw.url)
@@ -456,7 +456,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       return { allowed: true }
     }
     const matched = matchManagementOperation(context.req.method, url.pathname)
-    if (!matched) return { allowed: false, reason: 'This route remains available to the protected Owner only.' }
+    if (!matched) return { allowed: false, reason: 'This route remains available to the protected Super Admin only.' }
     const rule = matched.operation.access
     if (matched.operation.id === 'listEditorialCalendar') {
       const required = ['publication:schedule-manage', 'documents:read']
@@ -480,7 +480,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     if (['getContentTransferJob', 'cancelContentTransferJob', 'downloadContentTransferJob'].includes(matched.operation.id)) {
       return authorizeHumanPermissions(principal, ['transfer:import', 'transfer:export'], true)
     }
-    if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Owner only.' }
+    if (rule.permission === 'human') return { allowed: false, reason: 'This operation is available to the protected Super Admin only.' }
     if (rule.humanOnly) return authorizeHumanPermissions(principal, [rule.permission])
     if (matched.operation.id.startsWith('listAccessTeam') || matched.operation.id === 'listAssignableTeamRoles' || matched.operation.id === 'listAccessRoleTeams' || matched.operation.id === 'listAccessUserTeams' ||
       matched.operation.id === 'createAccessTeam' || matched.operation.id === 'updateAccessTeam' || matched.operation.id === 'deleteAccessTeam' ||
@@ -673,7 +673,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const permission = rule.permission
       const impact = operationId === 'previewDocumentImpact' ? url.searchParams.get('operation') : undefined
       if (operationId === 'previewDocumentImpact' && !['publish', 'publish-all', 'unpublish', 'trash', 'restore'].includes(impact ?? '')) {
-        return { allowed: false, reason: 'Unsupported impact previews require Owner authorization.' }
+        return { allowed: false, reason: 'Unsupported impact previews require Super Admin authorization.' }
       }
       const action = operationId === 'publishDocument' || operationId === 'publishAllDocumentLocales' || impact === 'publish' || impact === 'publish-all' ? 'publish'
         : operationId === 'unpublishDocument' || impact === 'unpublish' ? 'unpublish'
@@ -826,7 +826,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         if (effective?.status === 'active') {
           const rolePrincipal: HumanPrincipal = Object.freeze({
             type: 'user', id: `user:${identity.user.id}`, name: identity.user.name, email: identity.user.email,
-            administrator: false, permissions: Object.freeze([...effective.permissions]), roles: Object.freeze(effective.roles.map(role => role.id)),
+            superAdmin: false, permissions: Object.freeze([...effective.permissions]), roles: Object.freeze(effective.roles.map(role => role.id)),
           })
           let rolePath = requestUrl.pathname.replace('/api/admin/models/', '/api/admin/management/v1/models/')
             .replace(/\/documents\/([^/]+)\/translations$/, '/documents/$1/localization')
@@ -939,9 +939,9 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const identity = await authentication.sessionIdentity(context.req.raw)
       if (identity.status === 'ok') {
         const effective = await runtime.accessManagement.resolveUser(identity.user.id)
-        if (effective?.status === 'active' && !effective.owner) {
+        if (effective?.status === 'active' && !effective.superAdmin) {
           const rolePrincipal: HumanPrincipal = { type: 'user', id: `user:${identity.user.id}`, name: identity.user.name,
-            email: identity.user.email, administrator: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id) }
+            email: identity.user.email, superAdmin: false, permissions: effective.permissions, roles: effective.roles.map(role => role.id) }
           roleModels = roleDashboardModels(projectSchema(runtime.schema, project), runtime.schema, rolePrincipal.permissions)
           if (roleModels.length) {
             principal = rolePrincipal
@@ -951,16 +951,16 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       }
     }
     const authenticationState = {
-      status: status.schema !== 'available' ? 'unavailable' : status.administrator === 'unprovisioned' ? 'setup-required'
+      status: status.schema !== 'available' ? 'unavailable' : status.superAdmin === 'unprovisioned' ? 'setup-required'
         : principal ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
       recovery: authentication.recoveryEnabled, emailOtp: authentication.otpEnabled, minPasswordLength: authentication.minPasswordLength,
       ...(principal ? { account: { name: principal.name, email: principal.email } } : {}),
     }
     if (!principal) {
       // Signed-out browsers learn only what the sign-in and setup screens need.
-      return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: setupToken !== undefined && status.administrator === 'unprovisioned', dashboardI18n })
+      return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: setupToken !== undefined && status.superAdmin === 'unprovisioned', dashboardI18n })
     }
-    const administrator = principal.administrator
+    const administrator = principal.superAdmin
     const queryPlaygroundScope = administrator ? await installation : undefined
     const comments = principal?.type === 'user' && runtime.database?.documents.comments && await options.comments?.(context.req.raw, principal)
     for (const cookie of setCookies) context.header('Set-Cookie', cookie, { append: true })
@@ -1507,7 +1507,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.get('/api/admin/management/v1/diagnostics', async context => {
     try {
       const [components, status] = await Promise.all([runtime.diagnostics(), authentication.status()])
-      return context.json({ contractVersion: 1, components: { ...components, authentication: { ...status, recovery: authentication.recoveryEnabled } } } satisfies ManagementDiagnosticsResponse)
+      return context.json({ contractVersion: 1, components: { ...components, authentication: { schema: status.schema, administrator: status.superAdmin, recovery: authentication.recoveryEnabled } } } satisfies ManagementDiagnosticsResponse)
     }
     catch (error) { return handleError(context, error) }
   })
@@ -2272,7 +2272,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const sort = params.get('sort')?.split(',')
       if (sort && (sort.length > 8 || sort.some(field => !field || field.length > 128))) throw new OperationError('QUERY_VALIDATION_ERROR', 'sort must contain at most eight schema field names.')
       const readPrincipal = principals.getStore()
-      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.superAdmin ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
       const roleReadFields = fieldPermissions
@@ -2330,7 +2330,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const document = await runtime.api.findById({ model: model.id, id: context.req.param('id'), ...(locale ? { locale } : {}), stage, context: dashboardContext })
       if (!document) return errorResponse(context, 404, 'OPERATION_NOT_FOUND', 'The requested document does not exist.')
       const readPrincipal = principals.getStore()
-      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.administrator ? readPrincipal : undefined
+      const rolePrincipal = readPrincipal?.type === 'user' && !readPrincipal.superAdmin ? readPrincipal : undefined
       const compiledModel = runtime.schema.models.find(candidate => candidate.id === model.id)!
       const fieldPermissions = principalFieldPermissions(readPrincipal, model.id, compiledModel, runtime.schema.models)
       const roleReadFields = fieldPermissions
@@ -2793,7 +2793,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   // administrator exists: from then on both routes answer 409, so an old token is never ongoing access.
   const allowSetupAttempt = attemptLimiter(10, 60_000)
   const setupAdministrator = (value: unknown) => {
-    if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'Provide the administrator name, email and password.')
+    if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', 'Provide the Super Admin name, email and password.')
     assertKeys(value, ['name', 'email', 'password'])
     return { name: requiredString(value.name, 'name'), email: requiredString(value.email, 'email'), password: requiredString(value.password, 'password') }
   }
@@ -2824,7 +2824,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const projectName = requiredString(body.projectName, 'projectName')
       // The administrator is validated and locked first; the project is initialized inside that lock. If the account
       // step then fails, the project stays initialized and the administrator-only route finishes the setup.
-      await authentication.provisionFirstAdministrator(administrator, async () => { await runtime.project.initialize({ projectName, locale }) })
+      await authentication.provisionSuperAdmin(administrator, async () => { await runtime.project.initialize({ projectName, locale }) })
       return context.json({ provisioned: true })
     } catch (error) { return setupFailure(context, error) }
   })
@@ -2838,7 +2838,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       assertKeys(body, ['administrator'])
       const administrator = setupAdministrator(body.administrator)
       if (!(await runtime.project.get()).initialized) return errorResponse(context, 409, 'PROJECT_NOT_INITIALIZED', 'Initialize the project first.')
-      await authentication.provisionFirstAdministrator(administrator)
+      await authentication.provisionSuperAdmin(administrator)
       return context.json({ provisioned: true })
     } catch (error) { return setupFailure(context, error) }
   })
@@ -4459,8 +4459,8 @@ function activeDashboardContext() {
     source: 'studio' as const,
     actor: principalActor(principal),
     authorization: principal.type === 'user'
-      ? { roles: principal.roles ?? [], permissions: principal.permissions, owner: principal.administrator }
-      : { roles: [], permissions: [], owner: false },
+      ? { roles: principal.roles ?? [], permissions: principal.permissions, superAdmin: principal.superAdmin }
+      : { roles: [], permissions: [], superAdmin: false },
   }
 }
 
@@ -5018,7 +5018,7 @@ function permissionSegment(value: string): string {
 
 function principalFieldPermissions(principal: TrustedPrincipal | undefined, modelId: string, model: CompiledModel,
   schemaModels?: readonly CompiledModel[]): readonly string[] | undefined {
-  if (principal?.type === 'user' && !principal.administrator) return principal.permissions
+  if (principal?.type === 'user' && !principal.superAdmin) return principal.permissions
   if (principal?.type !== 'machine' || principal.kind !== 'secret' || principal.access.fields === undefined) return undefined
   return secretFieldPermissions(modelId, model.fields, principal.access.fields.find(grant => grant.model === modelId)?.fields ?? [],
     schemaModels, principal.access.fields, principal.access.models)

@@ -511,7 +511,7 @@ async function currentTransferAuthorization(
   if (!model) throw new OperationError('TRANSFER_ACCESS_DENIED', 'The transfer model is no longer available.')
   const context = await activeUserOperationContext(access, userId, 'content-transfer:' + operation)
   function deny(): never { throw new OperationError('TRANSFER_ACCESS_DENIED', 'Current permissions do not allow this content transfer.') }
-  const has = (permission: string) => user.owner || user.permissions.includes(permission)
+  const has = (permission: string) => user.superAdmin || user.permissions.includes(permission)
   const modelSegment = (id: string) => {
     let segment = id.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
     if (!/^[a-z]/.test(segment)) segment = 'x-' + segment
@@ -531,7 +531,7 @@ async function currentTransferAuthorization(
     if (!has('model.' + modelSegment(target.id) + ':create') && !has('model.' + modelSegment(target.id) + ':update')) deny()
   }
   const requireField = (target: CompiledSchema['models'][number], path: string, action: 'read' | 'write', seen = new Set<string>()) => {
-    if (user.owner) return
+    if (user.superAdmin) return
     const field = allFields(target.fields).find(candidate => candidate.path === path)
     if (!field) deny()
     const blockId = path.match(/\{([^}]+)\}/)?.[1]
@@ -542,7 +542,7 @@ async function currentTransferAuthorization(
     for (let index = 0; index < prefixes.length; index++) {
       const currentPath = prefixes.slice(0, index + 1).join('.')
       const inBlock = blockId && index >= splitAt
-      if (!user.owner && !user.permissions.includes(fieldPermissionId(target.id, currentPath, action, inBlock ? blockId : undefined))) deny()
+      if (!user.superAdmin && !user.permissions.includes(fieldPermissionId(target.id, currentPath, action, inBlock ? blockId : undefined))) deny()
     }
     if (action !== 'read' || !field.relationTo) return
     const targetModel = schema.models.find(candidate => candidate.id === field.relationTo)
@@ -583,7 +583,7 @@ async function currentTransferAuthorization(
         const blockId = path.match(/\{([^}]+)\}/)?.[1]
         if (input.operation === 'read') {
           requireField(model, path, 'read')
-          if (!user.owner && !roleHasEveryFieldGrant(model.id, [field], user.permissions, 'read', path.split('.').slice(0, -1).join('.'))) deny()
+          if (!user.superAdmin && !roleHasEveryFieldGrant(model.id, [field], user.permissions, 'read', path.split('.').slice(0, -1).join('.'))) deny()
           for (const nested of allFields([field]).slice(1)) requireField(model, nested.path, 'read')
         }
         else if (!authorizeRoleFieldWrite(model.id, field, input.values?.[path], user.permissions, field.name, blockId)) deny()

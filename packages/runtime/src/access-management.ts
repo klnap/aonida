@@ -30,7 +30,7 @@ export async function activeUserOperationContext(access: AccessManagementAPI, us
   if (user?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
   return {
     source: 'system', actor: { type: 'user', id: `user:${user.userId}` }, correlationId,
-    authorization: { owner: user.owner, permissions: user.permissions, roles: user.roles.map(role => role.id) },
+    authorization: { superAdmin: user.superAdmin, permissions: user.permissions, roles: user.roles.map(role => role.id) },
   }
 }
 
@@ -77,8 +77,8 @@ export interface AccessManagementAPI {
 
 /**
  * Creates the native RBAC operations over the active database adapter. Role grants compose by union, unknown
- * permissions are ignored when resolving users, and the protected first administrator is the Owner with all currently
- * registered permissions. Administrative writes require the caller to resolve as that Owner on every call.
+ * permissions are ignored when resolving users, and the protected first administrator is the Super Admin with all currently
+ * registered permissions. Administrative writes require the caller to resolve as that Super Admin on every call.
  */
 export function createAccessManagementAPI(database: DatabaseAdapter | undefined, permissions: PermissionRegistry, options: AccessManagementOptions = {}): AccessManagementAPI {
   const store = database?.accessControl
@@ -88,7 +88,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
   }
   const requireOwner = async (actorId: string): Promise<void> => {
     const actor = await requireStore().getUserAuthorization(actorId)
-    if (!actor || actor.status !== 'active' || !actor.owner) throw new OperationError('INVALID_OPERATION', 'Only the protected Owner can manage access roles.')
+    if (!actor || actor.status !== 'active' || !actor.superAdmin) throw new OperationError('INVALID_OPERATION', 'Only the protected Super Admin can manage access roles.')
   }
   const validateRole = (input: { readonly name: string; readonly description?: string; readonly permissions: readonly string[] }) => {
     const name = input.name.trim()
@@ -110,7 +110,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     const effectiveRoleAssignments = state.effectiveRoleAssignments.map(assignment => ({ ...assignment, role: validRole(assignment.role) }))
     const roles = [...new Map(effectiveRoleAssignments.map(assignment => [assignment.role.id, assignment.role])).values()]
     if (state.status !== 'active') return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [] }
-    if (state.owner) return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: permissions.all().map(entry => entry.id) }
+    if (state.superAdmin) return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: permissions.all().map(entry => entry.id) }
     const grants = new Set(effectiveRoleAssignments.flatMap(assignment => assignment.role.permissions))
     return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [...grants].sort() }
   }
@@ -256,7 +256,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       const profile = validateUserProfile(input.profile, options)
       const result = await requireStore().updateUser({ ...input, profile })
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
-      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot be edited here.')
+      if (result === 'protected-super-admin') throw new OperationError('INVALID_OPERATION', 'The protected Super Admin identity cannot be edited here.')
       if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This user changed. Reload the user and apply your changes again.')
       return result
     },
@@ -265,7 +265,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.status !== 'active' && input.status !== 'inactive') throw new OperationError('INVALID_OPERATION', 'A positive expectedVersion and valid user status are required.')
       const result = await requireStore().setUserStatus(input)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
-      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner cannot be deactivated or changed through user lifecycle controls.')
+      if (result === 'protected-super-admin') throw new OperationError('INVALID_OPERATION', 'The protected Super Admin cannot be deactivated or changed through user lifecycle controls.')
       if (result === 'lockout') throw new OperationError('INVALID_OPERATION', 'This status change would remove the last administrator.')
       if (result === 'conflict') throw new OperationError('CONCURRENCY_CONFLICT', 'This user changed. Reload the user and apply the status change again.')
       return result
@@ -278,7 +278,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       const result = await requireStore().replaceUserRoles(input)
       if (result === 'not-found') throw new OperationError('OPERATION_NOT_FOUND', 'No such user.')
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
-      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner role assignments cannot be replaced.')
+      if (result === 'protected-super-admin') throw new OperationError('INVALID_OPERATION', 'The protected Super Admin role assignments cannot be replaced.')
     },
     async changeUserRoleAssignments(input) {
       await requireOwner(input.actorId)
@@ -288,7 +288,7 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
       catch (error) { throw normalizeAccessConcurrency(error, 'Role assignments changed concurrently. Reload and retry.') }
       if (result === 'user-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected users no longer exist.')
       if (result === 'role-not-found') throw new OperationError('OPERATION_NOT_FOUND', 'One or more selected roles no longer exist.')
-      if (result === 'protected-owner') throw new OperationError('INVALID_OPERATION', 'The protected Owner identity cannot receive direct role assignments.')
+      if (result === 'protected-super-admin') throw new OperationError('INVALID_OPERATION', 'The protected Super Admin identity cannot receive direct role assignments.')
     },
     listTeams(query) {
       const { page = 1, limit = 20 } = query

@@ -29,7 +29,7 @@ describe('native access-control persistence', () => {
           const article = await runtime.api.create({ model: 'articles', data: { category: visible.id } })
           const sourceGrants = ['model.articles:read', 'field.articles.category:read', 'field.articles.categoryCode:read', 'model.categories:read']
           const context = (permissions: string[], models: '*' | readonly string[] = '*') =>
-            ({ authorization: { owner: false, roles: ['editor'], permissions, models } })
+            ({ authorization: { superAdmin: false, roles: ['editor'], permissions, models } })
 
           expect((await runtime.api.findById({ model: 'articles', id: article.id, context: context(sourceGrants) }))?.categoryCode).toBeNull()
           expect((await runtime.api.findById({ model: 'articles', id: article.id, context: context([...sourceGrants, 'field.categories.code:read'], ['articles']) }))?.categoryCode).toBeNull()
@@ -42,7 +42,7 @@ describe('native access-control persistence', () => {
     } finally { await migrations.dispose() }
   }, 180_000)
 
-  test('fresh first-administrator provisioning creates an active protected Owner identity', async () => {
+  test('fresh first-administrator provisioning creates an active protected Super Admin identity', async () => {
     const migrations = await migrationFolder(undefined, true)
     try {
       await withDatabase(async (url, sql) => {
@@ -56,15 +56,15 @@ describe('native access-control persistence', () => {
           logger: () => {},
         })
         try {
-          await authentication.provisionFirstAdministrator({
-            name: 'First Owner',
+          await authentication.provisionSuperAdmin({
+            name: 'First Super Admin',
             email: 'first-owner@example.test',
             password: 'a-long-test-password-2026',
           })
           const [identity] = await sql`SELECT u.id, c.status,
-            EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS owner
+            EXISTS (SELECT 1 FROM public.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
             FROM auth."user" u JOIN public.cms_users c ON c.user_id = u.id WHERE u.email = 'first-owner@example.test'`
-          expect(identity).toMatchObject({ status: 'active', owner: true })
+          expect(identity).toMatchObject({ status: 'active', superAdmin: true })
         } finally { await authentication.close() }
       })
     } finally { await migrations.dispose() }
@@ -76,14 +76,14 @@ describe('native access-control persistence', () => {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
         await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
-          ('team-owner', 'Owner', 'team-owner@example.test', false),
+          ('team-owner', 'Super Admin', 'team-owner@example.test', false),
           ('team-manager', 'Manager', 'team-manager@example.test', false),
           ('team-user-one', 'Avery One', 'avery@example.test', false),
           ('team-user-two', 'Blair Two', 'blair@example.test', false),
           ('team-user-three', 'Casey Three', 'casey@example.test', false)`
         await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-owner', 'first-administrator')`
         await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
-          ('team-owner', 'Owner', ''), ('team-manager', 'Manager', ''), ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two'), ('team-user-three', 'Casey', 'Three')`
+          ('team-owner', 'Super Admin', ''), ('team-manager', 'Manager', ''), ('team-user-one', 'Avery', 'One'), ('team-user-two', 'Blair', 'Two'), ('team-user-three', 'Casey', 'Three')`
         const orm = await createOrm({ url, maxConnections: 4 })
         try {
           const access = postgresAccessControl(databaseOf(orm.em))
@@ -160,14 +160,14 @@ describe('native access-control persistence', () => {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
         await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
-          ('team-lock-owner', 'Owner', 'team-lock-owner@example.test', false), ('team-lock-member', 'Member', 'team-lock-member@example.test', false)`
+          ('team-lock-owner', 'Super Admin', 'team-lock-owner@example.test', false), ('team-lock-member', 'Member', 'team-lock-member@example.test', false)`
         await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('team-lock-owner', 'first-administrator')`
-        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('team-lock-owner', 'Owner', ''), ('team-lock-member', 'Member', '')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('team-lock-owner', 'Super Admin', ''), ('team-lock-member', 'Member', '')`
         const orm = await createOrm({ url, maxConnections: 4 })
         try {
           const access = postgresAccessControl(databaseOf(orm.em))
           const role = await access.createRole({ id: 'team-lock-role', name: 'Reader', description: '', permissions: ['documents:read'], actorId: 'team-lock-owner' })
-          const protectedRole = await access.createRole({ id: 'team-protected-role', name: 'Invalid Owner', description: '', permissions: ['access:owner'], actorId: 'team-lock-owner' })
+          const protectedRole = await access.createRole({ id: 'team-protected-role', name: 'Invalid Super Admin', description: '', permissions: ['access:owner'], actorId: 'team-lock-owner' })
           const team = await access.createTeam({ id: 'team-lock', name: 'Concurrent', description: '' })
           const options = { actorId: 'team-lock-owner', registeredPermissionIds: ['teams:write', 'documents:read', 'access:owner'], protectedPermissionIds: ['access:owner'] }
           expect(await access.changeTeamRoles({ teamId: team.id, addRoleIds: [protectedRole.id], removeRoleIds: [], ...options })).toBe('forbidden')
@@ -195,9 +195,9 @@ describe('native access-control persistence', () => {
     try {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
-        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('key-owner', 'Owner', 'keys@example.test', false)`
+        await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('key-owner', 'Super Admin', 'keys@example.test', false)`
         await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('key-owner', 'first-administrator')`
-        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('key-owner', 'Owner', '')`
+        await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES ('key-owner', 'Super Admin', '')`
         const auth = createAuthentication({ databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {} })
         const principalFor = (key: string) => auth.principal(new Request('http://127.0.0.1:4178/api/admin/management/v1/models', { headers: { 'x-api-key': key } }))
         try {
@@ -284,11 +284,11 @@ describe('native access-control persistence', () => {
       await withDatabase(async (url, sql) => {
         await migrate({ url, folder: migrations.folder })
         await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
-          ('owner-user', 'Owner', 'owner@example.test', false),
+          ('owner-user', 'Super Admin', 'owner@example.test', false),
           ('editor-user', 'Editor', 'editor@example.test', false)`
         await sql`INSERT INTO public.cms_administrators (user_id, origin) VALUES ('owner-user', 'first-administrator')`
         await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
-          ('owner-user', 'Owner', ''), ('editor-user', 'Editor', '')`
+          ('owner-user', 'Super Admin', ''), ('editor-user', 'Editor', '')`
 
         const orm = await createOrm({ url, maxConnections: 1 })
         try {
@@ -302,12 +302,12 @@ describe('native access-control persistence', () => {
           expect((await access.getUserAuthorization('editor-user'))?.roles.map(role => role.id)).toEqual(['publisher-role', 'editor-role'])
           expect(await access.listRoleMembers(publisher.id)).toEqual([{ id: 'editor-user', name: 'Editor', email: 'editor@example.test' }])
           expect(await access.deleteRole(publisher.id)).toBe('assigned')
-          expect((await access.getUserAuthorization('owner-user'))?.owner).toBe(true)
-          expect(await access.getUserProfile('owner-user')).toMatchObject({ firstName: 'Owner', owner: true, version: 1 })
-          expect(await access.updateOwnUserProfile({ userId: 'owner-user', expectedVersion: 1, firstName: 'Owner', lastName: 'One', profile: { title: 'Founder' } })).toMatchObject({ name: 'Owner One', profile: { title: 'Founder' }, owner: true, version: 2 })
-          expect(await access.updateUser({ userId: 'owner-user', expectedVersion: 2, firstName: 'Changed', lastName: 'Owner', profile: {}, actorId: 'owner-user' })).toBe('protected-owner')
+          expect((await access.getUserAuthorization('owner-user'))?.superAdmin).toBe(true)
+          expect(await access.getUserProfile('owner-user')).toMatchObject({ firstName: 'Super Admin', superAdmin: true, version: 1 })
+          expect(await access.updateOwnUserProfile({ userId: 'owner-user', expectedVersion: 1, firstName: 'Super Admin', lastName: 'One', profile: { title: 'Founder' } })).toMatchObject({ name: 'Super Admin One', profile: { title: 'Founder' }, superAdmin: true, version: 2 })
+          expect(await access.updateUser({ userId: 'owner-user', expectedVersion: 2, firstName: 'Changed', lastName: 'Super Admin', profile: {}, actorId: 'owner-user' })).toBe('protected-super-admin')
           expect((await access.listUsers({ page: 1, limit: 10, query: 'editor@example.test' })).users).toMatchObject([
-            { userId: 'editor-user', firstName: 'Editor', status: 'active', owner: false, roles: [{ id: 'publisher-role' }, { id: 'editor-role' }] },
+            { userId: 'editor-user', firstName: 'Editor', status: 'active', superAdmin: false, roles: [{ id: 'publisher-role' }, { id: 'editor-role' }] },
           ])
           expect(await access.listEligibleUsers({ query: 'editor@example.test', limit: 10 })).toEqual([{ id: 'editor-user', name: 'Editor', email: 'editor@example.test' }])
           const updated = await access.updateUser({ userId: 'editor-user', expectedVersion: 1, firstName: 'Alex', lastName: 'Editor', profile: { title: 'Reviewer' }, actorId: 'owner-user' })
@@ -318,8 +318,8 @@ describe('native access-control persistence', () => {
           expect(await access.updateOwnUserProfile({ userId: 'editor-user', expectedVersion: 4, firstName: 'Alex', lastName: 'Editor', profile: {} })).toBe('not-found')
           expect((await access.getUserAuthorization('editor-user'))?.status).toBe('inactive')
           expect((await access.listEligibleUsers({ limit: 10 })).map(user => user.id)).toEqual(['owner-user'])
-          expect(await access.setUserStatus({ userId: 'owner-user', expectedVersion: 1, status: 'inactive', actorId: 'owner-user' })).toBe('protected-owner')
-          expect(await access.replaceUserRoles({ userId: 'owner-user', roleIds: [], actorId: 'owner-user' })).toBe('protected-owner')
+          expect(await access.setUserStatus({ userId: 'owner-user', expectedVersion: 1, status: 'inactive', actorId: 'owner-user' })).toBe('protected-super-admin')
+          expect(await access.replaceUserRoles({ userId: 'owner-user', roleIds: [], actorId: 'owner-user' })).toBe('protected-super-admin')
           expect(await access.replaceUserRoles({ userId: 'editor-user', roleIds: [], actorId: 'owner-user' })).toBe('updated')
           const firstDigest = new Uint8Array(32).fill(11)
           const secondDigest = new Uint8Array(32).fill(22)

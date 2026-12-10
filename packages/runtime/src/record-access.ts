@@ -6,7 +6,7 @@ export interface RecordAccessUser {
   readonly id: string
   readonly roles: readonly string[]
   readonly permissions: readonly string[]
-  readonly owner: boolean
+  readonly superAdmin: boolean
 }
 
 export interface RecordAccessContext {
@@ -43,7 +43,7 @@ export function orRecordAccess(...rules: readonly RecordAccessRule[]): RecordAcc
 }
 
 export function resolveRecordAccessRule(rule: RecordAccessRule | undefined, context: RecordAccessContext): RecordAccessResult {
-  if (context.user?.owner) return true
+  if (context.user?.superAdmin) return true
   if (rule === undefined) return true
   return typeof rule === 'function' ? rule(context) : rule
 }
@@ -131,7 +131,7 @@ export function recordAccessContext(input: {
     operation: input.operation,
     model: input.model,
     user: actor?.type === 'user' && actor.id
-      ? { id: actor.id.replace(/^user:/, ''), roles, permissions, owner: input.context?.authorization?.owner === true }
+      ? { id: actor.id.replace(/^user:/, ''), roles, permissions, superAdmin: input.context?.authorization?.superAdmin === true }
       : null,
     ...(input.locale ? { locale: input.locale } : {}),
     ...(input.stage ? { stage: input.stage } : {}),

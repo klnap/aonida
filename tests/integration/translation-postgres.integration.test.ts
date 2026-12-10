@@ -50,9 +50,9 @@ test('translation authorizes both locale snapshots and reviews selected structur
     })
     const context = (...permissions: string[]): OperationContext => ({
       actor: { type: 'user', id: 'user:translator' },
-      authorization: { owner: false, permissions, roles: [] },
+      authorization: { superAdmin: false, permissions, roles: [] },
     })
-    const owner: OperationContext = { actor: { type: 'user', id: 'user:owner' }, authorization: { owner: true, permissions: [], roles: [] } }
+    const owner: OperationContext = { actor: { type: 'user', id: 'user:owner' }, authorization: { superAdmin: true, permissions: [], roles: [] } }
     try {
       const row = createTableRowId()
       const document = await runtime.api.create({ model: 'categories', locale: 'en', context: owner, data: {

@@ -11,7 +11,7 @@ describe('PostgreSQL private transfer artifacts', () => {
       const ownerId = crypto.randomUUID()
       const jobId = crypto.randomUUID()
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified")
-        VALUES (${ownerId}, 'Transfer Owner', ${ownerId + '@example.test'}, true)`
+        VALUES (${ownerId}, 'Transfer Super Admin', ${ownerId + '@example.test'}, true)`
       await sql`INSERT INTO public.cms_users (user_id, status) VALUES (${ownerId}, 'active')`
       await sql`INSERT INTO cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, actor_type, actor_id)
         VALUES (${jobId}::uuid, 'content.transfer', '{}'::jsonb, 'succeeded', now(), 1, 'user', ${ownerId})`

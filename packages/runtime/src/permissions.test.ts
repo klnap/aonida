@@ -55,7 +55,7 @@ describe('machine key authorization', () => {
     permissions: ['documents:read'] as const, models: ['articles'] as const, locales: ['en'] as const,
   } }
 
-  test('uses only the key grants and never inherits an Owner grant', () => {
+  test('uses only the key grants and never inherits a Super Admin grant', () => {
     expect(authorizeAccess(key, { permission: 'documents:read', model: true, locale: 'query' }, { model: 'articles', locale: 'en' })).toEqual({ allowed: true })
     expect(authorizeAccess(key, { permission: 'documents:write', model: true }, { model: 'articles' })).toMatchObject({ allowed: false })
     expect(authorizeAccess(key, { permission: 'documents:read', model: true, locale: 'query' }, { model: 'private', locale: 'en' })).toMatchObject({ allowed: false })

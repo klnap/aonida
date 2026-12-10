@@ -314,7 +314,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       },
     },
   })
-  // Same database and secret, never mounted over HTTP: its only use is creating the first administrator server-side
+  // Same database and secret, never mounted over HTTP: its only use is creating the Super Admin server-side
   // while public signup stays disabled on the instance above.
   const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength }, rateLimit: { enabled: false } })
 
@@ -334,7 +334,7 @@ export function createAuthentication(options: AuthenticationOptions) {
         WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
       // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: registerPrincipal({ type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, administrator: true, permissions: [] }) }
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal: registerPrincipal({ type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [] }) }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
@@ -395,9 +395,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerPrincipal,
-    administrator: async userId => Boolean((await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
-      WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount) }) : undefined
+  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerPrincipal }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     let releaseError: Error | undefined
@@ -557,7 +555,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       return response
     },
     /** Evidence for diagnostics and readiness. It never exposes users, sessions or secrets. */
-    async status(): Promise<{ schema: 'available' | 'incompatible' | 'unavailable'; administrator: 'provisioned' | 'unprovisioned' | 'unknown' }> {
+    async status(): Promise<{ schema: 'available' | 'incompatible' | 'unavailable'; superAdmin: 'provisioned' | 'unprovisioned' | 'unknown' }> {
       try {
         // These touch exactly the tables sign-in and authorization need.
         await pool.query('SELECT 1 FROM "user" LIMIT 1')
@@ -567,20 +565,20 @@ export function createAuthentication(options: AuthenticationOptions) {
         await pool.query('SELECT 1 FROM rate_limit LIMIT 1')
         if (remote) for (const table of ['"oauthClient"', '"oauthConsent"', 'mcp_grant', 'jwks']) await pool.query(`SELECT 1 FROM ${table} LIMIT 1`)
         const granted = await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')
-        return { schema: 'available', administrator: granted.rowCount ? 'provisioned' : 'unprovisioned' }
-      } catch (error) { return { schema: isMissingRelation(error) || (error as { code?: string })?.code === '42703' ? 'incompatible' : 'unavailable', administrator: 'unknown' } }
+        return { schema: 'available', superAdmin: granted.rowCount ? 'provisioned' : 'unprovisioned' }
+      } catch (error) { return { schema: isMissingRelation(error) || (error as { code?: string })?.code === '42703' ? 'incompatible' : 'unavailable', superAdmin: 'unknown' } }
     },
-    async hasAdministrator(): Promise<boolean> {
+    async hasSuperAdmin(): Promise<boolean> {
       try { return Boolean((await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) }
       catch (error) { throw new ProvisioningError('UNAVAILABLE', isMissingRelation(error) ? 'The authentication schema is not migrated. Apply the migrations first.' : 'Authentication storage is unavailable.') }
     },
     /**
-     * Creates the first administrator. `beforeAccount` runs under the same lock and may initialize the project
+     * Creates the Super Admin. `beforeAccount` runs under the same lock and may initialize the project
      * first. Steps commit separately, so this is recoverable, not atomic: a failure after the user exists but
      * before the grant leaves an orphan user with no access, and a retry with the same email replaces it.
-     * Only one first administrator can ever exist (guarded by a lock and a unique index).
+     * Only one Super Admin can ever exist (guarded by a lock and a unique index).
      */
-    async provisionFirstAdministrator(input: Provisioning, beforeAccount?: () => Promise<void>): Promise<void> {
+    async provisionSuperAdmin(input: Provisioning, beforeAccount?: () => Promise<void>): Promise<void> {
       const name = input.name.trim()
       const email = input.email.trim().toLowerCase()
       if (!name || name.length > 120) throw new ProvisioningError('INVALID', 'Enter a name of up to 120 characters.')
@@ -596,7 +594,7 @@ export function createAuthentication(options: AuthenticationOptions) {
           if (Date.now() >= deadline) throw new ProvisioningError('BUSY', 'Another provisioning attempt is in progress. Try again shortly.')
           await new Promise(resolve => setTimeout(resolve, 250))
         }
-        if ((await client.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'An administrator already exists. The setup credential no longer provisions accounts.')
+        if ((await client.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
         await beforeAccount?.()
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
         await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM public.cms_administrators)', [email])
@@ -614,7 +612,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       } catch (error) {
         if (error instanceof ProvisioningError) throw error
         options.logger({ level: 'error', component: 'authentication', event: 'provisioning.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'PROVISIONING_FAILED' })
-        throw new ProvisioningError('UNAVAILABLE', isMissingRelation(error) ? 'The authentication schema is not migrated. Apply the migrations first.' : 'The administrator could not be created. Retry with the same setup credential.')
+        throw new ProvisioningError('UNAVAILABLE', isMissingRelation(error) ? 'The authentication schema is not migrated. Apply the migrations first.' : 'The Super Admin could not be created. Retry with the same setup credential.')
       } finally {
         try { if (locked) await client.query('SELECT pg_advisory_unlock($1)', [provisioningLock]) } finally { client.release() }
       }
@@ -749,7 +747,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionFirstAdministrator' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
@@ -828,7 +826,7 @@ type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Requ
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerPrincipal<T extends TrustedPrincipal>(principal: T): T; administrator(userId: string): Promise<boolean> }) {
+function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerPrincipal<T extends TrustedPrincipal>(principal: T): T }) {
   const { pool, remote, secret, logger } = context
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')

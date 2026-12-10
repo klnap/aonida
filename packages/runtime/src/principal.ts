@@ -10,8 +10,8 @@ export interface HumanPrincipal {
   readonly id: string
   readonly name: string
   readonly email: string
-  /** Owner bypass, derived only from the protected administrator grant in server state. */
-  readonly administrator: boolean
+  /** Super Admin bypass, derived only from the protected administrator grant in server state. */
+  readonly superAdmin: boolean
   /** Current role permissions loaded from persistence for this request. Never accepted from a caller. */
   readonly permissions: readonly string[]
   /** Current assigned role identifiers, loaded with the permissions for this request. */

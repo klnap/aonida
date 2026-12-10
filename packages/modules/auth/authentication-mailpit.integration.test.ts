@@ -28,7 +28,7 @@ describe('Better Auth delivery against Mailpit', () => {
         const updatedPassword = 'Updated Mailpit Password 2026!'
         const headers = { origin, 'content-type': 'application/json' }
         try {
-          await auth.provisionFirstAdministrator({ name: 'Mailpit Acceptance', email, password: originalPassword })
+          await auth.provisionSuperAdmin({ name: 'Mailpit Acceptance', email, password: originalPassword })
           const sent = await auth.handle(new Request(`${origin}/api/auth/email-otp/send-verification-otp`, {
             method: 'POST', headers, body: JSON.stringify({ email, type: 'sign-in' }),
           }), '127.0.0.1')

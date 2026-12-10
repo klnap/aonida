@@ -59,7 +59,7 @@ describe('Better Auth Email Service integration', () => {
       try {
         expect(auth.otpEnabled).toBe(true)
         const address = `email-failure-${crypto.randomUUID()}@example.test`
-        await auth.provisionFirstAdministrator({ name: 'Failure Fixture', email: address, password: 'Unique Test Password 2026!' })
+        await auth.provisionSuperAdmin({ name: 'Failure Fixture', email: address, password: 'Unique Test Password 2026!' })
         const headers = { origin: 'http://127.0.0.1:4178', 'content-type': 'application/json' }
         await auth.handle(new Request('http://127.0.0.1:4178/api/auth/email-otp/send-verification-otp', {
           method: 'POST', headers, body: JSON.stringify({ email: address, type: 'sign-in' }),

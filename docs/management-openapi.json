@@ -1198,7 +1198,7 @@
       },
       "post": {
         "operationId": "createAccessRole",
-        "summary": "Create a role. Only the protected Owner may change roles.",
+        "summary": "Create a role. Only the protected Super Admin may change roles.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {

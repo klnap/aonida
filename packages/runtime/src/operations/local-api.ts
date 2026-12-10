@@ -134,7 +134,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const canReadComputedModel = (model: CompiledModel, context?: OperationContext): boolean => {
     const authorization = context?.authorization
-    if (!authorization || authorization.owner) return true
+    if (!authorization || authorization.superAdmin) return true
     return (authorization.models === undefined || authorization.models === '*' || authorization.models.includes(model.id)) &&
       authorization.permissions.includes(`model.${permissionSegment(model.id)}:read`)
   }
@@ -147,7 +147,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
 
   const canReadComputedDependency = (model: CompiledModel, field: CompiledField, context?: OperationContext): boolean => {
     const authorization = context?.authorization
-    if (!authorization || authorization.owner) return true
+    if (!authorization || authorization.superAdmin) return true
     const permissions = new Set(authorization.permissions)
     const canReadPath = (owner: CompiledModel, path: string) => {
       const parts = path.split('.')
@@ -1634,7 +1634,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
   }
 
   async function assertRelationshipTargetsVisible(db: DatabaseTransaction, references: readonly import('./references.js').ContentReference[], context: OperationContext): Promise<void> {
-    if (context.actor?.type !== 'user' || context.authorization?.owner) return
+    if (context.actor?.type !== 'user' || context.authorization?.superAdmin) return
     const permissions = new Set(context.authorization?.permissions ?? [])
     for (const reference of references) {
       const target = resolveModel(reference.model)

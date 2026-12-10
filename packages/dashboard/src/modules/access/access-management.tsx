@@ -15,7 +15,7 @@ import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queri
 
 const pageSize = 20
 
-/** Owner-only user and role assignment surface. Server-side Management routes enforce the Owner grant. */
+/** Super Admin-only user and role assignment surface. Server-side Management routes enforce the Super Admin grant. */
 export function AccessManagement() {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
@@ -54,13 +54,13 @@ export function AccessManagement() {
   type UserRow = NonNullable<typeof users.data>['users'][number]
   const userColumn = createDataTableColumnHelper<UserRow>()
   const userColumns = useMemo(() => [
-    userColumn.display({ id: 'user', header: t('access.user'), cell: ({ row: { original: user } }) => <div><div className="font-medium text-foreground">{user.name || user.email}{user.owner && <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-[11px]">{t('access.owner')}</span>}</div><div className="text-xs">{user.email}</div></div> }),
+    userColumn.display({ id: 'user', header: t('access.user'), cell: ({ row: { original: user } }) => <div><div className="font-medium text-foreground">{user.name || user.email}{user.superAdmin && <span className="ms-2 rounded bg-muted px-1.5 py-0.5 text-[11px]">{t('access.superAdmin')}</span>}</div><div className="text-xs">{user.email}</div></div> }),
     userColumn.select(),
     userColumn.display({ id: 'roles', header: t('access.roles'), cell: ({ row: { original: user } }) => {
       const roleIds = selectedRoles[user.userId] ?? user.roles.map(role => role.id)
       const changed = selectedRoles[user.userId] !== undefined && [...roleIds].sort().join('\\0') !== user.roles.map(role => role.id).sort().join('\\0')
       return <details className="group"><summary className="cursor-pointer text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.roleCount', { count: user.roles.length })}</summary>
-        {user.owner ? <p className="mt-2 text-xs text-muted-foreground">{t('access.ownerProtected')}</p> : <div className="mt-2 grid gap-2">
+        {user.superAdmin ? <p className="mt-2 text-xs text-muted-foreground">{t('access.superAdminProtected')}</p> : <div className="mt-2 grid gap-2">
           <h3 className="text-xs font-semibold text-foreground">{t('access.directRoles')}</h3>
           {(roles.data ?? []).map(role => <label key={role.id} className="flex items-center gap-2 text-xs text-foreground"><input type="checkbox" checked={roleIds.includes(role.id)} disabled={pending !== undefined} onChange={event => setSelectedRoles(current => ({ ...current, [user.userId]: event.target.checked ? [...roleIds, role.id] : roleIds.filter(id => id !== role.id) }))} />{role.name}</label>)}
           {changed && <Button size="sm" variant="secondary" loading={pending === `${user.userId}:roles`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:roles`, async () => { await client.replaceUserRoles(user.userId, roleIds); setSelectedRoles(current => { const next = { ...current }; delete next[user.userId]; return next }) })}>{t('access.saveRoles')}</Button>}
@@ -78,7 +78,7 @@ export function AccessManagement() {
     userColumn.display({ id: 'teams', header: t('settings.teams.title'), cell: ({ row: { original: user } }) => <div className="max-w-48 truncate text-xs text-muted-foreground" title={user.teamMemberships.map(team => team.name).join(', ')}>{user.teamMemberships.length ? user.teamMemberships.map(team => team.name).join(', ') : t('access.withoutTeams')}</div> }),
     userColumn.display({ id: 'permissions', header: t('access.effectivePermissions'), cell: ({ row: { original: user } }) => <details><summary className="cursor-pointer text-foreground">{t('access.permissionCount', { count: user.permissions.length })}</summary><div className="mt-2 grid max-h-40 gap-1 overflow-y-auto">{user.permissions.map(permission => { const metadata = permissionMetadata.data?.find(entry => entry.id === permission); const label = typeof metadata?.label === 'string' ? metadata.label : metadata?.label?.en ?? permission; return <div key={permission}><span className="text-[10px] text-foreground">{label}</span><code className="ms-1 text-[9px] text-muted-foreground">{permission}</code></div> })}<p className="text-[10px] text-muted-foreground">{t('access.conditionalAccessNote')}</p></div></details> }),
     userColumn.accessor('status', { header: t('access.status'), cell: ({ getValue }) => t(`access.${getValue()}`) }),
-    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.owner ? <span className="text-xs text-muted-foreground">{t('access.ownerProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
+    userColumn.display({ id: 'actions', header: () => <div className="text-end">{t('access.actions')}</div>, cell: ({ row: { original: user } }) => <div className="flex flex-wrap items-center justify-end gap-2"><UserDetails user={user} fields={users.data?.profileFields ?? []} /><UserTeams userId={user.userId} /><UserSessions userId={user.userId} />{user.superAdmin ? <span className="text-xs text-muted-foreground">{t('access.superAdminProtected')}</span> : <Button size="sm" variant={user.status === 'active' ? 'secondary' : 'default'} loading={pending === `${user.userId}:status`} disabled={pending !== undefined} onClick={() => void run(`${user.userId}:status`, () => client.setUserStatus(user.userId, user.version, user.status === 'active' ? 'inactive' : 'active'))}>{user.status === 'active' ? t('access.deactivate') : t('access.activate')}</Button>}</div> }),
   ], [t, selectedRoles, roles.data, permissionMetadata.data, pending, client])
   const userTable = useDataTable({ data: [...rows], columns: userColumns, getRowId: user => user.userId, isLoading: users.isLoading,
     rowSelection: { state: selectedUsers, onRowSelectionChange: next => setSelectedUsers(next), enableRowSelection: row => !row.original.owner && (row.getIsSelected() || Object.values(selectedUsers).filter(Boolean).length < 100) } })
@@ -189,7 +189,7 @@ function UserTeams({ userId }: { userId: string }) {
   </>
 }
 
-function UserDetails({ user, fields }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; owner: boolean; version: number }; fields: readonly DashboardField[] }) {
+function UserDetails({ user, fields }: { user: { userId: string; email: string; firstName: string; lastName: string; profile: Record<string, unknown>; superAdmin: boolean; version: number }; fields: readonly DashboardField[] }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
@@ -202,7 +202,7 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
     <summary className="cursor-pointer rounded-md px-2 py-1 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('access.details')}</summary>
     <form className="absolute end-0 z-20 mt-2 grid w-72 gap-3 rounded-md border border-border bg-popover p-3 shadow-md" onSubmit={async event => {
       event.preventDefault()
-      if (busy || user.owner) return
+      if (busy || user.superAdmin) return
       setBusy(true); setError(false)
       try {
         await client.updateAccessUser(user.userId, { expectedVersion: user.version, firstName, lastName, profile })
@@ -210,11 +210,11 @@ function UserDetails({ user, fields }: { user: { userId: string; email: string; 
       } catch { setError(true) } finally { setBusy(false) }
     }}>
       <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.owner} onChange={event => setFirstName(event.target.value)} /></label>
-      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.owner} onChange={event => setLastName(event.target.value)} /></label>
-      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-border pt-2"><legend className="text-xs font-medium text-foreground">{t('access.profileFields')}</legend><ProfileFieldList fields={fields} value={profile} disabled={busy || user.owner} onChange={setProfile} /></fieldset>}
+      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.firstName')}<Input value={firstName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setFirstName(event.target.value)} /></label>
+      <label className="grid gap-1 text-xs text-muted-foreground">{t('auth.lastName')}<Input value={lastName} maxLength={120} disabled={busy || user.superAdmin} onChange={event => setLastName(event.target.value)} /></label>
+      {fields.length > 0 && <fieldset className="grid gap-2 border-t border-border pt-2"><legend className="text-xs font-medium text-foreground">{t('access.profileFields')}</legend><ProfileFieldList fields={fields} value={profile} disabled={busy || user.superAdmin} onChange={setProfile} /></fieldset>}
       {error && <p role="alert" className="text-xs text-destructive">{t('access.saveFailed')}</p>}
-      {!user.owner && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
+      {!user.superAdmin && <Button size="sm" type="submit" loading={busy} disabled={busy || !firstName.trim() || !lastName.trim()}>{t('common.actions.save')}</Button>}
     </form>
   </details>
 }

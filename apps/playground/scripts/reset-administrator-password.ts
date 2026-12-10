@@ -2,7 +2,7 @@ import { jsonLogger } from '@aonida/cms'
 import { createAuthentication } from '@aonida/modules/auth'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 
-// Trusted-operator recovery for a lost administrator password when no recovery email is configured.
+// Trusted-operator recovery for a lost Super Admin password when no recovery email is configured.
 // Authority is shell access to this server, its DATABASE_URL and BETTER_AUTH_SECRET. It uses Better Auth's own password
 // hashing and revokes every session of the user. Usage: printf '%s' "$NEW_PASSWORD" | bun run auth:reset-password you@example.com
 const email = process.argv[2]

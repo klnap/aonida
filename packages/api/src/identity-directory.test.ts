@@ -14,7 +14,7 @@ function fixture(permissions: readonly string[]) {
     modules: { ordered: [] },
     schema: { models: [{ id: 'notes', fields: [reviewer], singleton: false, upload: false, hierarchy: false, localization: 'none' }] },
     accessManagement: {
-      resolveUser: async () => ({ status: 'active', owner: false, permissions, roles: [] }),
+      resolveUser: async () => ({ status: 'active', superAdmin: false, permissions, roles: [] }),
       lookupActiveUsers: async () => [{ id: 'identity-1', name: 'Ada Lovelace', email: 'private@example.test' }],
     },
   } as unknown as Runtime

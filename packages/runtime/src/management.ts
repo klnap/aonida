@@ -101,7 +101,7 @@ export interface ManagementAccessUser {
   readonly lastName: string
   readonly profile: Readonly<Record<string, JsonValue>>
   readonly status: 'active' | 'inactive'
-  readonly owner: boolean
+  readonly superAdmin: boolean
   readonly roles: readonly ManagementAccessRole[]
   readonly teamMemberships: readonly ManagementAccessTeamReference[]
   readonly effectiveRoleAssignments: readonly ManagementAccessUserRoleAssignment[]

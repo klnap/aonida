@@ -99,8 +99,8 @@ const deny = (reason: string): AccessDecision => ({ allowed: false, reason })
 
 export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | undefined, context: AccessContext): AccessDecision {
   if (principal.type === 'user') {
-    if (principal.administrator) return { allowed: true }
-    if (!rule || rule.permission === 'human') return deny('This operation is available to the protected Owner only.')
+    if (principal.superAdmin) return { allowed: true }
+    if (!rule || rule.permission === 'human') return deny('This operation is available to the protected Super Admin only.')
     if (!principal.permissions.includes(rule.permission)) return deny(`The user lacks the ${rule.permission} permission.`)
     for (const permission of rule.additionalPermissions ?? []) if (!principal.permissions.includes(permission)) return deny(`The user lacks the ${permission} permission.`)
     if (rule.fieldAccess) {
@@ -145,7 +145,7 @@ export function authorizeAccess(principal: TrustedPrincipal, rule: AccessRule | 
 
 /** A server-derived human role grant check for dynamic model, field and module permission IDs. */
 export function authorizeHumanPermissions(principal: HumanPrincipal, required: readonly string[], any = false): AccessDecision {
-  if (principal.administrator) return { allowed: true }
+  if (principal.superAdmin) return { allowed: true }
   if (!required.length || required.some(id => typeof id !== 'string' || !id)) return deny('This operation has no registered permission requirement.')
   const granted = new Set(principal.permissions)
   const allowed = any ? required.some(permission => granted.has(permission)) : required.every(permission => granted.has(permission))
