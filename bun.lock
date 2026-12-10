@@ -27,6 +27,7 @@
         "@aonida/api": "workspace:*",
         "@aonida/cloudflare-upload": "workspace:*",
         "@aonida/email-smtp": "workspace:*",
+        "@aonida/modules": "workspace:*",
         "@aonida/runtime": "workspace:*",
         "@hono/bun": "1.0.1",
         "@types/bun": "^1.4.5",
@@ -208,12 +209,6 @@
         "@types/bun": "^1.4.5",
         "@types/pg": "8.23.1",
       },
-      "peerDependencies": {
-        "react-email": "6.11.19",
-      },
-      "optionalPeers": [
-        "react-email",
-      ],
     },
     "packages/providers/email/smtp": {
       "name": "@aonida/email-smtp",

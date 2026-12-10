@@ -34,8 +34,6 @@
     "pg": "8.23.1",
     "better-auth": "1.7.29"
   },
-  "peerDependencies": { "react-email": "6.11.19" },
-  "peerDependenciesMeta": { "react-email": { "optional": true } },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "test": "bun test redirects import-export",

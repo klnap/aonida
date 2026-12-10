@@ -19,6 +19,7 @@
     "@hono/bun": "1.0.1",
     "@aonida/cloudflare-upload": "workspace:*",
     "@aonida/runtime": "workspace:*",
+    "@aonida/modules": "workspace:*",
     "@aonida/email-smtp": "workspace:*",
     "@aonida/api": "workspace:*"
   },
