@@ -1,38 +1,38 @@
-import type { FilterExpression } from '@aonida/backend/dashboard-contract'
-import type { TranslationSuggestion } from '@aonida/backend/browser'
-import { DashboardAuthRequiredError } from '@aonida/backend/dashboard-contract'
-import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/backend/browser'
-import type { Permission } from '@aonida/backend/browser'
-import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from '@aonida/backend/dashboard-contract'
-import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/backend/dashboard-contract'
-import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
-import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
-import type { TablePerspectives } from '@aonida/backend/dashboard-contract'
-import type { StoredTablePerspectives } from '@aonida/backend/dashboard-contract'
-import type { QueryPlaygroundData, PresetLibrary } from '@aonida/backend/browser'
-import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@aonida/backend/browser'
-import type { Dependency } from '@aonida/backend/browser'
-import { collectionOutcomes } from '@aonida/backend/dashboard-contract'
-import type { CollectionChange, CollectionChangePreview } from '@aonida/backend/dashboard-contract'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/backend/browser'
-import type { MediaRendition } from '@aonida/backend/media'
-import type { MediaRecipe } from '@aonida/backend/media'
-import type { UploadTransfer } from '@aonida/backend/browser'
-import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardField, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/backend/dashboard-contract'
-import type { ContentLocale, ProjectLocalizationState } from '@aonida/backend/browser'
-import type { ModelLocalePolicy } from '@aonida/backend/browser'
-import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/backend/browser'
-import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@aonida/backend/dashboard-contract'
-import type { HierarchySnapshot } from '@aonida/backend/dashboard-contract'
-import type { OrderingContext, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from '@aonida/backend/browser'
-import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/backend/browser'
-import { isDocumentId } from '@aonida/backend/browser'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { PublishAllResult } from '@aonida/backend/browser'
-import { fieldValidationReasons, operationErrorReasons } from '@aonida/backend/browser'
+import type { FilterExpression } from '@aonida/runtime/dashboard-contract'
+import type { TranslationSuggestion } from '@aonida/runtime/browser'
+import { DashboardAuthRequiredError } from '@aonida/runtime/dashboard-contract'
+import type { ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/runtime/browser'
+import type { Permission } from '@aonida/runtime/browser'
+import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule, DashboardJobScheduleInput as JobScheduleInput, DashboardJobStatus as JobStatus, AuthenticationState } from '@aonida/runtime/dashboard-contract'
+import type { DashboardPublicationSchedule, DashboardPublicationScheduleInput } from '@aonida/runtime/dashboard-contract'
+import type { DashboardCalendarEvent, DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/runtime/dashboard-contract'
+import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/runtime/dashboard-contract'
+import type { TablePerspectives } from '@aonida/runtime/dashboard-contract'
+import type { StoredTablePerspectives } from '@aonida/runtime/dashboard-contract'
+import type { QueryPlaygroundData, PresetLibrary } from '@aonida/runtime/browser'
+import type { ImpactInput, ImpactResult, IntegrityIssue, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from '@aonida/runtime/browser'
+import type { Dependency } from '@aonida/runtime/browser'
+import { collectionOutcomes } from '@aonida/runtime/dashboard-contract'
+import type { CollectionChange, CollectionChangePreview } from '@aonida/runtime/dashboard-contract'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaDeleteResult, MediaIdentity, MediaKind, MediaUsagePage } from '@aonida/runtime/browser'
+import type { MediaRendition } from '@aonida/runtime/media'
+import type { MediaRecipe } from '@aonida/runtime/media'
+import type { UploadTransfer } from '@aonida/runtime/browser'
+import type { DashboardActivityResult, DashboardBootstrap, DashboardComparisonResult, DashboardDocumentResult, DashboardErrorBody, DashboardField, DashboardFindResult, DashboardMediaMetadata, DashboardRevision, DashboardRevisionResult, DashboardTranslationDetails } from '@aonida/runtime/dashboard-contract'
+import type { ContentLocale, ProjectLocalizationState } from '@aonida/runtime/browser'
+import type { ModelLocalePolicy } from '@aonida/runtime/browser'
+import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/runtime/browser'
+import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from '@aonida/runtime/dashboard-contract'
+import type { HierarchySnapshot } from '@aonida/runtime/dashboard-contract'
+import type { OrderingContext, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from '@aonida/runtime/browser'
+import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/runtime/browser'
+import { isDocumentId } from '@aonida/runtime/browser'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { PublishAllResult } from '@aonida/runtime/browser'
+import { fieldValidationReasons, operationErrorReasons } from '@aonida/runtime/browser'
 
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@aonida/backend/browser'
-import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/backend/browser'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPage, CommentPart, CommentScope, CommentStatus, CommentThreadView } from '@aonida/runtime/browser'
+import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/runtime/browser'
 
 /** The facts of a Remote MCP connection request, verified by the server from the signed authorization query. */
 export interface OAuthAuthorizationView {
@@ -651,27 +651,27 @@ export class DashboardClient {
     return this.#mutation(`/models/${encodeURIComponent(model)}/locales`, 'DELETE', { expectedPolicy }, isModelLocalePolicyResult)
   }
 
-  inspectContentTransfer(model: string, file: File, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').TransferInspection> {
+  inspectContentTransfer(model: string, file: File, locale?: string, signal?: AbortSignal): Promise<import('@aonida/runtime/browser').TransferInspection> {
     const form = new FormData(); form.set('file', file, file.name)
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/inspect${query}`, signal,
-      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').TransferInspection => isRecord(value) && value.contractVersion === 1 && isString(value.format) && isNumber(value.items) && Array.isArray(value.preview),
+      (value): value is { contractVersion: 1 } & import('@aonida/runtime/browser').TransferInspection => isRecord(value) && value.contractVersion === 1 && isString(value.format) && isNumber(value.items) && Array.isArray(value.preview),
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
-  validateContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').TransferValidationResult> {
+  validateContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/runtime/browser').TransferValidationResult> {
     const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/validate${query}`, signal,
-      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').TransferValidationResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.valid) && isNumber(value.invalid) && Array.isArray(value.issues),
+      (value): value is { contractVersion: 1 } & import('@aonida/runtime/browser').TransferValidationResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.valid) && isNumber(value.invalid) && Array.isArray(value.issues),
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
-  importContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/backend/browser').ImportResult> {
+  importContentTransfer(model: string, file: File, config: Record<string, unknown>, locale?: string, signal?: AbortSignal): Promise<import('@aonida/runtime/browser').ImportResult> {
     const form = new FormData(); form.set('file', file, file.name); form.set('config', JSON.stringify(config))
     const query = locale ? `?locale=${encodeURIComponent(locale)}` : ''
     return this.#request(`/management/v1/models/${encodeURIComponent(model)}/content-transfer/import${query}`, signal,
-      (value): value is { contractVersion: 1 } & import('@aonida/backend/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && isNumber(value.unknown) && Array.isArray(value.items),
+      (value): value is { contractVersion: 1 } & import('@aonida/runtime/browser').ImportResult => isRecord(value) && value.contractVersion === 1 && isNumber(value.total) && isNumber(value.created) && isNumber(value.updated) && isNumber(value.unknown) && Array.isArray(value.items),
       { method: 'POST', body: form }).then(({ contractVersion: _version, ...result }) => result)
   }
 
@@ -724,7 +724,7 @@ export class DashboardClient {
     return { blob: await response.blob(), filename, count: Number(response.headers.get('x-aonida-exported-count') ?? 0) }
   }
 
-  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/backend/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
+  listDocuments(model: string, params: { locale?: string | undefined; stage?: 'draft' | 'published'; page: number; limit: number; publication?: 'draft' | 'published' | 'modified' | undefined; sort?: string | undefined; search?: string | undefined; allLocales?: boolean; view?: 'relationship' | 'selection'; translation?: import('@aonida/runtime/browser').TranslationFilter; filters?: Readonly<Record<string, string>> | undefined; filterExpression?: FilterExpression | undefined }, signal?: AbortSignal): Promise<DashboardFindResult> {
     const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) })
     if (params.locale) query.set('locale', params.locale)
     if (params.stage) query.set('stage', params.stage)
@@ -994,7 +994,7 @@ export class DashboardClient {
     throw lastError
   }
 
-  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@aonida/backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
+  listAssets(model: string, params: { page: number; search: string; kind?: 'image' | 'video' | undefined }, signal?: AbortSignal): Promise<{ docs: { document: import('@aonida/runtime/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean }> {
     const query = new URLSearchParams({ page: String(params.page), q: params.search })
     if (params.kind) query.set('kind', params.kind)
     return this.#request(`/models/${encodeURIComponent(model)}/assets?${query}`, signal, isAssetPage)
@@ -1287,7 +1287,7 @@ function isErrorBody(value: unknown): value is DashboardErrorBody {
   return typeof error === 'object' && error !== null && 'code' in error && 'message' in error && typeof error.code === 'string' && typeof error.message === 'string'
 }
 
-function isFieldValidation(value: unknown): value is import('@aonida/backend/browser').FieldValidation {
+function isFieldValidation(value: unknown): value is import('@aonida/runtime/browser').FieldValidation {
   if (!isRecord(value) || typeof value.path !== 'string' || typeof value.reason !== 'string') return false
   const knownReason = (fieldValidationReasons as readonly string[]).includes(value.reason) ||
     ['minLength', 'maxLength', 'minValue', 'maxValue', 'minRows', 'maxRows'].includes(value.reason) &&
@@ -1295,14 +1295,14 @@ function isFieldValidation(value: unknown): value is import('@aonida/backend/bro
   return knownReason && (value.literalMessage === undefined || isString(value.literalMessage) && value.literalMessage.trim().length > 0 && value.literalMessage.length <= 2000) && (value.presentation === undefined || isOperationMessage(value.presentation))
 }
 
-function isOperationParameters(value: unknown): value is import('@aonida/backend/browser').OperationParameters {
+function isOperationParameters(value: unknown): value is import('@aonida/runtime/browser').OperationParameters {
   if (!isRecord(value) || Object.keys(value).length > 32) return false
   return Object.entries(value).every(([key, item]) => /^[\w-]{1,64}$/.test(key) &&
     !['__proto__', 'prototype', 'constructor'].includes(key) &&
     (typeof item === 'string' && item.length <= 2000 || typeof item === 'number' && Number.isFinite(item) || typeof item === 'boolean'))
 }
 
-function isOperationMessage(value: unknown): value is import('@aonida/backend/browser').OperationMessage {
+function isOperationMessage(value: unknown): value is import('@aonida/runtime/browser').OperationMessage {
   if (!isRecord(value) || typeof value.key !== 'string') return false
   const parts = value.key.split('.')
   return parts.length >= 3 && parts[0] === 'modules' && parts.slice(1).every(part =>
@@ -1310,7 +1310,7 @@ function isOperationMessage(value: unknown): value is import('@aonida/backend/br
     (value.params === undefined || isOperationParameters(value.params))
 }
 
-function isOperationErrorReason(value: unknown): value is import('@aonida/backend/browser').OperationErrorReason {
+function isOperationErrorReason(value: unknown): value is import('@aonida/runtime/browser').OperationErrorReason {
   return typeof value === 'string' && (operationErrorReasons as readonly string[]).includes(value)
 }
 
@@ -1561,7 +1561,7 @@ function isEditorialFeed(value: unknown): value is { entries: readonly Editorial
     (row.status === undefined || row.status === 'draft' || row.status === 'modified' || row.status === 'published'))
 }
 
-function isAssetPage(value: unknown): value is { docs: { document: import('@aonida/backend/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
+function isAssetPage(value: unknown): value is { docs: { document: import('@aonida/runtime/dashboard-contract').DashboardDocument; metadata: DashboardMediaMetadata }[]; hasNext: boolean } {
   return isRecord(value) && typeof value.hasNext === 'boolean' && Array.isArray(value.docs) &&
     value.docs.every(item => isRecord(item) && isDocument(item.document) && isMediaMetadata(item.metadata))
 }
@@ -1657,7 +1657,7 @@ function isCommentThreadView(value: unknown): value is CommentThreadView {
     (value.writable === undefined || typeof value.writable === 'boolean')
 }
 
-function isNotificationRecord(value: unknown): value is import('@aonida/backend/browser').NotificationRecord {
+function isNotificationRecord(value: unknown): value is import('@aonida/runtime/browser').NotificationRecord {
   return isRecord(value) && isString(value.id) && isString(value.type) && isString(value.category) && isRecord(value.data) &&
     (value.actorId === null || isString(value.actorId)) && (value.resource === null || isRecord(value.resource)) &&
     (value.groupKey === null || isString(value.groupKey)) && isString(value.createdAt) && (value.readAt === null || isString(value.readAt))
@@ -1685,7 +1685,7 @@ function integrityPath(model: string, id: string, input: Record<string, string |
   return `/models/${encodeURIComponent(model)}/documents/${encodeURIComponent(id)}/integrity?${integrityQuery(input)}`
 }
 
-function isFieldIssue(value: unknown): value is import('@aonida/backend/browser').FieldIssue {
+function isFieldIssue(value: unknown): value is import('@aonida/runtime/browser').FieldIssue {
   return isRecord(value) && isString(value.documentId) && isString(value.field) && isString(value.message) &&
     ['shared', 'localized'].includes(String(value.scope)) &&
     ['REQUIRED_FIELD', 'INVALID_FIELD', 'REFERENCE_UNAVAILABLE', 'REFERENCE_NOT_PUBLISHED', 'REFERENCE_UNSUPPORTED',

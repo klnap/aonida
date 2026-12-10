@@ -1,4 +1,4 @@
-import type { HierarchyPlacement } from '@aonida/backend/dashboard-contract'
+import type { HierarchyPlacement } from '@aonida/runtime/dashboard-contract'
 
 export type HierarchyDropPosition = 'before' | 'after' | 'on'
 export type HierarchyRow = { id: string; depth: number }

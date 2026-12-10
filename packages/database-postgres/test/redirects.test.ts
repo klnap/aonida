@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createRedirectAPI, persistAutomaticRedirect } from '../../backend/src/redirects.js'
+import { createRedirectAPI, persistAutomaticRedirect } from '../../runtime/src/redirects.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { postgresRedirects } from '../src/redirects.js'
 import { DEFAULT_REDIRECT_SCOPE_ID, redirectsSchemaStatements, redirectsScopeUpgradeStatements } from '../src/redirects-schema.js'

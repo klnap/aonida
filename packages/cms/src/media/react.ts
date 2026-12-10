@@ -1,1 +1,1 @@
-export * from '@aonida/backend/media/react'
+export * from '@aonida/runtime/media/react'

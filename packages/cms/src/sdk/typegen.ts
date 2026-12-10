@@ -1,1 +1,1 @@
-export * from '@aonida/backend/sdk/typegen'
+export * from '@aonida/runtime/sdk/typegen'

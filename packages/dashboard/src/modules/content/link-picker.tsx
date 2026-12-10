@@ -11,7 +11,7 @@ import { Checkbox } from "../../components/ui/checkbox.js"
 import { Popover } from "../../components/ui/popover.js"
 import { Select } from "../../components/ui/select.js"
 import { Text } from '../../components/ui/typography.js'
-import { formatContentLink, isSafeRichTextUrl, parseContentLink } from '@aonida/backend/browser'
+import { formatContentLink, isSafeRichTextUrl, parseContentLink } from '@aonida/runtime/browser'
 import type { DashboardClient } from '../../core/api/client.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { RelationshipPicker } from './relationship-picker.js'

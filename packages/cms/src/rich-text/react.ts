@@ -1,1 +1,1 @@
-export * from '@aonida/backend/rich-text/react'
+export * from '@aonida/runtime/rich-text/react'

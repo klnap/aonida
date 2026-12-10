@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PermissionRegistry, corePermissions, permissions } from '@aonida/backend'
+import { PermissionRegistry, corePermissions, permissions } from '@aonida/runtime'
 import { contentTransferModule } from './module.js'
 
 describe('PermissionRegistry', () => {

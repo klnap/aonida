@@ -1,1 +1,1 @@
-export * from '@aonida/backend/rich-text'
+export * from '@aonida/runtime/rich-text'

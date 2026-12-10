@@ -1,4 +1,4 @@
-import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@aonida/runtime/dashboard-contract'
 import { isRecord } from '../../components/dashboard-format.js'
 
 export const allLocaleOption = 'all'

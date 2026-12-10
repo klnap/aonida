@@ -1,1 +1,1 @@
-export * from '@aonida/backend/media/server-processing'
+export * from '@aonida/runtime/media/server-processing'

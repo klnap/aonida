@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { OperationError, diffContent, effectiveModelLocales, validateContentFieldValue } from '@aonida/backend'
-import type { Runtime, ImpactResult, JsonValue, LocalDocument, OperationContext, OperationErrorReason } from '@aonida/backend'
-import { collectionBatchLimit, replaceableText } from '@aonida/backend/dashboard-contract'
-import type { CollectionChange, CollectionChangeRecord, DashboardModel } from '@aonida/backend/dashboard-contract'
+import { OperationError, diffContent, effectiveModelLocales, validateContentFieldValue } from '@aonida/runtime'
+import type { Runtime, ImpactResult, JsonValue, LocalDocument, OperationContext, OperationErrorReason } from '@aonida/runtime'
+import { collectionBatchLimit, replaceableText } from '@aonida/runtime/dashboard-contract'
+import type { CollectionChange, CollectionChangeRecord, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 const textLimit = 12_000
 const simpleTypes = new Set(['text', 'number', 'checkbox', 'select', 'date', 'datetime'])

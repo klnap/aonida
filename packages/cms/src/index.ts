@@ -1,4 +1,4 @@
-export * from '@aonida/backend'
+export * from '@aonida/runtime'
 export { localStorage } from '@aonida/storage-local'
 export type { LocalStorageOptions } from '@aonida/storage-local'
 export { contentTransferModule } from '@aonida/modules/import-export'

@@ -9,15 +9,15 @@ import { Text } from '../../components/ui/typography.js'
 import { InlineError } from '../../components/dashboard-states.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
 import { isUnavailableResource } from '../../core/workspace/workspace-access.js'
-import type { MediaIdentity, MediaKind } from '@aonida/backend/browser'
+import type { MediaIdentity, MediaKind } from '@aonida/runtime/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardDocument, DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
+import type { DashboardDocument, DashboardMediaMetadata } from '@aonida/runtime/dashboard-contract'
 import { MediaWorkspace } from './media-workspace.js'
 import type { MediaSelection } from './media-workspace.js'
 import { mediaKey, posterTarget } from '../../core/api/media-state.js'
 import type { MediaViewState } from '../../core/api/media-state.js'
 import { isDashboardMessage, message, messageText } from '../../i18n/errors.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 
 export interface AssetChoice {
   readonly model: string

@@ -12,7 +12,7 @@ import { Popover } from '../../components/ui/popover.js'
 import { Skeleton } from '../../components/ui/skeleton.js'
 import { icons } from '../../components/icons.js'
 import { useDashboardClient } from '../../core/api/dashboard-queries.js'
-import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/backend/browser'
+import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/runtime/browser'
 import { dashboardBasePath, dashboardDocumentPath } from '../../core/navigation/dashboard-routes.js'
 
 export const notificationQueryRoot = ['dashboard', 'notifications'] as const

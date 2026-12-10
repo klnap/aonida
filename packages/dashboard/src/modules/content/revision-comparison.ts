@@ -1,6 +1,6 @@
-import { diffContent, equalContent } from '@aonida/backend/browser'
-import type { ContentChange, JsonValue, LocalizationWorkspace } from '@aonida/backend/browser'
-import type { DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import { diffContent, equalContent } from '@aonida/runtime/browser'
+import type { ContentChange, JsonValue, LocalizationWorkspace } from '@aonida/runtime/browser'
+import type { DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 type Data = Readonly<Record<string, unknown>>
 

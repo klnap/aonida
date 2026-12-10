@@ -3,7 +3,7 @@ import { queryPlaygroundOnly } from '../query-playground/navigation.js'
 import { creationTitle, displayValue, formatDate } from '../../components/dashboard-format.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { DashboardExtensionsContext } from '../../core/extensions/dashboard-actions.js'
-import type { BlockIcon, JsonValue } from '@aonida/backend/browser'
+import type { BlockIcon, JsonValue } from '@aonida/runtime/browser'
 import { DashboardMessageError, dashboardErrorMessage, fieldIssueMessage, message as uiMessage, messageText } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -20,8 +20,8 @@ import { bootstrapKey, useBootstrap } from '../../core/api/dashboard-queries.js'
 import { TranslateDocumentControl } from '../translation/translation-dialog.js'
 import { CommentsDrawer, commentQueryKey, documentCommentTarget, parseCommentLink } from '../comments/comments-drawer.js'
 import type { CommentTarget } from '../comments/comments-drawer.js'
-import { commentAnchorKey } from '@aonida/backend/browser'
-import type { CommentAnchor } from '@aonida/backend/browser'
+import { commentAnchorKey } from '@aonida/runtime/browser'
+import type { CommentAnchor } from '@aonida/runtime/browser'
 import { icons } from '../../components/icons.js'
 import { cn as clx } from 'cn'
 import { Badge } from '../../components/ui/badge.js'
@@ -52,16 +52,16 @@ import { AssetUsageControl, defaultUsage } from '../media/media-usage.js'
 import { AssetPicker } from '../media/media-picker.js'
 import type { AssetChoice } from '../media/media-picker.js'
 import { GalleryItem } from '../media/gallery-item.js'
-import type { AssetUsage } from '@aonida/backend/browser'
+import type { AssetUsage } from '@aonida/runtime/browser'
 import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, useListHistory, useListSelection } from '../../components/list-item-actions.js'
 import type { ReferenceGallery } from '../../components/list-item-actions.js'
 import { asUsage } from '../media/media-preview.js'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/backend/browser'
-import type { FieldIssue } from '@aonida/backend/browser'
-import { matchesCondition, resolveDashboardText } from '@aonida/backend/browser'
+import type { DashboardBootstrap, DashboardDocument, DashboardDocumentResult, DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { LocalizationVariant, LocalizationWorkspace, TranslationReviewState } from '@aonida/runtime/browser'
+import type { FieldIssue } from '@aonida/runtime/browser'
+import { matchesCondition, resolveDashboardText } from '@aonida/runtime/browser'
 import { EditorialGrid, EditorialGridCell } from '../../components/editorial-grid.js'
 import { TranslationCell } from './translation-cell.js'
 import { LocaleLabel, localeName } from '../../components/locale-label.js'
@@ -70,7 +70,7 @@ import { DocumentNavigation, EditorialFields, editorialField, revealEditorialFie
 import type { EditorialFilter } from './editorial-navigation.js'
 import { ConflictResolution, RevisionChangeList, revisionChanges, revisionScopes, revisionValue, workspaceValues } from './revision-review.js'
 import type { RevisionChange, RevisionScope } from './revision-review.js'
-import { diffContent, equalContent } from '@aonida/backend/browser'
+import { diffContent, equalContent } from '@aonida/runtime/browser'
 import { discardRecovery, listRecovery, pendingRecovery, recoveryChanges, recoveryScope, storeRecovery } from './draft-recovery.js'
 import type { DraftRecovery } from './draft-recovery.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
@@ -2376,8 +2376,8 @@ function EditorialField(props: FieldRendererProps & { editorial: NonNullable<Con
     filter === 'required' && field.required || filter === 'empty' && !meaningfulValue(field, value) ||
     filter === 'unsaved' && !equalContent(value, editorial.acknowledged(name)) ||
     filter === 'modified' && (!editorial.published || diffContent(
-      { fields: [field] }, { [field.name]: editorial.published(name) } as Record<string, import('@aonida/backend/browser').JsonValue>,
-      { [field.name]: value } as Record<string, import('@aonida/backend/browser').JsonValue>, { stage: 'draft' },
+      { fields: [field] }, { [field.name]: editorial.published(name) } as Record<string, import('@aonida/runtime/browser').JsonValue>,
+      { [field.name]: value } as Record<string, import('@aonida/runtime/browser').JsonValue>, { stage: 'draft' },
     ).changes.length > 0) ||
     filter === 'shared' && !field.localized || filter === 'localized' && field.localized
   return <div data-editorial-field={key} data-editorial-label={label} data-editorial-form-path={field.name} data-editorial-invalid={hasError || undefined}

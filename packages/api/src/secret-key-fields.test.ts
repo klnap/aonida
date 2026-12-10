@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { CompiledField } from '@aonida/backend'
+import type { CompiledField } from '@aonida/runtime'
 import { authorizeRoleFieldWrite, isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from './admin-api.js'
 
 const field = (name: string, path: string, type: string, extra: Partial<CompiledField> = {}): CompiledField => ({

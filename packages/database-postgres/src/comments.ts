@@ -1,8 +1,8 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import { commentAnchorKey } from '@aonida/backend'
-import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from '@aonida/backend'
-import type { CommentStorage, DocumentReference } from '@aonida/backend/database'
+import { commentAnchorKey } from '@aonida/runtime'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from '@aonida/runtime'
+import type { CommentStorage, DocumentReference } from '@aonida/runtime/database'
 
 type Row = Record<string, unknown>
 

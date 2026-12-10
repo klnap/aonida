@@ -1,5 +1,5 @@
-import { OperationError, jsonLogger } from '@aonida/backend'
-import type { Runtime } from '@aonida/backend'
+import { OperationError, jsonLogger } from '@aonida/runtime'
+import type { Runtime } from '@aonida/runtime'
 import { createAuthentication } from '@aonida/database-postgres/authentication'
 import type { Authentication } from '@aonida/database-postgres/authentication'
 import type { ApplicationConfig } from './config.js'

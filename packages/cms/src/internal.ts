@@ -1,2 +1,2 @@
-export { createRuntime, createCMS } from '@aonida/backend/internal'
+export { createRuntime, createCMS } from '@aonida/runtime/internal'
 export { createApplicationRuntime } from '@aonida/modules/managed/internal'

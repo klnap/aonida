@@ -1,4 +1,4 @@
-import type { Module } from '@aonida/backend'
+import type { Module } from '@aonida/runtime'
 
 /** Register in Config.modules to expose the runtime transfer service. */
 export const contentTransferModule: Module = { id: 'content-transfer', permissions: [

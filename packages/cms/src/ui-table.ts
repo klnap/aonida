@@ -1,1 +1,1 @@
-export * from '@aonida/backend/ui/table'
+export * from '@aonida/runtime/ui/table'

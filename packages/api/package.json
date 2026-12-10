@@ -15,7 +15,7 @@
     "@aonida/mcp": "workspace:*",
     "@aonida/database-postgres": "workspace:*",
     "hono": "4.13.23",
-    "@aonida/backend": "workspace:*"
+    "@aonida/runtime": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5"

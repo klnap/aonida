@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { iconCatalog } from '../../assets/icon-catalog.generated.js'
 import { Button } from '../../components/ui/button.js'
 import { Combobox } from '../../components/ui/combobox.js'
-import type { DashboardField } from '@aonida/backend/dashboard-contract'
+import type { DashboardField } from '@aonida/runtime/dashboard-contract'
 
 export function IconFieldControl({ field, disabled, value, inputProps, inputRef, onChange, onBlur }: {
   field: DashboardField

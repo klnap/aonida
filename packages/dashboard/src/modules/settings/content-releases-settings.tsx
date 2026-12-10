@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type { DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/backend/dashboard-contract'
+import type { DashboardContentRelease, DashboardContentReleaseEntry } from '@aonida/runtime/dashboard-contract'
 import { createDataTableColumnHelper, DataTable, useDataTable } from '../../components/data-table.js'
 import { Button } from '../../components/ui/button.js'
 import { Input } from '../../components/ui/input.js'

@@ -1,9 +1,9 @@
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
-import { OperationError } from '@aonida/backend'
-import type { OutboxEvent } from '@aonida/backend/database'
-import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@aonida/backend/database'
-import type { Logger } from '@aonida/backend'
+import { OperationError } from '@aonida/runtime'
+import type { OutboxEvent } from '@aonida/runtime/database'
+import type { OutboxFailurePage, OutboxRetryResult, OutboxStatus } from '@aonida/runtime/database'
+import type { Logger } from '@aonida/runtime'
 
 type Execute = (query: SQL) => PromiseLike<unknown>
 type Outcome = 'accepted' | 'skipped' | 'rejected' | 'failed' | 'unknown'

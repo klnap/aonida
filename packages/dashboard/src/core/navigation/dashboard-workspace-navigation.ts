@@ -5,7 +5,7 @@ import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } 
 import { dashboardDestinationKey } from './dashboard-navigation.js'
 import type { CompiledDashboardNavigation, CompiledDashboardNavigationItem, DashboardDestinationRef, DashboardSettingsPlacement } from './dashboard-navigation.js'
 import type { WorkspaceNavigationEntry } from '../workspace/dashboard-productivity.js'
-import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap } from '@aonida/runtime/dashboard-contract'
 import { workspaceAccess } from '../workspace/workspace-access.js'
 
 export interface WorkspaceNavigationItem {

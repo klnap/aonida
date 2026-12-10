@@ -5,7 +5,7 @@ import type { CustomFieldEditor } from './custom-fields.js'
 import type { DashboardSettingsPlacement } from '../navigation/dashboard-navigation.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import type { DashboardInspectorExtension } from './inspector-extensions.js'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 export type DashboardActionSurface = 'dashboard' | 'collection' | 'document'
 
@@ -87,7 +87,7 @@ export interface DashboardExtension {
 /** Trusted application UI rendered in a configured form layout slot. */
 export interface DashboardFormLayoutExtension {
   readonly id: string
-  readonly component: ComponentType<{ readonly props?: import('@aonida/backend/browser').JsonValue }>
+  readonly component: ComponentType<{ readonly props?: import('@aonida/runtime/browser').JsonValue }>
 }
 
 export const DashboardExtensionsContext = createContext<readonly DashboardExtension[]>([])

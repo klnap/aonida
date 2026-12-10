@@ -1,7 +1,7 @@
-import { OperationError } from '@aonida/backend/browser'
+import { OperationError } from '@aonida/runtime/browser'
 import type { TFunction } from 'i18next'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { ErrorCode, FieldIssue, FieldValidation, FieldIssueReason, OperationErrorReason, OperationMessage, OperationParameters } from '@aonida/backend/browser'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { ErrorCode, FieldIssue, FieldValidation, FieldIssueReason, OperationErrorReason, OperationMessage, OperationParameters } from '@aonida/runtime/browser'
 import type { DashboardMessageArguments, DashboardMessageKey } from './types.js'
 import { en } from './translations/en.js'
 

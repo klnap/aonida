@@ -1,6 +1,6 @@
 import { renameFieldKeys } from './collection-field-renames.js'
 import { useState } from 'react'
-import type { EditorialFeedMode } from '@aonida/backend/browser'
+import type { EditorialFeedMode } from '@aonida/runtime/browser'
 
 export interface WorkspaceReference {
   readonly model: string

@@ -24,7 +24,7 @@ export interface LayoutDefinition {
   readonly entries: readonly LayoutEntry[]
 }
 
-export type { LayoutPreference } from '@aonida/backend/dashboard-contract'
+export type { LayoutPreference } from '@aonida/runtime/dashboard-contract'
 
 export type LayoutSource = 'personal' | 'project' | 'developer'
 

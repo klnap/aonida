@@ -1,1 +1,1 @@
-export * from '@aonida/backend/dashboard-contract'
+export * from '@aonida/runtime/dashboard-contract'

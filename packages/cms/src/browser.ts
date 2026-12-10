@@ -1,1 +1,1 @@
-export * from '@aonida/backend/browser'
+export * from '@aonida/runtime/browser'

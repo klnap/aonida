@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 import type { Address } from 'nodemailer/lib/mailer/index.js'
-import type { EmailAdapter, EmailMessage } from '@aonida/backend'
+import type { EmailAdapter, EmailMessage } from '@aonida/runtime'
 
 export interface SmtpAdapterOptions {
   readonly host: string

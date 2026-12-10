@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { TablePerspective } from '@aonida/backend/dashboard-contract'
+import type { TablePerspective } from '@aonida/runtime/dashboard-contract'
 import { clampTableColumnWidth, resolveInitialTablePerspective, resolveTablePerspective } from './resolve-table-perspective.js'
 import type { TablePerspectiveColumnCapability } from './resolve-table-perspective.js'
 

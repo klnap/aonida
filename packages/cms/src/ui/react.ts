@@ -1,1 +1,1 @@
-export * from '@aonida/backend/ui/react'
+export * from '@aonida/runtime/ui/react'

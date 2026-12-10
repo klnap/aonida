@@ -1,4 +1,4 @@
-import type { DashboardCalendarEvent } from '@aonida/backend/dashboard-contract'
+import type { DashboardCalendarEvent } from '@aonida/runtime/dashboard-contract'
 import { zonedLocalTimeToIso } from '../../core/time/zoned-time.js'
 
 export type CalendarView = 'month' | 'week' | 'agenda'

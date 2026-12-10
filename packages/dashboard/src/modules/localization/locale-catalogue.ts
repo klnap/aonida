@@ -1,4 +1,4 @@
-import { canonicalLocaleCode } from '@aonida/backend/browser'
+import { canonicalLocaleCode } from '@aonida/runtime/browser'
 import { hasLocaleFlag } from '../../components/locale-flag.js'
 
 const languageDefaults: Readonly<Record<string, string>> = {

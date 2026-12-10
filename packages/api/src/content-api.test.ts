@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { Runtime } from '@aonida/backend'
+import type { Runtime } from '@aonida/runtime'
 import { createContentHTTPAPI } from './content-api.js'
 
 function fixture(principal: (request: Request) => Promise<unknown>, query: (context?: unknown) => Promise<unknown>, anonymous = true, models: unknown[] = []) {

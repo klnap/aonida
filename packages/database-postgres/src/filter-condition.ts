@@ -1,5 +1,5 @@
-import { OperationError } from '@aonida/backend'
-import type { DatabasePredicateCondition } from '@aonida/backend/database'
+import { OperationError } from '@aonida/runtime'
+import type { DatabasePredicateCondition } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
 

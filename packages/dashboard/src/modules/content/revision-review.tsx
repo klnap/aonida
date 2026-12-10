@@ -10,15 +10,15 @@ import { FocusModal } from '../../components/ui/focus-modal.js'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
-import { equalContent } from '@aonida/backend/browser'
-import type { DiffPathSegment } from '@aonida/backend/browser'
+import { equalContent } from '@aonida/runtime/browser'
+import type { DiffPathSegment } from '@aonida/runtime/browser'
 import { changedWords, revisionValue } from './revision-comparison.js'
 import type { RevisionChange } from './revision-comparison.js'
 export { revisionChanges, revisionScopes, revisionValue, workspaceValues } from './revision-comparison.js'
 export type { RevisionScope, RevisionChange } from './revision-comparison.js'
 import { messageText } from '../../i18n/errors.js'
 import { LocaleLabel } from '../../components/locale-label.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 type Data = Readonly<Record<string, unknown>>
 

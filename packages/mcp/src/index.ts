@@ -1,7 +1,7 @@
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server'
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { managementInputSchemas } from '@aonida/backend/management-contracts'
-import type { DelegatedPrincipal } from '@aonida/backend'
+import { managementInputSchemas } from '@aonida/runtime/management-contracts'
+import type { DelegatedPrincipal } from '@aonida/runtime'
 
 /**
  * Semantic MCP tools over the Management API, shared by the local stdio server and the authenticated Remote MCP endpoint.

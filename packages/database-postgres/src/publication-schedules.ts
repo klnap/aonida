@@ -1,4 +1,4 @@
-import type { JsonValue, PublicationScheduleDatabaseOperations, PublicationScheduleStatus, StoredPublicationSchedule } from '@aonida/backend/database'
+import type { JsonValue, PublicationScheduleDatabaseOperations, PublicationScheduleStatus, StoredPublicationSchedule } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
 

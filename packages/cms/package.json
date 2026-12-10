@@ -116,7 +116,7 @@
     "aonida": "./dist/cli.js"
   },
   "dependencies": {
-    "@aonida/backend": "workspace:*",
+    "@aonida/runtime": "workspace:*",
     "@aonida/modules": "workspace:*",
     "@aonida/cli": "workspace:*",
     "@aonida/api": "workspace:*",

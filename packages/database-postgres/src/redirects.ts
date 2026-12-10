@@ -1,4 +1,4 @@
-import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from '@aonida/backend/database'
+import type { RedirectDatabaseOperations, RedirectListQuery, RedirectRecord, RedirectRecordInput, RedirectScopeInput, RedirectScopeRecord } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { Executor } from './orm/index.js'
 

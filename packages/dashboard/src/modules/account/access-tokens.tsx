@@ -17,13 +17,13 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import { permissions } from '@aonida/backend/browser'
-import type { ManagementCredential } from '@aonida/backend/browser'
-import type { PublishableFieldGrant, PublishableModelGrant, SecretFieldGrant } from '@aonida/backend/browser'
-import type { DashboardModel, DashboardField } from '@aonida/backend/dashboard-contract'
+import { permissions } from '@aonida/runtime/browser'
+import type { ManagementCredential } from '@aonida/runtime/browser'
+import type { PublishableFieldGrant, PublishableModelGrant, SecretFieldGrant } from '@aonida/runtime/browser'
+import type { DashboardModel, DashboardField } from '@aonida/runtime/dashboard-contract'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 
 export function permissionLabel(t: TFunction<'dashboard'>, permission: string): string {
   switch (permission) {

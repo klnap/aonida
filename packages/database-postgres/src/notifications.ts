@@ -1,7 +1,7 @@
 import { sql } from './orm/index.js'
 import type { Executor, SQL } from './orm/index.js'
-import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput } from '@aonida/backend/notifications'
-import type { NotificationStorage } from '@aonida/backend/database'
+import type { NotificationPage, NotificationRecord, NotificationResource, StoredNotificationInput } from '@aonida/runtime/notifications'
+import type { NotificationStorage } from '@aonida/runtime/database'
 
 type Row = Record<string, unknown>
 const rows = async (db: Executor, query: SQL) => await db.execute(query) as Row[]

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
+import type { LayoutPreference } from '@aonida/runtime/dashboard-contract'
 import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from './resolve-layout.js'
 import type { LayoutDefinition } from './types.js'
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { DashboardCalendarEvent } from '@aonida/backend/dashboard-contract'
+import type { DashboardCalendarEvent } from '@aonida/runtime/dashboard-contract'
 import { calendarDays, calendarEventSlice, formatEventTime, groupEvents, rangeFor, shiftDate } from './calendar-model.js'
 
 const event = (id: string, at: string, type: DashboardCalendarEvent['type'] = 'publish', boundary?: 'start' | 'end'): DashboardCalendarEvent => ({

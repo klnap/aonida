@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { changedWords, revisionChanges } from './revision-comparison.js'
-import type { DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 const field = (name: string, type = 'text', options: Partial<DashboardField> = {}): DashboardField => ({
   name, path: name, type, dataType: type, localized: false, required: false, ...options,

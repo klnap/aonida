@@ -27,7 +27,7 @@
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",
     "@tiptap/react": "^3.35.1",
-    "@aonida/backend": "workspace:*"
+    "@aonida/runtime": "workspace:*"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -77,7 +77,7 @@
     "react-hook-form": "7.92.0",
     "tailwindcss": "4.3.5",
     "vite": "8.4.1",
-    "@aonida/backend": "workspace:*"
+    "@aonida/runtime": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && bun run generate-icon-catalog && tsc -p tsconfig.json && bun run build:styles",

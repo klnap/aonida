@@ -1,6 +1,6 @@
-import { authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, isDocumentId } from '@aonida/backend'
-import type { CompiledModel, HumanPrincipal, LocalTransactionAPI, NotificationResource, OperationContext } from '@aonida/backend'
-import type { DatabaseTransaction, ProjectLocalizationState } from '@aonida/backend/database'
+import { authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, isDocumentId } from '@aonida/runtime'
+import type { CompiledModel, HumanPrincipal, LocalTransactionAPI, NotificationResource, OperationContext } from '@aonida/runtime'
+import type { DatabaseTransaction, ProjectLocalizationState } from '@aonida/runtime/database'
 import { canReadCommentAnchor, documentAnchor } from './comments.js'
 import type { CommentAccess } from './comments.js'
 

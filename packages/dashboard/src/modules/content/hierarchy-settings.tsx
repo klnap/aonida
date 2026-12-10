@@ -8,7 +8,7 @@ import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { dashboardErrorMessage } from '../../i18n/errors.js'
 import { useTranslation } from 'react-i18next'
-import type { HierarchySnapshot } from '@aonida/backend/dashboard-contract'
+import type { HierarchySnapshot } from '@aonida/runtime/dashboard-contract'
 
 export function HierarchySettings({ open, onOpenChange, snapshot, locales, locale, onSave }: {
   open: boolean

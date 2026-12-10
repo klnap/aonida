@@ -1,7 +1,7 @@
 import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
-import { createHealthHandler, jsonLogger } from '@aonida/backend'
+import { createHealthHandler, jsonLogger } from '@aonida/runtime'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@aonida/api'
 import { dashboardRedirect } from './dashboard-redirect.js'
 import { createManagedResources } from '@aonida/modules/managed/internal'

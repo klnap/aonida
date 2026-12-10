@@ -1,1 +1,1 @@
-export * from '@aonida/backend/notifications'
+export * from '@aonida/runtime/notifications'

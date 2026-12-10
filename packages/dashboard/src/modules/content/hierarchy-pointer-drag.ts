@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent, RefObject } from 'react'
-import type { HierarchyPlacement } from '@aonida/backend/dashboard-contract'
+import type { HierarchyPlacement } from '@aonida/runtime/dashboard-contract'
 import { createHierarchySlotProjector } from './hierarchy-projection.js'
 import type { HierarchyMove, HierarchyRow, HierarchySlot } from './hierarchy-projection.js'
 

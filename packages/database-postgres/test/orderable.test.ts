@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import type { CompiledModel } from '@aonida/backend/database'
-import type { ContentQuery, OutboxEvent, ProjectLocalizationState } from '@aonida/backend/database'
+import type { CompiledModel } from '@aonida/runtime/database'
+import type { ContentQuery, OutboxEvent, ProjectLocalizationState } from '@aonida/runtime/database'
 import { databaseOf, createOrm, sql } from '../src/orm/index.js'
 import { postgresContentSession } from '../src/content.js'
 import type { PostgresModelSchema } from '../src/schema.js'

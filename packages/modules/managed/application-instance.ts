@@ -1,5 +1,5 @@
-import { fieldPermissionId, OperationError, principalActor } from '@aonida/backend'
-import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/backend'
+import { fieldPermissionId, OperationError, principalActor } from '@aonida/runtime'
+import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/runtime'
 import type { PrincipalResult } from '@aonida/database-postgres/authentication'
 import type { ApplicationConfig } from './config.js'
 import { createManagedResources } from './resources.js'

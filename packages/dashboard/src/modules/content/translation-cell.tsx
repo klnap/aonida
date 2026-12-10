@@ -13,7 +13,7 @@ import { useFieldInformation } from './editorial-components.js'
 import { icons } from '../../components/icons.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { message } from '../../i18n/errors.js'
-import type { DashboardField } from '@aonida/backend/dashboard-contract'
+import type { DashboardField } from '@aonida/runtime/dashboard-contract'
 
 const cellInputClass = 'rounded-none bg-transparent p-0 shadow-none'
 

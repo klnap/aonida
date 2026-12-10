@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { bytes, variableNames } from './syntax.js'
-import type { PublicQueryField, PublicQuerySchema } from '@aonida/backend/browser'
+import type { PublicQueryField, PublicQuerySchema } from '@aonida/runtime/browser'
 
 const phrases = {
   Find: 'find', Replace: 'replaceField', next: 'next', previous: 'previous', all: 'all',

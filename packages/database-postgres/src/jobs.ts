@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { JsonValue, JobsDatabaseOperations, StoredJobExecution } from '@aonida/backend/database'
+import type { JsonValue, JobsDatabaseOperations, StoredJobExecution } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
 
@@ -29,7 +29,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         FROM cms_job_attempt WHERE execution_id = ${id}::uuid ORDER BY attempt`)
       return rows.map(row => ({ attempt: Number(row.attempt), startedAt: new Date(String(row.started_at)).toISOString(),
         ...(row.finished_at ? { finishedAt: new Date(String(row.finished_at)).toISOString() } : {}),
-        status: row.status as import('@aonida/backend/database').StoredJobAttempt['status'],
+        status: row.status as import('@aonida/runtime/database').StoredJobAttempt['status'],
         ...(row.error_code ? { error: { code: String(row.error_code), message: String(row.error_message ?? '') } } : {}) }))
     },
     async list({ limit, before, status }) {

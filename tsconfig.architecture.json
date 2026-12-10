@@ -114,17 +114,17 @@
       "@aonida/api": [
         "./packages/api/src/index.ts"
       ],
-      "@aonida/backend": [
-        "./packages/backend/src/public.ts"
+      "@aonida/runtime": [
+        "./packages/runtime/src/public.ts"
       ],
-      "@aonida/backend/internal": [
-        "./packages/backend/src/internal-runtime.ts"
+      "@aonida/runtime/internal": [
+        "./packages/runtime/src/internal-runtime.ts"
       ],
-      "@aonida/backend/errors": [
-        "./packages/backend/src/errors.ts"
+      "@aonida/runtime/errors": [
+        "./packages/runtime/src/errors.ts"
       ],
-      "@aonida/backend/storage": [
-        "./packages/backend/src/storage/index.ts"
+      "@aonida/runtime/storage": [
+        "./packages/runtime/src/storage/index.ts"
       ],
       "@aonida/storage-local": [
         "./packages/providers/storage/local/src/index.ts"
@@ -132,62 +132,62 @@
       "@aonida/storage-sanity": [
         "./packages/providers/storage/sanity/src/index.ts"
       ],
-      "@aonida/backend/notifications": [
-        "./packages/backend/src/notifications/index.ts"
+      "@aonida/runtime/notifications": [
+        "./packages/runtime/src/notifications/index.ts"
       ],
-      "@aonida/backend/database": [
-        "./packages/backend/src/database/index.ts"
+      "@aonida/runtime/database": [
+        "./packages/runtime/src/database/index.ts"
       ],
-      "@aonida/backend/dashboard-contract": [
-        "./packages/backend/src/dashboard-contract/index.ts"
+      "@aonida/runtime/dashboard-contract": [
+        "./packages/runtime/src/dashboard-contract/index.ts"
       ],
-      "@aonida/backend/rich-text": [
-        "./packages/backend/src/rich-text/index.ts"
+      "@aonida/runtime/rich-text": [
+        "./packages/runtime/src/rich-text/index.ts"
       ],
-      "@aonida/backend/rich-text/react": [
-        "./packages/backend/src/rich-text/react.tsx"
+      "@aonida/runtime/rich-text/react": [
+        "./packages/runtime/src/rich-text/react.tsx"
       ],
-      "@aonida/backend/rich-text/toc": [
-        "./packages/backend/src/rich-text/toc.tsx"
+      "@aonida/runtime/rich-text/toc": [
+        "./packages/runtime/src/rich-text/toc.tsx"
       ],
-      "@aonida/backend/media": [
-        "./packages/backend/src/media/index.ts"
+      "@aonida/runtime/media": [
+        "./packages/runtime/src/media/index.ts"
       ],
-      "@aonida/backend/media/react": [
-        "./packages/backend/src/media/react.ts"
+      "@aonida/runtime/media/react": [
+        "./packages/runtime/src/media/react.ts"
       ],
-      "@aonida/backend/media/upload-protocol": [
-        "./packages/backend/src/media/protocol/sanity-upload.ts"
+      "@aonida/runtime/media/upload-protocol": [
+        "./packages/runtime/src/media/protocol/sanity-upload.ts"
       ],
-      "@aonida/backend/media/server-processing": [
-        "./packages/backend/src/media/server-processing.ts"
+      "@aonida/runtime/media/server-processing": [
+        "./packages/runtime/src/media/server-processing.ts"
       ],
-      "@aonida/backend/sdk": [
-        "./packages/backend/src/sdk/index.ts"
+      "@aonida/runtime/sdk": [
+        "./packages/runtime/src/sdk/index.ts"
       ],
-      "@aonida/backend/sdk/typegen": [
-        "./packages/backend/src/sdk/typegen.ts"
+      "@aonida/runtime/sdk/typegen": [
+        "./packages/runtime/src/sdk/typegen.ts"
       ],
-      "@aonida/backend/storage": [
-        "./packages/backend/src/storage/index.ts"
+      "@aonida/runtime/storage": [
+        "./packages/runtime/src/storage/index.ts"
       ],
-      "@aonida/backend/ui": [
-        "./packages/backend/src/ui/index.ts"
+      "@aonida/runtime/ui": [
+        "./packages/runtime/src/ui/index.ts"
       ],
-      "@aonida/backend/ui/table": [
-        "./packages/backend/src/ui/table.ts"
+      "@aonida/runtime/ui/table": [
+        "./packages/runtime/src/ui/table.ts"
       ],
-      "@aonida/backend/ui/react": [
-        "./packages/backend/src/ui/react.ts"
+      "@aonida/runtime/ui/react": [
+        "./packages/runtime/src/ui/react.ts"
       ],
-      "@aonida/backend/management-contracts": [
-        "./packages/backend/src/management-contracts.ts"
+      "@aonida/runtime/management-contracts": [
+        "./packages/runtime/src/management-contracts.ts"
       ],
-      "@aonida/backend/browser": [
-        "./packages/backend/src/browser.ts"
+      "@aonida/runtime/browser": [
+        "./packages/runtime/src/browser.ts"
       ],
-      "@aonida/backend/media/image-processing": [
-        "./packages/backend/src/media/image-processing.ts"
+      "@aonida/runtime/media/image-processing": [
+        "./packages/runtime/src/media/image-processing.ts"
       ],
       "@aonida/jobs-bullmq": [
         "./packages/providers/jobs/bullmq/src/index.ts"

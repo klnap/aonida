@@ -1,8 +1,8 @@
 import type { Pool } from 'pg'
-import { parseLayoutPreference } from '@aonida/backend/dashboard-contract'
-import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/backend/dashboard-contract'
-import { parseTablePerspectives } from '@aonida/backend/dashboard-contract'
-import type { StoredTablePerspectives, TablePerspectives } from '@aonida/backend/dashboard-contract'
+import { parseLayoutPreference } from '@aonida/runtime/dashboard-contract'
+import type { LayoutPreference, LayoutPreferenceState, StoredLayoutPreference } from '@aonida/runtime/dashboard-contract'
+import { parseTablePerspectives } from '@aonida/runtime/dashboard-contract'
+import type { StoredTablePerspectives, TablePerspectives } from '@aonida/runtime/dashboard-contract'
 
 export type LayoutSaveResult = StoredLayoutPreference | 'conflict'
 

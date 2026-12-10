@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@aonida/backend": "workspace:*"
+    "@aonida/runtime": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",

@@ -1,4 +1,4 @@
-import type { TablePerspective, TablePerspectives } from '@aonida/backend/dashboard-contract'
+import type { TablePerspective, TablePerspectives } from '@aonida/runtime/dashboard-contract'
 
 export interface TablePerspectiveColumnCapability {
   readonly id: string

@@ -23,9 +23,9 @@ import type { CommandBarShortcut, CommandEntry, DashboardActionContext, Dashboar
 import { InlineError } from '../../components/dashboard-states.js'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '../../components/ui/empty.js'
 import { localeName } from '../../components/locale-label.js'
-import type { MediaIdentity } from '@aonida/backend/browser'
-import type { DashboardSearchResult } from '@aonida/backend/dashboard-contract'
-import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { MediaIdentity } from '@aonida/runtime/browser'
+import type { DashboardSearchResult } from '@aonida/runtime/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 interface PaletteProps {
   readonly mode: PaletteMode | undefined

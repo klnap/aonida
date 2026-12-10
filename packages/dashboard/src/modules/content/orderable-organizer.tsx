@@ -16,9 +16,9 @@ import { ErrorPanel } from '../../components/dashboard-states.js'
 import { HierarchyTree } from './hierarchy-components.js'
 import { placeHierarchyNode } from './hierarchy-projection.js'
 import { useTranslation } from 'react-i18next'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { HierarchyNode } from '@aonida/backend/dashboard-contract'
-import type { OrderingContext, OrderingSnapshot, OrderingSource } from '@aonida/backend/browser'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { HierarchyNode } from '@aonida/runtime/dashboard-contract'
+import type { OrderingContext, OrderingSnapshot, OrderingSource } from '@aonida/runtime/browser'
 
 const route = getRouteApi(dashboardRoutes.organize)
 const PAGE_SIZE = 50

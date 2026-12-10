@@ -1,9 +1,9 @@
-import { includesMissingLocale } from '@aonida/backend/database'
+import { includesMissingLocale } from '@aonida/runtime/database'
 import { filterConditionSql } from './filter-condition.js'
 import { postgresOutbox } from './outbox.js'
 import type { PostgresOutboxOptions } from './outbox.js'
 export type { PostgresOutboxOptions } from './outbox.js'
-import type { PresetLibrary } from '@aonida/backend'
+import type { PresetLibrary } from '@aonida/runtime'
 import { postgresComments } from './comments.js'
 import { postgresNotifications } from './notifications.js'
 import { postgresTransferArtifacts } from './transfer-artifacts.js'
@@ -25,11 +25,11 @@ export { Migration } from '@mikro-orm/migrations'
 export { migrate, diffSchema, createMigration, MigrationHistoryError } from './migrations.js'
 export type { MigrateOptions, MigrateResult, SchemaDiffOptions, CreateMigrationOptions } from './migrations.js'
 import type { Database, Executor, SQL } from './orm/index.js'
-import { ContentError, OperationError, canonicalLocaleCode, effectiveModelLocales, prepareContentLocale, createArrayItemId, createBlockInstanceId, isDocumentId } from '@aonida/backend'
+import { ContentError, OperationError, canonicalLocaleCode, effectiveModelLocales, prepareContentLocale, createArrayItemId, createBlockInstanceId, isDocumentId } from '@aonida/runtime'
 import { postgresContentSession } from './content.js'
 import { postgresHierarchy, validateAssignmentsAfterMove, validatePostgresPaths } from './hierarchy.js'
 import { postgresOrderable } from './orderable.js'
-import { editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
+import { editorialFeedMaxLimit, editorialFeedModes } from '@aonida/runtime/database'
 import type {
   CompiledField,
   CompiledSchema,
@@ -56,7 +56,7 @@ import type {
   OperationRecordQuery,
   EditorialFeedEntry,
   EditorialFeedQuery,
-} from '@aonida/backend/database'
+} from '@aonida/runtime/database'
 import { compilePostgresSchema } from './schema.js'
 import type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSchema } from './schema.js'
 
@@ -89,7 +89,7 @@ export { postgresDatabase as postgres }
 export { compilePostgresSchema }
 
 type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
-type OrderingAtomic = <T>(callback: (executor: Executor, appendOutbox: (events: readonly import('@aonida/backend/database').OutboxEvent[]) => Promise<void>) => Promise<T>) => Promise<T>
+type OrderingAtomic = <T>(callback: (executor: Executor, appendOutbox: (events: readonly import('@aonida/runtime/database').OutboxEvent[]) => Promise<void>) => Promise<T>) => Promise<T>
 type Scope = 'document' | 'localized'
 
 function createAdapter(options: PostgresOptions, logical: CompiledSchema, schema: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
@@ -240,7 +240,7 @@ function observeQueries(executor: Executor, onQuery?: () => void): Executor {
 
 const localizationLockKey = 'tbd-cms/project-localization'
 
-function makeLocalization(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>): import('@aonida/backend/database').LocalizationDatabaseOperations {
+function makeLocalization(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>): import('@aonida/runtime/database').LocalizationDatabaseOperations {
   const storedLocaleQueries: SQL[] = []
   const persistedDocumentQueries: SQL[] = []
   const usageQueries: ((locale: string) => SQL)[] = []
@@ -444,12 +444,12 @@ function assertCanonicalLocaleIdentity(code: unknown): asserts code is string {
   if (canonical !== code) throw new OperationError('INVALID_LOCALIZATION', `Locale identity "${String(code)}" is not canonical; use "${canonical}".`)
 }
 
-function validatePersistedContentLocale(locale: import('@aonida/backend/database').ContentLocale): import('@aonida/backend/database').ContentLocale {
+function validatePersistedContentLocale(locale: import('@aonida/runtime/database').ContentLocale): import('@aonida/runtime/database').ContentLocale {
   assertCanonicalLocaleIdentity(locale.code)
   return prepareContentLocale(locale)
 }
 
-function parseLocaleRows(value: unknown): import('@aonida/backend/database').ContentLocale[] {
+function parseLocaleRows(value: unknown): import('@aonida/runtime/database').ContentLocale[] {
   const parsed = typeof value === 'string' ? JSON.parse(value) as unknown : value
   if (!Array.isArray(parsed)) throw new OperationError('DATABASE_MIGRATION_ERROR', 'cms_content_locales returned an invalid locale registry representation.')
   const canonicalCodes = new Set<string>()
@@ -469,7 +469,7 @@ function parseLocaleRows(value: unknown): import('@aonida/backend/database').Con
   })
 }
 
-function parseModelLocaleSelections(value: unknown, registered: ReadonlySet<string>): import('@aonida/backend/database').PersistedModelLocaleSelection[] {
+function parseModelLocaleSelections(value: unknown, registered: ReadonlySet<string>): import('@aonida/runtime/database').PersistedModelLocaleSelection[] {
   const parsed = typeof value === 'string' ? JSON.parse(value) as unknown : value
   if (!Array.isArray(parsed)) throw new OperationError('DATABASE_MIGRATION_ERROR', 'cms_model_locale_policies returned an invalid policy representation.')
   const models = new Set<string>()
@@ -544,7 +544,7 @@ function trashRecordPredicateExpression(predicate: DatabasePredicate, model: Pos
 }
 
 function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
-  appendOutbox: (events: readonly import('@aonida/backend/database').OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
+  appendOutbox: (events: readonly import('@aonida/runtime/database').OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
   const localization = makeLocalization(executor, models)
   const media = [...models.values()].some(entry => entry.model.upload) ? postgresMedia(executor, models, extractData) : undefined
   return {
@@ -1696,7 +1696,7 @@ function textArray(values: readonly string[]): SQL {
   return sql`ARRAY[${sql.join(values.map(value => sql`${value}`), sql`, `)}]::text[]`
 }
 
-function revisionMetadata(row: Record<string, unknown>): Omit<import('@aonida/backend/database').RevisionRecord, 'snapshot'> {
+function revisionMetadata(row: Record<string, unknown>): Omit<import('@aonida/runtime/database').RevisionRecord, 'snapshot'> {
   const scope = String(row.scope)
   if (scope !== 'document' && scope !== 'shared' && scope !== 'locale') throw new OperationError('DATABASE_OPERATION_ERROR', 'Revision has an invalid scope.')
   return {
@@ -1706,7 +1706,7 @@ function revisionMetadata(row: Record<string, unknown>): Omit<import('@aonida/ba
   }
 }
 
-function revisionRow(row: Record<string, unknown>): import('@aonida/backend/database').RevisionRecord {
+function revisionRow(row: Record<string, unknown>): import('@aonida/runtime/database').RevisionRecord {
   const snapshot = normalizeReturnedValue(row.snapshot)
   if (!isRecord(snapshot)) throw new OperationError('DATABASE_OPERATION_ERROR', 'Revision snapshot is not a JSON object.')
   return { ...revisionMetadata(row), snapshot }
@@ -1727,7 +1727,7 @@ function operationRow(row: Record<string, unknown>): StoredOperationRecord {
     source: source as StoredOperationRecord['source'], resourceType: String(row.resource_type), ...(typeof row.resource_model === 'string' ? { resourceModel: row.resource_model } : {}), resourceId: String(row.resource_id),
     ...(typeof row.locale === 'string' ? { locale: row.locale } : {}), ...(typeof row.scope === 'string' ? { scope: row.scope as NonNullable<StoredOperationRecord['scope']> } : {}),
     ...(typeof row.version_before === 'number' ? { versionBefore: row.version_before } : {}), ...(typeof row.version_after === 'number' ? { versionAfter: row.version_after } : {}),
-    changedFields: Array.isArray(changedFields) ? changedFields.map(String) : [], changes: changes as import('@aonida/backend').JsonValue[],
+    changedFields: Array.isArray(changedFields) ? changedFields.map(String) : [], changes: changes as import('@aonida/runtime').JsonValue[],
     revisionReferences: Array.isArray(revisionReferences) ? revisionReferences.map(String) : [], createdAt: timestampValue(row.created_at),
   }
 }
@@ -1737,14 +1737,14 @@ function getLocalizedTable(model: PostgresModelSchema): PhysicalTable {
   return model.localized
 }
 
-async function assertLocale(localization: import('@aonida/backend/database').LocalizationDatabaseOperations, locale: string): Promise<void> {
+async function assertLocale(localization: import('@aonida/runtime/database').LocalizationDatabaseOperations, locale: string): Promise<void> {
   const state = await localization.read()
   if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project and register a content locale before localized operations.')
   if (!state.locales.some(item => item.code === locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not registered.`)
 }
 
-function assertModelLocaleAllowed(model: import('@aonida/backend/database').CompiledModel,
-  state: import('@aonida/backend/database').ProjectLocalizationState, locale: string): void {
+function assertModelLocaleAllowed(model: import('@aonida/runtime/database').CompiledModel,
+  state: import('@aonida/runtime/database').ProjectLocalizationState, locale: string): void {
   if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project and register a content locale before localized operations.')
   if (!state.locales.some(item => item.code === locale)) throw new OperationError('INVALID_LOCALIZATION', `Locale "${locale}" is not registered.`)
   if (!effectiveModelLocales(model, state).includes(locale)) {
@@ -1753,8 +1753,8 @@ function assertModelLocaleAllowed(model: import('@aonida/backend/database').Comp
 }
 
 /** Content writers and policy changes share the same lock order: project, model policy, locale. */
-async function assertLocaleAllowed(localization: import('@aonida/backend/database').LocalizationDatabaseOperations,
-  model: import('@aonida/backend/database').CompiledModel, locale: string): Promise<void> {
+async function assertLocaleAllowed(localization: import('@aonida/runtime/database').LocalizationDatabaseOperations,
+  model: import('@aonida/runtime/database').CompiledModel, locale: string): Promise<void> {
   await localization.lockConfiguration(false)
   await localization.lockModelLocalePolicy(model.id, false)
   await localization.lockLocale(locale, false)

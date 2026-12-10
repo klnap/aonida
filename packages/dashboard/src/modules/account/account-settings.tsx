@@ -16,7 +16,7 @@ import { PasswordField } from '../../layouts/auth-layout.js'
 import { ConnectedApplications } from './connected-applications.js'
 import { NotificationPreferences } from '../notifications/notifications.js'
 import { bootstrapKey, useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 import { useDashboardLayout } from '../../core/layout/use-dashboard-layout.js'
 import type { LayoutDefinition } from '../../core/layout/types.js'
 

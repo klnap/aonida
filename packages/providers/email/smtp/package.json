@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@aonida/backend": "workspace:*",
+    "@aonida/runtime": "workspace:*",
     "nodemailer": "10.6.4"
   },
   "scripts": {

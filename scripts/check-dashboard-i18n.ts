@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { findKeys } from 'i18next-cli'
 import ts from 'typescript'
 import { builtInDashboardTranslations } from '../packages/dashboard/src/i18n/config.ts'
-import { resolveDashboardI18n } from '../packages/backend/src/i18n.ts'
+import { resolveDashboardI18n } from '../packages/runtime/src/i18n.ts'
 import type { TranslationMessages } from '../packages/dashboard/src/i18n/types.ts'
 import config from '../i18next.config.ts'
 
@@ -37,7 +37,7 @@ function literalCatalog(node: ts.Expression): unknown {
 }
 
 const modules: { id: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
-for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/backend/src/**/*.{ts,tsx}']) {
+for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/runtime/src/**/*.{ts,tsx}']) {
 for await (const file of new Bun.Glob(pattern).scan()) {
   const contents = await readFile(file, 'utf8')
   if (!contents.includes('dashboardTranslations')) continue

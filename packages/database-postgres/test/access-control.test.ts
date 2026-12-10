@@ -1,4 +1,4 @@
-import { createRuntime } from '@aonida/backend/internal'
+import { createRuntime } from '@aonida/runtime/internal'
 import { describe, expect, test } from 'bun:test'
 import { contentTransferModule } from '@aonida/modules/import-export'
 import { postgres } from '../src/index.js'

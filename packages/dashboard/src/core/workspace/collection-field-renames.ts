@@ -1,4 +1,4 @@
-import type { DashboardField } from '@aonida/backend/dashboard-contract'
+import type { DashboardField } from '@aonida/runtime/dashboard-contract'
 
 export function collectionFieldRenames(fields: readonly DashboardField[]): ReadonlyMap<string, string> {
   return new Map(fields.flatMap(field => field.previousName ? [[field.previousName, field.name] as const] : []))

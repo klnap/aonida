@@ -1,5 +1,5 @@
-import { resolveDashboardText as resolve } from '@aonida/backend/browser'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import { resolveDashboardText as resolve } from '@aonida/runtime/browser'
+import type { DashboardBootstrap, DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 type IdentifierLabels = { label: string; description: string }
 

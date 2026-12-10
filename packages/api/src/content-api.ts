@@ -1,7 +1,7 @@
-import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, createContentRequestHandler } from '@aonida/backend'
-import type { Runtime } from '@aonida/backend'
-import { ContentError } from '@aonida/backend'
-import type { CompiledField, ContentDraftGrant, PublishableFieldGrant, PublishableModelGrant } from '@aonida/backend'
+import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, createContentRequestHandler } from '@aonida/runtime'
+import type { Runtime } from '@aonida/runtime'
+import { ContentError } from '@aonida/runtime'
+import type { CompiledField, ContentDraftGrant, PublishableFieldGrant, PublishableModelGrant } from '@aonida/runtime'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
 import { Hono } from 'hono'
 
@@ -25,7 +25,7 @@ export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<Admi
     if (!principal.access.permissions.includes('content:read')) return authError(403, 'CONTENT_KEY_FORBIDDEN', 'This API key is not granted Content API reads.')
     const models = principal.access.models
     const locales = principal.access.locales
-    const publishableGrants = principal.kind === 'publishable' ? principal.access.content ?? [] : secretContentGrants(runtime, models, locales, principal.access.fields)
+    const publishableGrants: PublishableModelGrant[] = principal.kind === 'publishable' ? [...principal.access.content ?? []] : secretContentGrants(runtime, models, locales, principal.access.fields)
     const draftGrant = principal.kind === 'secret' && principal.access.permissions.includes('content:draft')
       ? publicDraftGrant(runtime, models, locales, principal.access.fields)
       : undefined
@@ -65,13 +65,13 @@ function authError(status: number, code: string, detail: string): Response {
     { status, headers: { 'Cache-Control': 'private, no-store', 'Content-Type': 'application/problem+json; charset=UTF-8', 'X-Content-Type-Options': 'nosniff' } })
 }
 
-function publicDraftGrant(runtime: Runtime, models: '*' | readonly string[], locales: '*' | readonly string[], fieldGrants?: readonly import('@aonida/backend').SecretFieldGrant[]): ContentDraftGrant {
+function publicDraftGrant(runtime: Runtime, models: '*' | readonly string[], locales: '*' | readonly string[], fieldGrants?: readonly import('@aonida/runtime').SecretFieldGrant[]): ContentDraftGrant {
   return { expiresAt: Date.now() + 300_000, resources: runtime.schema.models.filter(model => model.contentPublic &&
     (models === '*' || models.includes(model.id))).map(model => ({ model: model.id, ids: 'all' as const,
       locales: locales === '*' ? 'all' as const : locales, fields: secretPublicFields(model.fields, secretFieldsForModel(fieldGrants, model.id)) })) }
 }
 
-function secretContentGrants(runtime: Runtime, models: '*' | readonly string[], locales: '*' | readonly string[], fieldGrants?: readonly import('@aonida/backend').SecretFieldGrant[]): PublishableModelGrant[] {
+function secretContentGrants(runtime: Runtime, models: '*' | readonly string[], locales: '*' | readonly string[], fieldGrants?: readonly import('@aonida/runtime').SecretFieldGrant[]): PublishableModelGrant[] {
   return runtime.schema.models.filter(model => model.contentPublic && (models === '*' || models.includes(model.id))).map(model => ({
     model: model.id, locales, operations: model.singleton ? ['singleton'] : ['find', 'findOne', 'findById', 'count'],
     fields: publicFields(model.fields).filter(field => field.read && secretFieldCanRead(field.path, secretFieldsForModel(fieldGrants, model.id))),
@@ -87,7 +87,7 @@ function secretFieldCanRead(path: string, grants?: readonly { readonly path: str
   return grants === undefined || grants.some(grant => grant.path === path && grant.read)
 }
 
-function secretFieldsForModel(fieldGrants: readonly import('@aonida/backend').SecretFieldGrant[] | undefined, model: string) {
+function secretFieldsForModel(fieldGrants: readonly import('@aonida/runtime').SecretFieldGrant[] | undefined, model: string) {
   if (fieldGrants === undefined) return undefined
   return fieldGrants.find(grant => grant.model === model)?.fields ?? []
 }

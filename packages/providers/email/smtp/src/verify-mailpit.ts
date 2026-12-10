@@ -1,5 +1,5 @@
-import { createEmailService } from '@aonida/backend'
-import type { TransactionalEmailInput } from '@aonida/backend'
+import { createEmailService } from '@aonida/runtime'
+import type { TransactionalEmailInput } from '@aonida/runtime'
 import { smtpAdapter } from './index.js'
 
 const host = process.env.MAILPIT_SMTP_HOST

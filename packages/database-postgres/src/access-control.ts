@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessTeamReference, AccessUserRecord, AccessUserRoleAssignment, AccessUserTeamAssignment } from '@aonida/backend/database'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessTeamReference, AccessUserRecord, AccessUserRoleAssignment, AccessUserTeamAssignment } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 
@@ -617,13 +617,13 @@ function parsePermissionIds(value: unknown): readonly string[] {
   return [...new Set(parsed.filter((entry): entry is string => typeof entry === 'string' && entry.length <= 256))]
 }
 
-function parseProfile(value: unknown): Readonly<Record<string, import('@aonida/backend/database').JsonValue>> {
+function parseProfile(value: unknown): Readonly<Record<string, import('@aonida/runtime/database').JsonValue>> {
   let parsed = value
   if (typeof value === 'string') {
     try { parsed = JSON.parse(value) } catch { return {} }
   }
   return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-    ? parsed as Readonly<Record<string, import('@aonida/backend/database').JsonValue>> : {}
+    ? parsed as Readonly<Record<string, import('@aonida/runtime/database').JsonValue>> : {}
 }
 
 function asIso(value: unknown): string {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { SQL } from 'bun'
-import { createEmailService } from '@aonida/backend'
+import { createEmailService } from '@aonida/runtime'
 import { createAuthentication } from '../src/authentication.js'
 import { migrate } from '../src/migrations.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'

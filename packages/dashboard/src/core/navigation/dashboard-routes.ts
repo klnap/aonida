@@ -1,5 +1,5 @@
-import { isDocumentId } from '@aonida/backend/browser'
-import type { DocumentId } from '@aonida/backend/browser'
+import { isDocumentId } from '@aonida/runtime/browser'
+import type { DocumentId } from '@aonida/runtime/browser'
 
 /** TanStack route patterns relative to the Dashboard's `/dashboard` base path. */
 export const dashboardRoutes = {

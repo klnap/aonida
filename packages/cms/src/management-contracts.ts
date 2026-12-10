@@ -1,1 +1,1 @@
-export * from '@aonida/backend/management-contracts'
+export * from '@aonida/runtime/management-contracts'

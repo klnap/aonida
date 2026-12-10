@@ -1,6 +1,6 @@
-import { OperationError, authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, fieldPermissionId, resolveDashboardText } from '@aonida/backend'
-import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel, HumanPrincipal, OperationContext } from '@aonida/backend'
-import type { DatabaseTransaction, DocumentReference } from '@aonida/backend/database'
+import { OperationError, authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, fieldPermissionId, resolveDashboardText } from '@aonida/runtime'
+import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel, HumanPrincipal, OperationContext } from '@aonida/runtime'
+import type { DatabaseTransaction, DocumentReference } from '@aonida/runtime/database'
 
 type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
 type Action = 'read' | 'write'
@@ -17,7 +17,7 @@ const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
 const nativeActorId = (id: string) => id.includes(':') ? id : `user:${id}`
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-const invalid = (message: string, errorReason?: import('@aonida/backend').OperationErrorReason): never => {
+const invalid = (message: string, errorReason?: import('@aonida/runtime').OperationErrorReason): never => {
   throw new OperationError('INVALID_OPERATION', message, errorReason ? { errorReason } : undefined)
 }
 const denied = (): never => { throw new OperationError('COMMENT_ACCESS_DENIED', 'You do not have access to these comments.') }

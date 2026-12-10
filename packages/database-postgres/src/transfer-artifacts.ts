@@ -1,6 +1,6 @@
 import { sql } from './orm/index.js'
 import type { Executor } from './orm/index.js'
-import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from '@aonida/backend/database'
+import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from '@aonida/runtime/database'
 
 type Row = Record<string, unknown>
 

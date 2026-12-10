@@ -1,1 +1,1 @@
-export * from '@aonida/backend/sdk'
+export * from '@aonida/runtime/sdk'

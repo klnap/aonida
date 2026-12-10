@@ -1,5 +1,5 @@
-import { isDocumentId } from '@aonida/backend'
-import type { ContentAPIOptions, Runtime } from '@aonida/backend'
+import { isDocumentId } from '@aonida/runtime'
+import type { ContentAPIOptions, Runtime } from '@aonida/runtime'
 import { Hono } from 'hono'
 import { parseByteRange } from './media-range.js'
 

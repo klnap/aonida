@@ -7,13 +7,13 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../compo
 import { Button } from '../../components/ui/button.js'
 import { Text } from '../../components/ui/typography.js'
 import { DataTable } from '../../components/data-table.js'
-import { mediaGeometry } from '@aonida/backend/browser'
-import { MediaPlayer } from '@aonida/backend/media/react'
-import { normalizeAssetUsage } from '@aonida/backend/browser'
-import type { AssetUsage } from '@aonida/backend/browser'
-import type { MediaCatalogEntry } from '@aonida/backend/browser'
+import { mediaGeometry } from '@aonida/runtime/browser'
+import { MediaPlayer } from '@aonida/runtime/media/react'
+import { normalizeAssetUsage } from '@aonida/runtime/browser'
+import type { AssetUsage } from '@aonida/runtime/browser'
+import type { MediaCatalogEntry } from '@aonida/runtime/browser'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
+import type { DashboardMediaMetadata } from '@aonida/runtime/dashboard-contract'
 
 export function MediaThumbnail({ asset, client, compact = false, fill = false }: { asset: MediaCatalogEntry; client: DashboardClient; compact?: boolean; fill?: boolean }) {
   const { t } = useTranslation('dashboard')

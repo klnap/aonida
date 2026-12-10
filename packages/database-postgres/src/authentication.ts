@@ -7,9 +7,9 @@ import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
-import { isPermission, permissions as knownPermissions } from '@aonida/backend'
+import { isPermission, permissions as knownPermissions } from '@aonida/runtime'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/backend'
+import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
 
 /**
  * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,

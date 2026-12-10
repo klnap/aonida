@@ -1,4 +1,4 @@
-import type { Module, RedirectsConfiguration } from '@aonida/backend'
+import type { Module, RedirectsConfiguration } from '@aonida/runtime'
 
 export function redirectsModule(configuration: RedirectsConfiguration = {}): Module {
   return { id: 'redirects', redirects: configuration, permissions: [

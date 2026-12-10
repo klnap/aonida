@@ -1,1 +1,1 @@
-export * from '@aonida/backend/media/upload-protocol'
+export * from '@aonida/runtime/media/upload-protocol'

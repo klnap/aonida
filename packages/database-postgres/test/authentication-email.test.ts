@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
-import { consoleEmailAdapter, createEmailService } from '@aonida/backend'
-import type { LogEntry } from '@aonida/backend'
+import { consoleEmailAdapter, createEmailService } from '@aonida/runtime'
+import type { LogEntry } from '@aonida/runtime'
 import { createAuthentication } from '../src/authentication.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 

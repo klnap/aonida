@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { ComponentType } from 'react'
-import type { AssetUsage } from '@aonida/backend/browser'
-import type { DashboardDocument, DashboardMediaMetadata, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { AssetUsage } from '@aonida/runtime/browser'
+import type { DashboardDocument, DashboardMediaMetadata, DashboardModel } from '@aonida/runtime/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
 
 export interface MediaEditorProps {

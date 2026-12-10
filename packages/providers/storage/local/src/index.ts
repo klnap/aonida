@@ -3,8 +3,8 @@ import { link, mkdir, open, opendir, rm } from 'node:fs/promises'
 import { basename, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { OperationError } from '@aonida/backend/errors'
-import type { StorageAdapter, StorageObjectMetadata, StoragePutInput } from '@aonida/backend/storage'
+import { OperationError } from '@aonida/runtime/errors'
+import type { StorageAdapter, StorageObjectMetadata, StoragePutInput } from '@aonida/runtime/storage'
 
 const KEY = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|doc_[0-9a-hjkmnp-tv-z]{26})$/i
 const META_SUFFIX = '.meta.json'

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { OperationError, searchFilename } from '@aonida/backend'
-import type { CompiledSearchField } from '@aonida/backend/database'
+import { OperationError, searchFilename } from '@aonida/runtime'
+import type { CompiledSearchField } from '@aonida/runtime/database'
 import type { PhysicalTable, PostgresSchema } from './schema.js'
 
 export const searchSchema = 'tbd_search'

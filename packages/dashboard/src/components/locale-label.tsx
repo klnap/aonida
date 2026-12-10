@@ -1,4 +1,4 @@
-import type { DashboardBootstrap } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap } from '@aonida/runtime/dashboard-contract'
 import { useTranslation } from 'react-i18next'
 import { LocaleFlag } from './locale-flag.js'
 

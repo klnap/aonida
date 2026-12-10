@@ -13,8 +13,8 @@ import { Popover } from "../../components/ui/popover.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { Text } from '../../components/ui/typography.js'
 import { useTranslation } from 'react-i18next'
-import { canFilterCollectionField, collectionFilterWhere, collectionSortFields, isCollectionFilterValue, parseFilterExpression, statusFilterWhere } from '@aonida/backend/dashboard-contract'
-import type { DashboardField } from '@aonida/backend/dashboard-contract'
+import { canFilterCollectionField, collectionFilterWhere, collectionSortFields, isCollectionFilterValue, parseFilterExpression, statusFilterWhere } from '@aonida/runtime/dashboard-contract'
+import type { DashboardField } from '@aonida/runtime/dashboard-contract'
 import { message, messageText } from '../../i18n/errors.js'
 import type { DashboardMessage } from '../../i18n/errors.js'
 

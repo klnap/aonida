@@ -6,17 +6,17 @@ import { Drawer } from '../../components/ui/drawer.js'
 import { Input } from '../../components/ui/input.js'
 import { Select } from '../../components/ui/select.js'
 import { Text } from '../../components/ui/typography.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardField, DashboardJobExecution, DashboardModel } from '@aonida/backend/dashboard-contract'
-import type { ImportResult, TransferFieldMapping, TransferInspection, TransferValidationResult } from '@aonida/backend/browser'
+import type { DashboardField, DashboardJobExecution, DashboardModel } from '@aonida/runtime/dashboard-contract'
+import type { ImportResult, TransferFieldMapping, TransferInspection, TransferValidationResult } from '@aonida/runtime/browser'
 import { dashboardErrorMessage } from '../../i18n/errors.js'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 
 type Mode = 'import' | 'export'
 type ImportStep = 'upload' | 'mapping' | 'validation' | 'confirm' | 'results'
 
-export function ContentTransferDrawer(props: { readonly client: DashboardClient; readonly model: DashboardModel; readonly locale?: string; readonly allLocales: boolean; readonly locales: readonly string[]; readonly stage: 'draft' | 'published'; readonly ids: readonly string[]; readonly where?: Record<string, unknown> | undefined; readonly publication?: 'draft' | 'published' | 'modified' | undefined; readonly translation?: import('@aonida/backend/browser').TranslationFilter | undefined; readonly onImported: () => void; readonly open: boolean; readonly mode: Mode; readonly onOpenChange: (open: boolean) => void }) {
+export function ContentTransferDrawer(props: { readonly client: DashboardClient; readonly model: DashboardModel; readonly locale?: string; readonly allLocales: boolean; readonly locales: readonly string[]; readonly stage: 'draft' | 'published'; readonly ids: readonly string[]; readonly where?: Record<string, unknown> | undefined; readonly publication?: 'draft' | 'published' | 'modified' | undefined; readonly translation?: import('@aonida/runtime/browser').TranslationFilter | undefined; readonly onImported: () => void; readonly open: boolean; readonly mode: Mode; readonly onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation('dashboard')
   const bootstrap = useBootstrap().data
   const background = bootstrap?.backgroundContentTransfer === true

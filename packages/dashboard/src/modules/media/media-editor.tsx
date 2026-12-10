@@ -2,8 +2,8 @@ import { Icon } from '../../components/ui/icon.js'
 import { icons } from '../../components/icons.js'
 import { formatDuration, formatFileSize } from '../../components/dashboard-format.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
-import { equalContent } from '@aonida/backend/browser'
-import { OperationError } from '@aonida/backend/browser'
+import { equalContent } from '@aonida/runtime/browser'
+import { OperationError } from '@aonida/runtime/browser'
 import { useBootstrap } from '../../core/api/dashboard-queries.js'
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
@@ -16,21 +16,21 @@ import { Input } from '../../components/ui/input.js'
 import { Select } from "../../components/ui/select.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
-import { mediaGeometry } from '@aonida/backend/browser'
+import { mediaGeometry } from '@aonida/runtime/browser'
 import { FocusModal } from '../../components/ui/focus-modal.js'
-import type { AssetUsage } from '@aonida/backend/browser'
+import type { AssetUsage } from '@aonida/runtime/browser'
 import { ChooseAssetModal } from './media-usage.js'
 import { AssetUsagePreview } from './media-preview.js'
 import { MediaTimeline } from './media-timeline.js'
-import { normalizeMediaFraming, resolveMediaCrop } from '@aonida/backend/browser'
-import type { MediaCrop, MediaFraming } from '@aonida/backend/browser'
+import { normalizeMediaFraming, resolveMediaCrop } from '@aonida/runtime/browser'
+import type { MediaCrop, MediaFraming } from '@aonida/runtime/browser'
 import type { MediaEditorProps } from './media-editor-slot.js'
-import type { DashboardDocument, DashboardMediaMetadata } from '@aonida/backend/dashboard-contract'
-import { MediaPlayer } from '@aonida/backend/media/react'
-import { extractMediaFrame } from '@aonida/backend/browser'
+import type { DashboardDocument, DashboardMediaMetadata } from '@aonida/runtime/dashboard-contract'
+import { MediaPlayer } from '@aonida/runtime/media/react'
+import { extractMediaFrame } from '@aonida/runtime/browser'
 import { DashboardMessageError, isDashboardMessage, message, messageText } from '../../i18n/errors.js'
 import type { StandaloneMessageKey } from '../../i18n/errors.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 
 const ratios = [{ key: 'original', value: 0 }, { key: 'free', value: -1 }, { label: '1:1', value: 1 }, { label: '4:3', value: 4 / 3 }, { label: '3:2', value: 3 / 2 }, { label: '16:9', value: 16 / 9 }, { label: '9:16', value: 9 / 16 }] as const
@@ -104,7 +104,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
     if ((!isVideo && !isAudio) || duration <= 0) return
     const controller = new AbortController()
     let objectURLs: string[] = []
-    void import('@aonida/backend/browser').then(async media => {
+    void import('@aonida/runtime/browser').then(async media => {
       if (isVideo) {
         const frames = await media.extractMediaFilmstrip(mediaURL, duration, 12, controller.signal)
         if (controller.signal.aborted) return
@@ -264,7 +264,7 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
       const response = await fetch(mediaURL, { credentials: 'same-origin' })
       if (!response.ok) { setError(message('media.errors.originalDownload', { status: response.status })); return }
       const input = await response.blob()
-      const { exportFramedImage } = await import('@aonida/backend/media/image-processing')
+      const { exportFramedImage } = await import('@aonida/runtime/media/image-processing')
       const output = await exportFramedImage(input, normalizeMediaFraming(framing), metadata.contentType === 'image/png' ? 'image/png' : 'image/jpeg')
       const objectURL = URL.createObjectURL(output)
       const anchor = window.document.createElement('a')
@@ -289,12 +289,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         const response = await fetch(mediaURL, { credentials: 'same-origin', signal: controller.signal })
         if (!response.ok) throw message('media.errors.originalDownload', { status: response.status })
         const input = await response.blob()
-        const { processImageInBrowser } = await import('@aonida/backend/media/image-processing')
+        const { processImageInBrowser } = await import('@aonida/runtime/media/image-processing')
         const output = await processImageInBrowser(input, recipe, { signal: controller.signal, onProgress: setProcessingProgress })
         rendition = await client.createMediaRendition(model.id, document.id, recipe, output, filename, controller.signal)
       }
       await queryClient.invalidateQueries({ queryKey: mediaQueryKey })
-      queryClient.setQueryData<readonly import('@aonida/backend/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
+      queryClient.setQueryData<readonly import('@aonida/runtime/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
         [...(current ?? []).filter(entry => entry.renditionId !== rendition.renditionId), rendition])
     } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message('media.errors.cropExport')) }
     finally { if (processingAbort.current === controller) processingAbort.current = undefined; setOperation(undefined) }
@@ -312,12 +312,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         const response = await fetch(mediaURL, { credentials: 'same-origin', signal: controller.signal })
         if (!response.ok) throw message('media.errors.originalDownload', { status: response.status })
         const input = await response.blob()
-        const { processVideoInBrowser } = await import('@aonida/backend/browser')
+        const { processVideoInBrowser } = await import('@aonida/runtime/browser')
         const output = await processVideoInBrowser(input, recipe, { signal: controller.signal, onProgress: setProcessingProgress })
         rendition = await client.createMediaRendition(model.id, document.id, recipe, output, filename, controller.signal)
       }
       await queryClient.invalidateQueries({ queryKey: mediaQueryKey })
-      queryClient.setQueryData<readonly import('@aonida/backend/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
+      queryClient.setQueryData<readonly import('@aonida/runtime/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
         [...(current ?? []).filter(entry => entry.renditionId !== rendition.renditionId), rendition])
     } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message('media.errors.videoExportFailed')) }
     finally { if (processingAbort.current === controller) processingAbort.current = undefined; setOperation(undefined) }
@@ -335,12 +335,12 @@ export function MediaEditor({ model, document, metadata, client, initialUsage, o
         const response = await fetch(mediaURL, { credentials: 'same-origin', signal: controller.signal })
         if (!response.ok) throw message('media.errors.originalDownload', { status: response.status })
         const input = await response.blob()
-        const { processAudioInBrowser } = await import('@aonida/backend/browser')
+        const { processAudioInBrowser } = await import('@aonida/runtime/browser')
         const output = await processAudioInBrowser(input, recipe, { signal: controller.signal, onProgress: setProcessingProgress })
         rendition = await client.createMediaRendition(model.id, document.id, recipe, output, filename, controller.signal)
       }
       await queryClient.invalidateQueries({ queryKey: mediaQueryKey })
-      queryClient.setQueryData<readonly import('@aonida/backend/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
+      queryClient.setQueryData<readonly import('@aonida/runtime/media').MediaRendition[]>(['dashboard', 'media-renditions', model.id, document.id], current =>
         [...(current ?? []).filter(entry => entry.renditionId !== rendition.renditionId), rendition])
     } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof DashboardRequestError || isDashboardMessage(reason) ? reason : message('media.errors.audioExportFailed')) }
     finally { if (processingAbort.current === controller) processingAbort.current = undefined; setOperation(undefined) }

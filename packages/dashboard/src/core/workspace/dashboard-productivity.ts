@@ -11,9 +11,9 @@ import type { CommandEntry, PaletteMode } from '../extensions/dashboard-actions.
 import { useDashboardClient } from '../api/dashboard-queries.js'
 import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { message } from '../../i18n/errors.js'
-import type { MediaIdentity } from '@aonida/backend/browser'
-import type { DashboardSearchResult } from '@aonida/backend/dashboard-contract'
-import type { DashboardBootstrap, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { MediaIdentity } from '@aonida/runtime/browser'
+import type { DashboardSearchResult } from '@aonida/runtime/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel } from '@aonida/runtime/dashboard-contract'
 import { referenceKey, useWorkspacePreferences, workspacePreferenceLimit, workspacePreferenceScope } from './workspace-preferences.js'
 import type { WorkspaceReference } from './workspace-preferences.js'
 

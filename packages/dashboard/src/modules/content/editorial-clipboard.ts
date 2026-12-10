@@ -1,6 +1,6 @@
-import type { CompiledField } from '@aonida/backend/browser'
-import type { LogicalDataType, RichTextFeatureDefinition } from '@aonida/backend/browser'
-import type { DashboardField } from '@aonida/backend/dashboard-contract'
+import type { CompiledField } from '@aonida/runtime/browser'
+import type { LogicalDataType, RichTextFeatureDefinition } from '@aonida/runtime/browser'
+import type { DashboardField } from '@aonida/runtime/dashboard-contract'
 import type { en } from '../../i18n/translations/en.js'
 import { isRecord } from '../../components/dashboard-format.js'
 
@@ -83,7 +83,7 @@ function withoutIdentities(field: DashboardField, value: unknown, duplicate: boo
 }
 
 async function validateEditorialValue(field: DashboardField, value: unknown, options: ClipboardOptions, duplicate: boolean): Promise<unknown> {
-  const { splitAndValidateDocument, RichTextFeatureRegistry } = await import('@aonida/backend/browser')
+  const { splitAndValidateDocument, RichTextFeatureRegistry } = await import('@aonida/runtime/browser')
   const needsRichText = (definition: DashboardField): boolean => definition.type === 'richText' ||
     Boolean(definition.fields?.some(needsRichText) || definition.blocks?.some(block => block.fields.some(needsRichText)))
   const supplied = options.loadFeatures && needsRichText(field) ? [...options.features, ...await options.loadFeatures()] : options.features

@@ -7,11 +7,11 @@ import { Text } from '../../components/ui/typography.js'
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Permission } from '@aonida/backend/browser'
+import type { Permission } from '@aonida/runtime/browser'
 import { permissionLabel } from '../account/access-tokens.js'
 import { AuthLayout } from '../../layouts/auth-layout.js'
 import { useDashboardClient } from '../../core/api/dashboard-queries.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
 
 /** Permissions that delete, publish, spend or restore: shown with a warning and never preselected. */
 const consequential: ReadonlySet<Permission> = new Set(['documents:delete', 'publication:publish', 'publication:unpublish', 'revisions:restore', 'trash:write', 'media:delete', 'translation:generate'])

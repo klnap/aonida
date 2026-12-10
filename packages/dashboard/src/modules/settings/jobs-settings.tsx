@@ -13,7 +13,7 @@ import { Drawer } from '../../components/ui/drawer.js'
 import { useDashboardPrompt } from '../../components/dashboard-prompt.js'
 import { useBootstrap, useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { Page, Section } from '../../layouts/page.js'
-import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule } from '@aonida/backend/dashboard-contract'
+import type { DashboardJobExecution as JobExecution, DashboardJobSchedule as JobSchedule } from '@aonida/runtime/dashboard-contract'
 
 const jobsKey = ['dashboard', 'jobs'] as const
 const schedulesKey = ['dashboard', 'job-schedules'] as const

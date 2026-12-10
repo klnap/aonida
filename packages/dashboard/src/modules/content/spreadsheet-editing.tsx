@@ -12,10 +12,10 @@ import { Select } from "../../components/ui/select.js"
 import { Tooltip } from "../../components/ui/tooltip.js"
 import { TruncatedText } from "../../components/truncated-text.js"
 import { Text } from '../../components/ui/typography.js'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { DashboardDocument, DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { DashboardDocument, DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { JsonValue } from '@aonida/backend/browser'
+import type { JsonValue } from '@aonida/runtime/browser'
 import { collectionEditable, valueFromInput } from './collection-editing.js'
 import type { CollectionInputMessages } from './collection-editing.js'
 import { displayValue, formatDate } from '../../components/dashboard-format.js'

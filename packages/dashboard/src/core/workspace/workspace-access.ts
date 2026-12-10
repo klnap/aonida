@@ -1,6 +1,6 @@
-import { supportsTrash } from '@aonida/backend/dashboard-contract'
-import { DashboardRequestError } from '@aonida/backend/dashboard-contract'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import { supportsTrash } from '@aonida/runtime/dashboard-contract'
+import { DashboardRequestError } from '@aonida/runtime/dashboard-contract'
+import type { DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 export function modelInPerspective(model: DashboardModel, stage: 'draft' | 'published'): boolean {
   return model.access?.read !== false && (stage === 'draft' || model.publishing && model.access?.published !== false)

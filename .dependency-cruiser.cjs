@@ -1,5 +1,5 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/api', 'packages/backend', 'packages/dashboard', 'packages/database-postgres', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'modules/example']
+const packages = ['packages/create-aonida', 'packages/cms', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/api', 'packages/runtime', 'packages/dashboard', 'packages/database-postgres', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'modules/example']
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {
@@ -60,15 +60,15 @@ module.exports = {
       name: 'backend-not-dashboard',
       comment: 'The backend, adapters and SDK never import the Dashboard application.',
       severity: 'error',
-      from: { path: '^(packages/backend/src|packages/database-postgres/)' },
+      from: { path: '^(packages/runtime/src|packages/database-postgres/)' },
       to: { path: '^packages/dashboard/' },
     },
     {
       name: 'dashboard-not-backend',
-      comment: 'The Dashboard reaches the backend only through declared browser-safe @aonida/backend entries.',
+      comment: 'The Dashboard reaches the backend only through declared browser-safe @aonida/runtime entries.',
       severity: 'error',
       from: { path: '^packages/dashboard/src' },
-      to: { path: '^(packages/database-postgres/|apps/)|^packages/backend/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
+      to: { path: '^(packages/database-postgres/|apps/)|^packages/runtime/src/(?!browser\\.ts$|dashboard-contract/|media/(index|react|image-processing)\\.|rich-text/(index|react)\\.)' },
     },
     {
       name: 'dashboard-one-primitive-foundation',
@@ -94,20 +94,20 @@ module.exports = {
       name: 'dashboard-no-server-packages',
       comment: 'No database or authentication implementation in browser code.',
       severity: 'error',
-      from: { path: '^(packages/dashboard/src|packages/backend/src/browser\\.ts|packages/backend/src/dashboard-contract)' },
+      from: { path: '^(packages/dashboard/src|packages/runtime/src/browser\\.ts|packages/runtime/src/dashboard-contract)' },
       to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'core'], path: '^(node:|fs$|path$|crypto$|stream$|better-auth|@better-auth|@mikro-orm|kysely|postgres$|pg$|hono|@modelcontextprotocol)|node_modules/(better-auth|@better-auth|@mikro-orm|kysely|postgres|pg|hono|@modelcontextprotocol)/' },
     },
     {
       name: 'core-not-adapters-or-apps',
       severity: 'error',
-      from: { path: '^packages/backend/src' },
+      from: { path: '^packages/runtime/src' },
       to: { path: '^(packages/database-postgres/|apps/|modules/)' },
     },
     {
       name: 'product-not-apps',
       comment: 'Reusable product code never imports an application.',
       severity: 'error',
-      from: { path: '^(packages/backend/src|packages/dashboard/src|packages/database-postgres/src/|packages/(cms|modules|http|mcp|cli)/|modules/)' },
+      from: { path: '^(packages/runtime/src|packages/dashboard/src|packages/database-postgres/src/|packages/(cms|modules|api|mcp|cli)/|modules/)' },
       to: { path: '^apps/' },
     },
     ...packages.map(directory => ({

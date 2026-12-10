@@ -1,4 +1,4 @@
-import type { ContentReleaseDatabaseOperations, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry, JsonValue } from '@aonida/backend/database'
+import type { ContentReleaseDatabaseOperations, ContentReleaseStatus, StoredContentRelease, StoredContentReleaseEntry, JsonValue } from '@aonida/runtime/database'
 import { sql } from './orm/index.js'
 import type { SQL } from './orm/index.js'
 

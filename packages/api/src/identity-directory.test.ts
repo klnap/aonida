@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { CompiledField, Runtime } from '@aonida/backend'
+import type { CompiledField, Runtime } from '@aonida/runtime'
 import { createAdminAPI } from './admin-api.js'
 
 const reviewer: CompiledField = {

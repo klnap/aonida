@@ -13,10 +13,10 @@ import { Select } from "../../components/ui/select.js"
 import { Tabs } from "../../components/ui/tabs.js"
 import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
-import type { IntegrityIssue, ImpactInput, ImpactResult } from '@aonida/backend/browser'
+import type { IntegrityIssue, ImpactInput, ImpactResult } from '@aonida/runtime/browser'
 import { Drawer } from '../../components/ui/drawer.js'
 import type { DashboardClient } from '../../core/api/client.js'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/runtime/dashboard-contract'
 import { InlineError } from '../../components/dashboard-states.js'
 
 export type IntegrityView = 'readiness' | 'dependencies' | 'quality'
@@ -69,7 +69,7 @@ export function IntegrityDrawer({ view, client, model, models, id, version, loca
   version?: number | undefined
   locale?: string | undefined
   locales: readonly string[]
-  workspace?: import('@aonida/backend/browser').LocalizationWorkspace | undefined
+  workspace?: import('@aonida/runtime/browser').LocalizationWorkspace | undefined
   allLocales: boolean
   stage: 'draft' | 'published'
   writable: boolean

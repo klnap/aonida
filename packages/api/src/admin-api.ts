@@ -1,28 +1,28 @@
-import { canReadLocalComputation } from '@aonida/backend'
-import { parseMediaFilterExpression } from '@aonida/backend/browser'
-import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/backend/dashboard-contract'
-import type { FilterExpression } from '@aonida/backend/dashboard-contract'
+import { canReadLocalComputation } from '@aonida/runtime'
+import { parseMediaFilterExpression } from '@aonida/runtime/browser'
+import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/runtime/dashboard-contract'
+import type { FilterExpression } from '@aonida/runtime/dashboard-contract'
 import { parseByteRange } from './media-range.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/database-postgres/authentication'
 import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
-import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/backend'
-import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/backend'
-import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/backend'
-import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/backend'
+import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation, principalActor } from '@aonida/runtime'
+import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/runtime'
+import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/runtime'
+import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/runtime'
 import { changePresetLibrary, PresetError } from './query-playground.js'
-import { mediaKinds, mediaSorts } from '@aonida/backend/media'
-import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/backend/media'
-import { createImageThumbnail } from '@aonida/backend/media/image-processing'
+import { mediaKinds, mediaSorts } from '@aonida/runtime/media'
+import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/runtime/media'
+import { createImageThumbnail } from '@aonida/runtime/media/image-processing'
 import { Hono } from 'hono'
-import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/backend'
-import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementMediaRenditionsResponse, ManagementMediaRenditionResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/backend'
-import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from '@aonida/backend/dashboard-contract'
-import { isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from '@aonida/backend/dashboard-contract'
-import type { LayoutPreference } from '@aonida/backend/dashboard-contract'
-import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/backend/database'
-import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/backend/database'
+import { OperationError, canonicalLocaleCode, searchFilename, diffContent, isDocumentId, localeFlagUrl, resolveDashboardI18n, resolveDashboardText } from '@aonida/runtime'
+import type { ContentLocaleInput, ImpactInput, IntegrityIssue, CompiledField, CompiledModel, CompiledSchema, JsonValue, LocalDocument, ManagementInputName, ManagementDiagnosticsResponse, ManagementDocumentCreateInput, ManagementDocumentDependenciesResponse, ManagementDocumentImpactResponse, ManagementDocumentLifecycleInput, ManagementDocumentLifecycleResponse, ManagementDocumentListItem, ManagementDocumentListResponse, ManagementDocumentMutationResponse, ManagementDocumentResponse, ManagementDocumentMutationResult, ManagementDocumentUpdateInput, ManagementCollectionChangeResponse, ManagementOutboxFailuresResponse, ManagementOutboxRetryResponse, ManagementOutboxStatusResponse, ManagementTranslationResponse, ManagementTranslationStatusResponse, ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementDocumentLocalizationResponse, ManagementDocumentQualityResponse, ManagementDocumentTrashResponse, ManagementLocaleVariantDeleteResponse, ManagementMediaDeleteResponse, ManagementMediaUpdateResponse, ManagementPublishAllResponse, ManagementLocaleDeleteResponse, ManagementLocaleResponse, ManagementLocalesResponse, ManagementMediaListResponse, ManagementMediaMetadataResponse, ManagementMediaUsageResponse, ManagementMediaUploadResponse, ManagementMediaRenditionsResponse, ManagementMediaRenditionResponse, ManagementModelListResponse, ManagementModelLocalePolicyResponse, ManagementModelLocalePolicyUpdateInput, ManagementModelResponse, ManagementTrashResponse, ManagementTrashRestoreResponse, Runtime, TranslationFilter, Where } from '@aonida/runtime'
+import type { DashboardBootstrap, DashboardField, DashboardModel, DashboardSearchReference, HierarchyPlacement, HierarchySnapshot } from '@aonida/runtime/dashboard-contract'
+import { isTableIdentity, layoutScopePattern, parseLayoutPreference, parseTablePerspectives, readNumericCollectionFilter } from '@aonida/runtime/dashboard-contract'
+import type { LayoutPreference } from '@aonida/runtime/dashboard-contract'
+import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/runtime/database'
+import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/runtime/database'
 
 import { collectionChanges } from './collection-changes.js'
 import { groupCalendarProjectionRequests } from './editorial-calendar-projection.js'
@@ -172,7 +172,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     ])
     return { update, delete: remove, restore, publish, unpublish }
   }
-  const validateContentKeyGrants = async (kind: 'secret' | 'publishable', input: { models: '*' | readonly string[]; locales: '*' | readonly string[]; contentGrants?: readonly import('@aonida/backend').PublishableModelGrant[]; fieldGrants?: readonly import('@aonida/backend').SecretFieldGrant[] }, requireSecretFields = false) => {
+  const validateContentKeyGrants = async (kind: 'secret' | 'publishable', input: { models: '*' | readonly string[]; locales: '*' | readonly string[]; contentGrants?: readonly import('@aonida/runtime').PublishableModelGrant[]; fieldGrants?: readonly import('@aonida/runtime').SecretFieldGrant[] }, requireSecretFields = false) => {
     if (kind === 'secret') {
       if (input.contentGrants !== undefined) throw new OperationError('INVALID_OPERATION', 'Field grants are configured separately for Secret Keys.')
       if (input.fieldGrants === undefined) {
@@ -1552,7 +1552,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (before && !Number.isFinite(Date.parse(before))) throw new OperationError('QUERY_VALIDATION_ERROR', 'before must be a valid timestamp.')
       const status = params.get('status') ?? undefined
       if (status && !['queued', 'running', 'succeeded', 'failed', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown job status.')
-      return context.json({ contractVersion: 1, jobs: await runtime.jobs.list({ limit, ...(before ? { before } : {}), ...(status ? { status: status as import('@aonida/backend').JobStatus } : {}) }) })
+      return context.json({ contractVersion: 1, jobs: await runtime.jobs.list({ limit, ...(before ? { before } : {}), ...(status ? { status: status as import('@aonida/runtime').JobStatus } : {}) }) })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/management/v1/jobs/:id', async context => {
@@ -1687,7 +1687,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         }
       })
 
-      const events: import('@aonida/backend/dashboard-contract').DashboardCalendarEvent[] = []
+      const events: import('@aonida/runtime/dashboard-contract').DashboardCalendarEvent[] = []
       const scheduleEvents = scheduleCandidates.flatMap(candidate => {
         if (!candidate) return []
         const { schedule, locales, scopes } = candidate
@@ -1763,7 +1763,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const status = params.get('status') ?? undefined
       if (status && !['modifying', 'scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown publication schedule status.')
       const all = await runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any')
-      const schedules = await runtime.publicationSchedules.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status: status as import('@aonida/backend').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
+      const schedules = await runtime.publicationSchedules.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status: status as import('@aonida/runtime').PublicationScheduleStatus } : {}), ...(params.get('model') ? { model: params.get('model')! } : {}), ...(params.get('documentId') ? { documentId: params.get('documentId')! } : {}), ...(params.get('locale') ? { locale: params.get('locale')! } : {}), ...(!all ? { createdBy: actorId } : {}) })
       return context.json({ contractVersion: 1, schedules } satisfies ManagementPublicationSchedulesResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -1810,7 +1810,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const params = requireSearch(context.req.url, ['limit', 'before', 'status'])
       const limit = parseInteger(params.get('limit'), 50, 'limit')
       if (limit > 100) throw new OperationError('QUERY_VALIDATION_ERROR', 'limit must be at most 100.')
-      const status = params.get('status') as import('@aonida/backend').ContentReleaseStatus | null
+      const status = params.get('status') as import('@aonida/runtime').ContentReleaseStatus | null
       if (status && !['draft','scheduled','executing','completed','failed','conflict','cancelled','archived'].includes(status)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown content release status.')
       const releases = await runtime.contentReleases.list({ limit, ...(params.get('before') ? { before: params.get('before')! } : {}), ...(status ? { status } : {}), createdBy: actorId })
       return context.json({ contractVersion: 1, releases } satisfies ManagementContentReleasesResponse)
@@ -2174,7 +2174,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       try { recipe = JSON.parse(recipeText) } catch { throw new OperationError('INVALID_OPERATION', 'The recipe query parameter must be valid JSON.') }
       const processing = params.get('processing') ?? 'browser'
       if (processing === 'server') {
-        const rendition = await runtime.media.createServerRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
+        const rendition = await runtime.media.createServerRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/runtime/media').MediaRecipe,
           ...(params.get('filename') ? { filename: params.get('filename')! } : {}), signal: context.req.raw.signal })
         const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
         return context.json(response, 201)
@@ -2182,7 +2182,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (processing !== 'browser') throw new OperationError('INVALID_OPERATION', 'Rendition processing must be browser or server.')
       const body = context.req.raw.body
       if (!body) throw new OperationError('INVALID_OPERATION', 'Rendition body is required.')
-      const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/backend/media').MediaRecipe,
+      const rendition = await runtime.media.createRendition({ model: context.req.param('model'), id: context.req.param('id'), recipe: recipe as import('@aonida/runtime/media').MediaRecipe,
         ...(params.get('filename') ? { filename: params.get('filename')! } : {}), body, context: dashboardContext })
       const response: ManagementMediaRenditionResponse = { contractVersion: 1, rendition }
       return context.json(response, 201)
@@ -3095,7 +3095,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   }
   const withNotificationAccess = async <T>(request: Request, recipientId: string,
     selection: { ids?: readonly string[]; unread?: boolean },
-    run: (store: NonNullable<import('@aonida/backend/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/backend').NotificationResource[]) => Promise<T>) => {
+    run: (store: NonNullable<import('@aonida/runtime/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/runtime').NotificationResource[]) => Promise<T>) => {
     const principal = principals.getStore()
     if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Notifications require a signed-in user.')
     const commentAccess = await options.comments?.(request, principal)
@@ -4282,7 +4282,7 @@ function roleDashboardModels(bootstrap: DashboardBootstrap, schema: CompiledSche
   })
 }
 
-function projectDisplayText(text: { [K in keyof import('@aonida/backend/dashboard-contract').DashboardDisplayText]?: import('@aonida/backend').LocalizedDashboardText | undefined }) {
+function projectDisplayText(text: { [K in keyof import('@aonida/runtime/dashboard-contract').DashboardDisplayText]?: import('@aonida/runtime').LocalizedDashboardText | undefined }) {
   const { description } = text
   const fallback = resolveDashboardText(description, 'en')
   const localized = Object.fromEntries(Object.entries(text).filter(([, value]) => typeof value === 'object'))
@@ -4750,7 +4750,7 @@ function humanize(value: string): string {
   return value.replace(/[-_]+/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
 }
 
-function transferAuthorization(runtime: Runtime, context: import('@aonida/backend').OperationContext, principal: TrustedPrincipal | undefined,
+function transferAuthorization(runtime: Runtime, context: import('@aonida/runtime').OperationContext, principal: TrustedPrincipal | undefined,
   modelId: string, defaultLocale: string | undefined, stage: 'draft' | 'published', mode: 'import' | 'export'): TransferAuthorization {
   const model = runtime.schema.models.find(candidate => candidate.id === modelId)
   if (!principal || !model || runtime.permissions.ownerOf(`transfer:${mode}`) !== 'content-transfer') {
@@ -4863,7 +4863,7 @@ function operationErrorBody(error: OperationError, database = false) {
 }
 
 function errorResponse(context: { json: (body: unknown, status?: number) => Response }, status: number, code: string, message: string,
-  details?: { readonly params?: import('@aonida/backend').OperationParameters; readonly presentation?: import('@aonida/backend').OperationMessage; readonly errorReason?: import('@aonida/backend').OperationErrorReason }): Response {
+  details?: { readonly params?: import('@aonida/runtime').OperationParameters; readonly presentation?: import('@aonida/runtime').OperationMessage; readonly errorReason?: import('@aonida/runtime').OperationErrorReason }): Response {
   return context.json({ error: { code, message, ...details } }, status)
 }
 
@@ -4965,7 +4965,7 @@ function mediaCatalogQuery(url: string): MediaCatalogQuery {
   return { ...numbers, ...strings, ...(filterExpression?.length ? { filterExpression } : {}), ...(models ? { models } : {}), ...(kinds ? { kinds } : {}), ...(sort ? { sort } : {}) }
 }
 
-function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@aonida/backend').MediaAPI['stat']>>>) {
+function dashboardMediaMetadata(metadata: NonNullable<Awaited<ReturnType<import('@aonida/runtime').MediaAPI['stat']>>>) {
   const { filename, size, contentType, createdAt, width, height, kind } = metadata
   return { filename, size, contentType, createdAt, width, height, kind }
 }

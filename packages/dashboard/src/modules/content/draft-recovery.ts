@@ -1,4 +1,4 @@
-import type { DashboardField, DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardField, DashboardModel } from '@aonida/runtime/dashboard-contract'
 import type { RevisionChange } from './revision-review.js'
 import { revisionChanges } from './revision-review.js'
 import type { RevisionScope } from './revision-review.js'

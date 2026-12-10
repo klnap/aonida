@@ -6,7 +6,7 @@
 @import "./rhea.css";
 @import "./toast.css";
 @source "../";
-@source "../../../backend/src/media/player.tsx";
+@source "../../../runtime/src/media/player.tsx";
 @source "../../../cms/src/dashboard.html";
 
 /* Keep the generated Inter stack when a consumer compiles a separate Tailwind theme. */

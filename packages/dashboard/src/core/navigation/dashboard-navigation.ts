@@ -2,7 +2,7 @@ import type { ComponentType } from 'react'
 import type { DashboardActionContext, DashboardActionIcon, DashboardExtension } from '../extensions/dashboard-actions.js'
 import type { DashboardMessageKey } from '../../i18n/types.js'
 import { dashboardSegmentPattern, isDashboardReservedSegment } from './dashboard-routes.js'
-import type { DashboardModel } from '@aonida/backend/dashboard-contract'
+import type { DashboardModel } from '@aonida/runtime/dashboard-contract'
 
 export interface DashboardSettingsPlacement {
   readonly group: 'general' | 'access' | 'integrations' | 'system'

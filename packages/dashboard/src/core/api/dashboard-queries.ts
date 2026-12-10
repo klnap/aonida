@@ -1,16 +1,16 @@
-import { filterGroups, parseFilterExpression } from '@aonida/backend/dashboard-contract'
+import { filterGroups, parseFilterExpression } from '@aonida/runtime/dashboard-contract'
 import { collectionFieldRenames, renameCollectionSort, renameFieldKeys } from '../workspace/collection-field-renames.js'
 import { modelInPerspective } from '../workspace/workspace-access.js'
 import { useTranslation } from 'react-i18next'
 import { localizeDashboardSchema } from '../../i18n/schema.js'
 import { createContext, useCallback, useContext } from 'react'
 import { QueryClient, queryOptions, useQuery } from '@tanstack/react-query'
-import type { TranslationFilter } from '@aonida/backend/browser'
+import type { TranslationFilter } from '@aonida/runtime/browser'
 import { DashboardClient } from './client.js'
 import { allLocaleOption, defaultModelLocale, resolveLocaleScope } from '../workspace/locale-scope.js'
 import type { MediaViewState } from './media-state.js'
 import { mediaCatalogOptions, mediaQueryKey, mediaUsageKey } from './media-state.js'
-import type { DashboardBootstrap, DashboardModel, FilterExpression } from '@aonida/backend/dashboard-contract'
+import type { DashboardBootstrap, DashboardModel, FilterExpression } from '@aonida/runtime/dashboard-contract'
 
 export type SearchState = {
   view?: 'tree' | undefined

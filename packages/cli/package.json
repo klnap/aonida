@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@aonida/mcp": "workspace:*",
-    "@aonida/backend": "workspace:*"
+    "@aonida/runtime": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {

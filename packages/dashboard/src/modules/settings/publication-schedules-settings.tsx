@@ -11,7 +11,7 @@ import { useDashboardClient } from '../../core/api/dashboard-queries.js'
 import { dashboardRoutes } from '../../core/navigation/dashboard-routes.js'
 import { Page, Section } from '../../layouts/page.js'
 import { dashboardErrorMessage } from '../../i18n/errors.js'
-import type { DashboardPublicationSchedule } from '@aonida/backend/dashboard-contract'
+import type { DashboardPublicationSchedule } from '@aonida/runtime/dashboard-contract'
 
 const publicationSchedulesQueryKey = ['dashboard', 'publication-schedules'] as const
 
