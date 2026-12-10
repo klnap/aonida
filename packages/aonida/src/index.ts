@@ -1,6 +1,8 @@
 export * from '@aonida/runtime'
 export { localStorage } from '@aonida/storage-local'
 export type { LocalStorageOptions } from '@aonida/storage-local'
+export { deeplTranslationProvider } from '@aonida/translation-deepl'
+export type { DeepLTranslationOptions } from '@aonida/translation-deepl'
 export { contentTransferModule, executeContentImport, exportContentTransfer, parseContentTransferJson, parseTransferCsv, serializeContentTransferJson, serializeTransferCsv } from '@aonida/modules/import-export'
 export { redirectsModule } from '@aonida/modules/redirects'
 export { defineConfig } from './managed/config.js'

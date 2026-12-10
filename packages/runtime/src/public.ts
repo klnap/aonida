@@ -1,7 +1,6 @@
 export type { CmsConfiguration, ConfigurationAPI, ConfigurationApplyResult, ConfigurationBlocker, ConfigurationChange, ConfigurationLocale, ConfigurationPlan, ConfigurationTarget, ConfigurationUnchanged } from '../../modules/native/localization/configuration.js'
 export type { TranslationAdapter, TranslationAPI, TranslationConfig, TranslationFieldResult, TranslationLimits, TranslationProvider, TranslationRequest, TranslationResult, TranslationSkipReason, TranslationStatus, TranslationSuggestion, TranslationTarget, TranslationUnit } from '../../modules/native/localization/translation.js'
-export { deeplTranslationProvider, deterministicTranslationProvider } from '../../modules/native/localization/providers/translation-providers.js'
-export type { DeepLTranslationOptions } from '../../modules/native/localization/providers/translation-providers.js'
+export { deterministicTranslationProvider } from '../../modules/native/localization/providers/translation-providers.js'
 export { principalActor } from './principal.js'
 export { andRecordAccess, matchesRecordCondition, mergeRecordPatch, orRecordAccess, recordAccessContext, resolveRecordAccessRule } from '../../modules/native/iam/record-access.js'
 export type { ModelRecordAccess, RecordAccessContext, RecordAccessOperation, RecordAccessResult, RecordAccessRule, RecordAccessUser } from '../../modules/native/iam/record-access.js'

@@ -199,6 +199,7 @@
     "@aonida/runtime": "workspace:*",
     "@aonida/storage-local": "workspace:*",
     "@aonida/storage-sanity": "workspace:*",
+    "@aonida/translation-deepl": "workspace:*",
     "@types/bun": "^1.4.5"
   },
   "scripts": {

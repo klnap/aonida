@@ -152,6 +152,7 @@
         "@aonida/runtime": "workspace:*",
         "@aonida/storage-local": "workspace:*",
         "@aonida/storage-sanity": "workspace:*",
+        "@aonida/translation-deepl": "workspace:*",
         "@types/bun": "^1.4.5",
       },
       "peerDependencies": {
@@ -342,6 +343,13 @@
         "@aonida/runtime": "workspace:*",
       },
     },
+    "packages/providers/translation/deepl": {
+      "name": "@aonida/translation-deepl",
+      "version": "0.1.0",
+      "dependencies": {
+        "@aonida/runtime": "workspace:*",
+      },
+    },
     "packages/providers/upload/cloudflare": {
       "name": "@aonida/cloudflare-upload",
       "dependencies": {
@@ -439,6 +447,8 @@
     "@aonida/storage-local": ["@aonida/storage-local@workspace:packages/providers/storage/local"],
 
     "@aonida/storage-sanity": ["@aonida/storage-sanity@workspace:packages/providers/storage/sanity"],
+
+    "@aonida/translation-deepl": ["@aonida/translation-deepl@workspace:packages/providers/translation/deepl"],
 
     "@aonida/web": ["@aonida/web@workspace:apps/web"],
 

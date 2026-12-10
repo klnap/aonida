@@ -16,6 +16,7 @@ const implementations = [
   'providers/storage/local',
   'providers/storage/sanity',
   'providers/email/smtp',
+  'providers/translation/deepl',
 ]
 const internal = new Map<string, { import: string; types?: string }>()
 for (const directory of implementations) {

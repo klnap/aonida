@@ -15,6 +15,9 @@
       "@aonida/modules/import-export": [
         "./packages/modules/import-export/module.ts"
       ],
+      "@aonida/translation-deepl": [
+        "./packages/providers/translation/deepl/src/index.ts"
+      ],
       "aonida/database": [
         "./packages/runtime/src/database/index.ts"
       ],
