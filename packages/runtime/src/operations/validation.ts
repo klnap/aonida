@@ -25,7 +25,7 @@ interface ValidationOptions {
   readonly defaults: boolean
   readonly generateIdentifiers?: boolean
   readonly allowGenerated?: boolean
-  readonly richText?: RichTextFeatureRegistry | undefined
+  readonly richText?: Pick<RichTextFeatureRegistry, 'resolve'> | undefined
   readonly normalizeRichTextIds?: boolean | undefined
   readonly normalizeRichTextAnchors?: boolean | undefined
   readonly conditionRoot?: Readonly<Record<string, unknown>> | undefined

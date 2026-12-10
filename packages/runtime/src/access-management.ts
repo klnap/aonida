@@ -25,7 +25,7 @@ export interface EffectiveUserAccess extends Omit<AccessUserState, 'roles'> {
 export type EffectiveAccessUserRecord = AccessUserRecord & { readonly permissions: readonly string[] }
 
 /** Rebuild a trusted operation context from the current native identity, including inherited team grants. */
-export async function activeUserOperationContext(access: AccessManagementAPI, userId: string, correlationId: string): Promise<OperationContext> {
+export async function activeUserOperationContext(access: Pick<AccessManagementAPI, 'resolveUser'>, userId: string, correlationId: string): Promise<OperationContext> {
   const user = await access.resolveUser(userId)
   if (user?.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
   return {

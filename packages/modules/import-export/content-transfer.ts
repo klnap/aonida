@@ -1,5 +1,5 @@
 import { defineJob, JobError, OperationError } from '@aonida/runtime'
-import type { CompiledModel, CompiledSchema, JobDefinition, JsonValue, LocalAPI, LocalDocument, RichTextFeatureRegistry, StorageAdapter } from '@aonida/runtime'
+import type { CompiledModel, CompiledSchema, JobDefinition, JsonValue, LocalAPI, LocalDocument, StorageAdapter } from '@aonida/runtime'
 import { splitAndValidateDocument } from '@aonida/runtime/internal'
 import type { ContentTransferAPI, ContentTransferBackgroundAPI, ContentTransferDocument, ContentTransferFile, ContentTransferOptions, ImportItemResult, ImportOptions, ImportResult, TransferAuthorization, TransferExportInput, TransferFieldMapping, TransferFormat, TransferInspection, TransferIssue, TransferJobOptions, TransferLimits, TransferMode, TransferValidationResult } from '@aonida/runtime/internal'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
@@ -293,7 +293,7 @@ function xlsxCellValue(value: string): CellValue { return value }
 function getPath(source: Readonly<Record<string, JsonValue>>, path: string): JsonValue | undefined { return path.split('.').reduce<JsonValue | undefined>((value, segment) => value && typeof value === 'object' && !Array.isArray(value) ? (value as Readonly<Record<string, JsonValue>>)[segment] : undefined, source) }
 function fieldValue(model: CompiledModel, path: string): CompiledModel['fields'][number] { return allFields(model.fields).find(field => field.path === path)! }
 
-async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ContentTransferFile, input: { model: string; mode: TransferMode; matchField?: string; locale?: string; authorization: TransferAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: RichTextFeatureRegistry; validateCustomField?: (field: import('@aonida/runtime').CompiledField, value: JsonValue, path: string) => import('@aonida/runtime').OperationMessage | undefined }): Promise<TransferValidationResult> {
+async function validateContentTransfer(api: LocalAPI, schema: CompiledSchema, file: ContentTransferFile, input: { model: string; mode: TransferMode; matchField?: string; locale?: string; authorization: TransferAuthorization; locales?: (model: CompiledModel) => Promise<readonly string[]>; richText?: ContentTransferOptions['richText']; validateCustomField?: (field: import('@aonida/runtime').CompiledField, value: JsonValue, path: string) => import('@aonida/runtime').OperationMessage | undefined }): Promise<TransferValidationResult> {
   const model = schema.models.find(candidate => candidate.id === input.model)
   if (!model || model.singleton || model.upload) throw new TypeError('Transfer supports registered non-upload collections only.')
   const context = input.authorization.context

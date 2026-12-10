@@ -125,7 +125,7 @@ export interface ContentTransferBackgroundAPI {
 }
 
 export interface ContentTransferOptions {
-  readonly richText?: RichTextFeatureRegistry
+  readonly richText?: Pick<RichTextFeatureRegistry, 'resolve'>
   readonly validateCustomField?: (field: CompiledField, value: JsonValue, path: string) => OperationMessage | undefined
   readonly locales?: (model: CompiledModel) => Promise<readonly string[]>
 }
@@ -134,7 +134,7 @@ export interface ContentTransferOptions {
 export type InitializeContentTransfer = (dependencies: {
   readonly api: LocalAPI
   readonly schema: CompiledSchema
-  readonly accessManagement: AccessManagementAPI
+  readonly accessManagement: Pick<AccessManagementAPI, 'resolveUser'>
   readonly options: ContentTransferOptions
   readonly background?: Omit<TransferJobOptions, 'authorize'>
 }) => {

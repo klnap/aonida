@@ -3,7 +3,7 @@ import type { AccessManagementAPI, CompiledSchema, LocalAPI, TransferAuthorizati
 import { activeUserOperationContext } from '@aonida/runtime/internal'
 
 export async function currentTransferAuthorization(
-  access: AccessManagementAPI,
+  access: Pick<AccessManagementAPI, 'resolveUser'>,
   api: LocalAPI,
   schema: CompiledSchema,
   userId: string,
