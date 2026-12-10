@@ -1,1 +1,1 @@
-export * from '@aonida/backend/storage/sanity'
+export * from '@aonida/storage-sanity'

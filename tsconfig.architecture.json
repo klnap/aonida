@@ -123,6 +123,9 @@
       "@aonida/storage-local": [
         "./packages/providers/storage/local/src/index.ts"
       ],
+      "@aonida/storage-sanity": [
+        "./packages/providers/storage/sanity/src/index.ts"
+      ],
       "@aonida/backend/notifications": [
         "./packages/backend/src/notifications/index.ts"
       ],
@@ -161,9 +164,6 @@
       ],
       "@aonida/backend/storage": [
         "./packages/backend/src/storage/index.ts"
-      ],
-      "@aonida/backend/storage/sanity": [
-        "./packages/backend/src/storage/sanity.ts"
       ],
       "@aonida/backend/ui": [
         "./packages/backend/src/ui/index.ts"

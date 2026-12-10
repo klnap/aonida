@@ -74,10 +74,6 @@
       "types": "./dist/storage/index.d.ts",
       "import": "./dist/storage/index.js"
     },
-    "./storage/sanity": {
-      "types": "./dist/storage/sanity.d.ts",
-      "import": "./dist/storage/sanity.js"
-    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js"

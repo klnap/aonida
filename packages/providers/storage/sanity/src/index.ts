@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream'
-import type { StorageAdapter, StorageObjectMetadata } from './types.js'
+import type { ContentAPIOptions } from '@aonida/backend'
+import type { StorageAdapter, StorageObjectMetadata } from '@aonida/backend/storage'
 
 export interface SanityAssetDocument {
   readonly _id: string
@@ -138,7 +139,7 @@ export function createSanityPublicMediaUrl(options: {
   readonly dataset: string
   readonly imageWidth?: number
   readonly imageQuality?: number
-}): NonNullable<import('../types.js').ContentAPIOptions['publicMediaUrl']> {
+}): NonNullable<ContentAPIOptions['publicMediaUrl']> {
   const projectId = requiredName(options.projectId, 'projectId', /^[a-z0-9]{1,32}$/)
   const dataset = requiredName(options.dataset, 'dataset', /^[a-z0-9][a-z0-9_-]{0,63}$/)
   if (options.imageWidth !== undefined && (!Number.isSafeInteger(options.imageWidth) || options.imageWidth < 1 || options.imageWidth > 4096)) throw new RangeError('imageWidth must be from 1 to 4096.')

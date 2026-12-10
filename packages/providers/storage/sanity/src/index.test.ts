@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Readable } from 'node:stream'
-import { sanityStorage, type SanityAssetDocument } from './sanity.js'
+import { sanityStorage, type SanityAssetDocument } from './index.js'
 
 const asset: SanityAssetDocument = {
   _id: 'image-abc123-2x2-png', _type: 'sanity.imageAsset', _createdAt: '2026-01-02T03:04:05.000Z',

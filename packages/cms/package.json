@@ -124,6 +124,7 @@
     "@aonida/dashboard": "workspace:*",
     "@aonida/database-postgres": "workspace:*",
     "@aonida/storage-local": "workspace:*",
+    "@aonida/storage-sanity": "workspace:*",
     "better-auth": "1.7.29",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
