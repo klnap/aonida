@@ -1,6 +1,6 @@
-import { fieldPermissionId, OperationError } from '@aonida/runtime'
+import { OperationError } from '@aonida/runtime'
 import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/runtime'
-import { principalOperationContext } from '@aonida/runtime/internal'
+import { allSecretFieldPermissions, authorizeApplicationDocument, principalOperationContext } from '@aonida/runtime/internal'
 import type { PrincipalResult } from '@aonida/modules/auth'
 import type { ApplicationConfig } from './config.js'
 import { createManagedResources } from './resources.js'
@@ -61,6 +61,7 @@ export async function createManagedApplication(config: ApplicationConfig, option
     return pending
   }
   const execute = <Input, Output>(operation: Operation<Input, Output>, input: Input, execution: { readonly principal: unknown; readonly locale?: string }): Promise<Output> => {
+    if (runtime.execution.current()) return Promise.reject(new OperationError('INVALID_OPERATION', 'Use the active execution context for nested operations.'))
     return track(async () => {
       const current = await authentication.currentPrincipal(execution.principal)
       if (!current) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted principal is required for application execution.')
@@ -83,27 +84,23 @@ export async function createManagedApplication(config: ApplicationConfig, option
       return principalOperationContext({ ...principal, superAdmin: access.superAdmin,
         roles: access.roles.map(role => role.id), permissions: access.permissions }, 'local-api')
     }
-    const access = principal.access
-    const fieldPermissions = principal.type === 'machine' ? (access.fields ?? []).flatMap(grant => grant.fields.flatMap(field => [
-      ...(field.read ? [fieldPermissionId(grant.model, field.path, 'read')] : []),
-      ...(field.write ? [fieldPermissionId(grant.model, field.path, 'write')] : []),
-    ])) : []
-    return principalOperationContext(principal, 'local-api', [...new Set([...access.permissions, ...fieldPermissions])])
+    return principalOperationContext(principal, 'local-api', allSecretFieldPermissions(runtime.schema.models, principal))
   }
 
   function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, principal: TrustedPrincipal, locale: string | undefined, isActive: () => boolean): Context {
-    const documents = new Proxy(transaction, {
-      get(target, property, receiver) {
-        if (property === 'participate') return undefined
-        const method = Reflect.get(target, property, receiver) as unknown
-        if (!Object.hasOwn(target, property) || typeof method !== 'function') return method
-        return (input: unknown) => {
-          if (!isActive()) return Promise.reject(new OperationError('INVALID_OPERATION', 'This execution context is no longer active.'))
+    const { participate, ...services } = transaction
+    const documents = Object.freeze(Object.fromEntries(Object.entries(services).map(([name, method]) => [
+      name, (input: unknown) => {
+        if (!isActive()) return Promise.reject(new OperationError('INVALID_OPERATION', 'This execution context is no longer active.'))
+        return participate(async () => {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new OperationError('INVALID_OPERATION', 'A document service input must be an object.')
-          return Reflect.apply(method, target, [{ ...input, ...(locale ? { locale: (input as { locale?: string }).locale ?? locale } : {}), context: operationContext }])
-        }
+          const bound = { ...input, ...(locale ? { locale: (input as { locale?: string }).locale ?? locale } : {}), context: operationContext }
+          const project = authorizeApplicationDocument(name as keyof typeof services, bound, principal, runtime.schema.models)
+          const result = await Reflect.apply(method, transaction, [bound])
+          return project ? project(result) : result
+        })
       },
-    }) as BoundService<Omit<LocalTransactionAPI, 'participate'>>
+    ]))) as Context['documents']
     let ctx!: Context
     const user = principal.type === 'user' ? Object.freeze({ id: principal.id, name: principal.name, email: principal.email }) : undefined
     ctx = Object.freeze({

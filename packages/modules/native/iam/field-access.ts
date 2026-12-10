@@ -4,7 +4,7 @@ import type { CompiledField, CompiledModel } from '../../../runtime/src/schema.j
 import type { TrustedPrincipal } from '../../../runtime/src/principal.js'
 import type { JsonValue } from '../../../runtime/src/types.js'
 import type { MachineAccess } from './authorization.js'
-import { fieldPermissionId, roleHasEveryFieldGrant } from './permissions.js'
+import { authorizeRoleFieldWrite, fieldPermissionId, roleHasEveryFieldGrant } from './permissions.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -208,6 +208,20 @@ export function isRoleQueryablePath(modelId: string, fields: readonly CompiledFi
     candidates = field.fields ?? []
   }
   return false
+}
+
+export function isDocumentSortAllowed(model: CompiledModel, sort: string, grants: readonly string[]): boolean {
+  const path = sort.startsWith('-') ? sort.slice(1) : sort
+  return ['id', 'createdAt', 'updatedAt'].includes(path) || isRoleQueryablePath(model.id, model.fields, path, grants)
+}
+
+export function forbiddenDocumentWriteField(model: CompiledModel, data: Readonly<Record<string, unknown>>,
+  grants: readonly string[], localized?: boolean): string | undefined {
+  for (const [name, value] of Object.entries(data)) {
+    const field = model.fields.find(candidate => candidate.name === name)
+    if (!field || localized !== undefined && field.localized !== localized ||
+        !authorizeRoleFieldWrite(model.id, field, value, grants, field.name, undefined, localized)) return name
+  }
 }
 
 export function* whereFieldNames(where: Where): Generator<string> {

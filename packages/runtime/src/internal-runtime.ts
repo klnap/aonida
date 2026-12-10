@@ -12,3 +12,4 @@ export {
   allSecretFieldPermissions, containsReadableRelationship, isRoleQueryablePath, isRoleSupportedField, permissionSegment, principalFieldPermissions,
   projectRoleDocument, roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, secretFieldPermissions, whereFieldNames,
 } from '../../modules/native/iam/field-access.js'
+export { authorizeApplicationDocument } from '../../modules/native/iam/application-documents.js'

@@ -20,14 +20,17 @@ An operation receives `input` and its execution-bound `ctx`. Use `ctx.documents`
 ```ts
 const publishArticle = {
   async execute({ input, ctx }) {
-    const article = await ctx.documents.findById(articles, input.id)
-    return ctx.documents.update(articles, {
+    const article = await ctx.documents.findById({ model: articles.id, id: input.id })
+    return ctx.documents.update({
+      model: articles.id,
       id: article.id,
       data: { featured: true },
     })
   },
 }
 ```
+
+Secret Keys and delegated credentials can use classified document operations within their model and locale scopes. Secret Key field grants also control document reads, filters, sorts, and writes. Publishable Keys are scoped to the Content API. Administrative operations such as permanent deletion and activity recording require the protected Super Admin.
 
 Context-bound services become invalid when execution ends. A participating failure makes the shared transaction rollback-only, even if a caller catches that failure. Admitted nested work is settled before finalization. A PostgreSQL transaction uses one connection; concurrent calls do not imply parallel database execution. Detached work belongs in Jobs or Events and must execute later with a fresh authorized context.
 

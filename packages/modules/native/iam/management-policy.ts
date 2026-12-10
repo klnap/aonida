@@ -8,7 +8,7 @@ import { authorizeAccess, authorizeHumanPermissions } from './authorization.js'
 import type { AccessDecision } from './authorization.js'
 import { authorizeRoleFieldWrite, fieldPermissionId, roleHasEveryFieldGrant } from './permissions.js'
 import {
-  allSecretFieldPermissions, containsReadableRelationship, isRoleQueryablePath, isRoleSupportedField,
+  allSecretFieldPermissions, containsReadableRelationship, forbiddenDocumentWriteField, isDocumentSortAllowed, isRoleQueryablePath, isRoleSupportedField,
   nativeUserReferencePermission, permissionSegment, roleCanReadRelationshipTargets, roleReadableFields,
   secretFieldPermissions, whereFieldNames,
 } from './field-access.js'
@@ -136,7 +136,7 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
       catch { return { allowed: false, reason: 'The Secret Key query filter is invalid.' } }
       if (where && [...whereFieldNames(where)].some(path => !isRoleQueryablePath(model.id, model.fields, path, grants))) return { allowed: false, reason: 'The Secret Key cannot filter by one or more fields.' }
       const sort = url.searchParams.get('sort')?.split(',') ?? []
-      if (sort.some(value => { const path = value.startsWith('-') ? value.slice(1) : value; return !['id', 'createdAt', 'updatedAt'].includes(path) && !isRoleQueryablePath(model.id, model.fields, path, grants) })) {
+      if (sort.some(value => !isDocumentSortAllowed(model, value, grants))) {
         return { allowed: false, reason: 'The Secret Key cannot sort by one or more fields.' }
       }
       if (containsReadableRelationship(model.id, model.fields, grants) && !roleCanReadRelationshipTargets(model.fields, runtime.schema.models, allSecretFieldPermissions(runtime.schema.models, principal))) {
@@ -153,13 +153,8 @@ export function createManagementPolicy(runtime: ManagementCapabilities,
     if (operation === 'createDocument' || operation === 'updateDocument' || operation === 'saveSingleton') {
       if (!isRecord(body.data)) return { allowed: false, reason: 'A Secret Key content write requires a data object.' }
       const localizedScope = body.scope === 'localized' ? true : body.scope === 'shared' ? false : undefined
-      for (const [key, value] of Object.entries(body.data)) {
-        const field = model.fields.find(candidate => candidate.name === key)
-        if (!field || localizedScope !== undefined && field.localized !== localizedScope ||
-          !authorizeRoleFieldWrite(model.id, field, value, grants, field.name, undefined, localizedScope)) {
-          return { allowed: false, reason: `The Secret Key cannot write the ${key} field or one of its nested fields.` }
-        }
-      }
+      const denied = forbiddenDocumentWriteField(model, body.data, grants, localizedScope)
+      if (denied !== undefined) return { allowed: false, reason: `The Secret Key cannot write the ${denied} field or one of its nested fields.` }
       return { allowed: true }
     }
     if (operation === 'updateMediaMetadata') {
