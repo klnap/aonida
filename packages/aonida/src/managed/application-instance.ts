@@ -1,5 +1,5 @@
 import { OperationError } from '@aonida/runtime'
-import type { LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/runtime'
+import type { JobsAPI, LocalTransactionAPI, OperationContext, TrustedPrincipal } from '@aonida/runtime'
 import { allSecretFieldPermissions, authorizeApplicationDocument, principalOperationContext } from '@aonida/runtime/internal'
 import type { PrincipalResult } from '@aonida/modules/auth'
 import type { ApplicationConfig } from './config.js'
@@ -28,6 +28,8 @@ export interface Operation<Input, Output> {
 export interface Application {
   authenticate(request: Request): Promise<PrincipalResult>
   execute<Input, Output>(operation: Operation<Input, Output>, input: Input, options: { readonly principal: unknown; readonly locale?: string }): Promise<Output>
+  /** Process a bounded native job batch for a trusted worker or wakeup provider. */
+  readonly processJobs: JobsAPI['processBatch']
   close(): Promise<void>
 }
 
@@ -43,7 +45,6 @@ export async function createApplication(config: ApplicationConfig, options: { re
 interface ManagedApplication extends ManagedResources {
   readonly application: Application
   dispatch<T>(work: () => T | Promise<T>): Promise<T>
-  processJobs: ManagedResources['runtime']['jobs']['processBatch']
 }
 
 /** Framework entry points share application admission and shutdown. */
@@ -52,6 +53,7 @@ export async function createManagedApplication(config: ApplicationConfig, option
   const { runtime, authentication } = resources
   let lifecycle: 'active' | 'closing' | 'closed' = 'active'
   const executions = new Set<Promise<unknown>>()
+  const jobShutdown = new AbortController()
   let closing: Promise<void> | undefined
   const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
@@ -119,6 +121,7 @@ export async function createManagedApplication(config: ApplicationConfig, option
 
   const close = (): Promise<void> => closing ??= (async () => {
     lifecycle = 'closing'
+    jobShutdown.abort(new Error('The application is shutting down.'))
     while (executions.size) await Promise.allSettled([...executions])
     lifecycle = 'closed'
     await resources.close()
@@ -127,6 +130,9 @@ export async function createManagedApplication(config: ApplicationConfig, option
     authenticate(request: Request) {
       return track(() => authentication.principal(request))
     },
+    processJobs: (input?: Parameters<JobsAPI['processBatch']>[0]) => track(() => runtime.jobs.processBatch({
+      ...input, signal: input?.signal ? AbortSignal.any([jobShutdown.signal, input.signal]) : jobShutdown.signal,
+    })),
     execute,
     close,
   })
@@ -137,7 +143,6 @@ export async function createManagedApplication(config: ApplicationConfig, option
     origin: resources.origin,
     dispatch: track,
     ready: resources.ready,
-    processJobs: (input?: Parameters<typeof runtime.jobs.processBatch>[0]) => track(() => runtime.jobs.processBatch(input)),
     close,
   })
 }

@@ -9,7 +9,6 @@ import { compileAccessUserFields, compileLogicalSchema } from './schema.js'
 import type { ArrayField, BlocksField, Config, Field, GroupField, MediaAPI, Model, Module, SelectField } from './types.js'
 import type { DatabaseAdapter } from './database/types.js'
 import type { CompiledSchema } from './schema.js'
-import type { RunLocalTransaction } from '../../modules/native/content/local-api.js'
 import { createLocalAPI } from '../../modules/native/content/local-api.js'
 import type { LocalAPI, LocalDocument } from '../../modules/native/content/types.js'
 import { RichTextFeatureRegistry } from '../../modules/native/content/rich-text/features.js'
@@ -230,26 +229,28 @@ export function compileApplicationSchema(config: Omit<Config, 'database'>): Comp
 }
 
 export async function createRuntime(config: Config): Promise<Runtime> {
-  const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compileRuntime(config)
+  const compiled = compileRuntime(config)
   const email = createEmailService(config.email, config.logger)
-  let database: DatabaseAdapter | undefined
-  let api: LocalAPI
-  let withTransaction: RunLocalTransaction
-  let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
-  let content: ContentAPI
-  let redirects: RedirectAPI | undefined
-  let project: ProjectAPI & ConfigurationAPI
+  const database = config.database ? await config.database.initialize(compiled.schema) : undefined
   try {
-    database = config.database ? await config.database.initialize(schema) : undefined
-    project = await initializeProject(database, schema, config)
-    const redirectsEnabled = orderedModules.some(module => module.id === 'redirects' && module.redirects !== undefined)
-    content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled)
-    redirects = database ? createRedirectAPI(database, redirectsEnabled, orderedModules.find(module => module.id === 'redirects')?.redirects) : undefined
-    ;({ api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => { await cleanupMedia?.(model, id) }, fields, config.contentAPI, email))
+    return await assembleRuntime(config, compiled, email, database)
   } catch (error) {
-    await database?.close()
+    try { await database?.close() } catch { /* Preserve the initialization failure. */ }
     throw error
   }
+}
+
+async function assembleRuntime(config: Config, compiled: ReturnType<typeof compileRuntime>, email: EmailService, database: DatabaseAdapter | undefined): Promise<Runtime> {
+  const { orderedModules, permissions, fields, blocks, richText, models, schema, userFields, notifications } = compiled
+  const project = await initializeProject(database, schema, config)
+  const redirectsModule = orderedModules.find(module => module.id === 'redirects')
+  const redirectsEnabled = redirectsModule?.redirects !== undefined
+  const content = createContentAPI(schema, database?.content, config.contentAPI, richText.definitions, database?.localization, database?.redirects, redirectsEnabled)
+  const redirects = database ? createRedirectAPI(database, redirectsEnabled, redirectsModule?.redirects) : undefined
+  let cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined
+  const { api, withTransaction } = createLocalAPI(schema, orderedModules, database, richText, async (model, id) => {
+    await cleanupMedia?.(model, id)
+  }, fields, config.contentAPI, email)
   const normalized: Config = {
     models: config.models.map(copyModel),
     ...(config.dashboard ? { dashboard: structuredClone(config.dashboard) } : {}),
@@ -341,8 +342,11 @@ export async function createRuntime(config: Config): Promise<Runtime> {
       closing ??= (async () => {
         const started = Date.now()
         lifecycle.abort()
-        try { await jobs.drain(5000); await database?.close() }
-        finally { logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started }) }
+        try { await jobs.drain(5000) }
+        finally {
+          try { await database?.close() }
+          finally { logger({ level: 'info', component: 'runtime', event: 'stopped', durationMs: Date.now() - started }) }
+        }
       })()
       return closing
     },

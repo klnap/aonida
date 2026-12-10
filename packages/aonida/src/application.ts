@@ -32,7 +32,6 @@ export async function startApplication(config: ApplicationConfig, options: Appli
   const close = () => closed ??= (async () => {
     const stopped = server?.listening ? new Promise<void>((done, reject) => {
       server!.close(error => error ? reject(error) : done())
-      server!.closeAllConnections()
     }) : Promise.resolve()
     const serverResult = await Promise.allSettled([stopped])
     const endpointResult = await Promise.allSettled([endpoint?.close()])

@@ -114,13 +114,13 @@ async function run(): Promise<number> {
   if (command === 'jobs:process' || command === 'jobs:worker') {
     const limit = argument === undefined ? 10 : Number(argument)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Job batch limit must be between 1 and 100.')
-    const { createManagedApplication } = await import('./managed/application-instance.js')
+    const { createApplication } = await import('./managed/application-instance.js')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     try {
-      const application = await createManagedApplication(config, { root })
+      const application = await createApplication(config, { root })
       try {
         do {
           const batch = await application.processJobs({ limit, signal: controller.signal })

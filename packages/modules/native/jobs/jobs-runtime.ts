@@ -76,7 +76,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       ...(options?.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}), ...(options?.actor ? { actorType: options.actor.type, ...(options.actor.id ? { actorId: options.actor.id } : {}) } : {}) }))
   }
   const processBatch: JobsAPI['processBatch'] = async options => {
-    if (signal.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules: 0 }
+    if (signal.aborted || options?.signal?.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules: 0 }
     const limit = options?.limit ?? 10, leaseMs = options?.leaseMs ?? 30_000
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError('Job batch limit must be between 1 and 100.')
     if (!Number.isInteger(leaseMs) || leaseMs < 3000 || leaseMs > 300_000) throw new RangeError('Job lease must be between 3000 and 300000 milliseconds.')
@@ -85,6 +85,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
     catch { logger({ level: 'warn', component: 'jobs', event: 'maintenance.failed' }) }
     const schedules = await databaseJobs.processSchedules({ now: new Date().toISOString(), limit, nextRun: (schedule, now) => nextAfter(schedule.recurrence, schedule.timeZone, schedule.dueAt, now) })
     await databaseJobs.pruneExecutions({ before: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), limit: 100 })
+    if (signal.aborted || options?.signal?.aborted) return { claimed: 0, completed: 0, failed: 0, leaseLost: 0, schedules }
     const owner = randomUUID()
     const claimed = await databaseJobs.claim({ owner, limit, leaseMs })
     const executionPromises = claimed.map(async record => {
@@ -98,6 +99,7 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
       const externalAbort = () => controller.abort(options?.signal?.reason)
       signal.addEventListener('abort', abort, { once: true })
       options?.signal?.addEventListener('abort', externalAbort, { once: true })
+      if (signal.aborted) abort()
       if (options?.signal?.aborted) externalAbort()
       let lost = false, lastProgressAt = 0
       const heartbeat = setInterval(async () => {
@@ -176,12 +178,20 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
         if (!await databaseJobs.fail({ id: record.id, owner, code, message, ...(retryAt ? { retryAt } : partial) })) return 'leaseLost' as const
         if (!retryAt) await notifyTerminal(record, 'failed')
         return 'failed' as const
-      } finally { if (timeout) clearTimeout(timeout); clearInterval(heartbeat); signal.removeEventListener('abort', abort); options?.signal?.removeEventListener('abort', externalAbort) }
+      } finally {
+        if (timeout) clearTimeout(timeout)
+        clearInterval(heartbeat)
+        signal.removeEventListener('abort', abort)
+        options?.signal?.removeEventListener('abort', externalAbort)
+      }
     })
     for (const promise of executionPromises) activeExecutions.add(promise)
-    let outcomes: string[]
-    try { outcomes = await Promise.all(executionPromises) }
-    finally { for (const promise of executionPromises) activeExecutions.delete(promise) }
+    const settled = await Promise.allSettled(executionPromises)
+    for (const promise of executionPromises) activeExecutions.delete(promise)
+    const outcomes = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason
+      return result.value
+    })
     return { claimed: claimed.length, completed: outcomes.filter(item => item === 'completed').length,
       failed: outcomes.filter(item => item === 'failed').length, leaseLost: outcomes.filter(item => item === 'leaseLost').length, schedules }
   }
