@@ -1,4 +1,4 @@
-import type { PresetLibrary } from '@aonida/runtime'
+import type { PresetLibrary } from './query-presets.js'
 
 export class PresetError extends Error {
   constructor(readonly status: 400 | 404 | 409 | 422, readonly code: string) { super(code) }

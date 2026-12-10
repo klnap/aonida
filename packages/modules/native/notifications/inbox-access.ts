@@ -1,8 +1,15 @@
-import { authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, isDocumentId } from '@aonida/runtime'
-import type { CompiledModel, HumanPrincipal, LocalTransactionAPI, NotificationResource, OperationContext } from '@aonida/runtime'
-import type { DatabaseTransaction, ProjectLocalizationState } from '@aonida/runtime/database'
-import { canReadCommentAnchor, documentAnchor } from './comments.js'
-import type { CommentAccess } from './comments.js'
+import { OperationError } from '../../../runtime/src/errors.js'
+import { isDocumentId } from '../../../runtime/src/identity.js'
+import type { CompiledModel } from '../../../runtime/src/schema.js'
+import type { HumanPrincipal } from '../../../runtime/src/principal.js'
+import type { DatabaseTransaction, ProjectLocalizationState } from '../../../runtime/src/database/types.js'
+import { authorizeHumanPermissions } from '../iam/authorization.js'
+import { effectiveModelLocales } from '../localization/localization.js'
+import type { LocalAPI, LocalTransactionAPI, OperationContext } from '../content/types.js'
+import { canReadCommentAnchor, documentAnchor } from './comments/discussion.js'
+import type { CommentAccess } from './comments/discussion.js'
+import { commentAnchorKey } from './comments/types.js'
+import type { NotificationResource } from './types.js'
 
 const resourceBatchSize = 100
 const commentId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -15,7 +22,7 @@ export function canReadNotificationModel(principal: HumanPrincipal, model: Compi
   ]).allowed
 }
 
-export async function visibleNotificationResources(options: {
+async function visibleNotificationResources(options: {
   readonly database: DatabaseTransaction
   readonly api: LocalTransactionAPI
   readonly principal: HumanPrincipal
@@ -82,4 +89,21 @@ export async function visibleNotificationResources(options: {
     if (batch.length < resourceBatchSize) return visible
     after = batch.at(-1)!
   }
+}
+
+/** Keep resource visibility and the Inbox operation on the same connection. */
+export function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
+  scope: { readonly principal: HumanPrincipal; readonly context: OperationContext; readonly comments: CommentAccess | undefined },
+  models: readonly CompiledModel[], selection: { readonly ids?: readonly string[]; readonly unread?: boolean },
+  run: (store: NonNullable<DatabaseTransaction['notifications']>, resources: readonly NotificationResource[]) => Promise<T>,
+): Promise<T> {
+  const recipientId = scope.principal.id.replace(/^user:/, '')
+  return api.transaction(async (documents, database) => {
+    const store = database.notifications
+    if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Notifications are not supported by this database adapter.')
+    const project = await database.localization?.read()
+    const resources = await visibleNotificationResources({ ...selection, ...scope, database, api: documents, recipientId,
+      models: new Map(models.map(model => [model.id, model])), project })
+    return run(store, resources)
+  })
 }

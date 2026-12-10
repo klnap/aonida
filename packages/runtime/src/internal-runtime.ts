@@ -13,3 +13,10 @@ export {
   projectRoleDocument, roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, secretFieldPermissions, whereFieldNames,
 } from '../../modules/native/iam/field-access.js'
 export { authorizeApplicationDocument } from '../../modules/native/iam/application-documents.js'
+export { canReadCommentAnchor, discussion } from '../../modules/native/notifications/comments/discussion.js'
+export type { CommentAccess } from '../../modules/native/notifications/comments/discussion.js'
+export { canReadNotificationModel, withInboxAccess } from '../../modules/native/notifications/inbox-access.js'
+export { collectionChanges } from '../../modules/native/content/collection-changes.js'
+export { changePresetLibrary, PresetError } from '../../modules/native/content/public/query-preset-changes.js'
+export { listEditorialCalendar } from '../../modules/native/content/publication/editorial-calendar.js'
+export { swapAdjacentDraftRanks } from '../../modules/native/ordering/operations.js'

@@ -1,6 +1,22 @@
-import { OperationError, authorizeHumanPermissions, commentAnchorKey, effectiveModelLocales, fieldPermissionId, resolveDashboardText } from '@aonida/runtime'
-import type { Runtime, CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread, CompiledField, CompiledModel, HumanPrincipal, OperationContext } from '@aonida/runtime'
-import type { DatabaseTransaction, DocumentReference } from '@aonida/runtime/database'
+import { OperationError } from '../../../../runtime/src/errors.js'
+import { resolveDashboardText } from '../../../../runtime/src/i18n.js'
+import type { CompiledField, CompiledModel, CompiledSchema } from '../../../../runtime/src/schema.js'
+import type { HumanPrincipal } from '../../../../runtime/src/principal.js'
+import type { DatabaseAdapter, DatabaseTransaction, DocumentReference } from '../../../../runtime/src/database/types.js'
+import { authorizeHumanPermissions } from '../../iam/authorization.js'
+import { fieldPermissionId } from '../../iam/permissions.js'
+import { effectiveModelLocales } from '../../localization/localization.js'
+import type { LocalAPI, OperationContext } from '../../content/types.js'
+import type { NotificationAPI } from '../registry.js'
+import { commentAnchorKey } from './types.js'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from './types.js'
+
+interface DiscussionServices {
+  readonly schema: Pick<CompiledSchema, 'models'>
+  readonly database?: DatabaseAdapter
+  readonly api: Pick<LocalAPI, 'transaction'>
+  readonly notifications: Pick<NotificationAPI, 'send'>
+}
 
 type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
 type Action = 'read' | 'write'
@@ -17,7 +33,7 @@ const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
 const nativeActorId = (id: string) => id.includes(':') ? id : `user:${id}`
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-const invalid = (message: string, errorReason?: import('@aonida/runtime').OperationErrorReason): never => {
+const invalid = (message: string, errorReason?: import('../../../../runtime/src/errors.js').OperationErrorReason): never => {
   throw new OperationError('INVALID_OPERATION', message, errorReason ? { errorReason } : undefined)
 }
 const denied = (): never => { throw new OperationError('COMMENT_ACCESS_DENIED', 'You do not have access to these comments.') }
@@ -129,7 +145,7 @@ async function parseContent(value: unknown, people: () => Promise<readonly Comme
   return result
 }
 
-export function discussion(runtime: Runtime, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams,
+export function discussion(runtime: DiscussionServices, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams,
   operationContext: OperationContext, body?: Record<string, unknown>) {
   if (!access?.actor.id || !access.actor.name) return denied()
   const model = runtime.schema.models.find(model => model.id === subject.model)

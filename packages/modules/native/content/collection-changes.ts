@@ -1,8 +1,25 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { OperationError, diffContent, effectiveModelLocales, validateContentFieldValue } from '@aonida/runtime'
-import type { Runtime, ImpactResult, JsonValue, LocalDocument, OperationContext, OperationErrorReason } from '@aonida/runtime'
-import { collectionBatchLimit, replaceableText } from '@aonida/runtime/dashboard-contract'
-import type { CollectionChange, CollectionChangeRecord, DashboardModel } from '@aonida/runtime/dashboard-contract'
+import { OperationError } from '../../../runtime/src/errors.js'
+import type { OperationErrorReason } from '../../../runtime/src/errors.js'
+import type { CompiledSchema } from '../../../runtime/src/schema.js'
+import type { JsonValue } from '../../../runtime/src/types.js'
+import { collectionBatchLimit, replaceableText } from '../../../runtime/src/dashboard-contract/collection.js'
+import type { CollectionChange, CollectionChangeRecord } from '../../../runtime/src/dashboard-contract/collection.js'
+import type { DashboardModel } from '../../../runtime/src/dashboard-contract/types.js'
+import type { ProjectAPI } from '../localization/localization.js'
+import { effectiveModelLocales } from '../localization/localization.js'
+import { diffContent } from './diff.js'
+import type { ImpactResult } from './integrity-types.js'
+import type { RichTextFeatureRegistry } from './rich-text/features.js'
+import type { LocalAPI, LocalDocument, OperationContext } from './types.js'
+import { validateValue } from './validation.js'
+
+interface CollectionServices {
+  readonly schema: Pick<CompiledSchema, 'models'>
+  readonly project: Pick<ProjectAPI, 'get'>
+  readonly api: Pick<LocalAPI, 'find' | 'getLifecycleMetadata' | 'previewImpact' | 'update' | 'publishAll' | 'unpublish' | 'delete' | 'publish'>
+  readonly richText: RichTextFeatureRegistry
+}
 
 const textLimit = 12_000
 const simpleTypes = new Set(['text', 'number', 'checkbox', 'select', 'date', 'datetime'])
@@ -33,9 +50,9 @@ function replaceRichText(value: JsonValue, replace: (value: string) => string): 
   return visit(value) ?? value
 }
 
-export function collectionChanges(runtime: Runtime, context: OperationContext) {
+export function collectionChanges(runtime: CollectionServices) {
   const signingKey = randomBytes(32)
-  return async (model: DashboardModel, body: Record<string, unknown>, execute: boolean) => {
+  return async (model: DashboardModel, body: Record<string, unknown>, execute: boolean, context: OperationContext) => {
     if (model.singleton || !model.publishing) throw new OperationError('INVALID_OPERATION', 'Collection changes require versioned drafts.', { errorReason: 'bulkRequiresDrafts' })
     const compiled = runtime.schema.models.find(item => item.id === model.id)!
     const ids = body.ids
@@ -56,11 +73,11 @@ export function collectionChanges(runtime: Runtime, context: OperationContext) {
     // scope. Their review uses lifecycle metadata and must work when the global default
     // is excluded by this model's Selected policy.
     if (change.kind !== 'trash' && change.kind !== 'publish-all') {
-      const page = await runtime.api.find({ model: model.id, where: { id: { in: ids } }, limit: ids.length,
+      const page = await runtime.api.find({ model: model.id, where: { id: { in: ids } }, limit: ids.length, context,
         ...(model.localization !== 'none' ? { ...(readLocale ? { locale: readLocale } : {}), allLocales: true } : {}) })
       for (const item of page.docs) documents.set(item.id, item)
     }
-    const lifecycle = await runtime.api.getLifecycleMetadata({ model: model.id, ids, ...(locale ? { locale } : {}) })
+    const lifecycle = await runtime.api.getLifecycleMetadata({ model: model.id, ids, context, ...(locale ? { locale } : {}) })
     const versions = new Map(lifecycle.map(item => [item.id, item]))
     const replacement = change.kind === 'replace' ? new RegExp(change.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), change.caseSensitive ? 'gu' : 'giu') : undefined
     const impacts = new Map<string, ImpactResult>()
@@ -98,7 +115,7 @@ export function collectionChanges(runtime: Runtime, context: OperationContext) {
             ...(change.kind === 'replace' ? { matches } : {}) }
         }
         try {
-          if (after !== undefined) validateContentFieldValue(field, after, field.path, {
+          if (after !== undefined) validateValue(field, after, field.path, {
             complete: false, defaults: false, richText: runtime.richText, normalizeRichTextIds: false,
           })
         } catch (error) {
@@ -127,7 +144,7 @@ export function collectionChanges(runtime: Runtime, context: OperationContext) {
       if (change.kind === 'publish' && locale && !variant?.working) return { id, title, status: 'blocked', reason: 'noLocaleDraft', message: 'There is no draft in this locale.' }
       if (!actionable) return { id, title, status: 'unchanged' }
       try {
-        const impact = await runtime.api.previewImpact({ model: model.id, id, operation: change.kind, ...(locale ? { locale } : {}),
+        const impact = await runtime.api.previewImpact({ model: model.id, id, operation: change.kind, context, ...(locale ? { locale } : {}),
           ...(change.kind === 'publish' || change.kind === 'publish-all' ? { includeShared } : {}) })
         if (impact.version !== metadata.version) return { id, title, status: 'conflict', reason: 'reviewStale', message: 'Draft changed during review. Preview again.' }
         impacts.set(id, impact)

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { groupCalendarProjectionRequests } from './editorial-calendar-projection.js'
+import { groupCalendarProjectionRequests } from './editorial-calendar.js'
 
 describe('editorial calendar document projection batches', () => {
   test('deduplicates within model and locale and bounds document query batches', () => {

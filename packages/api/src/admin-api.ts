@@ -2,7 +2,10 @@ import {
   allSecretFieldPermissions, canonicalLocale, containsReadableRelationship, createManagementPolicy, isRoleSupportedField,
   isRoleQueryablePath, permissionSegment, principalFieldPermissions, principalOperationContext, projectRoleDocument,
   roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, whereFieldNames,
+  canReadCommentAnchor, canReadNotificationModel, changePresetLibrary, collectionChanges, discussion,
+  listEditorialCalendar, PresetError, swapAdjacentDraftRanks, withInboxAccess,
 } from '@aonida/runtime/internal'
+import type { CommentAccess } from '@aonida/runtime/internal'
 export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from '@aonida/runtime/internal'
 import { parseMediaFilterExpression } from '@aonida/runtime/browser'
 import { collectionFilterWhere, filterExpressionLimit, filterGroups, parseFilterExpression, statusFilterWhere } from '@aonida/runtime/dashboard-contract'
@@ -17,7 +20,6 @@ import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermis
 import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/runtime'
 import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/runtime'
 import { effectiveModelLocales, managementLocalesResponse, managementOpenApi, managementModelSchema, managementModelSummaries, managementProjectResponse, modelLocalePolicy, publicQuerySchema, validateManagementInput } from '@aonida/runtime'
-import { changePresetLibrary, PresetError } from './query-playground.js'
 import { mediaKinds, mediaSorts } from '@aonida/runtime/media'
 import type { MediaCatalogQuery, MediaKind, MediaSort } from '@aonida/runtime/media'
 import { createImageThumbnail } from '@aonida/runtime/media/image-processing'
@@ -30,11 +32,6 @@ import type { LayoutPreference } from '@aonida/runtime/dashboard-contract'
 import { editorialFeedDefaultLimit, editorialFeedMaxLimit, editorialFeedModes } from '@aonida/runtime/database'
 import type { EditorialFeedGrant, ModelLocalePolicy } from '@aonida/runtime/database'
 
-import { collectionChanges } from './collection-changes.js'
-import { groupCalendarProjectionRequests } from './editorial-calendar-projection.js'
-import { canReadCommentAnchor, discussion } from './comments.js'
-import type { CommentAccess } from './comments.js'
-import { canReadNotificationModel, visibleNotificationResources } from './notification-access.js'
 
 export { authorizeRoleFieldWrite }
 
@@ -1065,123 +1062,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     try {
       const actorId = humanIssuer()
       const params = requireSearch(context.req.url, ['from', 'to', 'model', 'locale', 'type', 'status'])
-      const from = params.get('from'), to = params.get('to')
-      const start = from ? Date.parse(from) : NaN, end = to ? Date.parse(to) : NaN
-      if (!from || !to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 62 * 86400000 || new Date(start).toISOString() !== from || new Date(end).toISOString() !== to) {
-        throw new OperationError('QUERY_VALIDATION_ERROR', 'Calendar range must be a canonical UTC interval of at most 62 days.')
-      }
-      const type = params.get('type') ?? undefined
-      if (type && !['publish', 'unpublish', 'release'].includes(type)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown calendar event type.')
-      const requestedStatus = params.get('status') ?? undefined
-      if (requestedStatus && !['scheduled', 'publishing', 'active', 'unpublishing', 'completed', 'failed', 'conflict', 'expired', 'cancelled', 'modifying', 'draft', 'executing', 'archived'].includes(requestedStatus)) throw new OperationError('QUERY_VALIDATION_ERROR', 'Unknown calendar status.')
-      if ((params.get('model')?.length ?? 0) > 128 || (params.get('locale') && !/^[A-Za-z0-9-]{2,35}$/.test(params.get('locale')!))) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid calendar model or locale filter.')
-      const [schedules, releases] = await Promise.all([
-        runtime.database?.publicationSchedules?.listRange({ from, to, limit: 1000 }) ?? [],
-        runtime.database?.contentReleases?.listScheduledRange({ from, to, limit: 1000 }) ?? [],
-      ])
-      const readableModels = new Map<string, Promise<boolean>>()
-      const readableFields = new Map<string, Promise<boolean>>()
-      const canReadDocument = async (modelId: string, locales: readonly string[]) => {
-        if (locales.some(locale => !/^[A-Za-z0-9-]{2,35}$/.test(locale))) return false
-        let readable = readableModels.get(modelId)
-        if (!readable) {
-          const resource = modelId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
-          readable = Promise.all([runtime.accessManagement.canUser(actorId, 'documents:read'), runtime.accessManagement.canUser(actorId, `model.${resource}:read`)]).then(([documents, model]) => documents && model)
-          readableModels.set(modelId, readable)
-        }
-        return readable
-      }
-      type ProjectionRequest = { readonly model: string; readonly id: string; readonly locale?: string }
-      type Projection = { readonly exists: boolean; readonly title?: string }
-      const projectionKey = (request: ProjectionRequest) => `${request.model}\0${request.id}\0${request.locale ?? ''}`
-      const projectionRequests = new Map<string, ProjectionRequest>()
-      const documentProjections = new Map<string, Projection>()
-      const requestProjection = (model: string, id: string, locale?: string) => {
-        const request = { model, id, ...(locale ? { locale } : {}) }
-        projectionRequests.set(projectionKey(request), request)
-      }
-      const [canManageAny, canManageReleases] = await Promise.all([
-        runtime.accessManagement.canUser(actorId, 'publication:schedule-manage-any'),
-        runtime.accessManagement.canUser(actorId, 'documents:write'),
-      ])
-      const scheduleCandidatesPromise = mapLimit(schedules, 24, async schedule => {
-        if (schedule.createdBy !== actorId && !canManageAny) return undefined
-        if (params.get('model') && schedule.model !== params.get('model')) return undefined
-        if (requestedStatus && requestedStatus !== schedule.status) return undefined
-        const hasMatchingBoundary = (schedule.startsAt >= from && schedule.startsAt < to && (!type || type === schedule.action)) ||
-          (schedule.action === 'publish' && Boolean(schedule.endsAt && schedule.endsAt >= from && schedule.endsAt < to && (!type || type === 'unpublish')))
-        if (!hasMatchingBoundary) return undefined
-        const locales = params.get('locale') ? schedule.locales.filter(locale => locale === params.get('locale')) : schedule.locales
-        if (params.get('locale') && !locales.length) return undefined
-        if (!await canReadDocument(schedule.model, schedule.locales)) return undefined
-        const scopes = schedule.locales.length ? schedule.locales : [undefined]
-        for (const locale of scopes) requestProjection(schedule.model, schedule.documentId, locale)
-        return { schedule, locales, scopes }
-      })
-      const releaseCandidatesPromise = mapLimit(releases, 24, async release => {
-        if (release.createdBy !== actorId && !canManageReleases) return undefined
-        if (!release.scheduledAt || !release.timeZone || release.status === 'draft' || !release.entries.length) return undefined
-        if (requestedStatus && requestedStatus !== release.status || type && type !== 'release') return undefined
-        if (params.get('model') && !release.entries.some(entry => entry.model === params.get('model'))) return undefined
-        if (params.get('locale') && !release.entries.some(entry => entry.locales.includes(params.get('locale')!))) return undefined
-        for (const entry of release.entries) {
-          if (!await canReadDocument(entry.model, entry.locales)) return undefined
-          const scopes = entry.locales.length ? entry.locales : [undefined]
-          for (const locale of scopes) requestProjection(entry.model, entry.documentId, locale)
-        }
-        return release
-      })
-      const [scheduleCandidates, releaseCandidates] = await Promise.all([scheduleCandidatesPromise, releaseCandidatesPromise])
-
-      const projectionGroups = groupCalendarProjectionRequests(projectionRequests.values())
-      await mapLimit(projectionGroups, 12, async group => {
-        const model = runtime.schema.models.find(candidate => candidate.id === group.model)
-        for (const chunk of group.batches) {
-          const result = model ? await runtime.api.find({ model: group.model, ...(group.locale ? { locale: group.locale } : {}), stage: 'draft', where: { id: { in: chunk } }, page: 1, limit: chunk.length, context: dashboardContext }) : undefined
-          const documents = new Map((result?.docs ?? []).map(document => [document.id, document]))
-          await mapLimit(chunk, 24, async id => {
-            const request = projectionRequests.get(projectionKey({ model: group.model, id, ...(group.locale ? { locale: group.locale } : {}) }))!
-            const document = documents.get(id)
-            if (!model || !document) { documentProjections.set(projectionKey(request), { exists: false }); return }
-            const titleField = model.fields.find(field => field.name === model.search?.titleField) ?? model.fields.find(field => ['title', 'name', 'label'].includes(field.name) && field.dataType === 'string')
-            const permission = titleField && `field.${resourceField(group.model)}.${resourceField(titleField.name)}:read`
-            if (permission && !readableFields.has(permission)) readableFields.set(permission, runtime.accessManagement.canUser(actorId, permission))
-            const title = titleField && permission && await readableFields.get(permission) && typeof document[titleField.name] === 'string'
-              ? String(document[titleField.name]) : undefined
-            documentProjections.set(projectionKey(request), { exists: true, ...(title ? { title } : {}) })
-          })
-        }
-      })
-
-      const events: import('@aonida/runtime/dashboard-contract').DashboardCalendarEvent[] = []
-      const scheduleEvents = scheduleCandidates.flatMap(candidate => {
-        if (!candidate) return []
-        const { schedule, locales, scopes } = candidate
-        const projections = scopes.map(locale => documentProjections.get(projectionKey({ model: schedule.model, id: schedule.documentId, ...(locale ? { locale } : {}) })))
-        if (projections.some(projection => !projection?.exists)) return []
-        const titleIndex = schedule.locales.length ? scopes.findIndex(locale => locale === (locales[0] ?? schedule.locales[0])) : 0
-        const documentTitle = projections[titleIndex]?.title
-        const title = documentTitle || `${schedule.model} · ${schedule.documentId}`
-        const phases = [{ at: schedule.startsAt, type: schedule.action, boundary: 'start' as const }, ...(schedule.action === 'publish' && schedule.endsAt ? [{ at: schedule.endsAt, type: 'unpublish' as const, boundary: 'end' as const }] : [])]
-        return phases.filter(phase => phase.at >= from && phase.at < to && (!type || type === phase.type) && (!requestedStatus || requestedStatus === schedule.status))
-          .map(phase => ({ id: `schedule:${schedule.id}:${phase.boundary}`, type: phase.type, title, at: phase.at, timeZone: schedule.timeZone, status: schedule.status,
-            models: [schedule.model], locales, scheduleId: schedule.id, version: schedule.version, model: schedule.model, documentId: schedule.documentId, ...(documentTitle ? { documentTitle } : {}), boundary: phase.boundary }))
-      })
-      events.push(...scheduleEvents)
-      const releaseEvents = releaseCandidates.flatMap(release => {
-        if (!release) return []
-        const visibleEntries = release.entries.filter(entry => {
-          const scopes = entry.locales.length ? entry.locales : [undefined]
-          return scopes.every(locale => documentProjections.get(projectionKey({ model: entry.model, id: entry.documentId, ...(locale ? { locale } : {}) }))?.exists)
-        })
-        // Release metadata is visible only when every underlying operation is readable.
-        if (visibleEntries.length !== release.entries.length) return []
-        return [{ id: `release:${release.id}`, type: 'release' as const, title: release.name, at: release.scheduledAt!, timeZone: release.timeZone!,
-          status: release.status, version: release.version, models: [...new Set(visibleEntries.map(entry => entry.model))], locales: [...new Set(visibleEntries.flatMap(entry => entry.locales))], releaseId: release.id }
-        ]
-      })
-      events.push(...releaseEvents)
-      events.sort((left, right) => left.at.localeCompare(right.at) || left.id.localeCompare(right.id))
+      const events = await listEditorialCalendar(runtime, actorId, params, activeDashboardContext(runtime))
       return context.json({ contractVersion: 1, events })
     } catch (error) { return handleError(context, error) }
   })
@@ -2122,7 +2003,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       const body = await managementBody(context.req.raw, 'collectionChange')
       // Same reviewed-token flow as the Dashboard: execute only accepts the token issued by its own preview.
-      const result = await changeCollection(model, body as unknown as Record<string, unknown>, step === 'execute')
+      const result = await changeCollection(model, body as unknown as Record<string, unknown>, step === 'execute', activeDashboardContext(runtime))
       return context.json({ contractVersion: 1, ...result } satisfies ManagementCollectionChangeResponse)
     } catch (error) { return handleError(context, error) }
   })
@@ -2559,20 +2440,14 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id)
       ? principal.id.slice('user:'.length) : undefined
   }
-  const withNotificationAccess = async <T>(request: Request, recipientId: string,
+  const withNotificationAccess = async <T>(request: Request,
     selection: { ids?: readonly string[]; unread?: boolean },
     run: (store: NonNullable<import('@aonida/runtime/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/runtime').NotificationResource[]) => Promise<T>) => {
     const principal = currentPrincipal()
     if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Notifications require a signed-in user.')
     const commentAccess = await options.comments?.(request, principal)
-    return runtime.api.transaction(async (api, database) => {
-      const store = database.notifications
-      if (!store) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Notifications are not supported by this database adapter.')
-      const project = await database.localization?.read()
-      const visible = await visibleNotificationResources({ ...selection, database, api, principal, recipientId, context: dashboardContext,
-        models: new Map(runtime.schema.models.map(model => [model.id, model])), project, comments: commentAccess })
-      return run(store, visible)
-    })
+    return withInboxAccess(runtime.api, { principal, context: activeDashboardContext(runtime), comments: commentAccess },
+      runtime.schema.models, selection, run)
   }
   app.get('/api/admin/notifications/types', context => {
     context.header('Cache-Control', 'private, no-store')
@@ -2598,7 +2473,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const rawLimit = query.get('limit')
       const limit = rawLimit === null ? 20 : parseInteger(rawLimit, 50, 'limit')
       if (limit < 1) throw new OperationError('QUERY_VALIDATION_ERROR', 'Page size must be between 1 and 50.')
-      const page = await withNotificationAccess(context.req.raw, recipientId, unreadValue === 'true' ? { unread: true } : {},
+      const page = await withNotificationAccess(context.req.raw, unreadValue === 'true' ? { unread: true } : {},
         (store, visibleResources) => store.list({ recipientId, visibleResources, ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}), ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit }))
       return context.json(page)
     } catch (error) { return handleError(context, error) }
@@ -2610,7 +2485,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
       const id = context.req.param('id')
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
-      const { items: [item] } = await withNotificationAccess(context.req.raw, recipientId, { ids: [id] },
+      const { items: [item] } = await withNotificationAccess(context.req.raw, { ids: [id] },
         (store, visibleResources) => store.list({ recipientId, id, visibleResources, limit: 1 }))
       return item ? context.json({ item }) : errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
     } catch (error) { return handleError(context, error) }
@@ -2624,7 +2499,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
       const body = await readObjectBody(context.req.raw)
       if (body.action === 'allRead' && Object.keys(body).length === 1) {
-        const changed = await withNotificationAccess(context.req.raw, recipientId, { unread: true },
+        const changed = await withNotificationAccess(context.req.raw, { unread: true },
           (store, visibleResources) => store.markAllRead(recipientId, visibleResources))
         return context.json({ changed })
       }
@@ -2633,7 +2508,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         throw new OperationError('INVALID_OPERATION', 'Invalid notification read-state update.')
       }
       const ids = [...new Set(body.ids as string[])]
-      const changed = await withNotificationAccess(context.req.raw, recipientId, { ids },
+      const changed = await withNotificationAccess(context.req.raw, { ids },
         (store, visibleResources) => store.setRead({ recipientId, visibleResources, ids, read: body.action === 'read' }))
       return context.json({ changed })
     } catch (error) { return handleError(context, error) }
@@ -2960,7 +2835,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
     } catch (error) { return handleError(context, error) }
   })
 
-  const changeCollection = collectionChanges(runtime, dashboardContext)
+  const changeCollection = collectionChanges(runtime)
   app.post('/api/admin/models/:model/collection-changes/:step', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
@@ -2969,7 +2844,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const model = requireModel(models, context.req.param('model'))
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['ids', 'change', 'token', 'confirmShared'])
-      return context.json(await changeCollection(model, body, step === 'execute'))
+      return context.json(await changeCollection(model, body, step === 'execute', activeDashboardContext(runtime)))
     } catch (error) { return handleError(context, error) }
   })
 
@@ -2987,22 +2862,8 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const secondVersion = requiredVersion(body.secondVersion, true)!
       const requestedLocale = body.locale === undefined ? undefined : requiredString(body.locale, 'locale')
       const locale = model.localization === 'none' ? undefined : await resolveLocale(model, requestedLocale, runtime)
-      await runtime.api.transaction(async tx => {
-        const { docs, totalDocs } = await tx.find({ model: model.id, stage: 'draft', sort: [field], limit: 20,
-          ...(locale ? { locale, allLocales: true } : {}) })
-        const a = docs.findIndex(doc => doc.id === first), b = docs.findIndex(doc => doc.id === second)
-        if (totalDocs > docs.length || a < 0 || b < 0 || Math.abs(a - b) !== 1) throw new OperationError('CONCURRENCY_CONFLICT', 'The complete order changed or the records are no longer adjacent.')
-        const ranks = docs.map(doc => doc[field])
-        if (ranks.some(rank => typeof rank !== 'number' || !Number.isFinite(rank)) || new Set(ranks).size !== ranks.length) {
-          throw new OperationError('INVALID_OPERATION', 'Assign distinct numeric ranks before reordering.', { errorReason: 'manualOrderingRanks' })
-        }
-        const changes = [{ id: first, version: firstVersion, value: ranks[b]! }, { id: second, version: secondVersion, value: ranks[a]! }]
-        changes.sort((one, two) => one.id.localeCompare(two.id))
-        for (const change of changes) await tx.update({
-          model: model.id, id: change.id, expectedVersion: change.version, context: dashboardContext,
-          ...(locale ? { scope: 'shared' as const } : {}), data: { [field]: change.value },
-        })
-      })
+      await swapAdjacentDraftRanks(runtime.api, { model: model.id, field, first, second, firstVersion, secondVersion,
+        ...(locale ? { locale } : {}), context: activeDashboardContext(runtime) })
       return context.json({ ok: true })
     } catch (error) { return handleError(context, error) }
   })
@@ -4316,18 +4177,6 @@ function requireSearch(url: string, allowed: readonly string[]): URLSearchParams
     throw new OperationError('INVALID_OPERATION', 'Unknown or duplicate query parameter.')
   }
   return params
-}
-function resourceField(value: string): string { return value.toLowerCase().replace(/[^a-z0-9._-]+/g, '-') }
-async function mapLimit<T, R>(values: readonly T[], limit: number, map: (value: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(values.length)
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, async () => {
-    while (next < values.length) {
-      const index = next++
-      results[index] = await map(values[index]!)
-    }
-  }))
-  return results
 }
 function optionalQueryInt(params: URLSearchParams, key: string): number | undefined {
   const value = params.get(key)
