@@ -8,18 +8,20 @@ import { createApplicationRuntime } from './runtime.js'
 export interface ManagedResources {
   readonly runtime: Runtime
   readonly authentication: Authentication
+  readonly origin: string
+  ready(): Promise<boolean>
   close(): Promise<void>
 }
 
 /** Owns the Runtime and Authentication resources shared by managed interfaces. */
 export async function createManagedResources(
   config: ApplicationConfig,
-  options: { readonly root?: string; readonly production?: boolean } = {},
+  options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number } = {},
 ): Promise<ManagedResources> {
   const logger = config.logger ?? jsonLogger()
   const production = options.production ?? process.env.NODE_ENV === 'production'
   const originValue = config.authentication?.baseURL ?? process.env.AUTH_BASE_URL ??
-    (production ? undefined : 'http://127.0.0.1:4178')
+    (production ? undefined : `http://127.0.0.1:${options.developmentPort ?? 4178}`)
   if (!originValue) throw new OperationError('INVALID_CONFIG', 'Production requires authentication.baseURL or AUTH_BASE_URL with the public HTTPS origin.')
   let origin: URL
   try { origin = new URL(originValue) }
@@ -63,6 +65,11 @@ export async function createManagedResources(
   return Object.freeze({
     runtime: runtime!,
     authentication: authentication!,
+    origin: origin.origin,
+    async ready() {
+      const [database, auth] = await Promise.all([runtime!.ready(), authentication!.status()])
+      return database.ready && auth.schema === 'available'
+    },
     close(): Promise<void> {
       return closing ??= (async () => {
         const results = await Promise.allSettled([runtime!.close(), authentication!.close()])

@@ -34,12 +34,18 @@ export interface Application {
  * outside generic Runtime. Each authorized operation receives one transaction-bound Context and fresh authorization.
  */
 export async function createApplication(config: ApplicationConfig, options: { readonly root?: string; readonly production?: boolean } = {}): Promise<Application> {
+  const { application } = await createManagedApplication(config, options)
+  return application
+}
+
+/** Framework entry points share application admission and shutdown. */
+export async function createManagedApplication(config: ApplicationConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number } = {}) {
   const resources = await createManagedResources(config, options)
   const { runtime, authentication } = resources
   let lifecycle: 'active' | 'closing' | 'closed' = 'active'
   const executions = new Set<Promise<unknown>>()
   let closing: Promise<void> | undefined
-  const track = <T>(work: () => Promise<T>): Promise<T> => {
+  const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
     const pending = Promise.resolve().then(work)
     executions.add(pending)
@@ -48,7 +54,7 @@ export async function createApplication(config: ApplicationConfig, options: { re
   }
   const execute = <Input, Output>(operation: Operation<Input, Output>, input: Input, execution: { readonly principal: unknown; readonly locale?: string }): Promise<Output> => {
     return track(async () => {
-      const current = await authentication!.currentPrincipal(execution.principal)
+      const current = await authentication.currentPrincipal(execution.principal)
       if (!current) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted principal is required for application execution.')
       const operationContext = await resolveOperationContext(current)
       let contextActive = true
@@ -116,11 +122,21 @@ export async function createApplication(config: ApplicationConfig, options: { re
     lifecycle = 'closed'
     await resources.close()
   })()
-  return Object.freeze({
+  const application: Application = Object.freeze({
     authenticate(request: Request) {
-      return track(() => authentication!.principal(request))
+      return track(() => authentication.principal(request))
     },
     execute,
+    close,
+  })
+  return Object.freeze({
+    application,
+    runtime,
+    authentication,
+    origin: resources.origin,
+    dispatch: track,
+    ready: resources.ready,
+    processJobs: (input?: Parameters<typeof runtime.jobs.processBatch>[0]) => track(() => runtime.jobs.processBatch(input)),
     close,
   })
 }

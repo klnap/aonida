@@ -30,3 +30,5 @@ const publishArticle = {
 ```
 
 Context-bound services become invalid when execution ends. A participating failure makes the shared transaction rollback-only, even if a caller catches that failure. Admitted nested work is settled before finalization. A PostgreSQL transaction uses one connection; concurrent calls do not imply parallel database execution. Detached work belongs in Jobs or Events and must execute later with a fresh authorized context.
+
+The built-in HTTP server and CLI job worker share Managed Application startup, readiness and shutdown. Shutdown stops admitting work and lets in-flight handlers and batches settle before closing PostgreSQL and authentication resources. Document operations own their transaction scopes. A whole HTTP request or job batch can include independent operations, so it has no implicit outer transaction.

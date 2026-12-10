@@ -103,21 +103,21 @@ async function run(): Promise<number> {
   if (command === 'jobs:process' || command === 'jobs:worker') {
     const limit = argument === undefined ? 10 : Number(argument)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Job batch limit must be between 1 and 100.')
-    const { createApplicationRuntime } = await import('./runtime.js')
+    const { createManagedApplication } = await import('@aonida/modules/managed/internal')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     try {
-      const runtime = await createApplicationRuntime(config, { root })
+      const application = await createManagedApplication(config, { root })
       try {
         do {
-          const batch = await runtime.jobs.processBatch({ limit, signal: controller.signal })
+          const batch = await application.processJobs({ limit, signal: controller.signal })
           if (command === 'jobs:process') { console.log(JSON.stringify(batch)); break }
           if (controller.signal.aborted) break
           if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, 1000))
         } while (!controller.signal.aborted)
-      } finally { await runtime.close() }
+      } finally { await application.close() }
     } finally {
       process.off('SIGINT', stop)
       process.off('SIGTERM', stop)

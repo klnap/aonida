@@ -1,10 +1,10 @@
 import { serveStatic } from '@hono/bun'
 import { compress } from 'hono/compress'
 import { resolve } from 'node:path'
-import { createHealthHandler, jsonLogger } from '@aonida/runtime'
+import { createHealthHandler } from '@aonida/runtime'
 import { createAdminAPI, createContentHTTPAPI, createLocalPublicMediaAPI, localPublicMediaPolicy, mountRemoteMcp } from '@aonida/api'
 import { dashboardRedirect } from './dashboard-redirect.js'
-import { createManagedResources } from '@aonida/modules/managed/internal'
+import { createManagedApplication } from '@aonida/modules/managed/internal'
 import type { ApplicationConfig } from './config.js'
 
 export interface ApplicationOptions {
@@ -17,50 +17,32 @@ export interface ApplicationOptions {
 }
 
 export async function startApplication(config: ApplicationConfig, options: ApplicationOptions) {
-  const { dashboard, administration, delivery, authentication: authConfig } = config
+  const { dashboard, administration, delivery } = config
   const allowWrites = administration?.readOnly !== true
-  const logger = config.logger ?? jsonLogger()
-  const originValue = authConfig?.baseURL ?? process.env.AUTH_BASE_URL ??
-    (options.production ? undefined : `http://127.0.0.1:${options.port}`)
-  if (!originValue) throw new Error('Production requires AUTH_BASE_URL with the public HTTPS origin.')
-  let origin: URL
-  try { origin = new URL(originValue) }
-  catch { throw new Error('AUTH_BASE_URL must be an absolute HTTP(S) origin.') }
-  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
-    origin.pathname !== '/' || origin.search || origin.hash) throw new Error('AUTH_BASE_URL must be an HTTP(S) origin without credentials or a path.')
-
   if (options.production && delivery?.localAssetIds?.length) throw new Error('Loopback media delivery is available only in development.')
   const publicMediaUrl = delivery?.localAssetIds?.length ? localPublicMediaPolicy(options.port, delivery.localAssetIds.join(',')) : undefined
-  let resources: Awaited<ReturnType<typeof createManagedResources>> | undefined
+  let application: Awaited<ReturnType<typeof createManagedApplication>> | undefined
   let endpoint: ReturnType<typeof mountRemoteMcp> | undefined
   let server: ReturnType<typeof Bun.serve> | undefined
   let closed: Promise<void> | undefined
 
   const close = () => closed ??= (async () => {
-    await server?.stop(true)
+    const serverResult = await Promise.allSettled([Promise.resolve().then(() => server?.stop(true))])
     const endpointResult = await Promise.allSettled([endpoint?.close()])
-    const resourceResult = await Promise.allSettled([resources?.close()])
-    for (const result of [...endpointResult, ...resourceResult]) if (result.status === 'rejected') throw result.reason
+    const resourceResult = await Promise.allSettled([application?.close()])
+    for (const result of [...serverResult, ...endpointResult, ...resourceResult]) if (result.status === 'rejected') throw result.reason
   })()
 
   try {
-    resources = await createManagedResources({
+    const managed = application = await createManagedApplication({
       ...config,
-      logger,
-      authentication: { ...authConfig, baseURL: origin.origin },
       ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
-    }, { root: options.root, production: options.production })
-    const cms = resources.runtime
-    const auth = resources.authentication
-    const usable = async () => {
-      const [databaseStatus, authStatus] = await Promise.all([cms.ready(), auth.status()])
-      return databaseStatus.ready && authStatus.schema === 'available'
-    }
-    if (!await usable()) throw new Error('The database or authentication schema is unavailable. Check the connection and apply the application migrations.')
+    }, { root: options.root, production: options.production, developmentPort: options.port })
+    const { runtime: cms, authentication: auth, origin } = managed
 
     const app = createAdminAPI(cms, {
       authentication: auth,
-      origin: origin.origin,
+      origin,
       production: options.production,
       allowLocalMutations: allowWrites,
       allowLocalEditorialFeed: dashboard?.developerTools?.editorialFeed ?? true,
@@ -75,10 +57,10 @@ export async function startApplication(config: ApplicationConfig, options: Appli
         }
       },
     })
-    const health = createHealthHandler(async () => ({ ready: await usable() }))
+    const health = createHealthHandler(async () => ({ ready: await managed.ready() }))
     app.on(['GET', 'HEAD'], ['/health/live', '/health/ready'], context => health(context.req.raw))
     if (auth.remote) endpoint = mountRemoteMcp(app, auth.remote, {
-      port: options.port, origin: origin.origin, allowLocalMutations: allowWrites, logger,
+      port: options.port, origin, allowLocalMutations: allowWrites, logger: cms.logger,
     })
     app.route('/', createContentHTTPAPI(cms, auth, config.contentAPI?.anonymous !== false))
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(cms))
@@ -105,7 +87,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: options.developmentProxy ? 0 : options.port,
-      fetch: (request, socket) => app.fetch(request, socket),
+      fetch: (request, socket) => managed.dispatch(() => app.fetch(request, socket)),
     })
     return { url: server.url, close }
   } catch (error) {
