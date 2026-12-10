@@ -1,4 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { runTransaction, settleTransactionWork } from '../execution/transaction.js'
+import type { AfterCommit } from '../execution/transaction.js'
 import { enqueuePublicChanges, snapshotPublicContent } from '../content/outbox.js'
 import { createHash } from 'node:crypto'
 import { inspectReferences, hasOpaqueReferences, referenceKey } from './references.js'
@@ -28,19 +29,10 @@ import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput,
 
 const purgeAction = 'content.purge'
 
-type AfterCommit = () => Promise<void>
 type PublishBatch = { readonly targets: ReadonlySet<string>; readonly publishedAt: string }
 type RedirectPathTransition = { readonly locale?: string; readonly before?: Record<string, unknown>; readonly after?: Record<string, unknown> }
 
 export type RunLocalTransaction = <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => Promise<T>
-
-interface TransactionExecution {
-  state: 'active' | 'closing' | 'closed'
-  readonly pending: Set<Promise<unknown>>
-  readonly failures: unknown[]
-}
-interface TransactionOperationScope { readonly execution: TransactionExecution; active: boolean }
-const transactionOperationScope = new AsyncLocalStorage<TransactionOperationScope>()
 
 export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[], database: DatabaseAdapter | undefined, richText: RichTextFeatureRegistry | undefined, cleanupMedia: ((model: string, id: string) => Promise<void>) | undefined, fieldTypes: FieldRegistry, contentOptions?: import('../types.js').ContentAPIOptions, email?: EmailService): { api: LocalAPI; withTransaction: RunLocalTransaction } {
   if (!email) throw new OperationError('INVALID_CONFIG', 'The runtime Email Service is unavailable to module hooks.')
@@ -444,11 +436,7 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       queue!.push(...localAfter)
       return result
     }
-    const adapter = requireDatabase()
-    const after: AfterCommit[] = []
-    const result = await adapter.transaction(tx => work(tx, after))
-    for (const hook of after) await hook()
-    return result
+    return runTransaction(requireDatabase(), work)
   }
 
   const runTrackedMutation = async <T, I extends { readonly model: string; readonly id?: string; readonly locale?: string; readonly context?: import('./types.js').OperationContext }>(action: string, input: I, work: (connection: DatabaseTransaction, after: AfterCommit[], trackedInput: I) => Promise<T>, connection?: DatabaseTransaction, queue?: AfterCommit[], emitOutbox = true): Promise<T> => runMutation(async (db, after) => {
@@ -1091,8 +1079,6 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     return composeDocument(model, reread, nextVersion)
   }
 
-  const makeTransactionAPI = (connection: DatabaseTransaction, after: AfterCommit[]): LocalTransactionAPI => makeAPI(connection, after)
-
   const recordActivity = (input: RecordActivityInput, connection?: DatabaseTransaction, queue?: AfterCommit[]): Promise<ActivityRecord> => runMutation(async db => {
     if (input.action === purgeAction) throw new OperationError('INVALID_OPERATION', 'This operation action is reserved.')
     if (!/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(input.action) || input.action.length > 160) throw new OperationError('INVALID_OPERATION', 'Activity action must be a namespaced identifier of at most 160 characters.')
@@ -1180,56 +1166,8 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
     restoreRevision: input => runTrackedMutation('content.restoreRevision', input, (db, _queue, tracked) => restoreInternal(db, tracked), connection, after).then(document => decorateComputed(resolveModel(input.model), document, connection ?? requireDatabase().documents, 'draft', input.context)),
   })
 
-  const withTransaction: RunLocalTransaction = async <T>(callback: (api: LocalTransactionAPI, db: DatabaseTransaction) => Promise<T>) => {
-    const after: AfterCommit[] = []
-    const result = await requireDatabase().transaction<T>(async connection => {
-      const execution: TransactionExecution = { state: 'active', pending: new Set(), failures: [] }
-      const transaction = makeTransactionAPI(connection, after)
-      const scoped = new Proxy(transaction, {
-        get(target, property, receiver) {
-          const value = Reflect.get(target, property, receiver) as unknown
-          if (!Object.hasOwn(target, property) || typeof value !== 'function') return value
-          return (...args: unknown[]) => {
-            const parent = transactionOperationScope.getStore()
-            const admittedChild = parent?.execution === execution && parent.active
-            if (execution.state !== 'active' && !admittedChild) {
-              return Promise.reject(new OperationError('INVALID_OPERATION', 'This transaction execution is no longer accepting operations.'))
-            }
-            // Register synchronously before invoking the operation. This ensures commit cannot race
-            // with an operation admitted by the callback, including one the callback did not await.
-            const operationScope: TransactionOperationScope = { execution, active: true }
-            const operation = transactionOperationScope.run(operationScope, () => Promise.resolve().then(() => Reflect.apply(value, target, args)))
-            execution.pending.add(operation)
-            void operation.then(
-              () => { operationScope.active = false; execution.pending.delete(operation) },
-              error => { operationScope.active = false; execution.failures.push(error); execution.pending.delete(operation) },
-            )
-            return operation
-          }
-        },
-      }) as LocalTransactionAPI
-
-      let result!: T
-      let callbackFailure: unknown
-      let callbackFailed = false
-      try {
-        result = await callback(scoped, connection)
-      } catch (error) {
-        callbackFailed = true
-        callbackFailure = error
-      }
-      execution.state = 'closing'
-      // Work admitted before closing is allowed to settle. Its failure makes the whole shared
-      // transaction rollback-only, even when the callback caught that operation's rejection.
-      while (execution.pending.size) await Promise.allSettled([...execution.pending])
-      execution.state = 'closed'
-      if (callbackFailed) throw callbackFailure
-      if (execution.failures.length) throw execution.failures[0]
-      return result
-    })
-    for (const hook of after) await hook()
-    return result
-  }
+  const withTransaction: RunLocalTransaction = callback => runTransaction(requireDatabase(), (connection, after) =>
+    settleTransactionWork(makeAPI(connection, after), transaction => callback(transaction, connection)))
   const publicAPI: LocalAPI = Object.assign(makeAPI(), {
     transaction<T>(callback: (transaction: LocalTransactionAPI, database: DatabaseTransaction) => Promise<T>): Promise<T> {
       return withTransaction((transaction, database) => callback(transaction, database))
