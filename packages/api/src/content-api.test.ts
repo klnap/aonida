@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import type { Runtime } from '@aonida/runtime'
-import { createExecutionScope } from '@aonida/runtime/internal'
+import { createExecutionScope, principalOperationContext } from '@aonida/runtime/internal'
 import { createContentHTTPAPI } from './content-api.js'
+import type { RunManagedRequest } from './execution.js'
+
+function runRequest(runtime: Runtime): RunManagedRequest {
+  return (principal, source, work) => runtime.execution.run({
+    ...(principal ? { principal } : {}),
+    context: principal ? principalOperationContext(principal, source) : { source },
+  }, () => work(principal))
+}
 
 function fixture(principal: (request: Request) => Promise<unknown>, query: (context?: unknown) => Promise<unknown>, anonymous = true, models: unknown[] = []) {
   let calls = 0
@@ -16,7 +24,7 @@ function fixture(principal: (request: Request) => Promise<unknown>, query: (cont
     },
     schema: { models },
   } as unknown as Runtime
-  const app = createContentHTTPAPI(runtime, { principal } as never, anonymous)
+  const app = createContentHTTPAPI(runtime, { principal } as never, runRequest(runtime), anonymous)
   return { app, calls: () => calls, context: () => observedContext }
 }
 
@@ -129,7 +137,7 @@ test('redirect lookup requires its own project-wide grant when a key is supplied
       type: 'machine' as const, kind: 'publishable' as const, id: 'key:redirect', name: 'redirect',
       access: { permissions, models: '*' as const, locales },
     } })
-    const response = await createContentHTTPAPI(runtime, { principal }, false).request('/api/content/v1/redirects?path=%2Fold', {
+    const response = await createContentHTTPAPI(runtime, { principal }, runRequest(runtime), false).request('/api/content/v1/redirects?path=%2Fold', {
       headers: { 'x-api-key': 'fixture-key' },
     })
     expect(response.status).toBe(status)

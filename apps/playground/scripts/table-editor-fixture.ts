@@ -1,4 +1,4 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createCMS, principalOperationContext } from '@aonida/runtime/internal'
 import { join } from 'node:path'
 import { serveStatic } from '@hono/bun'
 import { createTableColumnId, localStorage } from 'aonida'
@@ -58,7 +58,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       deleteProject: async () => 'ok' as const,
     },
   }
-  const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication })
+  const app = createAdminAPI(cms, { allowLocalMutations: true, authentication: fixtureAuthentication,
+    runRequest: (principal, source, work) => cms.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)) })
   const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
   app.get('/dashboard/_assets/*', serveStatic({ root: assets, rewriteRequestPath: path => path.slice('/dashboard/'.length) }), context => context.notFound())
   app.get('/dashboard/*', async context => context.html(await Bun.file(join(assets, 'index.html')).text()))

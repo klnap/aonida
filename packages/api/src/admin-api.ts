@@ -1,6 +1,6 @@
 import {
-  allSecretFieldPermissions, canonicalLocale, containsReadableRelationship, createManagementPolicy, isRoleSupportedField,
-  isRoleQueryablePath, permissionSegment, principalFieldPermissions, principalOperationContext, projectRoleDocument,
+  canonicalLocale, containsReadableRelationship, createManagementPolicy, isRoleSupportedField,
+  isRoleQueryablePath, permissionSegment, principalFieldPermissions, projectRoleDocument,
   roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, whereFieldNames,
   authorizeDiscussion, changePresetLibrary, collectionChanges, createInboxOperations, discussion,
   listEditorialCalendar, PresetError, swapAdjacentDraftRanks, trashWithReceipt,
@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { transferAuthorization } from '@aonida/modules/import-export'
 import { attemptLimiter, ConsentError, ProvisioningError } from '@aonida/modules/auth'
 import type { AdminAuthentication } from '@aonida/modules/auth'
+import type { RunManagedRequest } from './execution.js'
 import { authorizeAccess, authorizeHumanPermissions, fieldPermissionId, isPermission, matchManagementOperation } from '@aonida/runtime'
 import { authorizeRoleFieldWrite, roleHasEveryFieldGrant } from '@aonida/runtime'
 import type { AccessDecision, ManagementApplicationListResponse, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementContentReleaseResponse, ManagementContentReleasesResponse, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementJobResponse, ManagementPublicationSchedulesResponse, ManagementPublicationScheduleResponse, RestrictedPrincipal, TrustedPrincipal, TransferAuthorization, HumanPrincipal, MachineAccess, ManagementAccessRoleTeamsResponse, ManagementAccessBulkChangeResponse, ManagementAccessTeamCandidatesResponse, ManagementAccessTeamDeleteResponse, ManagementAccessTeamListResponse, ManagementAccessTeamMembersChangeResponse, ManagementAccessTeamMembersResponse, ManagementAccessTeamResponse, ManagementAccessTeamRolesChangeResponse, ManagementAccessTeamRolesResponse, ManagementAccessUserTeamsChangeResponse, ManagementAccessAssignableTeamRolesResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateResponse } from '@aonida/runtime'
@@ -67,7 +68,7 @@ async function withThumbnailProcessingSlot<T>(operation: () => Promise<T>): Prom
   }
 }
 
-export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly comments?: (request: Request, principal: HumanPrincipal) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
+export function createAdminAPI(runtime: Runtime, options: { readonly origin?: string; readonly production?: boolean; readonly allowLocalMutations?: boolean; readonly allowLocalSearch?: boolean; readonly allowLocalEditorialFeed?: boolean; readonly allowQueryPlayground?: boolean; readonly authentication: AdminAuthentication; readonly runRequest: RunManagedRequest; readonly comments?: (request: Request, principal: HumanPrincipal) => CommentAccess | undefined | Promise<CommentAccess | undefined> }): Hono {
   const app = new Hono()
   let activeTransfers = 0
   const maxConcurrentTransfers = 2
@@ -345,10 +346,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const decision = await managementPolicy.authorizeRestricted(context.req.raw, context.req.method, resolved.principal)
       if (!decision.allowed) return errorResponse(context, 403, 'FORBIDDEN', decision.reason)
     }
-    const principal = resolved.principal
-    const operationContext = principalOperationContext(principal, 'studio',
-      principal.type === 'user' ? undefined : allSecretFieldPermissions(runtime.schema.models, principal))
-    await runtime.execution.run({ principal, context: operationContext }, next)
+    await options.runRequest(resolved.principal, 'studio', () => next())
     for (const cookie of resolved.setCookies) context.header('Set-Cookie', cookie, { append: true })
   })
 
@@ -654,15 +652,10 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
   app.post('/api/admin/management/v1/access/invitations', async context => {
     let created: Awaited<ReturnType<typeof runtime.accessManagement.createInvitation>> | undefined
     try {
-      if (!runtime.email.deliveryAvailable) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
+      if (!authentication.emailDeliveryAvailable || !authentication.sendInvitationEmail) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
       const input = await managementBody(context.req.raw, 'invitationCreate')
       created = await runtime.accessManagement.createInvitation({ ...input, actorId: humanIssuer() })
-      const requestUrl = new URL(context.req.url)
-      const base = originPolicy?.origin ?? requestUrl.origin
-      const link = new URL('/dashboard/', base)
-      link.hash = new URLSearchParams({ invitation: created.token }).toString()
-      const delivered = await runtime.email.sendTemplate({ kind: 'invitation', to: created.invitation.email, data: { url: link.toString(), expiresAt: created.invitation.expiresAt } })
-      if (!delivered.accepted) throw new Error('Email delivery was not accepted.')
+      await authentication.sendInvitationEmail({ to: created.invitation.email, token: created.token, expiresAt: created.invitation.expiresAt })
       return context.json({ contractVersion: 1, invitation: created.invitation }, 201)
     } catch (error) {
       if (created) {

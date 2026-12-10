@@ -49,6 +49,24 @@ describe('Better Auth Email Service integration', () => {
     expect(JSON.stringify(entries)).not.toContain('739164')
   })
 
+  test('invitation links use the configured application origin and dashboard path', async () => {
+    let captured: import('@aonida/runtime').EmailMessage | undefined
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
+    })
+    const auth = createAuthentication({
+      databaseUrl: 'postgres://aonida:aonida@127.0.0.1:1/aonida', baseURL: 'https://cms.example.test',
+      trustedOrigins: ['https://cms.example.test'], dashboardPath: '/control', production: false, logger: () => {},
+      email: createAuthenticationEmailService(delivery),
+    })
+    try {
+      await auth.sendInvitationEmail({ to: 'user@example.test', token: 'invite-token', expiresAt: '2026-12-15T12:00:00.000Z' })
+      expect(captured?.subject).toBe('You are invited to aonida.')
+      expect(captured?.html).toContain('https://cms.example.test/control/#invitation=invite-token')
+    } finally { await auth.close() }
+  })
+
   test('console delivery keeps password recovery and OTP routes disabled', async () => {
     const auth = createAuthentication({
       databaseUrl: 'postgres://aonida:aonida@127.0.0.1:1/aonida', baseURL: 'http://127.0.0.1:4178',

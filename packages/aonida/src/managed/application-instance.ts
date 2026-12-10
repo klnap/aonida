@@ -45,6 +45,7 @@ export async function createApplication(config: ApplicationConfig, options: { re
 interface ManagedApplication extends ManagedResources {
   readonly application: Application
   dispatch<T>(work: () => T | Promise<T>): Promise<T>
+  runRequest<T>(principal: unknown, source: 'studio' | 'local-api', work: (principal: TrustedPrincipal | undefined) => T | Promise<T>): Promise<T>
 }
 
 /** Framework entry points share application admission and shutdown. */
@@ -62,31 +63,43 @@ export async function createManagedApplication(config: ApplicationConfig, option
     void pending.finally(() => executions.delete(pending)).catch(() => undefined)
     return pending
   }
-  const execute = <Input, Output>(operation: Operation<Input, Output>, input: Input, execution: { readonly principal: unknown; readonly locale?: string }): Promise<Output> => {
-    if (runtime.execution.current()) return Promise.reject(new OperationError('INVALID_OPERATION', 'Use the active execution context for nested operations.'))
-    return track(async () => {
-      const current = await authentication.currentPrincipal(execution.principal)
-      if (!current) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted principal is required for application execution.')
-      const operationContext = await resolveOperationContext(current)
-      let contextActive = true
-      try {
-        return await runtime.execution.run({ principal: current, context: operationContext }, () => runtime.api.transaction(async transaction => {
-          const ctx = makeContext(transaction, operationContext, current, execution.locale, () => contextActive)
-          return transaction.participate(() => operation.execute({ input, ctx }))
-        }))
-      } finally { contextActive = false }
-    })
+  const inPrincipalScope = async <T>(principalInput: unknown, source: 'local-api' | 'studio', work: (principal: TrustedPrincipal, context: OperationContext) => T | Promise<T>): Promise<T> => {
+    const principal = await authentication.currentPrincipal(principalInput)
+    if (!principal) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted principal is required for application execution.')
+    const context = await resolveOperationContext(principal, source)
+    return runtime.execution.run({ principal, context }, () => work(principal, context))
   }
 
-  async function resolveOperationContext(principal: TrustedPrincipal): Promise<OperationContext> {
+  const runRequest: ManagedApplication['runRequest'] = (principal, source, work) => {
+    if (principal === undefined) {
+      if (source !== 'local-api') return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated principal is required for this request.'))
+      return runtime.execution.run({ context: { source: 'local-api' } }, () => work(undefined))
+    }
+    return inPrincipalScope(principal, source, current => work(current))
+  }
+
+  const execute = <Input, Output>(operation: Operation<Input, Output>, input: Input, execution: { readonly principal: unknown; readonly locale?: string }): Promise<Output> => {
+    if (runtime.execution.current()) return Promise.reject(new OperationError('INVALID_OPERATION', 'Use the active execution context for nested operations.'))
+    return track(() => inPrincipalScope(execution.principal, 'local-api', async (current, operationContext) => {
+      let contextActive = true
+      try {
+        return await runtime.api.transaction(async transaction => {
+          const ctx = makeContext(transaction, operationContext, current, execution.locale, () => contextActive)
+          return transaction.participate(() => operation.execute({ input, ctx }))
+        })
+      } finally { contextActive = false }
+    }))
+  }
+
+  async function resolveOperationContext(principal: TrustedPrincipal, source: 'local-api' | 'studio'): Promise<OperationContext> {
     if (principal.type === 'user') {
       const userId = principal.id.replace(/^user:/, '')
       const access = await runtime.accessManagement.resolveUser(userId)
       if (!access || access.status !== 'active') throw new OperationError('RECORD_ACCESS_DENIED', 'The initiating user is no longer active.')
       return principalOperationContext({ ...principal, superAdmin: access.superAdmin,
-        roles: access.roles.map(role => role.id), permissions: access.permissions }, 'local-api')
+        roles: access.roles.map(role => role.id), permissions: access.permissions }, source)
     }
-    return principalOperationContext(principal, 'local-api', allSecretFieldPermissions(runtime.schema.models, principal))
+    return principalOperationContext(principal, source, allSecretFieldPermissions(runtime.schema.models, principal))
   }
 
   function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, principal: TrustedPrincipal, locale: string | undefined, isActive: () => boolean): Context {
@@ -142,6 +155,7 @@ export async function createManagedApplication(config: ApplicationConfig, option
     authentication,
     origin: resources.origin,
     dispatch: track,
+    runRequest,
     ready: resources.ready,
     close,
   })

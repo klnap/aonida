@@ -48,6 +48,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
 
     const app = createAdminAPI(cms, {
       authentication: auth,
+      runRequest: managed.runRequest,
       origin,
       production: options.production,
       allowLocalMutations: allowWrites,
@@ -68,7 +69,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     if (auth.remote) endpoint = mountRemoteMcp(app, auth.remote, {
       port: options.port, origin, allowLocalMutations: allowWrites, logger: cms.logger,
     })
-    app.route('/', createContentHTTPAPI(cms, auth, config.contentAPI?.anonymous !== false))
+    app.route('/', createContentHTTPAPI(cms, auth, managed.runRequest, config.contentAPI?.anonymous !== false))
     if (publicMediaUrl) app.route('/', createLocalPublicMediaAPI(cms))
     if (options.assets) {
       const assets = options.assets

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { CompiledField, Runtime } from '@aonida/runtime'
-import { createExecutionScope } from '@aonida/runtime/internal'
+import { createExecutionScope, principalOperationContext } from '@aonida/runtime/internal'
 import { createAdminAPI } from './admin-api.js'
 
 const reviewer: CompiledField = {
@@ -24,7 +24,10 @@ function fixture(permissions: readonly string[]) {
     principal: async () => ({ status: 'forbidden' }),
     sessionIdentity: async () => ({ status: 'ok', user: { id: 'editor-1', name: 'Editor', email: 'editor@example.test' }, setCookies: [] }),
   }
-  return createAdminAPI(runtime, { authentication: authentication as never, production: false })
+  return createAdminAPI(runtime, {
+    authentication: authentication as never, production: false,
+    runRequest: (principal, source, work) => runtime.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)),
+  })
 }
 
 test('native identity lookup requires model and field write grants and returns no private identity data', async () => {

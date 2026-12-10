@@ -1,4 +1,4 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createCMS, principalOperationContext } from '@aonida/runtime/internal'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
@@ -123,7 +123,8 @@ async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
   try {
     cms = await createCMS(cmsConfig)
     const app = createAdminAPI(cms, { origin: 'http://127.0.0.1', allowLocalMutations: true,
-      authentication: {} as Parameters<typeof createAdminAPI>[1]['authentication'] })
+      authentication: {} as Parameters<typeof createAdminAPI>[1]['authentication'],
+      runRequest: (principal, source, work) => cms!.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)) })
     cmsServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch })
     env.CMS_BASE_URL = cmsServer.url.origin
     globalThis.fetch = (async (input: URL | RequestInfo, init?: RequestInit) => {

@@ -1,26 +1,27 @@
 import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, createContentRequestHandler } from '@aonida/runtime'
 import type { Runtime } from '@aonida/runtime'
 import { ContentError } from '@aonida/runtime'
-import { bindContentCredential, principalOperationContext } from '@aonida/runtime/internal'
+import { bindContentCredential } from '@aonida/runtime/internal'
 import type { AdminAuthentication } from '@aonida/modules/auth'
+import type { RunManagedRequest } from './execution.js'
 import { Hono } from 'hono'
 
-export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<AdminAuthentication, 'principal'>, anonymous = true): Hono {
+export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<AdminAuthentication, 'principal'>, runRequest: RunManagedRequest, anonymous = true): Hono {
   const app = new Hono()
   const handle = async (request: Request): Promise<Response> => {
     const key = request.headers.get('x-api-key')
     if (key === null && !anonymous) return authError(401, 'API_KEY_REQUIRED', 'This Content API requires an API key.')
-    if (key === null) return runtime.execution.run({ context: { source: 'local-api' } },
-      () => createContentRequestHandler(runtime.content)(request))
+    if (key === null) return runRequest(undefined, 'local-api', () => createContentRequestHandler(runtime.content)(request))
     const resolved = await authentication.principal(request)
     if (resolved.status !== 'ok' || resolved.principal.type !== 'machine') return authError(401, 'UNAUTHENTICATED', 'Send a valid API key.')
-    const principal = resolved.principal
     try {
       const redirect = new URL(request.url).pathname === CONTENT_REDIRECT_PATH
-      const content = bindContentCredential(runtime.content, runtime.schema, principal, redirect,
-        redirect && runtime.permissions.has('redirects:resolve'))
-      const context = principalOperationContext(principal, 'local-api')
-      return await runtime.execution.run({ principal, context }, () => createContentRequestHandler(content)(request))
+      return await runRequest(resolved.principal, 'local-api', principal => {
+        if (!principal || principal.type !== 'machine') return authError(401, 'UNAUTHENTICATED', 'Send a valid API key.')
+        const content = bindContentCredential(runtime.content, runtime.schema, principal, redirect,
+          redirect && runtime.permissions.has('redirects:resolve'))
+        return createContentRequestHandler(content)(request)
+      })
     } catch (error) {
       if (error instanceof ContentError && error.status === 403) return authError(403, error.code, error.message)
       throw error

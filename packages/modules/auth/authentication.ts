@@ -7,7 +7,7 @@ import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
-import { isPermission, permissions as knownPermissions } from '@aonida/runtime'
+import { isPermission, OperationError, permissions as knownPermissions } from '@aonida/runtime'
 import { createLayoutPreferences } from './layout-preferences.js'
 import type { AuthenticationEmailService } from './email.js'
 import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
@@ -423,6 +423,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   return {
     recoveryEnabled,
     otpEnabled,
+    emailDeliveryAvailable: options.email?.deliveryAvailable === true,
     minPasswordLength,
     /** Resolves a client address from the socket unless an explicitly trusted proxy header is configured. */
     resolveClientAddress(request: Request, socketAddress: string | undefined): string | undefined {
@@ -448,6 +449,13 @@ export function createAuthentication(options: AuthenticationOptions) {
         options.logger({ level: 'error', component: 'authentication', event: 'invitation.account.failed', code: 'INVITATION_ACCOUNT_FAILED' })
         throw new ProvisioningError('UNAVAILABLE', 'The invited account could not be established. Retry the invitation link.')
       }
+    },
+    async sendInvitationEmail(input: { readonly to: string; readonly token: string; readonly expiresAt: string }): Promise<void> {
+      if (!options.email?.deliveryAvailable) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure a delivering Email adapter before sending invitations.')
+      const link = new URL(`${dashboardPath}/`, base)
+      link.hash = new URLSearchParams({ invitation: input.token }).toString()
+      const result = await options.email.sendTemplate({ kind: 'invitation', to: input.to, data: { url: link.toString(), expiresAt: input.expiresAt } })
+      if (!result.accepted) throw new Error('Email delivery was not accepted.')
     },
     /** Removes every persisted Better Auth session for an account whose access was administratively revoked. */
     async revokeUserSessions(userId: string): Promise<void> {
@@ -758,7 +766,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity' | 'emailDeliveryAvailable' | 'sendInvitationEmail'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {

@@ -1,4 +1,4 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createCMS, principalOperationContext } from '@aonida/runtime/internal'
 import type { LayoutPreference } from 'aonida/dashboard-contract'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -117,7 +117,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
       },
     }
 
-    const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication })
+    const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
+      runRequest: (principal, source, work) => runtime.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)) })
     const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
     app.get('/dashboard/_assets/*', serveStatic({
       root: assets,
