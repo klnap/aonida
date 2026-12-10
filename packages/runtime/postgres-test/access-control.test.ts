@@ -1,10 +1,9 @@
-import { createRuntime } from '../dist/internal-runtime.js'
+import { createRuntime } from '@aonida/runtime/internal'
 import { describe, expect, test } from 'bun:test'
-import { postgres } from '../dist/postgres/index.js'
-import { migrate } from '../dist/postgres/migrations.js'
-import { postgresAccessControl } from '../dist/postgres/access-control.js'
+import { migrate, postgres } from '@aonida/runtime/postgres'
+import { postgresAccessControl } from '../dist/modules/native/iam/postgres/access-control.js'
 import { createAuthentication } from '../../modules/auth/authentication.js'
-import { createOrm, databaseOf } from '../dist/postgres/orm/index.js'
+import { createOrm, databaseOf } from '../dist/runtime/src/postgres/orm/index.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('native access-control persistence', () => {

@@ -4,12 +4,12 @@ import { hasFlag } from 'country-flag-icons'
 import * as flagSvgs from 'country-flag-icons/string/3x2'
 import { fail } from './errors.js'
 import { BlockRegistry } from './registry.js'
-import { compileModelSearch } from './search.js'
-import type { CompiledModelSearch } from './search.js'
+import { compileModelSearch } from '../../modules/native/content/search.js'
+import type { CompiledModelSearch } from '../../modules/native/content/search.js'
 import type { ArrayField, Block, BlocksField, Config, Field, GroupField, LocalizationMode, LogicalDataType, Model, RelationshipField, SelectField } from './types.js'
 import type { FieldRegistry, ModelRegistry } from './registry.js'
-import { canonicalLocaleCode, prepareContentLocale } from './localization.js'
-import { validateComputationGraph } from './computation.js'
+import { canonicalLocaleCode, prepareContentLocale } from '../../modules/native/localization/localization.js'
+import { validateComputationGraph } from '../../modules/native/content/computation.js'
 
 export interface CompiledField {
   readonly name: string
@@ -94,7 +94,7 @@ export interface CompiledBlock {
 }
 
 export interface CompiledModel {
-  readonly access?: import('./record-access.js').ModelRecordAccess
+  readonly access?: import('../../modules/native/iam/record-access.js').ModelRecordAccess
   readonly search?: CompiledModelSearch
   readonly manualOrderField?: string
   readonly hierarchy?: true

@@ -331,7 +331,7 @@ export interface DashboardFindResult {
   readonly limit: number
   readonly totalPages: number
   readonly translations: Readonly<Record<string, number>>
-  readonly lifecycle?: Readonly<Record<string, import('../operations/types.js').LifecycleMetadata>>
+  readonly lifecycle?: Readonly<Record<string, import('../../../modules/native/content/types.js').LifecycleMetadata>>
 }
 
 export interface DashboardRevision {
@@ -362,7 +362,7 @@ export interface DashboardComparisonResult {
   readonly left: { readonly label: string; readonly snapshot: Readonly<Record<string, unknown>> | null; readonly unavailablePaths?: readonly string[]; readonly stage?: 'draft' | 'published' }
   readonly right: { readonly label: string; readonly snapshot: Readonly<Record<string, unknown>> | null; readonly unavailablePaths?: readonly string[]; readonly stage?: 'draft' | 'published' }
   readonly scope: 'all' | 'shared' | 'localized'
-  readonly diff: import('../operations/diff.js').ContentDiff
+  readonly diff: import('../../../modules/native/content/diff.js').ContentDiff
 }
 
 export interface DashboardActivityRecord {
@@ -393,15 +393,15 @@ export interface DashboardActivityResult {
 export interface DashboardTranslationDetails {
   readonly id: string
   readonly translations: readonly { readonly locale: string; readonly localeId: string }[]
-  readonly lifecycle?: import('../operations/types.js').LifecycleMetadata
+  readonly lifecycle?: import('../../../modules/native/content/types.js').LifecycleMetadata
 }
 
 export interface DashboardDocumentResult {
   readonly mutationVersion?: number
-  readonly workspace?: import('../operations/types.js').LocalizationWorkspace
+  readonly workspace?: import('../../../modules/native/content/types.js').LocalizationWorkspace
   readonly document: DashboardDocument | null
   readonly translations: readonly { readonly locale: string; readonly localeId: string }[]
-  readonly lifecycle?: import('../operations/types.js').LifecycleMetadata
+  readonly lifecycle?: import('../../../modules/native/content/types.js').LifecycleMetadata
 }
 
 export interface DashboardMediaMetadata {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { OutboxEvent } from '@aonida/runtime/database'
-import { postgresOutbox } from '../src/postgres/outbox.js'
+import { postgresOutbox } from '../../modules/native/content/postgres/outbox.js'
 import { migrate } from '../src/postgres/migrations.js'
 import { createOrm, databaseOf, sql } from '../src/postgres/orm/index.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'

@@ -1,4 +1,4 @@
-import type { FieldCondition } from './operations/types.js'
+import type { FieldCondition } from '../../modules/native/content/types.js'
 
 export const textOperators = ['contains', 'notContains', 'eq', 'ne', 'startsWith', 'endsWith', 'isEmpty', 'isNotEmpty'] as const
 export const orderedOperators = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between'] as const

@@ -1,5 +1,5 @@
 import { isDocumentId } from '../identity.js'
-import type { FieldCondition, Where } from '../operations/types.js'
+import type { FieldCondition, Where } from '../../../modules/native/content/types.js'
 import { canFilterCollectionField, isCollectionFilterValue, readNumericCollectionFilter } from './collection.js'
 import type { DashboardField } from './types.js'
 

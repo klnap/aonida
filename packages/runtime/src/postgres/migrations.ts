@@ -10,11 +10,11 @@ import type { PostgresSchema } from './schema.js'
 import { sql } from './orm/index.js'
 import type { Database } from './orm/index.js'
 import { databaseOf } from './orm/index.js'
-import { jobsSchemaStatements } from './jobs-schema.js'
-import { publicationSchedulesSchemaStatements } from './publication-schedules-schema.js'
-import { hierarchyRootStatements, hierarchySchemaStatements } from './hierarchy-schema.js'
-import { orderableRootStatements, orderableSchemaStatements, orderingGlobalEnabledStatement, orderingOrderIndexStatement, orderingScopeVersionSeedsStatement, orderingScopeVersionsStatement, orderingSourcesStatement } from './orderable-schema.js'
-import { redirectsSchemaStatements, redirectsScopeUpgradeStatements } from './redirects-schema.js'
+import { jobsSchemaStatements } from '../../../modules/native/jobs/postgres/jobs-schema.js'
+import { publicationSchedulesSchemaStatements } from '../../../modules/native/content/publication/postgres/publication-schedules-schema.js'
+import { hierarchyRootStatements, hierarchySchemaStatements } from '../../../modules/native/taxonomy/postgres/hierarchy-schema.js'
+import { orderableRootStatements, orderableSchemaStatements, orderingGlobalEnabledStatement, orderingOrderIndexStatement, orderingScopeVersionSeedsStatement, orderingScopeVersionsStatement, orderingSourcesStatement } from '../../../modules/native/ordering/postgres/orderable-schema.js'
+import { redirectsSchemaStatements, redirectsScopeUpgradeStatements } from '../../../modules/native/redirects/postgres/redirects-schema.js'
 
 /**
  * Migration history. Every application owns a folder of immutable history:

@@ -11,52 +11,52 @@
       "import": "./dist/index.js"
     },
     "./database": {
-      "types": "./dist/implementation/runtime/database/index.d.ts",
-      "import": "./dist/implementation/runtime/database/index.js"
+      "types": "./dist/implementation/runtime/runtime/src/database/index.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/database/index.js"
     },
     "./notifications": {
-      "types": "./dist/implementation/runtime/notifications/index.d.ts",
-      "import": "./dist/implementation/runtime/notifications/index.js"
+      "types": "./dist/implementation/runtime/modules/native/notifications/index.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/notifications/index.js"
     },
     "./dashboard-contract": {
-      "types": "./dist/implementation/runtime/dashboard-contract/index.d.ts",
-      "import": "./dist/implementation/runtime/dashboard-contract/index.js"
+      "types": "./dist/implementation/runtime/runtime/src/dashboard-contract/index.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/dashboard-contract/index.js"
     },
     "./rich-text": {
-      "types": "./dist/implementation/runtime/rich-text/index.d.ts",
-      "import": "./dist/implementation/runtime/rich-text/index.js"
+      "types": "./dist/implementation/runtime/modules/native/content/rich-text/index.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/content/rich-text/index.js"
     },
     "./rich-text/react": {
-      "types": "./dist/implementation/runtime/rich-text/react.d.ts",
-      "import": "./dist/implementation/runtime/rich-text/react.js"
+      "types": "./dist/implementation/runtime/modules/native/content/rich-text/react.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/content/rich-text/react.js"
     },
     "./rich-text/toc": {
-      "types": "./dist/implementation/runtime/rich-text/toc.d.ts",
-      "import": "./dist/implementation/runtime/rich-text/toc.js"
+      "types": "./dist/implementation/runtime/modules/native/content/rich-text/toc.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/content/rich-text/toc.js"
     },
     "./media": {
-      "types": "./dist/implementation/runtime/media/index.d.ts",
-      "import": "./dist/implementation/runtime/media/index.js"
+      "types": "./dist/implementation/runtime/modules/native/media/index.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/media/index.js"
     },
     "./media/upload-protocol": {
-      "types": "./dist/implementation/runtime/media/protocol/sanity-upload.d.ts",
-      "import": "./dist/implementation/runtime/media/protocol/sanity-upload.js"
+      "types": "./dist/implementation/runtime/modules/native/media/protocol/sanity-upload.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/media/protocol/sanity-upload.js"
     },
     "./media/react": {
-      "types": "./dist/implementation/runtime/media/react.d.ts",
-      "import": "./dist/implementation/runtime/media/react.js"
+      "types": "./dist/implementation/runtime/modules/native/media/react.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/media/react.js"
     },
     "./sdk": {
-      "types": "./dist/implementation/runtime/sdk/index.d.ts",
-      "import": "./dist/implementation/runtime/sdk/index.js"
+      "types": "./dist/implementation/runtime/runtime/src/sdk/index.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/sdk/index.js"
     },
     "./sdk/typegen": {
-      "types": "./dist/implementation/runtime/sdk/typegen.d.ts",
-      "import": "./dist/implementation/runtime/sdk/typegen.js"
+      "types": "./dist/implementation/runtime/runtime/src/sdk/typegen.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/sdk/typegen.js"
     },
     "./storage": {
-      "types": "./dist/implementation/runtime/storage/index.d.ts",
-      "import": "./dist/implementation/runtime/storage/index.js"
+      "types": "./dist/implementation/runtime/runtime/src/storage/index.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/storage/index.js"
     },
     "./storage/local": {
       "types": "./dist/implementation/storage-local/index.d.ts",
@@ -67,28 +67,28 @@
       "import": "./dist/implementation/storage-sanity/index.js"
     },
     "./ui": {
-      "types": "./dist/implementation/runtime/ui/index.d.ts",
-      "import": "./dist/implementation/runtime/ui/index.js"
+      "types": "./dist/implementation/runtime/runtime/src/ui/index.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/ui/index.js"
     },
     "./ui/table": {
-      "types": "./dist/implementation/runtime/ui/table.d.ts",
-      "import": "./dist/implementation/runtime/ui/table.js"
+      "types": "./dist/implementation/runtime/runtime/src/ui/table.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/ui/table.js"
     },
     "./ui/react": {
-      "types": "./dist/implementation/runtime/ui/react.d.ts",
-      "import": "./dist/implementation/runtime/ui/react.js"
+      "types": "./dist/implementation/runtime/runtime/src/ui/react.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/ui/react.js"
     },
     "./management-contracts": {
-      "types": "./dist/implementation/runtime/management-contracts.d.ts",
-      "import": "./dist/implementation/runtime/management-contracts.js"
+      "types": "./dist/implementation/runtime/runtime/src/management-contracts.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/management-contracts.js"
     },
     "./browser": {
-      "types": "./dist/implementation/runtime/browser.d.ts",
-      "import": "./dist/implementation/runtime/browser.js"
+      "types": "./dist/implementation/runtime/runtime/src/browser.d.ts",
+      "import": "./dist/implementation/runtime/runtime/src/browser.js"
     },
     "./media/image-processing": {
-      "types": "./dist/implementation/runtime/media/image-processing.d.ts",
-      "import": "./dist/implementation/runtime/media/image-processing.js"
+      "types": "./dist/implementation/runtime/modules/native/media/image-processing.d.ts",
+      "import": "./dist/implementation/runtime/modules/native/media/image-processing.js"
     },
     "./media/server-processing": {
       "types": "./dist/providers/media-processing.d.ts",

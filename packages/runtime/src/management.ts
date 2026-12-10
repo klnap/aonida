@@ -1,26 +1,26 @@
-import { effectiveModelLocales, modelLocalePolicy } from './localization.js'
+import { effectiveModelLocales, modelLocalePolicy } from '../../modules/native/localization/localization.js'
 import type { LocalizedDashboardText } from './i18n.js'
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from './database/types.js'
 import type { DashboardField } from './dashboard-contract/types.js'
-import type { ContentLocaleInput } from './localization.js'
-import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from './operations/types.js'
-import type { RevisionDocument, RevisionFindResult } from './operations/types.js'
-import type { Dependency } from './operations/integrity.js'
-import type { ImpactResult, IntegrityIssue, TrashEntry } from './operations/integrity-types.js'
+import type { ContentLocaleInput } from '../../modules/native/localization/localization.js'
+import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from '../../modules/native/content/types.js'
+import type { RevisionDocument, RevisionFindResult } from '../../modules/native/content/types.js'
+import type { Dependency } from '../../modules/native/content/integrity.js'
+import type { ImpactResult, IntegrityIssue, TrashEntry } from '../../modules/native/content/integrity-types.js'
 import type { CollectionChangeRecord } from './dashboard-contract/collection.js'
-import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from './media/catalog.js'
-import type { MediaMetadata } from './media/api.js'
-import type { MediaRendition } from './media/rendition.js'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaUsagePage } from '../../modules/native/media/catalog.js'
+import type { MediaMetadata } from '../../modules/native/media/api.js'
+import type { MediaRendition } from '../../modules/native/media/rendition.js'
 import { OperationError } from './errors.js'
 import type { RuntimeDiagnostics } from './health.js'
-import type { Permission } from './authorization.js'
+import type { Permission } from '../../modules/native/iam/authorization.js'
 import type { OutboxFailurePage, OutboxStatus } from './database/types.js'
-import type { JobExecution, JobSchedule } from './jobs.js'
+import type { JobExecution, JobSchedule } from '../../modules/native/jobs/jobs.js'
 import { managementInputSchemas } from './management-contracts.js'
 export { managementInputSchemas }
-import type { TranslationStatus, TranslationSuggestion } from './translation.js'
-import type { CmsConfiguration, ConfigurationApplyResult, ConfigurationPlan } from './configuration.js'
+import type { TranslationStatus, TranslationSuggestion } from '../../modules/native/localization/translation.js'
+import type { CmsConfiguration, ConfigurationApplyResult, ConfigurationPlan } from '../../modules/native/localization/configuration.js'
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField, JsonValue, LocalizationMode, LogicalDataType } from './types.js'
 
 export type ManagementText = string | Readonly<Record<string, string>>
@@ -171,8 +171,8 @@ export interface ManagementCredentialCreateInput {
   readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
-  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
-  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
+  readonly contentGrants?: readonly import('../../modules/native/iam/authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('../../modules/native/iam/authorization.js').SecretFieldGrant[]
 }
 export type ManagementCredentialUpdateInput = Omit<ManagementCredentialCreateInput, 'kind'>
 
@@ -192,8 +192,8 @@ export interface ManagementCredential {
   readonly permissions: readonly string[]
   readonly models: '*' | readonly string[]
   readonly locales: '*' | readonly string[]
-  readonly contentGrants?: readonly import('./authorization.js').PublishableModelGrant[]
-  readonly fieldGrants?: readonly import('./authorization.js').SecretFieldGrant[]
+  readonly contentGrants?: readonly import('../../modules/native/iam/authorization.js').PublishableModelGrant[]
+  readonly fieldGrants?: readonly import('../../modules/native/iam/authorization.js').SecretFieldGrant[]
 }
 export interface ManagementCredentialListResponse { readonly contractVersion: 1; readonly credentials: readonly ManagementCredential[] }
 export interface ManagementCredentialCreateResponse { readonly contractVersion: 1; readonly credential: ManagementCredential; /** The complete secret, returned only now. */ readonly secret: string }
@@ -241,10 +241,10 @@ export interface ManagementOutboxRetryResponse { readonly contractVersion: 1; re
 export interface ManagementJobsResponse { readonly contractVersion: 1; readonly jobs: readonly JobExecution[] }
 export interface ManagementJobResponse { readonly contractVersion: 1; readonly job: JobExecution }
 export interface ManagementSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly JobSchedule[] }
-export interface ManagementPublicationSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly import('./publication-scheduling.js').PublicationSchedule[] }
-export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import('./publication-scheduling.js').PublicationSchedule }
-export interface ManagementContentReleasesResponse { readonly contractVersion: 1; readonly releases: readonly import('./content-releases.js').ContentRelease[] }
-export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import('./content-releases.js').ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[] } }
+export interface ManagementPublicationSchedulesResponse { readonly contractVersion: 1; readonly schedules: readonly import('../../modules/native/content/publication/publication-scheduling.js').PublicationSchedule[] }
+export interface ManagementPublicationScheduleResponse { readonly contractVersion: 1; readonly schedule: import('../../modules/native/content/publication/publication-scheduling.js').PublicationSchedule }
+export interface ManagementContentReleasesResponse { readonly contractVersion: 1; readonly releases: readonly import('../../modules/native/content/publication/content-releases.js').ContentRelease[] }
+export interface ManagementContentReleaseResponse { readonly contractVersion: 1; readonly release: import('../../modules/native/content/publication/content-releases.js').ContentRelease; readonly review?: { readonly ready: boolean; readonly issues: readonly string[] } }
 
 export interface ManagementLocalesResponse {
   readonly contractVersion: 1
@@ -578,11 +578,11 @@ type ManagementInputMap = {
   jobScheduleUpdate: { readonly input?: unknown; readonly everyMs?: number; readonly cron?: string; readonly timeZone?: string; readonly overlap?: 'allow' | 'skip' }
   schedulingSettingsUpdate: { readonly defaultTimeZone: string }
   jobScheduleActive: { readonly active: boolean }
-  publicationScheduleCreate: import('./publication-scheduling.js').PublicationScheduleInput
+  publicationScheduleCreate: import('../../modules/native/content/publication/publication-scheduling.js').PublicationScheduleInput
   publicationScheduleUpdate: { readonly expectedVersion: number; readonly startsAt?: string; readonly endsAt?: string | null }
   publicationScheduleAction: { readonly expectedVersion: number }
-  contentReleaseCreate: import('./content-releases.js').ContentReleaseInput
-  contentReleaseUpdate: import('./content-releases.js').ContentReleaseInput & { readonly expectedVersion: number }
+  contentReleaseCreate: import('../../modules/native/content/publication/content-releases.js').ContentReleaseInput
+  contentReleaseUpdate: import('../../modules/native/content/publication/content-releases.js').ContentReleaseInput & { readonly expectedVersion: number }
   contentReleaseAction: { readonly expectedVersion: number }
   contentReleaseSchedule: { readonly expectedVersion: number; readonly at: string; readonly timeZone: string }
   credentialCreate: ManagementCredentialCreateInput
@@ -606,7 +606,7 @@ type ManagementInputMap = {
   translation: ManagementTranslationInput
   configurationApply: ManagementConfigurationApplyInput
   transferImport: { readonly worksheet?: string; readonly mode: 'create' | 'update' | 'upsert'; readonly mapping?: readonly { readonly column: string; readonly field: string | null }[]; readonly idColumn?: string; readonly localeColumn?: string; readonly locale?: string; readonly matchField?: string; readonly emptyCell?: 'omit' | 'empty-string' | 'null' }
-  transferExport: { readonly format: 'json' | 'csv' | 'xlsx'; readonly scope: 'all' | 'filtered' | 'selected'; readonly ids?: readonly string[]; readonly locale?: string; readonly locales?: readonly string[]; readonly stage?: 'draft' | 'published'; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('./operations/types.js').TranslationFilter; readonly fields?: readonly string[]; readonly where?: import('./operations/types.js').Where; readonly sort?: readonly string[] }
+  transferExport: { readonly format: 'json' | 'csv' | 'xlsx'; readonly scope: 'all' | 'filtered' | 'selected'; readonly ids?: readonly string[]; readonly locale?: string; readonly locales?: readonly string[]; readonly stage?: 'draft' | 'published'; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('../../modules/native/content/types.js').TranslationFilter; readonly fields?: readonly string[]; readonly where?: import('../../modules/native/content/types.js').Where; readonly sort?: readonly string[] }
 }
 export type ManagementInputName = keyof ManagementInputMap
 

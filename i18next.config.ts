@@ -6,7 +6,7 @@ const scratch = '.i18next-check'
 export default defineConfig({
   locales: Object.keys(builtInDashboardTranslations),
   extract: {
-    input: ['packages/dashboard/src/**/*.{ts,tsx}', 'packages/runtime/src/media/**/*.tsx', 'modules/**/*.{ts,tsx}', 'apps/playground/dashboard/**/*.tsx'],
+    input: ['packages/dashboard/src/**/*.{ts,tsx}', 'packages/modules/native/media/**/*.tsx', 'modules/**/*.{ts,tsx}', 'apps/playground/dashboard/**/*.tsx'],
     ignore: ['**/*.generated.ts', 'packages/dashboard/src/i18n/translations/**'],
     output: process.env.DASHBOARD_I18N_CHECK_OUTPUT ?? `${scratch}/{{language}}/{{namespace}}.json`,
     defaultNS: 'dashboard',

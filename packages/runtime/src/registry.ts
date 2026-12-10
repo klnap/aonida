@@ -1,7 +1,7 @@
 import { normalizeDashboardText } from './i18n.js'
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from './exact-number.js'
 import type { LocalizedDashboardText } from './i18n.js'
-import { isSafeRichTextUrl } from './rich-text/url.js'
+import { isSafeRichTextUrl } from '../../modules/native/content/rich-text/url.js'
 import { fail, isValidOperationMessage } from './errors.js'
 import type { ArrayField, Block, BlocksField, Config, Field, FieldTypeDefinition, FieldValueValidationContext, GroupField, JsonValue, Model, Module, RelationshipField, SelectField } from './types.js'
 import type { OperationMessage } from './errors.js'

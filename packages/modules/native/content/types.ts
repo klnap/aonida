@@ -1,0 +1,407 @@
+import type { ImpactInput, ImpactResult, IntegrityIssue, IntegrityTarget, PurgeTrashInput, PurgeTrashResult, RestoreTrashInput, TrashEntry } from './integrity-types.js'
+import type { Dependency } from './integrity.js'
+import type { JsonValue } from '../../../runtime/src/types.js'
+
+export type LocalDocument = Readonly<Record<string, JsonValue> & {
+  id: string
+  localeId?: string
+  locale?: string
+  createdAt: string
+  updatedAt: string
+  version?: number
+  status?: 'draft' | 'published' | 'modified' | 'missing'
+  publishedAt?: string
+  hasLocalizedChanges?: boolean
+  hasSharedChanges?: boolean
+}>
+
+export interface OperationContext {
+  /** Trusted server-side namespaced action override for a single content mutation. */
+  readonly action?: string
+  readonly operationId?: string
+  readonly correlationId?: string
+  readonly source?: 'studio' | 'local-api' | 'system'
+  readonly actor?: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
+  /** Server-derived identity attributes used only by native record access rules. */
+  readonly authorization?: {
+    readonly roles: readonly string[]
+    readonly permissions: readonly string[]
+    readonly superAdmin: boolean
+    readonly models?: '*' | readonly string[]
+    readonly locales?: '*' | readonly string[]
+  }
+}
+
+export type LifecycleStatus = 'draft' | 'published' | 'modified' | 'missing'
+
+export interface LifecycleLocaleMetadata {
+  readonly locale: string
+  readonly localeId?: string
+  readonly working: boolean
+  readonly published: boolean
+  readonly status: LifecycleStatus
+  readonly publishedAt?: string
+  readonly hasLocalizedChanges: boolean
+  readonly hasSharedChanges: boolean
+  readonly hasHierarchyChanges?: boolean
+}
+
+export interface LifecycleMetadata {
+  readonly id: string
+  readonly version: number
+  readonly status: LifecycleStatus
+  readonly publishedAt?: string
+  readonly hasLocalizedChanges: boolean
+  readonly hasSharedChanges: boolean
+  readonly locales: readonly LifecycleLocaleMetadata[]
+  readonly publicationIssues?: readonly import('../../../runtime/src/errors.js').FieldIssue[]
+}
+
+export interface FieldCondition {
+  readonly eq?: JsonValue
+  readonly ne?: JsonValue
+  readonly gt?: JsonValue
+  readonly gte?: JsonValue
+  readonly lt?: JsonValue
+  readonly lte?: JsonValue
+  readonly in?: readonly JsonValue[]
+  readonly notIn?: readonly JsonValue[]
+  readonly contains?: string
+  readonly notContains?: string
+  readonly startsWith?: string
+  readonly endsWith?: string
+  readonly containsInsensitive?: string
+  readonly isNull?: boolean
+}
+
+export interface Where {
+  readonly and?: readonly Where[]
+  readonly or?: readonly Where[]
+  readonly [field: string]: FieldCondition | readonly Where[] | undefined
+}
+
+export type TranslationFilter = 'missing' | 'exists' | 'published' | 'unpublished'
+
+export interface LocalizationWorkspace {
+  readonly id: string
+  readonly version?: number
+  readonly shared: Readonly<Record<string, JsonValue>> | null
+  readonly locales: readonly LocalizationVariant[]
+  readonly hasSharedChanges: boolean
+  readonly sourceLocale?: string
+}
+
+export interface LocalizationVariant {
+  readonly locale: string
+  readonly hasHierarchyChanges?: boolean
+  readonly values: Readonly<Record<string, JsonValue>> | null
+  readonly status: LifecycleStatus
+  readonly published: boolean
+  readonly hasLocalizedChanges?: boolean
+  readonly started: boolean
+  readonly required: number
+  readonly complete: number
+  readonly issues: readonly import('../../../runtime/src/errors.js').FieldIssue[]
+  readonly reviews?: Readonly<Record<string, TranslationReviewState>>
+}
+
+export interface TranslationReviewState {
+  readonly status: 'not-reviewed' | 'up-to-date' | 'review-needed' | 'source-unavailable'
+  readonly baseline?: string
+  readonly previousRevision?: string
+}
+
+export interface TranslationReviewInput {
+  readonly model: string
+  readonly id: string
+  readonly locale: string
+  readonly field: string
+  readonly baseline: string
+  readonly expectedVersion: number
+  readonly context?: OperationContext
+}
+
+export interface FindInput {
+  readonly model: string
+  readonly locale?: string
+  readonly where?: Where
+  readonly sort?: readonly string[]
+  readonly page?: number
+  readonly limit?: number
+  readonly stage?: 'draft' | 'published'
+  readonly publication?: 'draft' | 'published' | 'modified'
+  readonly allLocales?: boolean
+  readonly translation?: TranslationFilter
+  readonly context?: OperationContext
+}
+
+export interface FindResult {
+  readonly docs: readonly LocalDocument[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+}
+
+export interface TranslationCounts {
+  readonly id: string
+  readonly available: number
+}
+
+export interface TranslationDetails {
+  readonly id: string
+  readonly translations: readonly { readonly locale: string; readonly localeId: string }[]
+  readonly lifecycle?: LifecycleMetadata
+}
+
+export interface CreateInput {
+  readonly model: string
+  /** Optional server-selected document identity; callers normally omit this. */
+  readonly id?: string
+  readonly parentId?: string | null
+  /** Placement locale for a hierarchy whose content fields are shared. */
+  readonly hierarchyLocale?: string
+  readonly locale?: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly mode?: 'draft' | 'autosave'
+  readonly context?: OperationContext
+}
+
+export interface CreateLocaleInput {
+  readonly explicitOnly?: boolean
+  readonly model: string
+  readonly id: string
+  readonly locale: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly expectedVersion?: number
+  readonly context?: OperationContext
+}
+
+export interface FindByIdInput {
+  readonly impactToken?: string
+  readonly model: string
+  readonly id: string
+  readonly locale?: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  readonly stage?: 'draft' | 'published'
+  readonly expectedVersion?: number
+  readonly context?: OperationContext
+}
+
+export interface UpdateInput extends FindByIdInput {
+  readonly scope?: 'shared' | 'localized'
+  /** Optional media editing precondition for non-publishing upload records. */
+  readonly expectedUpdatedAt?: string
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly expectedVersion?: number
+  readonly mode?: 'draft' | 'autosave'
+}
+
+export interface SingletonUpdateInput {
+  readonly model: string
+  readonly locale?: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  readonly data: Readonly<Record<string, JsonValue>>
+  readonly expectedVersion?: number
+  readonly mode?: 'draft' | 'autosave'
+  readonly context?: OperationContext
+}
+
+export interface LifecycleInput {
+  readonly impactToken?: string
+  readonly model: string
+  readonly id: string
+  readonly locale?: string
+  readonly expectedVersion?: number
+  readonly includeShared?: boolean
+  readonly context?: OperationContext
+}
+
+export interface PublishAllInput {
+  readonly impactToken?: string
+  readonly model: string
+  readonly id: string
+  readonly expectedVersion: number
+  readonly confirmShared?: boolean
+  readonly context?: OperationContext
+}
+
+export interface PublishAllResult {
+  readonly version: number
+  readonly publishedLocales: readonly string[]
+  readonly sharedChanged: boolean
+}
+
+export interface RevisionQueryInput {
+  readonly model: string
+  readonly id: string
+  readonly locale?: string
+  readonly scope?: 'document' | 'shared' | 'locale'
+  readonly page?: number
+  readonly limit?: number
+  readonly includeSummaries?: boolean
+  readonly context?: OperationContext
+}
+
+export interface RevisionCheckpoint {
+  readonly name: string
+  readonly createdAt: string
+  readonly creator?: string
+}
+
+export interface RevisionReference {
+  readonly model: string
+  readonly id: string
+  readonly revisionId: string
+  readonly context?: OperationContext
+}
+
+export interface RevisionDocument {
+  readonly id: string
+  readonly model: string
+  readonly documentId: string
+  readonly scope: 'document' | 'shared' | 'locale'
+  readonly locale?: string
+  readonly operation: string
+  readonly version: number
+  readonly actorId?: string
+  readonly changedFields?: readonly string[]
+  readonly checkpoint?: RevisionCheckpoint
+  readonly unavailablePaths?: readonly string[]
+  readonly snapshot?: Readonly<Record<string, JsonValue>>
+  readonly createdAt: string
+}
+
+export interface RevisionFindResult {
+  readonly docs: readonly RevisionDocument[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+}
+
+export interface ActivityQueryInput {
+  readonly resourceType?: string
+  readonly resourceModel?: string
+  readonly resourceId?: string
+  readonly locale?: string
+  readonly shared?: boolean
+  readonly action?: string
+  readonly changedField?: string
+  readonly fieldIdentity?: readonly string[]
+  readonly from?: string
+  readonly to?: string
+  readonly page?: number
+  readonly limit?: number
+  readonly context?: OperationContext
+}
+export interface RecordActivityInput {
+  readonly action: string
+  readonly resource: { readonly type: string; readonly id: string; readonly model?: string }
+  readonly context?: OperationContext
+  readonly locale?: string
+  readonly scope?: 'shared' | 'localized' | 'document'
+  readonly versionBefore?: number
+  readonly versionAfter?: number
+  readonly changedFields?: readonly string[]
+  readonly changes?: readonly JsonValue[]
+  /** Field paths whose before/after values must be redacted before persistence. */
+  readonly redactFields?: readonly string[]
+}
+export interface ActivityRecord {
+  readonly id: string
+  readonly operationId: string
+  readonly correlationId?: string
+  readonly action: string
+  readonly actor: { readonly type: 'user' | 'system' | 'integration' | 'unknown'; readonly id?: string | null }
+  readonly source: 'studio' | 'local-api' | 'system'
+  readonly resource: { readonly type: string; readonly model?: string; readonly id: string }
+  readonly locale?: string
+  readonly scope?: 'shared' | 'localized' | 'document'
+  readonly versionBefore?: number
+  readonly versionAfter?: number
+  readonly changedFields: readonly string[]
+  readonly changes: readonly JsonValue[]
+  readonly revisionReferences: readonly string[]
+  readonly createdAt: string
+}
+export interface ActivityFindResult {
+  readonly docs: readonly ActivityRecord[]
+  readonly totalDocs: number
+  readonly page: number
+  readonly limit: number
+  readonly totalPages: number
+}
+
+export interface RestoreRevisionInput extends LifecycleInput {
+  readonly revisionId: string
+  readonly includeShared?: boolean
+}
+
+export interface DeleteLocaleInput {
+  readonly model: string
+  readonly id: string
+  readonly locale: string
+  readonly metadata?: Readonly<Record<string, JsonValue>>
+  readonly expectedVersion?: number
+  readonly context?: OperationContext
+}
+
+export interface RecordAccessCheckInput {
+  readonly operation: import('../iam/record-access.js').RecordAccessOperation
+  readonly model: string
+  readonly id?: string
+  readonly locale?: string
+  /** Evaluate the policy against the parent and an empty locale when preparing a new draft translation. */
+  readonly allowMissingLocale?: boolean
+  readonly stage?: 'draft' | 'published'
+  readonly data?: Readonly<Record<string, JsonValue>>
+  readonly context?: OperationContext
+}
+
+export interface LocalTransactionAPI {
+  /** @internal Runs participating application work inside this transaction's admission and failure scope. */
+  participate<T>(operation: () => T | Promise<T>): Promise<T>
+  /** Apply the same authoritative record condition used by Local API operations; use inside transactions for module mutations. */
+  assertRecordAccess(input: RecordAccessCheckInput): Promise<void>
+  previewImpact(input: ImpactInput): Promise<ImpactResult>
+  inspectDependencies(input: IntegrityTarget & { readonly stage: 'draft' | 'published'; readonly direction: 'incoming' | 'outgoing'; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly Dependency[]; readonly complete: boolean; readonly unsupported: boolean; readonly hasMore: boolean }>
+  inspectQuality(input: IntegrityTarget & { readonly allLocales?: boolean; readonly stage: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly IntegrityIssue[]>
+  listTrash(input: { readonly model?: string; readonly query?: string; readonly page?: number; readonly context?: OperationContext }): Promise<{ readonly entries: readonly TrashEntry[]; readonly total: number }>
+  restoreTrash(input: RestoreTrashInput): Promise<boolean>
+  purgeTrash(input: PurgeTrashInput): Promise<PurgeTrashResult>
+
+  create(input: CreateInput): Promise<LocalDocument>
+  createLocale(input: CreateLocaleInput): Promise<LocalDocument>
+  find(input: FindInput): Promise<FindResult>
+  findOne(input: Omit<FindInput, 'page' | 'limit'>): Promise<LocalDocument | null>
+  findById(input: FindByIdInput): Promise<LocalDocument | null>
+  update(input: UpdateInput | SingletonUpdateInput): Promise<LocalDocument>
+  delete(input: FindByIdInput): Promise<boolean>
+  deleteLocale(input: DeleteLocaleInput): Promise<boolean>
+  count(input: Omit<FindInput, 'sort' | 'page' | 'limit'>): Promise<number>
+  get(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<LocalDocument | null>
+  getSingletonIdentity(input: { readonly model: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<{ readonly id: string; readonly version?: number } | null>
+  getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<readonly TranslationCounts[]>
+  getLocalization(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly includeReviews?: boolean; readonly context?: OperationContext }): Promise<LocalizationWorkspace | null>
+  reviewTranslation(input: TranslationReviewInput): Promise<void>
+  getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published'; readonly context?: OperationContext }): Promise<TranslationDetails | null>
+  getLifecycleMetadata(input: { readonly model: string; readonly ids: readonly string[]; readonly locale?: string; readonly publicationPreview?: 'selected' | 'all'; readonly includeShared?: boolean; readonly context?: OperationContext }): Promise<readonly LifecycleMetadata[]>
+  publish(input: LifecycleInput): Promise<LocalDocument>
+  publishAll(input: PublishAllInput): Promise<PublishAllResult>
+  unpublish(input: LifecycleInput): Promise<boolean>
+  discardDraft(input: LifecycleInput): Promise<LocalDocument>
+  findRevisions(input: RevisionQueryInput): Promise<RevisionFindResult>
+  findRevision(input: RevisionReference): Promise<RevisionDocument | null>
+  getRevisionCheckpoint(input: RevisionReference): Promise<RevisionCheckpoint | null>
+  setRevisionCheckpoint(input: RevisionReference & { readonly name: string | null; readonly context?: OperationContext }): Promise<RevisionCheckpoint | null>
+  findActivity(input: ActivityQueryInput): Promise<ActivityFindResult>
+  recordActivity(input: RecordActivityInput): Promise<ActivityRecord>
+  restoreRevision(input: RestoreRevisionInput): Promise<LocalDocument>
+}
+
+export interface LocalAPI extends LocalTransactionAPI {
+  transaction<T>(callback: (transaction: LocalTransactionAPI, database: import('../../../runtime/src/database/types.js').DatabaseTransaction) => Promise<T>): Promise<T>
+}

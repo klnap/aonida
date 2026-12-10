@@ -177,7 +177,7 @@ export interface DatabaseOperations {
   readonly hierarchy?: HierarchyDatabaseOperations
   readonly ordering?: OrderingDatabaseOperations
   readonly localization?: LocalizationDatabaseOperations
-  readonly comments?: import('../comments/storage.js').CommentStorage
+  readonly comments?: import('../../../modules/native/notifications/comments/storage.js').CommentStorage
   readonly media?: DatabaseMediaOperations
   readonly integrity?: DatabaseContentIntegrity
   createDocument(input: { readonly model: string; readonly id: string; readonly data: DocumentData }): Promise<DocumentReference>
@@ -190,7 +190,7 @@ export interface DatabaseOperations {
   updateLocalizedDocument(input: LocalizedDocumentReference & { readonly data: DocumentData }): Promise<StoredLocalizedDocument>
   getDocumentWithLocale(input: LocalizedDocumentReference & { readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
   getSingleton(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published' }): Promise<StoredDocumentResult | null>
-  findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('../operations/types.js').TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
+  findDocuments(input: { readonly model: string; readonly locale?: string; readonly stage?: 'draft' | 'published'; readonly allLocales?: boolean; readonly publication?: 'draft' | 'published' | 'modified'; readonly translation?: import('../../../modules/native/content/types.js').TranslationFilter; readonly where?: DatabasePredicate; readonly sort: readonly DatabaseSort[]; readonly limit: number; readonly offset: number }): Promise<DatabaseFindResult>
   getTranslationCounts(input: { readonly model: string; readonly ids: readonly string[]; readonly stage?: 'draft' | 'published' }): Promise<readonly StoredTranslationCount[]>
   getTranslations(input: { readonly model: string; readonly id: string; readonly stage?: 'draft' | 'published' }): Promise<StoredTranslationDetails>
   getLifecycleSnapshots(input: { readonly model: string; readonly ids: readonly string[]; readonly includeTrash?: boolean }): Promise<readonly LifecycleDocumentSnapshot[]>
@@ -351,19 +351,19 @@ export interface DatabaseConnectionContext extends DatabaseOperations {
 
 /** Recipient-scoped persistence. Implementations must include recipient identity in every read and mutation predicate. */
 export interface NotificationStorage {
-  create(input: import('../notifications/types.js').StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
-  list(input: import('../notifications/types.js').NotificationQuery): Promise<import('../notifications/types.js').NotificationPage>
+  create(input: import('../../../modules/native/notifications/types.js').StoredNotificationInput): Promise<'created' | 'duplicate' | 'ineligible'>
+  list(input: import('../../../modules/native/notifications/types.js').NotificationQuery): Promise<import('../../../modules/native/notifications/types.js').NotificationPage>
   linkedResources(input: {
     readonly recipientId: string
-    readonly after?: import('../notifications/types.js').NotificationResource
+    readonly after?: import('../../../modules/native/notifications/types.js').NotificationResource
     readonly ids?: readonly string[]
     readonly unread?: boolean
     readonly limit: number
-  }): Promise<readonly import('../notifications/types.js').NotificationResource[]>
-  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly visibleResources?: readonly import('../notifications/types.js').NotificationResource[] }): Promise<number>
-  markAllRead(recipientId: string, visibleResources?: readonly import('../notifications/types.js').NotificationResource[]): Promise<number>
-  preferences(recipientId: string): Promise<readonly import('../notifications/types.js').NotificationPreference[]>
-  savePreferences(recipientId: string, preferences: readonly import('../notifications/types.js').NotificationPreference[]): Promise<void>
+  }): Promise<readonly import('../../../modules/native/notifications/types.js').NotificationResource[]>
+  setRead(input: { readonly recipientId: string; readonly ids: readonly string[]; readonly read: boolean; readonly visibleResources?: readonly import('../../../modules/native/notifications/types.js').NotificationResource[] }): Promise<number>
+  markAllRead(recipientId: string, visibleResources?: readonly import('../../../modules/native/notifications/types.js').NotificationResource[]): Promise<number>
+  preferences(recipientId: string): Promise<readonly import('../../../modules/native/notifications/types.js').NotificationPreference[]>
+  savePreferences(recipientId: string, preferences: readonly import('../../../modules/native/notifications/types.js').NotificationPreference[]): Promise<void>
   prune(cutoff: string, limit: number): Promise<number>
 }
 
@@ -371,7 +371,7 @@ export interface DatabaseTransaction extends DatabaseConnectionContext {
   readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue'>
   readonly transferArtifacts?: TransferArtifactDatabaseOperations
   readonly contentReleases?: ContentReleaseDatabaseOperations
-  readonly outbox?: import('../content/outbox.js').TransactionalOutbox
+  readonly outbox?: import('../../../modules/native/content/public/outbox.js').TransactionalOutbox
   savepoint?<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
 }
 
@@ -448,7 +448,7 @@ export interface DatabaseAdapter {
   readonly redirects?: RedirectDatabaseOperations
   /** Native role and user-role persistence. Better Auth continues to own credentials and sessions. */
   readonly accessControl?: AccessControlDatabaseOperations
-  readonly editorialFeed?: (query: import('../editorial-feed.js').EditorialFeedQuery) => Promise<readonly import('../editorial-feed.js').EditorialFeedEntry[]>
+  readonly editorialFeed?: (query: import('../../../modules/native/content/editorial-feed.js').EditorialFeedQuery) => Promise<readonly import('../../../modules/native/content/editorial-feed.js').EditorialFeedEntry[]>
   readonly outbox?: {
     process(options?: { limit?: number; signal?: AbortSignal }): Promise<{
       accepted: number; skipped: number; rejected: number; retrying: number; exhausted: number; leaseLost: number
@@ -473,11 +473,11 @@ export interface DatabaseAdapter {
     /** Compares the application's migration manifest with the recorded history. Unavailable when no manifest was supplied. */
     migrationStatus(): Promise<MigrationStatus>
   }
-  readonly queryPresets?: import('../content/query-presets.js').PresetStore
-  readonly content?: import('../content/database.js').ContentDatabase
+  readonly queryPresets?: import('../../../modules/native/content/public/query-presets.js').PresetStore
+  readonly content?: import('../../../modules/native/content/public/database.js').ContentDatabase
   readonly hierarchy?: HierarchyDatabaseOperations
   readonly ordering?: OrderingDatabaseOperations
-  readonly search?: import('../search.js').SearchDatabase
+  readonly search?: import('../../../modules/native/content/search.js').SearchDatabase
   readonly id: string
   readonly capabilities: DatabaseCapabilities
   transaction<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T>
@@ -524,12 +524,12 @@ export interface JobsDatabaseOperations {
   progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
   complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>
   fail(input: { id: string; owner: string; code: string; message: string; retryAt?: string; result?: JsonValue }): Promise<boolean>
-  createSchedule(input: { id: string; name: string; input: JsonValue; recurrence: import('../jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number; nextRunAt: string }): Promise<{ id: string; nextRunAt: string }>
+  createSchedule(input: { id: string; name: string; input: JsonValue; recurrence: import('../../../modules/native/jobs/jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; maxAttempts: number; nextRunAt: string }): Promise<{ id: string; nextRunAt: string }>
   setScheduleActive(id: string, active: boolean): Promise<boolean>
-  updateSchedule(id: string, input: { input?: JsonValue; recurrence?: import('../jobs.js').JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>
+  updateSchedule(id: string, input: { input?: JsonValue; recurrence?: import('../../../modules/native/jobs/jobs.js').JobRecurrence; timeZone?: string; overlap?: 'allow' | 'skip'; maxAttempts?: number; nextRunAt?: string }): Promise<boolean>
   cancelSchedule(id: string): Promise<boolean>
-  listSchedules(): Promise<readonly { id: string; name: string; recurrence: import('../jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
-  processSchedules(input: { now: string; limit: number; nextRun(schedule: { recurrence: import('../jobs.js').JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
+  listSchedules(): Promise<readonly { id: string; name: string; recurrence: import('../../../modules/native/jobs/jobs.js').JobRecurrence; timeZone: string; overlap: 'allow' | 'skip'; active: boolean; nextRunAt: string; lastRunAt?: string }[]>
+  processSchedules(input: { now: string; limit: number; nextRun(schedule: { recurrence: import('../../../modules/native/jobs/jobs.js').JobRecurrence; timeZone: string; dueAt: string }, now: string): string }): Promise<number>
   pruneExecutions(input: { before: string; limit: number }): Promise<number>
 }
 
@@ -831,7 +831,7 @@ export interface MediaObjectRecord extends DocumentReference {
   readonly storage: string
   readonly state: 'staged' | 'ready' | 'pending'
   readonly kind?: 'image' | 'video' | 'audio' | 'file'
-  readonly file?: import('../media/catalog.js').MediaFileDetails | null
+  readonly file?: import('../../../modules/native/media/catalog.js').MediaFileDetails | null
   readonly uploadIntent?: MediaUploadIntentRecord | null
   readonly createdAt: string
 }
@@ -858,16 +858,16 @@ export interface MediaRenditionRecord extends DocumentReference {
   readonly storage: string
   readonly objectKey: string
   readonly state: 'staged' | 'ready' | 'pending'
-  readonly recipe: import('../media/recipe.js').MediaRecipe
+  readonly recipe: import('../../../modules/native/media/recipe.js').MediaRecipe
   readonly kind: 'image' | 'video' | 'audio'
-  readonly file?: import('../media/catalog.js').MediaFileDetails | null
+  readonly file?: import('../../../modules/native/media/catalog.js').MediaFileDetails | null
   readonly createdAt: string
 }
 
 /** Optional media persistence supplied by adapters that support upload collections. */
 export interface DatabaseMediaOperations {
-  listCatalog(input: import('../media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<import('../media/catalog.js').MediaCatalogPage>
-  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<import('../media/catalog.js').MediaUsagePage>
+  listCatalog(input: import('../../../modules/native/media/catalog.js').MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<import('../../../modules/native/media/catalog.js').MediaCatalogPage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<import('../../../modules/native/media/catalog.js').MediaUsagePage>
   invalidateIndex(): Promise<void>
   lockIndex(): Promise<void>
   syncDocument(input: DocumentReference): Promise<void>

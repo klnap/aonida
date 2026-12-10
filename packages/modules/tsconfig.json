@@ -6,6 +6,13 @@
     "declaration": true,
     "allowImportingTsExtensions": false
   },
-  "include": ["**/*.ts"],
-  "exclude": ["**/*.test.ts", "**/*.type-test.ts", "dist/**"]
+  "include": [
+    "**/*.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.type-test.ts",
+    "dist/**",
+    "native/**"
+  ]
 }

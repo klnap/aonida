@@ -2,7 +2,7 @@ import type { ContentMediaField } from '@aonida/sdk/contracts'
 import type { JsonValue } from '@aonida/sdk/contracts'
 import type { DashboardI18nConfig, LocalizedDashboardText, TranslationMessages } from './i18n.js'
 import type { OperationMessage } from './errors.js'
-import type { NotificationDefinition } from './notifications/types.js'
+import type { NotificationDefinition } from '../../modules/native/notifications/types.js'
 
 export type LocalizationMode = 'none' | 'field' | 'document'
 
@@ -459,8 +459,8 @@ export function table<T extends Omit<TableField, 'type'>>(options: T): T & { rea
 export interface BaseModel {
   readonly id: string
   /** Optional native record conditions. Omit a rule to retain unrestricted model grants. */
-  readonly access?: import('./record-access.js').ModelRecordAccess
-  readonly search?: import('./search.js').ModelSearch | false
+  readonly access?: import('../../modules/native/iam/record-access.js').ModelRecordAccess
+  readonly search?: import('../../modules/native/content/search.js').ModelSearch | false
   readonly fields: readonly Field[]
   readonly localization?: LocalizationMode
   readonly hierarchy?: true
@@ -707,7 +707,7 @@ export interface OperationHookContext {
   /** Present on before and after hooks while the operation's database transaction is active. */
   readonly transaction?: import('./database/types.js').DatabaseTransaction
   /** Transaction-bound durable job registration, available to trusted lifecycle hooks. */
-  readonly jobs?: import('./jobs.js').JobTransactionAPI
+  readonly jobs?: import('../../modules/native/jobs/jobs.js').JobTransactionAPI
 }
 export type OperationHook = (context: OperationHookContext) => void | Readonly<Record<string, JsonValue>> | Promise<void | Readonly<Record<string, JsonValue>>>
 export interface OperationHookRegistration {
@@ -757,12 +757,12 @@ export interface Config {
   readonly storage?: readonly import('./storage/types.js').StorageAdapter[]
   readonly defaultStorage?: string
   /** Explicit optional server-side rendition processor; browser processing remains the default. */
-  readonly serverMediaProcessor?: import('./media/processor.js').ServerMediaProcessor
+  readonly serverMediaProcessor?: import('../../modules/native/media/processor.js').ServerMediaProcessor
   /** Optional external transfer transport. Native Upload remains active when omitted. */
-  readonly uploadTransport?: import('./media/upload-transport.js').UploadTransport
+  readonly uploadTransport?: import('../../modules/native/media/upload-transport.js').UploadTransport
   readonly contentAPI?: ContentAPIOptions
   /** Optional provider-neutral translation. Credentials belong to the adapter and never leave server code. */
-  readonly translation?: import('./translation.js').TranslationConfig
+  readonly translation?: import('../../modules/native/localization/translation.js').TranslationConfig
   /** Structured operational log. The CMS never logs secrets, documents or connection strings. */
   readonly logger?: import('./logging.js').Logger
 }
@@ -780,7 +780,7 @@ export interface ContentAPIOptions {
    * for assets the deployment has made anonymously deliverable.
    */
   /** Optional public delivery URL. Returning a third-party URL opts the referenced bytes into that provider's access policy. */
-  readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }, asset?: import('./content/database.js').ContentAssetDeliveryRecord) => string | undefined
+  readonly publicMediaUrl?: (resource: { readonly model: string; readonly id: string }, asset?: import('../../modules/native/content/public/database.js').ContentAssetDeliveryRecord) => string | undefined
   /** Exposes enabled redirect resolution to the explicitly public Content API when the Redirects module is registered. */
   readonly redirectsPublic?: boolean
 }
@@ -789,11 +789,11 @@ export interface MediaUploadInput {
   readonly model: string
   readonly filename: string
   readonly contentType: string
-  readonly kind?: import('./media/catalog.js').MediaKind
-  readonly kinds?: readonly import('./media/catalog.js').MediaKind[]
+  readonly kind?: import('../../modules/native/media/catalog.js').MediaKind
+  readonly kinds?: readonly import('../../modules/native/media/catalog.js').MediaKind[]
   readonly body: ReadableStream<Uint8Array>
   readonly data: Readonly<Record<string, JsonValue>>
-  readonly context?: import('./operations/types.js').OperationContext
+  readonly context?: import('../../modules/native/content/types.js').OperationContext
 }
 
 export interface MediaReconcileReport {
@@ -803,23 +803,23 @@ export interface MediaReconcileReport {
 }
 
 export interface MediaAPI {
-  list(input?: import('./media/catalog.js').MediaCatalogQuery): Promise<import('./media/catalog.js').MediaCatalogPage>
-  usage(input: import('./media/catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./media/catalog.js').MediaUsagePage>
-  deleteMany(input: readonly import('./media/catalog.js').MediaIdentity[], context?: import('./operations/types.js').OperationContext): Promise<readonly import('./media/catalog.js').MediaDeleteResult[]>
-  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('./operations/types.js').OperationContext }): Promise<{
-    readonly docs: readonly { readonly document: import('./operations/types.js').LocalDocument; readonly metadata: import('./media/api.js').MediaMetadata }[]
+  list(input?: import('../../modules/native/media/catalog.js').MediaCatalogQuery): Promise<import('../../modules/native/media/catalog.js').MediaCatalogPage>
+  usage(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly page?: number; readonly limit?: number; readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<import('../../modules/native/media/catalog.js').MediaUsagePage>
+  deleteMany(input: readonly import('../../modules/native/media/catalog.js').MediaIdentity[], context?: import('../../modules/native/content/types.js').OperationContext): Promise<readonly import('../../modules/native/media/catalog.js').MediaDeleteResult[]>
+  listVisual(input: { readonly model: string; readonly page?: number; readonly search?: string; readonly kind?: 'image' | 'video'; readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<{
+    readonly docs: readonly { readonly document: import('../../modules/native/content/types.js').LocalDocument; readonly metadata: import('../../modules/native/media/api.js').MediaMetadata }[]
     readonly hasNext: boolean
   }>
-  delete(input: { readonly model: string; readonly id: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<boolean>
+  delete(input: { readonly model: string; readonly id: string; readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<boolean>
   reconcile(input?: { readonly stagedGraceMs?: number }): Promise<MediaReconcileReport>
-  renditions(input: import('./media/catalog.js').MediaIdentity & { readonly context?: import('./operations/types.js').OperationContext }): Promise<readonly import('./media/rendition.js').MediaRendition[]>
-  createRendition(input: import('./media/rendition.js').MediaRenditionInput): Promise<import('./media/rendition.js').MediaRendition>
-  createServerRendition(input: import('./media/catalog.js').MediaIdentity & { readonly recipe: import('./media/recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('./media/rendition.js').MediaRendition>
-  createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<import('./media/upload-transport.js').UploadTransfer>
-  claimUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
-  completeUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
-  cancelUploadTransfer(input: import('./media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
-  upload(input: MediaUploadInput): Promise<{ readonly document: import('./operations/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
-  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('./operations/types.js').OperationContext }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
-  stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('./operations/types.js').OperationContext }): Promise<import('./media/api.js').MediaMetadata | null>
+  renditions(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<readonly import('../../modules/native/media/rendition.js').MediaRendition[]>
+  createRendition(input: import('../../modules/native/media/rendition.js').MediaRenditionInput): Promise<import('../../modules/native/media/rendition.js').MediaRendition>
+  createServerRendition(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly recipe: import('../../modules/native/media/recipe.js').MediaRecipe; readonly filename?: string; readonly signal?: AbortSignal }): Promise<import('../../modules/native/media/rendition.js').MediaRendition>
+  createUploadTransfer(input: { readonly model: string; readonly filename: string; readonly contentType: string; readonly size: number; readonly subject: string; readonly origin: string }): Promise<import('../../modules/native/media/upload-transport.js').UploadTransfer>
+  claimUploadTransfer(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<void>
+  completeUploadTransfer(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly ticket: string; readonly receipt: string; readonly subject: string }): Promise<{ readonly document: import('../../modules/native/content/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  cancelUploadTransfer(input: import('../../modules/native/media/catalog.js').MediaIdentity & { readonly ticket: string }): Promise<boolean>
+  upload(input: MediaUploadInput): Promise<{ readonly document: import('../../modules/native/content/types.js').LocalDocument; readonly file: Omit<import('./storage/types.js').StorageObjectMetadata, 'key'> & { readonly width?: number; readonly height?: number; readonly kind: 'image' | 'video' | 'audio' | 'file' } }>
+  get(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly start?: number; readonly end?: number; readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<Omit<import('./storage/types.js').StorageObjectBody, 'key'> | null>
+  stat(input: { readonly model: string; readonly id: string; readonly renditionId?: string; readonly context?: import('../../modules/native/content/types.js').OperationContext }): Promise<import('../../modules/native/media/api.js').MediaMetadata | null>
 }

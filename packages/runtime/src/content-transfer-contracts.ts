@@ -1,10 +1,10 @@
 import type { CompiledField, CompiledModel, CompiledSchema } from './schema.js'
 import type { JsonValue } from './types.js'
-import type { AccessManagementAPI } from './access-management.js'
-import type { LocalAPI, OperationContext } from './operations/types.js'
+import type { AccessManagementAPI } from '../../modules/native/iam/access-management.js'
+import type { LocalAPI, OperationContext } from '../../modules/native/content/types.js'
 import type { OperationMessage } from './errors.js'
-import type { RichTextFeatureRegistry } from './rich-text/features.js'
-import type { JobDefinition, JobExecution, JobsAPI } from './jobs.js'
+import type { RichTextFeatureRegistry } from '../../modules/native/content/rich-text/features.js'
+import type { JobDefinition, JobExecution, JobsAPI } from '../../modules/native/jobs/jobs.js'
 import type { StorageAdapter } from './storage/types.js'
 import type { TransferArtifactDatabaseOperations, TransferArtifactRecord } from './database/transfer-artifacts.js'
 
@@ -83,9 +83,9 @@ export interface TransferExportInput {
   readonly locales?: readonly string[]
   readonly stage?: 'draft' | 'published'
   readonly publication?: 'draft' | 'published' | 'modified'
-  readonly translation?: import('./operations/types.js').TranslationFilter
+  readonly translation?: import('../../modules/native/content/types.js').TranslationFilter
   readonly ids?: readonly string[]
-  readonly where?: import('./operations/types.js').Where
+  readonly where?: import('../../modules/native/content/types.js').Where
   readonly sort?: readonly string[]
   readonly fields?: readonly string[]
   readonly maxDocuments?: number

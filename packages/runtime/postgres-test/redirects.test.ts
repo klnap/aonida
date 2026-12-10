@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { createRedirectAPI, persistAutomaticRedirect } from '../src/redirects.js'
+import { createRedirectAPI, persistAutomaticRedirect } from '../../modules/native/redirects/redirects.js'
 import { createOrm, databaseOf } from '../src/postgres/orm/index.js'
-import { postgresRedirects } from '../src/postgres/redirects.js'
-import { DEFAULT_REDIRECT_SCOPE_ID, redirectsSchemaStatements, redirectsScopeUpgradeStatements } from '../src/postgres/redirects-schema.js'
+import { postgresRedirects } from '../../modules/native/redirects/postgres/redirects.js'
+import { DEFAULT_REDIRECT_SCOPE_ID, redirectsSchemaStatements, redirectsScopeUpgradeStatements } from '../../modules/native/redirects/postgres/redirects-schema.js'
 import { withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 describe('PostgreSQL Redirects persistence', () => {

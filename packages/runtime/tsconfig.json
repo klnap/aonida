@@ -2,25 +2,37 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "baseUrl": ".",
-    "rootDir": "src",
+    "rootDir": "..",
     "outDir": "dist",
     "declaration": true,
     "jsx": "react-jsx",
     "allowImportingTsExtensions": false,
     "paths": {
-      "@aonida/runtime": ["src/public.ts"],
-      "@aonida/runtime/database": ["src/database/index.ts"],
-      "@aonida/runtime/notifications": ["src/notifications/index.ts"]
+      "@aonida/runtime": [
+        "src/public.ts"
+      ],
+      "@aonida/runtime/database": [
+        "src/database/index.ts"
+      ],
+      "@aonida/runtime/notifications": [
+        "../modules/native/notifications/index.ts"
+      ]
     }
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.tsx"
+    "src/**/*.tsx",
+    "../modules/native/**/*.ts",
+    "../modules/native/**/*.tsx"
   ],
   "exclude": [
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/**/*.spec.ts",
-    "src/**/*.type-test.ts"
+    "src/**/*.type-test.ts",
+    "../modules/native/**/*.test.ts",
+    "../modules/native/**/*.test.tsx",
+    "../modules/native/**/*.spec.ts",
+    "../modules/native/**/*.type-test.ts"
   ]
 }

@@ -1,0 +1,253 @@
+import { postgresMediaCatalog } from './media-catalog.js'
+import { sql } from '../../../../runtime/src/postgres/orm/index.js'
+import type { Executor, SQL } from '../../../../runtime/src/postgres/orm/index.js'
+import { filterConditionSql } from '../../../../runtime/src/postgres/filter-condition.js'
+import { OperationError } from '../../../../runtime/src/errors.js'
+import { extractMediaReferences } from '@aonida/runtime/database'
+import type { DatabaseMediaOperations, DatabasePredicate, DocumentData, DocumentReference, MediaObjectRecord, MediaRenditionRecord, MediaUploadIntentRecord } from '@aonida/runtime/database'
+import type { PhysicalTable, PostgresModelSchema } from '../../../../runtime/src/postgres/schema.js'
+
+type Row = Record<string, unknown>
+type ReadData = (executor: Executor, model: PostgresModelSchema, table: PhysicalTable, row: Row) => Promise<DocumentData>
+
+export function postgresMedia(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, readData: ReadData) {
+  const uploads = new Set([...models.values()].filter(entry => entry.model.upload).map(entry => entry.model.id))
+  const fingerprint = JSON.stringify([2, ...[...models.values()].map(entry => entry.model)])
+  const canReference = (model: PostgresModelSchema) => {
+    const visit = (fields: PostgresModelSchema['model']['fields']): boolean => fields.some(field =>
+      field.type === 'assetUsage' || field.type === 'richText' || field.type === 'link' ||
+      (field.type === 'relationship' && uploads.has(field.relationTo ?? '')) ||
+      visit(field.fields ?? []) || field.blocks?.some(block => visit(block.fields)))
+    return visit(model.model.fields)
+  }
+
+  const writeReferences = async (model: PostgresModelSchema, ownerId: string, scope: string, recordId: string, locale: string, data: unknown): Promise<number> => {
+    // Index every declared identity, including unavailable assets retained in draft or historical content.
+    // The Operations Engine validates additions and public availability before commit.
+    const refs = extractMediaReferences(model.model, data, uploads)
+    const values = refs.map(reference => sql`(${reference.model}, ${reference.assetId}, ${model.model.id}, ${ownerId}, ${scope}, ${recordId}, ${locale}, ${reference.path})`)
+    for (let offset = 0; offset < values.length; offset += 500) {
+      await db.execute(sql`INSERT INTO media_references (asset_model, asset_id, owner_model, owner_id, scope, record_id, locale, path)
+        VALUES ${sql.join(values.slice(offset, offset + 500), sql`, `)} ON CONFLICT DO NOTHING`)
+    }
+    return refs.length
+  }
+
+  const sync = async (entry: PostgresModelSchema, id?: string): Promise<number> => {
+    if (!canReference(entry)) return 0
+    const stages = [
+      { model: entry, table: entry.document, scope: 'working', localized: false },
+      { model: entry, table: entry.localized, scope: 'working', localized: true },
+    ]
+    if (entry.publishedDocument) {
+      const published: PostgresModelSchema = {
+        ...entry,
+        document: entry.publishedDocument,
+        relations: entry.relations.filter(relation => relation.publishedName && relation.publishedSourceTable).map(relation => ({
+          ...relation, name: relation.publishedName!, sourceTable: relation.publishedSourceTable!,
+        })),
+      }
+      stages.push({ model: published, table: entry.publishedDocument, scope: 'published', localized: false },
+        { model: published, table: entry.publishedLocalized, scope: 'published', localized: true })
+    }
+    let count = 0
+    for (const { model, table, scope, localized } of stages) {
+      if (!table) continue
+      const ownerColumn = localized ? 'parent_id' : 'id'
+      const where = id ? sql`WHERE ${sql.identifier(ownerColumn)} = ${id}` : sql``
+      for (const row of rows(await db.execute(sql`SELECT * FROM ${sql.identifier(table.name)} ${where}`))) {
+        count += await writeReferences(entry, String(row[ownerColumn]), scope, String(row.id), String(row.locale ?? ''), await readData(db, model, table, row))
+      }
+    }
+    return count
+  }
+
+  const operations: DatabaseMediaOperations = {
+    ...postgresMediaCatalog(db, models, fingerprint),
+    async invalidateIndex() {
+      await operations.lockIndex()
+      await db.execute(sql`DELETE FROM media_index_state WHERE id = 'references'`)
+    },
+    async lockIndex() {
+      await db.execute(sql`SELECT pg_advisory_xact_lock(741129, 9)`)
+      await db.execute(sql`DELETE FROM media_index_state WHERE id = 'references' AND schema <> ${fingerprint}`)
+    },
+    async syncDocument(input) {
+      const model = models.get(input.model)!
+      if (!canReference(model)) return
+      await db.execute(sql`DELETE FROM media_references WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope <> 'revision'`)
+      await sync(model, input.id)
+    },
+    async rebuildIndex() {
+      await operations.lockIndex()
+      await db.execute(sql`DELETE FROM media_references WHERE scope <> 'revision'`)
+      let count = 0
+      for (const model of models.values()) {
+        count += await sync(model)
+        if (!model.revisionTable || !canReference(model)) continue
+        for (const row of rows(await db.execute(sql`SELECT id, document_id, locale, snapshot FROM ${sql.identifier(model.revisionTable)}`))) {
+          count += await writeReferences(model, String(row.document_id), 'revision', String(row.id), String(row.locale ?? ''), row.snapshot)
+        }
+      }
+      await db.execute(sql`INSERT INTO media_index_state (id, schema) VALUES ('references', ${fingerprint})
+        ON CONFLICT (id) DO UPDATE SET schema = EXCLUDED.schema`)
+      return count
+    },
+    async checkDeletion(input) {
+      const target = models.get(input.model)!
+      await db.execute(sql`SELECT id FROM ${sql.identifier(target.document.name)} WHERE id = ${input.id} FOR UPDATE`)
+      const state = rows(await db.execute(sql`SELECT schema FROM media_index_state WHERE id = 'references'`))[0]
+      if (state?.schema !== fingerprint) throw new OperationError('RELATIONSHIP_CONFLICT', 'Media deletion is disabled until the reference index is rebuilt for the current schema.', { errorReason: 'mediaReferenceIndexUnavailable' })
+      const owner = rows(await db.execute(sql`SELECT owner_model, owner_id, scope FROM media_references
+        WHERE asset_model = ${input.model} AND asset_id = ${input.id} LIMIT 1`))[0]
+      if (owner) throw new OperationError('RELATIONSHIP_CONFLICT', `Asset is referenced by ${owner.owner_model}/${owner.owner_id} (${owner.scope}).`, { errorReason: 'mediaDeleteReferences' })
+    },
+    async putObject(input) {
+      const conflict = input.state === 'staged'
+        ? sql`ON CONFLICT DO NOTHING`
+        : sql`ON CONFLICT (model, id) DO UPDATE SET storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,
+          state = EXCLUDED.state, kind = COALESCE(EXCLUDED.kind, media_objects.kind),
+          file = CASE WHEN ${input.file !== undefined} THEN EXCLUDED.file ELSE media_objects.file END,
+          upload_intent = CASE WHEN ${input.uploadIntent !== undefined} THEN EXCLUDED.upload_intent ELSE media_objects.upload_intent END`
+      const written = rows(await db.execute(sql`INSERT INTO media_objects (model, id, storage, object_key, state, kind, created_at, file, upload_intent)
+        VALUES (${input.model}, ${input.id}, ${input.storage}, ${input.objectKey}, ${input.state}, ${input.kind ?? null}, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb,
+          ${input.uploadIntent ? JSON.stringify(input.uploadIntent) : null}::jsonb)
+        ${conflict} RETURNING id`))
+      if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The media asset identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
+    },
+    async updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }) {
+      const updated = rows(await db.execute(sql`UPDATE media_objects SET upload_intent = ${JSON.stringify(input.intent)}::jsonb
+        WHERE model = ${input.model} AND id = ${input.id} AND state = 'staged' RETURNING id`))
+      if (!updated.length) throw new OperationError('UPLOAD_FAILED', 'The upload intent is no longer active.', { errorReason: 'mediaUploadReservationUnavailable' })
+    },
+    async findObject(input) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_objects WHERE model = ${input.model} AND id = ${input.id}`))[0]
+      return row ? objectRecord(row) : null
+    },
+    async findObjects(model, ids) {
+      if (!ids.length) return []
+      const targets = sql.join(ids.map(id => sql`${id}`), sql`, `)
+      return rows(await db.execute(sql`SELECT * FROM media_objects WHERE model = ${model} AND id IN (${targets})`)).map(objectRecord)
+    },
+    async lockObject(input, skipLocked = false) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_objects WHERE model = ${input.model} AND id = ${input.id}
+        FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
+      return row ? objectRecord(row) : null
+    },
+    async removeObject(input) {
+      await db.execute(sql`DELETE FROM media_objects WHERE model = ${input.model} AND id = ${input.id}`)
+    },
+    async listObjects() {
+      return rows(await db.execute(sql`SELECT * FROM media_objects ORDER BY model, id`)).map(objectRecord)
+    },
+    async putRendition(input: MediaRenditionRecord) {
+      const conflict = input.state === 'staged' ? sql`ON CONFLICT DO NOTHING` : sql`
+        ON CONFLICT (model, asset_id, rendition_id) DO UPDATE SET
+          storage = EXCLUDED.storage, object_key = EXCLUDED.object_key,
+          state = EXCLUDED.state, kind = EXCLUDED.kind, recipe = EXCLUDED.recipe,
+          file = EXCLUDED.file, created_at = EXCLUDED.created_at
+        WHERE media_renditions.state = 'staged'
+          AND media_renditions.storage = EXCLUDED.storage`
+      const written = rows(await db.execute(sql`INSERT INTO media_renditions
+        (model, asset_id, rendition_id, storage, object_key, state, kind, recipe, created_at, file)
+        VALUES (${input.model}, ${input.id}, ${input.renditionId}, ${input.storage}, ${input.objectKey}, ${input.state},
+          ${input.kind}, ${JSON.stringify(input.recipe)}::jsonb, ${input.createdAt}, ${input.file ? JSON.stringify(input.file) : null}::jsonb)
+        ${conflict} RETURNING rendition_id`))
+      if (written.length === 0) throw new OperationError('UNIQUE_CONFLICT', 'The rendition identity is already reserved.', { errorReason: 'mediaIdentityReserved' })
+    },
+    async findRendition(input) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`))[0]
+      return row ? renditionRecord(row) : null
+    },
+    async lockRendition(input, skipLocked = false) {
+      const row = rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}
+        FOR UPDATE ${skipLocked ? sql`SKIP LOCKED` : sql``}`))[0]
+      return row ? renditionRecord(row) : null
+    },
+    async listRenditions(input) {
+      return rows(await db.execute(sql`SELECT * FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id}
+        ORDER BY created_at DESC, rendition_id`)).map(renditionRecord)
+    },
+    async listAllRenditions() {
+      return rows(await db.execute(sql`SELECT * FROM media_renditions ORDER BY model, asset_id, created_at, rendition_id`)).map(renditionRecord)
+    },
+    async removeRendition(input) {
+      await db.execute(sql`DELETE FROM media_renditions
+        WHERE model = ${input.model} AND asset_id = ${input.id} AND rendition_id = ${input.renditionId}`)
+    },
+    async findVisualAssetIds(input) {
+      const table = models.get(input.model)?.document
+      if (!table || !uploads.has(input.model)) return []
+      const title = table.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === input.titleField)
+      const search = title && input.search ? sql`AND strpos(lower(asset.${sql.identifier(title.name)}), lower(${input.search})) > 0` : sql``
+      const where = input.where ? sql`AND ${mediaRecordPredicate(input.where, models.get(input.model)!)}` : sql``
+      const kind = input.kind ? sql`object.kind = ${input.kind}` : sql`object.kind IN ('image', 'video')`
+      return rows(await db.execute(sql`
+        SELECT object.id FROM media_objects object
+        JOIN ${sql.identifier(table.name)} asset ON asset.id = object.id
+        WHERE object.model = ${input.model} AND object.state = 'ready' AND ${kind} ${search} ${where}
+        ORDER BY asset.created_at DESC, object.id DESC LIMIT ${input.limit} OFFSET ${input.offset}
+      `)).map(row => String(row.id))
+    },
+    async listAssets() {
+      const result: DocumentReference[] = []
+      for (const model of uploads) {
+        for (const row of rows(await db.execute(sql`SELECT id FROM ${sql.identifier(models.get(model)!.document.name)} ORDER BY id`))) {
+          result.push({ model, id: String(row.id) })
+        }
+      }
+      return result
+    },
+  }
+  return {
+    operations,
+    insertRevision: (input: { model: string; documentId: string; id: string; locale?: string; snapshot: unknown }) =>
+      writeReferences(models.get(input.model)!, input.documentId, 'revision', input.id, input.locale ?? '', input.snapshot),
+    async deleteRevisions(input: DocumentReference) {
+      await db.execute(sql`DELETE FROM media_references WHERE owner_model = ${input.model} AND owner_id = ${input.id} AND scope = 'revision'`)
+    },
+  }
+}
+
+function mediaRecordPredicate(predicate: DatabasePredicate, model: PostgresModelSchema): SQL {
+  if ('predicates' in predicate) {
+    if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
+    return sql`(${sql.join(predicate.predicates.map(child => mediaRecordPredicate(child, model)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+  }
+  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in upload collections.')
+  const path = predicate.path.join('.')
+  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+    ? 'id'
+    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+      ? 'created_at'
+      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+        ? 'updated_at'
+        : model.document.columns.find(item => item.fieldPath?.join('.') === path)?.name
+  if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${path}".`)
+  return filterConditionSql(sql`asset.${sql.identifier(column)}`, predicate.operator, predicate.value)
+}
+
+function rows(result: unknown): Row[] { return result as Row[] }
+
+function objectRecord(row: Row): MediaObjectRecord {
+  return {
+    model: String(row.model), id: String(row.id), storage: String(row.storage), objectKey: String(row.object_key ?? row.id), state: row.state as MediaObjectRecord['state'],
+    ...(row.kind ? { kind: row.kind as NonNullable<MediaObjectRecord['kind']> } : {}),
+    ...(row.file ? { file: row.file as NonNullable<MediaObjectRecord['file']> } : {}),
+    ...(row.upload_intent ? { uploadIntent: row.upload_intent as MediaUploadIntentRecord } : {}),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+  }
+}
+
+function renditionRecord(row: Row): MediaRenditionRecord {
+  return {
+    model: String(row.model), id: String(row.asset_id), renditionId: String(row.rendition_id),
+    storage: String(row.storage), objectKey: String(row.object_key), state: row.state as MediaRenditionRecord['state'],
+    kind: row.kind as MediaRenditionRecord['kind'], recipe: row.recipe as MediaRenditionRecord['recipe'],
+    ...(row.file ? { file: row.file as NonNullable<MediaRenditionRecord['file']> } : {}),
+    createdAt: new Date(String(row.created_at)).toISOString(),
+  }
+}

@@ -16,55 +16,55 @@
         "./packages/modules/import-export/module.ts"
       ],
       "aonida/database": [
-        "./packages/aonida/src/database.ts"
+        "./packages/runtime/src/database/index.ts"
       ],
       "aonida/dashboard-contract": [
-        "./packages/aonida/src/dashboard-contract.ts"
+        "./packages/runtime/src/dashboard-contract/index.ts"
       ],
       "aonida/rich-text": [
-        "./packages/aonida/src/rich-text.ts"
+        "./packages/modules/native/content/rich-text/index.ts"
       ],
       "aonida/rich-text/react": [
-        "./packages/aonida/src/rich-text/react.ts"
+        "./packages/modules/native/content/rich-text/react.tsx"
       ],
       "aonida/rich-text/toc": [
-        "./packages/aonida/src/rich-text/toc.ts"
+        "./packages/modules/native/content/rich-text/toc.tsx"
       ],
       "aonida/media": [
-        "./packages/aonida/src/media.ts"
+        "./packages/modules/native/media/index.ts"
       ],
       "aonida/media/react": [
-        "./packages/aonida/src/media/react.ts"
+        "./packages/modules/native/media/react.ts"
       ],
       "aonida/sdk": [
-        "./packages/aonida/src/sdk.ts"
+        "./packages/runtime/src/sdk/index.ts"
       ],
       "aonida/sdk/typegen": [
-        "./packages/aonida/src/sdk/typegen.ts"
+        "./packages/runtime/src/sdk/typegen.ts"
       ],
       "aonida/storage": [
-        "./packages/aonida/src/storage.ts"
+        "./packages/runtime/src/storage/index.ts"
       ],
       "aonida/storage/local": [
         "./packages/aonida/src/storage/local.ts"
       ],
       "aonida/ui": [
-        "./packages/aonida/src/ui.ts"
+        "./packages/runtime/src/ui/index.ts"
       ],
       "aonida/ui/table": [
-        "./packages/aonida/src/ui-table.ts"
+        "./packages/runtime/src/ui/table.ts"
       ],
       "aonida/ui/react": [
-        "./packages/aonida/src/ui/react.ts"
+        "./packages/runtime/src/ui/react.ts"
       ],
       "aonida/management-contracts": [
-        "./packages/aonida/src/management-contracts.ts"
+        "./packages/runtime/src/management-contracts.ts"
       ],
       "aonida/browser": [
-        "./packages/aonida/src/browser.ts"
+        "./packages/runtime/src/browser.ts"
       ],
       "aonida/media/image-processing": [
-        "./packages/aonida/src/media/image-processing.ts"
+        "./packages/modules/native/media/image-processing.ts"
       ],
       "@aonida/dashboard": [
         "./packages/dashboard/src/index.ts"
@@ -124,7 +124,7 @@
         "./packages/providers/storage/sanity/src/index.ts"
       ],
       "@aonida/runtime/notifications": [
-        "./packages/runtime/src/notifications/index.ts"
+        "./packages/modules/native/notifications/index.ts"
       ],
       "@aonida/runtime/database": [
         "./packages/runtime/src/database/index.ts"
@@ -133,22 +133,22 @@
         "./packages/runtime/src/dashboard-contract/index.ts"
       ],
       "@aonida/runtime/rich-text": [
-        "./packages/runtime/src/rich-text/index.ts"
+        "./packages/modules/native/content/rich-text/index.ts"
       ],
       "@aonida/runtime/rich-text/react": [
-        "./packages/runtime/src/rich-text/react.tsx"
+        "./packages/modules/native/content/rich-text/react.tsx"
       ],
       "@aonida/runtime/rich-text/toc": [
-        "./packages/runtime/src/rich-text/toc.tsx"
+        "./packages/modules/native/content/rich-text/toc.tsx"
       ],
       "@aonida/runtime/media": [
-        "./packages/runtime/src/media/index.ts"
+        "./packages/modules/native/media/index.ts"
       ],
       "@aonida/runtime/media/react": [
-        "./packages/runtime/src/media/react.ts"
+        "./packages/modules/native/media/react.ts"
       ],
       "@aonida/runtime/media/upload-protocol": [
-        "./packages/runtime/src/media/protocol/sanity-upload.ts"
+        "./packages/modules/native/media/protocol/sanity-upload.ts"
       ],
       "@aonida/runtime/sdk": [
         "./packages/runtime/src/sdk/index.ts"
@@ -172,7 +172,7 @@
         "./packages/runtime/src/browser.ts"
       ],
       "@aonida/runtime/media/image-processing": [
-        "./packages/runtime/src/media/image-processing.ts"
+        "./packages/modules/native/media/image-processing.ts"
       ],
       "@aonida/jobs-bullmq": [
         "./packages/providers/jobs/bullmq/src/index.ts"
@@ -191,6 +191,12 @@
       ],
       "aonida/media/server-processing": [
         "./packages/aonida/src/providers/media-processing.ts"
+      ],
+      "aonida/notifications": [
+        "./packages/modules/native/notifications/index.ts"
+      ],
+      "aonida/media/upload-protocol": [
+        "./packages/modules/native/media/protocol/sanity-upload.ts"
       ]
     }
   }

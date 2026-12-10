@@ -1,5 +1,5 @@
 import type { CompiledSchema } from '../schema.js'
-import { publicQuerySchema } from '../content/query-presets.js'
+import { publicQuerySchema } from '../../../modules/native/content/public/query-presets.js'
 
 /** Generate a type-only module from the same public schema used by Query Playground. */
 export function generateContentTypes(schema: CompiledSchema, options: { readonly cursorAvailable: boolean }): string {

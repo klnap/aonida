@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef, CSSProperties } from 'react'
-import { parsePublicMediaUrl } from '../content/media-delivery.js'
-import { mediaGeometry } from '../media/render.js'
-import type { MediaFraming } from '../media/framing.js'
+import { parsePublicMediaUrl } from '../../../modules/native/content/public/media-delivery.js'
+import { mediaGeometry } from '../../../modules/native/media/render.js'
+import type { MediaFraming } from '../../../modules/native/media/framing.js'
 
 /** Fields may be absent when they were not selected through the Content API. */
 export interface PublicMediaData {

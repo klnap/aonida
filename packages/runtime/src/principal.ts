@@ -1,4 +1,4 @@
-import type { MachineAccess } from './authorization.js'
+import type { MachineAccess } from '../../modules/native/iam/authorization.js'
 
 /**
  * The only identities the CMS domain sees. Authentication (Better Auth in the PostgreSQL integration) establishes

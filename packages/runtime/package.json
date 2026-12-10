@@ -7,96 +7,96 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/public.d.ts",
-      "import": "./dist/public.js"
+      "types": "./dist/runtime/src/public.d.ts",
+      "import": "./dist/runtime/src/public.js"
     },
     "./internal": {
-      "types": "./dist/internal-runtime.d.ts",
-      "import": "./dist/internal-runtime.js"
+      "types": "./dist/runtime/src/internal-runtime.d.ts",
+      "import": "./dist/runtime/src/internal-runtime.js"
     },
     "./database": {
-      "types": "./dist/database/index.d.ts",
-      "import": "./dist/database/index.js"
+      "types": "./dist/runtime/src/database/index.d.ts",
+      "import": "./dist/runtime/src/database/index.js"
     },
     "./postgres": {
-      "types": "./dist/postgres/index.d.ts",
-      "import": "./dist/postgres/index.js"
+      "types": "./dist/runtime/src/postgres/index.d.ts",
+      "import": "./dist/runtime/src/postgres/index.js"
     },
     "./errors": {
-      "types": "./dist/errors.d.ts",
-      "import": "./dist/errors.js"
+      "types": "./dist/runtime/src/errors.d.ts",
+      "import": "./dist/runtime/src/errors.js"
     },
     "./notifications": {
-      "types": "./dist/notifications/index.d.ts",
-      "import": "./dist/notifications/index.js"
+      "types": "./dist/modules/native/notifications/index.d.ts",
+      "import": "./dist/modules/native/notifications/index.js"
     },
     "./dashboard-contract": {
-      "types": "./dist/dashboard-contract/index.d.ts",
-      "import": "./dist/dashboard-contract/index.js"
+      "types": "./dist/runtime/src/dashboard-contract/index.d.ts",
+      "import": "./dist/runtime/src/dashboard-contract/index.js"
     },
     "./rich-text": {
-      "types": "./dist/rich-text/index.d.ts",
-      "import": "./dist/rich-text/index.js"
+      "types": "./dist/modules/native/content/rich-text/index.d.ts",
+      "import": "./dist/modules/native/content/rich-text/index.js"
     },
     "./rich-text/react": {
-      "types": "./dist/rich-text/react.d.ts",
-      "import": "./dist/rich-text/react.js"
+      "types": "./dist/modules/native/content/rich-text/react.d.ts",
+      "import": "./dist/modules/native/content/rich-text/react.js"
     },
     "./rich-text/toc": {
-      "types": "./dist/rich-text/toc.d.ts",
-      "import": "./dist/rich-text/toc.js"
+      "types": "./dist/modules/native/content/rich-text/toc.d.ts",
+      "import": "./dist/modules/native/content/rich-text/toc.js"
     },
     "./media": {
-      "types": "./dist/media/index.d.ts",
-      "import": "./dist/media/index.js"
+      "types": "./dist/modules/native/media/index.d.ts",
+      "import": "./dist/modules/native/media/index.js"
     },
     "./media/upload-protocol": {
-      "types": "./dist/media/protocol/sanity-upload.d.ts",
-      "import": "./dist/media/protocol/sanity-upload.js"
+      "types": "./dist/modules/native/media/protocol/sanity-upload.d.ts",
+      "import": "./dist/modules/native/media/protocol/sanity-upload.js"
     },
     "./media/react": {
-      "types": "./dist/media/react.d.ts",
-      "import": "./dist/media/react.js"
+      "types": "./dist/modules/native/media/react.d.ts",
+      "import": "./dist/modules/native/media/react.js"
     },
     "./media/av-processing": {
-      "types": "./dist/media/av-processing.d.ts",
-      "import": "./dist/media/av-processing.js"
+      "types": "./dist/modules/native/media/av-processing.d.ts",
+      "import": "./dist/modules/native/media/av-processing.js"
     },
     "./sdk": {
-      "types": "./dist/sdk/index.d.ts",
-      "import": "./dist/sdk/index.js"
+      "types": "./dist/runtime/src/sdk/index.d.ts",
+      "import": "./dist/runtime/src/sdk/index.js"
     },
     "./sdk/typegen": {
-      "types": "./dist/sdk/typegen.d.ts",
-      "import": "./dist/sdk/typegen.js"
+      "types": "./dist/runtime/src/sdk/typegen.d.ts",
+      "import": "./dist/runtime/src/sdk/typegen.js"
     },
     "./storage": {
-      "types": "./dist/storage/index.d.ts",
-      "import": "./dist/storage/index.js"
+      "types": "./dist/runtime/src/storage/index.d.ts",
+      "import": "./dist/runtime/src/storage/index.js"
     },
     "./ui": {
-      "types": "./dist/ui/index.d.ts",
-      "import": "./dist/ui/index.js"
+      "types": "./dist/runtime/src/ui/index.d.ts",
+      "import": "./dist/runtime/src/ui/index.js"
     },
     "./ui/table": {
-      "types": "./dist/ui/table.d.ts",
-      "import": "./dist/ui/table.js"
+      "types": "./dist/runtime/src/ui/table.d.ts",
+      "import": "./dist/runtime/src/ui/table.js"
     },
     "./ui/react": {
-      "types": "./dist/ui/react.d.ts",
-      "import": "./dist/ui/react.js"
+      "types": "./dist/runtime/src/ui/react.d.ts",
+      "import": "./dist/runtime/src/ui/react.js"
     },
     "./management-contracts": {
-      "types": "./dist/management-contracts.d.ts",
-      "import": "./dist/management-contracts.js"
+      "types": "./dist/runtime/src/management-contracts.d.ts",
+      "import": "./dist/runtime/src/management-contracts.js"
     },
     "./browser": {
-      "types": "./dist/browser.d.ts",
-      "import": "./dist/browser.js"
+      "types": "./dist/runtime/src/browser.d.ts",
+      "import": "./dist/runtime/src/browser.js"
     },
     "./media/image-processing": {
-      "types": "./dist/media/image-processing.d.ts",
-      "import": "./dist/media/image-processing.js"
+      "types": "./dist/modules/native/media/image-processing.d.ts",
+      "import": "./dist/modules/native/media/image-processing.js"
     }
   },
   "peerDependencies": {
@@ -145,7 +145,7 @@
     "typeid-js": "^1.2.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/postgres/framework-schema.sql dist/postgres/framework-schema.sql",
+    "build": "rm -rf dist && tsc -p tsconfig.json && cp src/postgres/framework-schema.sql dist/runtime/src/postgres/framework-schema.sql",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test src",
     "test:postgres": "bun test --timeout=30000 --max-concurrency=1 postgres-test"
