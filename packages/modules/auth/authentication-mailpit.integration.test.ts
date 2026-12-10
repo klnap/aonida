@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { SQL } from 'bun'
 import { createEmailService } from '@aonida/runtime'
+import { createAuthenticationEmailService } from './email.js'
 import { createAuthentication } from './authentication.js'
 import { migrate } from '../../runtime/src/postgres/migrations.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -20,7 +21,7 @@ describe('Better Auth delivery against Mailpit', () => {
         await migrate({ url, folder: migrations.folder })
         const auth = createAuthentication({
           databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: false, logger: () => {},
-          email: createEmailService(smtpAdapter({ host: smtpHost, port: smtpPort, requireTLS: false, from: 'aonida@example.test' })),
+          email: createAuthenticationEmailService(createEmailService(smtpAdapter({ host: smtpHost, port: smtpPort, requireTLS: false, from: 'aonida@example.test' }))),
           emailOtp: true,
         })
         const email = `mailpit-${crypto.randomUUID()}@example.test`

@@ -2,6 +2,8 @@
 
 Create a managed application from the consumer configuration. Application owns initialization and the resources it creates; call `close()` during orderly shutdown.
 
+Configure provider-neutral email delivery on the top-level `email` option. Authentication-specific branding, translations, locale resolution, and template overrides belong under `authentication.email`; the authentication module renders those messages before sending them through the shared delivery adapter. Password recovery stays disabled when the adapter does not deliver, and email OTP remains opt-in.
+
 ```ts
 import { createApplication } from 'aonida'
 

@@ -9,14 +9,16 @@ import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
 import { isPermission, permissions as knownPermissions } from '@aonida/runtime'
 import { createLayoutPreferences } from './layout-preferences.js'
-import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
+import type { AuthenticationEmailService } from './email.js'
+import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
 
 /**
  * Supported Better Auth integration (`@aonida/modules/auth`). Better Auth owns passwords, sessions,
  * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
  * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
- * host and the shared native Email Service. Nothing here is imported by the Core, the public Content API or browser bundles.
+ * host and this module's transactional email service, which delegates delivery to Runtime. Nothing here is imported
+ * by Core, the public Content API or browser bundles.
  *
  * Persistence: Better Auth's `pg` pool is separate from the CMS adapter's postgres-js client, because Better
  * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
@@ -35,8 +37,8 @@ export interface AuthenticationOptions {
   /** Path where the Dashboard is served, used to build password-reset links. */
   readonly dashboardPath?: string
   readonly sessionDays?: number
-  /** Shared native Email Service. Password recovery is disabled when the configured adapter does not deliver. */
-  readonly email?: EmailService
+  /** Authentication-owned message service. Password recovery is disabled when its delivery adapter does not deliver. */
+  readonly email?: AuthenticationEmailService
   /** Defaults to enabled when email delivery is configured, matching the Access Suite recovery default. */
   readonly passwordRecovery?: boolean
   /** Optional email-code sign-in, disabled by default as in Access Suite. */

@@ -53,17 +53,6 @@ export interface EmailAdapter {
 export interface EmailConfig {
   readonly adapter?: EmailAdapter
   readonly from?: EmailAddress | string
-  readonly brandName?: string
-  readonly logoUrl?: string
-  readonly defaultLocale?: string
-  readonly resolveLocale?: (input: { readonly to: string; readonly kind: TransactionalEmailKind }) => string | Promise<string>
-  readonly translations?: Readonly<Record<string, Partial<Record<TransactionalEmailKind, Partial<TransactionalEmailCopy>>>>>
-  readonly templates?: Partial<{
-    invitation: (input: TransactionalEmailTemplateInput<'invitation'>) => ReactElement
-    'email-otp': (input: TransactionalEmailTemplateInput<'email-otp'>) => ReactElement
-    'password-recovery': (input: TransactionalEmailTemplateInput<'password-recovery'>) => ReactElement
-    'set-password': (input: TransactionalEmailTemplateInput<'set-password'>) => ReactElement
-  }>
 }
 
 export interface EmailService {
@@ -71,33 +60,6 @@ export interface EmailService {
   /** False means the adapter is a non-delivering development sink. */
   readonly deliveryAvailable: boolean
   send(message: EmailInput): Promise<EmailAdapterResult>
-  sendTemplate(input: TransactionalEmailInput): Promise<EmailAdapterResult>
-}
-
-export type TransactionalEmailKind = 'invitation' | 'email-otp' | 'password-recovery' | 'set-password'
-export interface TransactionalEmailDataByKind {
-  invitation: { readonly url: string; readonly expiresAt?: string; readonly name?: string }
-  'email-otp': { readonly otp: string; readonly expiresInMinutes: number }
-  'password-recovery': { readonly url: string; readonly expiresAt?: string; readonly name?: string }
-  'set-password': { readonly url: string; readonly expiresAt?: string; readonly name?: string }
-}
-export type TransactionalEmailInput = {
-  [K in TransactionalEmailKind]: { readonly kind: K; readonly to: string; readonly data: TransactionalEmailDataByKind[K] }
-}[TransactionalEmailKind]
-export interface TransactionalEmailCopy {
-  readonly subject: string
-  readonly preview: string
-  readonly title: string
-  readonly body: string
-  readonly action: string
-  readonly expires: string
-  readonly footer: string
-}
-export type TransactionalEmailTemplateInput<K extends TransactionalEmailKind = TransactionalEmailKind> = Extract<TransactionalEmailInput, { readonly kind: K }> & {
-  readonly locale: string
-  readonly appName: string
-  readonly logoUrl?: string
-  readonly copy: TransactionalEmailCopy
 }
 
 export function createEmailService(config: EmailConfig | EmailAdapter | undefined, logger?: Logger): EmailService {
@@ -122,7 +84,7 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     let rendered: EmailMessage = message
     if (react !== undefined) {
       try {
-        const { renderReactEmail } = await import('./email-templates.js')
+        const { renderReactEmail } = await import('./email-render.js')
         rendered = { ...message, ...(await renderReactEmail(react)) }
       } catch {
         logger?.({ level: 'error', component: 'email', event: 'render.failed', code: 'EMAIL_RENDER_FAILED' })
@@ -135,15 +97,6 @@ export function createEmailService(config: EmailConfig | EmailAdapter | undefine
     adapterName: adapter.name,
     deliveryAvailable: adapter.delivers,
     send,
-    async sendTemplate(input) {
-      const { renderTransactionalEmail } = await import('./email-templates.js')
-      const { react, subject, to } = await renderTransactionalEmail(resolved, input)
-      try { return await send({ to, subject, react }) }
-      catch (error) {
-        if (error instanceof Error && error.message === 'Email rendering failed.') throw error
-        throw error
-      }
-    },
   }
 }
 

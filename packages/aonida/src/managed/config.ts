@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { Config, Permission } from '@aonida/runtime'
+import type { AuthenticationEmailConfig } from '@aonida/modules/auth/email'
 import type { PostgresOptions } from '@aonida/runtime/postgres'
 
 export type OutboxDelivery = NonNullable<PostgresOptions['outbox']>
@@ -29,6 +30,8 @@ export interface ApplicationConfig extends Omit<Config, 'database' | 'dashboard'
     readonly baseURL?: string
     readonly trustedOrigins?: readonly string[]
     readonly secret?: string
+    /** Authentication-owned branding, translations, locale resolution, and template overrides. */
+    readonly email?: AuthenticationEmailConfig
     /** Defaults to enabled when a delivering email adapter is configured. */
     readonly passwordRecovery?: boolean
     /** Optional Better Auth email-code sign-in; disabled by default. */

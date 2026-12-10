@@ -10,6 +10,10 @@
       "types": "./dist/auth/authentication.d.ts",
       "import": "./dist/auth/authentication.js"
     },
+    "./auth/email": {
+      "types": "./dist/auth/email.d.ts",
+      "import": "./dist/auth/email.js"
+    },
     "./import-export": {
       "types": "./dist/import-export/module.d.ts",
       "import": "./dist/import-export/module.js"
@@ -24,9 +28,14 @@
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "react-email": "6.11.19",
     "pg": "8.23.1",
     "better-auth": "1.7.29",
     "openjsxl": "1.1.0"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",

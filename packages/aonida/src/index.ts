@@ -5,5 +5,6 @@ export { contentTransferModule, executeContentImport, exportContentTransfer, par
 export { redirectsModule } from '@aonida/modules/redirects'
 export { defineConfig } from './managed/config.js'
 export type { ApplicationConfig, OutboxDelivery } from './managed/config.js'
+export type { AuthenticationEmailConfig, AuthenticationEmailCopy, AuthenticationEmailDataByKind, AuthenticationEmailInput, AuthenticationEmailKind, AuthenticationEmailTemplateInput } from '@aonida/modules/auth/email'
 export { createApplication } from './managed/application-instance.js'
 export type { Application, Context, Operation } from './managed/application-instance.js'

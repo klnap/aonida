@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
 import { readFile } from 'node:fs/promises'
 import { consoleEmailAdapter, createEmailService } from '@aonida/runtime'
 import type { LogEntry } from '@aonida/runtime'
 import { createAuthentication } from './authentication.js'
+import { createAuthenticationEmailService } from './email.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${path}`, {
@@ -10,11 +12,48 @@ const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${p
 })
 
 describe('Better Auth Email Service integration', () => {
+  test('authentication owns safe transactional email rendering, translations, and overrides', async () => {
+    let captured: import('@aonida/runtime').EmailMessage | undefined
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
+    })
+    const email = createAuthenticationEmailService(delivery, {
+      brandName: 'Example <CMS>', logoUrl: 'https://example.test/logo.png', defaultLocale: 'pl',
+      translations: { pl: { 'password-recovery': { title: 'Zresetuj hasło', action: 'Resetuj' } } },
+    })
+    await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: 'https://example.test/reset?token=secret', expiresAt: '2026-12-15T12:00:00.000Z' } })
+    expect(captured?.subject).toBe('Reset your password')
+    expect(captured?.text).toContain('ZRESETUJ HASŁO')
+    expect(captured?.html).toContain('Example &lt;CMS&gt;')
+    expect(captured?.html).toContain('lang="pl"')
+    expect(captured?.html).toContain('alt="Example &lt;CMS&gt;"')
+
+    const overridden = createAuthenticationEmailService(delivery, {
+      templates: { invitation: ({ locale, data }) => createElement('main', null, `Custom ${locale}: ${data.url}`) },
+    })
+    await overridden.sendTemplate({ kind: 'invitation', to: 'user@example.test', data: { url: 'https://example.test/invite' } })
+    expect(captured?.subject).toBe('You are invited to aonida.')
+    expect(captured?.html).toContain('<main>Custom en: https://example.test/invite</main>')
+    expect(captured?.text).toContain('Custom en: https://example.test/invite')
+  })
+
+  test('console adapter never logs transactional secrets or message bodies', async () => {
+    const entries: LogEntry[] = []
+    const delivery = createEmailService({ adapter: consoleEmailAdapter(entry => entries.push(entry)), from: 'cms@example.test' })
+    const email = createAuthenticationEmailService(delivery)
+    const result = await email.sendTemplate({ kind: 'email-otp', to: 'user@example.test', data: { otp: '739164', expiresInMinutes: 5 } })
+    expect(result.accepted).toBe(false)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ event: 'delivery.skipped', to: 'user@example.test', subject: 'Your sign-in code' })
+    expect(JSON.stringify(entries)).not.toContain('739164')
+  })
+
   test('console delivery keeps password recovery and OTP routes disabled', async () => {
     const auth = createAuthentication({
       databaseUrl: 'postgres://aonida:aonida@127.0.0.1:1/aonida', baseURL: 'http://127.0.0.1:4178',
       trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {},
-      email: createEmailService(consoleEmailAdapter()),
+      email: createAuthenticationEmailService(createEmailService(consoleEmailAdapter())),
     })
     try {
       expect(auth.recoveryEnabled).toBe(false)
@@ -25,7 +64,7 @@ describe('Better Auth Email Service integration', () => {
   })
 
   test('explicit recovery disablement keeps recovery routes unavailable with a real adapter', async () => {
-    const email = createEmailService({ adapter: { name: 'fixture', delivers: true, async send() { return { accepted: true } } } })
+    const email = createAuthenticationEmailService(createEmailService({ adapter: { name: 'fixture', delivers: true, async send() { return { accepted: true } } } }))
     const auth = createAuthentication({
       databaseUrl: 'postgres://aonida:aonida@127.0.0.1:1/aonida', baseURL: 'http://127.0.0.1:4178',
       trustedOrigins: ['http://127.0.0.1:4178'], production: false, logger: () => {}, email,
@@ -51,7 +90,7 @@ describe('Better Auth Email Service integration', () => {
         updated_at timestamptz NOT NULL DEFAULT now()
       )`)
       const events: LogEntry[] = []
-      const email = createEmailService({ adapter: { name: 'failing-provider', delivers: true, async send() { throw new Error('provider credential must stay private') } } })
+      const email = createAuthenticationEmailService(createEmailService({ adapter: { name: 'failing-provider', delivers: true, async send() { throw new Error('provider credential must stay private') } } }))
       const auth = createAuthentication({
         databaseUrl: url, baseURL: 'http://127.0.0.1:4178', trustedOrigins: ['http://127.0.0.1:4178'],
         production: false, logger: entry => events.push(entry), email, emailOtp: true,

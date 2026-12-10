@@ -1,6 +1,7 @@
 import { OperationError, jsonLogger } from '@aonida/runtime'
 import type { Runtime } from '@aonida/runtime'
 import { createAuthentication } from '@aonida/modules/auth'
+import { createAuthenticationEmailService } from '@aonida/modules/auth/email'
 import type { Authentication } from '@aonida/modules/auth'
 import type { ApplicationConfig } from './config.js'
 import { createApplicationRuntime } from './runtime.js'
@@ -48,7 +49,7 @@ export async function createManagedResources(
       secret: config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET,
       production,
       logger,
-      email: runtime.email,
+      email: createAuthenticationEmailService(runtime.email, config.authentication?.email),
       ...(config.remoteMcp ? { remote: config.remoteMcp } : {}),
     })
     const [ready, authStatus, migration] = await Promise.all([
