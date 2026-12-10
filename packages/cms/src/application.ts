@@ -47,6 +47,7 @@ export async function startApplication(config: ApplicationConfig, options: Appli
     resources = await createManagedResources({
       ...config,
       logger,
+      authentication: { ...authConfig, baseURL: origin.origin },
       ...(publicMediaUrl ? { contentAPI: { ...config.contentAPI, publicMediaUrl, publicMediaCollections: ['assets'] } } : {}),
     }, { root: options.root, production: options.production })
     const cms = resources.runtime
