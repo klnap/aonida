@@ -63,4 +63,6 @@ The Next.js example (`apps/web`) shows how a site consumes published content and
 
 ## More detail
 
-The repository README documents the Management API, configuration, translation and the MCP server. The machine-readable contract is `docs/management-openapi.json` (also served at `/api/admin/management/v1/openapi.json`).
+For framework setup, configuration, CLI or MCP behavior, first consult the documentation shipped with the installed version: `node_modules/@aonida/cms/dist/docs/index.md`. Follow its links to installation, Application, authorization, migrations, Dashboard and interface contracts; do not infer support from repository-only or newer-version documentation. The machine-readable Management API contract is available at `/api/admin/management/v1/openapi.json`.
+
+The repository's `docs/aonida/` is the canonical source for those bundled pages. The consumer-facing README covers installation and the high-level product; use the version-matched pages for exact command and configuration behavior.
