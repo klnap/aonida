@@ -7,7 +7,7 @@ import { localStorage } from '../../packages/providers/storage/local/src/index.j
 import { createRuntime } from '../../packages/runtime/src/internal-runtime.js'
 import type { Config, JobExecution } from '../../packages/runtime/src/index.js'
 import { createAdminAPI } from '../../packages/api/src/admin-api.js'
-import type { AdminAuthentication } from '../../packages/database-postgres/src/authentication.js'
+import type { AdminAuthentication } from '../../packages/database-postgr../../modules/auth/authentication.js'
 import { postgres } from '../../packages/database-postgres/src/index.js'
 import { migrate } from '../../packages/database-postgres/src/migrations.js'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'

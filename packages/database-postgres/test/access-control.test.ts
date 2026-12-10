@@ -4,7 +4,7 @@ import { contentTransferModule } from '@aonida/modules/import-export'
 import { postgres } from '../src/index.js'
 import { migrate } from '../src/migrations.js'
 import { postgresAccessControl } from '../src/access-control.js'
-import { createAuthentication } from '../src/authentication.js'
+import { createAuthentication } from '../../modules/auth/authentication.js'
 import { createOrm, databaseOf } from '../src/orm/index.js'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 

@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { createRemoteMcpEndpoint } from '@aonida/mcp'
 import type { Runtime } from '@aonida/runtime'
-import type { RemoteMcp } from '@aonida/database-postgres/authentication'
+import type { RemoteMcp } from '@aonida/modules/auth'
 import { request as managementRequest } from '@aonida/mcp/management-client'
 import { trustInternalRequest } from './admin-api.js'
 

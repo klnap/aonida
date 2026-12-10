@@ -9,10 +9,6 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./authentication": {
-      "types": "./dist/authentication.d.ts",
-      "import": "./dist/authentication.js"
     }
   },
   "scripts": {
@@ -31,31 +27,7 @@
   "devDependencies": {
     "@aonida/jobs-bullmq": "workspace:*",
     "@aonida/modules": "workspace:*",
-    "@better-auth/api-key": "1.7.29",
-    "@better-auth/mcp": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29",
     "@types/pg": "8.23.1",
-    "better-auth": "1.7.29",
     "cron-parser": "5.10.7"
-  },
-  "peerDependencies": {
-    "better-auth": "1.7.29",
-    "@better-auth/api-key": "1.7.29",
-    "@better-auth/mcp": "1.7.29",
-    "@better-auth/oauth-provider": "1.7.29"
-  },
-  "peerDependenciesMeta": {
-    "better-auth": {
-      "optional": true
-    },
-    "@better-auth/api-key": {
-      "optional": true
-    },
-    "@better-auth/mcp": {
-      "optional": true
-    },
-    "@better-auth/oauth-provider": {
-      "optional": true
-    }
   }
 }

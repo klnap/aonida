@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { consoleEmailAdapter, createEmailService } from '@aonida/runtime'
 import type { LogEntry } from '@aonida/runtime'
-import { createAuthentication } from '../src/authentication.js'
+import { createAuthentication } from './authentication.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
 
 const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${path}`, {

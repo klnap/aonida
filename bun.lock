@@ -65,6 +65,7 @@
       "dependencies": {
         "@aonida/database-postgres": "workspace:*",
         "@aonida/mcp": "workspace:*",
+        "@aonida/modules": "workspace:*",
         "@aonida/runtime": "workspace:*",
         "hono": "4.13.23",
       },
@@ -199,25 +200,9 @@
       "devDependencies": {
         "@aonida/jobs-bullmq": "workspace:*",
         "@aonida/modules": "workspace:*",
-        "@better-auth/api-key": "1.7.29",
-        "@better-auth/mcp": "1.7.29",
-        "@better-auth/oauth-provider": "1.7.29",
         "@types/pg": "8.23.1",
-        "better-auth": "1.7.29",
         "cron-parser": "5.10.7",
       },
-      "peerDependencies": {
-        "@better-auth/api-key": "1.7.29",
-        "@better-auth/mcp": "1.7.29",
-        "@better-auth/oauth-provider": "1.7.29",
-        "better-auth": "1.7.29",
-      },
-      "optionalPeers": [
-        "@better-auth/api-key",
-        "@better-auth/mcp",
-        "@better-auth/oauth-provider",
-        "better-auth",
-      ],
     },
     "packages/mcp": {
       "name": "@aonida/mcp",
@@ -238,6 +223,11 @@
         "@better-auth/mcp": "1.7.29",
         "@better-auth/oauth-provider": "1.7.29",
         "better-auth": "1.7.29",
+        "pg": "8.23.1",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "@types/pg": "8.23.1",
       },
       "peerDependencies": {
         "react-email": "6.11.19",

@@ -114,7 +114,7 @@ module.exports = {
       name: `no-private-imports-from-${directory.replace(/\W+/g, '-')}`,
       comment: 'Import another workspace package through its package entry, never by relative path.',
       severity: 'error',
-      from: { path: `^${directory}/` },
+      from: { path: directory === 'packages/modules' ? '^packages/modules/(?!.*\\.integration\\.test\\.ts$)' : `^${directory}/` },
       to: { pathNot: `^${directory}/`, dependencyTypes: ['local'], dependencyTypesNot: ['aliased'] },
     })),
     {

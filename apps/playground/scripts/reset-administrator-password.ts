@@ -1,5 +1,5 @@
 import { jsonLogger } from '@aonida/cms'
-import { createAuthentication } from '@aonida/database-postgres/authentication'
+import { createAuthentication } from '@aonida/modules/auth'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 
 // Trusted-operator recovery for a lost administrator password when no recovery email is configured.

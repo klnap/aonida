@@ -2,7 +2,7 @@ import { CONTENT_LOCALIZATION_PATH, CONTENT_QUERY_PATH, CONTENT_REDIRECT_PATH, c
 import type { Runtime } from '@aonida/runtime'
 import { ContentError } from '@aonida/runtime'
 import type { CompiledField, ContentDraftGrant, PublishableFieldGrant, PublishableModelGrant } from '@aonida/runtime'
-import type { AdminAuthentication } from '@aonida/database-postgres/authentication'
+import type { AdminAuthentication } from '@aonida/modules/auth'
 import { Hono } from 'hono'
 
 export function createContentHTTPAPI(runtime: Runtime, authentication: Pick<AdminAuthentication, 'principal'>, anonymous = true): Hono {

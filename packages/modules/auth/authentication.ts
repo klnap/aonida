@@ -12,7 +12,7 @@ import { createLayoutPreferences } from './layout-preferences.js'
 import type { DelegatedPrincipal, EmailService, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
 
 /**
- * Supported Better Auth integration (`@aonida/database-postgres/authentication`). Better Auth owns passwords, sessions,
+ * Supported Better Auth integration (`@aonida/modules/auth`). Better Auth owns passwords, sessions,
  * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
  * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
