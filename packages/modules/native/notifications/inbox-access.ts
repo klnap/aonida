@@ -3,24 +3,23 @@ import { isDocumentId } from '../../../runtime/src/identity.js'
 import type { CompiledModel } from '../../../runtime/src/schema.js'
 import type { HumanPrincipal } from '../../../runtime/src/principal.js'
 import type { DatabaseTransaction, ProjectLocalizationState } from '../../../runtime/src/database/types.js'
-import { authorizeHumanPermissions } from '../iam/authorization.js'
+import { canReadEditorialDocument } from '../iam/authorization.js'
 import { effectiveModelLocales } from '../localization/localization.js'
 import type { LocalAPI, LocalTransactionAPI, OperationContext } from '../content/types.js'
 import { canReadCommentAnchor, documentAnchor } from './comments/discussion.js'
 import type { CommentAccess } from './comments/discussion.js'
 import { commentAnchorKey } from './comments/types.js'
-import type { NotificationResource } from './types.js'
+import type { NotificationAPI } from './registry.js'
+import type { NotificationPreference, NotificationQuery, NotificationResource } from './types.js'
+
+interface InboxScope {
+  readonly principal: HumanPrincipal
+  readonly context: OperationContext
+  readonly comments: CommentAccess | undefined
+}
 
 const resourceBatchSize = 100
 const commentId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-export function canReadNotificationModel(principal: HumanPrincipal, model: CompiledModel, stage: 'draft' | 'published'): boolean {
-  const modelName = model.id.toLowerCase()
-  return authorizeHumanPermissions(principal, [
-    'documents:read', `model.${modelName}:read`,
-    ...(stage === 'published' ? ['publication:publish', `model.${modelName}:publish`] : []),
-  ]).allowed
-}
 
 async function visibleNotificationResources(options: {
   readonly database: DatabaseTransaction
@@ -48,7 +47,7 @@ async function visibleNotificationResources(options: {
       const { stage } = resource
       const model = models.get(resource.model)
       if (!model || (stage !== 'draft' && stage !== 'published') || stage === 'published' && !model.publishing ||
-          !canReadNotificationModel(principal, model, stage)) return []
+          !canReadEditorialDocument(principal, model, stage)) return []
       if (resource.kind === 'document.comment' && (!comments || comments.actor.id !== principal.id ||
           !resource.threadId || !commentId.test(resource.threadId) || !resource.commentId || !commentId.test(resource.commentId))) return []
       const locale = resource.locale ?? project?.defaultLocale ?? undefined
@@ -92,10 +91,10 @@ async function visibleNotificationResources(options: {
 }
 
 /** Keep resource visibility and the Inbox operation on the same connection. */
-export function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
-  scope: { readonly principal: HumanPrincipal; readonly context: OperationContext; readonly comments: CommentAccess | undefined },
+function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
+  scope: InboxScope,
   models: readonly CompiledModel[], selection: { readonly ids?: readonly string[]; readonly unread?: boolean },
-  run: (store: NonNullable<DatabaseTransaction['notifications']>, resources: readonly NotificationResource[]) => Promise<T>,
+  run: (store: NonNullable<DatabaseTransaction['notifications']>, recipientId: string, resources: readonly NotificationResource[]) => Promise<T>,
 ): Promise<T> {
   const recipientId = scope.principal.id.replace(/^user:/, '')
   return api.transaction(async (documents, database) => {
@@ -104,6 +103,57 @@ export function withInboxAccess<T>(api: Pick<LocalAPI, 'transaction'>,
     const project = await database.localization?.read()
     const resources = await visibleNotificationResources({ ...selection, ...scope, database, api: documents, recipientId,
       models: new Map(models.map(model => [model.id, model])), project })
-    return run(store, resources)
+    return run(store, recipientId, resources)
   })
+}
+
+export function createInboxOperations(api: Pick<LocalAPI, 'transaction'>, models: readonly CompiledModel[],
+  registry: Pick<NotificationAPI, 'categories' | 'types'>) {
+  function preferencesFor(recipient: string, store: NonNullable<DatabaseTransaction['notifications']>) {
+    return store.preferences(recipient).then(items => {
+      const saved = new Map(items.map(item => [`${item.category}:${item.channel}`, item.enabled]))
+      return registry.categories.flatMap(category => {
+        const types = registry.types.filter(item => item.category === category)
+        const channels = [...new Set(types.flatMap(item => item.channels))]
+        return channels.map(channel => ({ category, channel, enabled: saved.get(`${category}:${channel}`) ?? channel === 'inApp' }))
+      })
+    })
+  }
+  function preferenceStore<T>(principal: HumanPrincipal,
+    operation: (recipient: string, store: NonNullable<DatabaseTransaction['notifications']>) => Promise<T>) {
+    return api.transaction((_documents, database) => {
+      if (!database.notifications) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Notifications are not supported by this database adapter.')
+      return operation(principal.id.replace(/^user:/, ''), database.notifications)
+    })
+  }
+  return {
+    list(scope: InboxScope, input: Omit<NotificationQuery, 'recipientId' | 'visibleResources'>) {
+      return withInboxAccess(api, scope, models, { ...(input.id ? { ids: [input.id] } : {}), ...(input.unread ? { unread: true } : {}) },
+        (store, recipientId, visibleResources) => store.list({ ...input, recipientId, visibleResources }))
+    },
+    markAllRead(scope: InboxScope) {
+      return withInboxAccess(api, scope, models, { unread: true },
+        (store, recipientId, visibleResources) => store.markAllRead(recipientId, visibleResources))
+    },
+    setRead(scope: InboxScope, ids: readonly string[], read: boolean) {
+      return withInboxAccess(api, scope, models, { ids },
+        (store, recipientId, visibleResources) => store.setRead({ ids, read, recipientId, visibleResources }))
+    },
+    preferences(principal: HumanPrincipal) {
+      return preferenceStore(principal, preferencesFor)
+    },
+    savePreferences(principal: HumanPrincipal, preferences: readonly NotificationPreference[]) {
+      const keys = new Set<string>()
+      for (const { category, channel, enabled } of preferences) {
+        const types = registry.types.filter(item => item.category === category && item.channels.includes(channel))
+        if (!types.length || !enabled && types.some(item => item.optional === false)) {
+          throw new OperationError('INVALID_OPERATION', 'This notification preference is not available.')
+        }
+        const key = `${category}:${channel}`
+        if (keys.has(key)) throw new OperationError('INVALID_OPERATION', 'Notification preferences contain duplicates.')
+        keys.add(key)
+      }
+      return preferenceStore(principal, (recipient, store) => store.savePreferences(recipient, preferences))
+    },
+  }
 }

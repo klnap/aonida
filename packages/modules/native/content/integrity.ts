@@ -173,3 +173,18 @@ export async function referenceIssues(db: DatabaseOperations, schema: CompiledSc
   }
   return issues
 }
+
+/** Include the undo receipt from the same transaction that moved the document to Trash. */
+export function trashWithReceipt(api: Pick<import('./types.js').LocalAPI, 'transaction'>, input: import('./types.js').FindByIdInput) {
+  return api.transaction(async tx => {
+    const deleted = await tx.delete(input)
+    if (!deleted) return { deleted }
+    const { entries } = await tx.listTrash({ model: input.model, query: input.id, page: 1,
+      ...(input.context ? { context: input.context } : {}) })
+    const entry = entries.find(candidate => candidate.id === input.id)
+    return entry
+      ? { deleted, trashReceipt: { model: entry.model, id: entry.id, trashedAt: entry.trashedAt,
+          ...(entry.version === undefined ? {} : { version: entry.version }) } }
+      : { deleted }
+  })
+}

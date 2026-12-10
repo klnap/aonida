@@ -1117,6 +1117,15 @@ export function createLocalAPI(schema: CompiledSchema, modules: readonly Module[
       if (!connection) throw new OperationError('INVALID_OPERATION', 'Participating work requires an active transaction handle.')
       return Promise.resolve().then(operation)
     },
+    async hasRecordAccess(input) {
+      try {
+        await assertRecordAccess(input, connection)
+        return true
+      } catch (error) {
+        if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
+        throw error
+      }
+    },
     assertRecordAccess: input => assertRecordAccess(input, connection),
     previewImpact: input => previewImpact(input, connection),
     inspectDependencies: input => inspectDependencies(input, connection),

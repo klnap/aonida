@@ -1,3 +1,4 @@
+import type { CompiledModel } from '../../../runtime/src/schema.js'
 import type { HumanPrincipal, TrustedPrincipal } from '../../../runtime/src/principal.js'
 
 /**
@@ -150,4 +151,12 @@ export function authorizeHumanPermissions(principal: HumanPrincipal, required: r
   const granted = new Set(principal.permissions)
   const allowed = any ? required.some(permission => granted.has(permission)) : required.every(permission => granted.has(permission))
   return allowed ? { allowed: true } : deny('The user lacks one or more required permissions.')
+}
+
+export function canReadEditorialDocument(principal: HumanPrincipal, model: CompiledModel, stage: 'draft' | 'published'): boolean {
+  const modelName = model.id.toLowerCase()
+  return authorizeHumanPermissions(principal, [
+    'documents:read', `model.${modelName}:read`,
+    ...(stage === 'published' ? ['publication:publish', `model.${modelName}:publish`] : []),
+  ]).allowed
 }

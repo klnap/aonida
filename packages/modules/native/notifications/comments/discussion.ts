@@ -3,7 +3,8 @@ import { resolveDashboardText } from '../../../../runtime/src/i18n.js'
 import type { CompiledField, CompiledModel, CompiledSchema } from '../../../../runtime/src/schema.js'
 import type { HumanPrincipal } from '../../../../runtime/src/principal.js'
 import type { DatabaseAdapter, DatabaseTransaction, DocumentReference } from '../../../../runtime/src/database/types.js'
-import { authorizeHumanPermissions } from '../../iam/authorization.js'
+import { authorizeHumanPermissions, canReadEditorialDocument } from '../../iam/authorization.js'
+import { permissionSegment } from '../../iam/field-access.js'
 import { fieldPermissionId } from '../../iam/permissions.js'
 import { effectiveModelLocales } from '../../localization/localization.js'
 import type { LocalAPI, OperationContext } from '../../content/types.js'
@@ -145,6 +146,14 @@ async function parseContent(value: unknown, people: () => Promise<readonly Comme
   return result
 }
 
+export function authorizeDiscussion(principal: HumanPrincipal, model: CompiledModel, stage: Subject['stage'], access: CommentAccess | undefined): CommentAccess | undefined {
+  if (!access || access.actor.id !== principal.id || !canReadEditorialDocument(principal, model, stage)) return
+  const canWrite = authorizeHumanPermissions(principal, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed
+  return { ...access, allows(subject, action, anchor) {
+    return (action === 'read' || canWrite) && canReadCommentAnchor(principal, model, anchor) && access.allows(subject, action, anchor)
+  } }
+}
+
 export function discussion(runtime: DiscussionServices, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams,
   operationContext: OperationContext, body?: Record<string, unknown>) {
   if (!access?.actor.id || !access.actor.name) return denied()
@@ -208,11 +217,7 @@ export function discussion(runtime: DiscussionServices, access: CommentAccess | 
       if (model.localization !== 'none' && (!key || !locales.includes(key))) return false
       let readable = readableByLocale.get(key)
       if (!readable) {
-        readable = api.assertRecordAccess({ ...subject, operation: 'read', ...(key ? { locale: key, allowMissingLocale: true } : {}), context: operationContext })
-          .then(() => true, error => {
-            if (error instanceof OperationError && error.code === 'RECORD_ACCESS_DENIED') return false
-            throw error
-          })
+        readable = api.hasRecordAccess({ ...subject, operation: 'read', ...(key ? { locale: key, allowMissingLocale: true } : {}), context: operationContext })
         readableByLocale.set(key, readable)
       }
       return readable

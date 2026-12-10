@@ -15,7 +15,7 @@ export interface Context {
   readonly user?: Readonly<{ id: string; name: string; email: string }>
   readonly principal: TrustedPrincipal
   readonly locale?: string
-  readonly documents: BoundService<Omit<LocalTransactionAPI, 'participate'>>
+  readonly documents: BoundService<Omit<LocalTransactionAPI, 'participate' | 'hasRecordAccess'>>
   readonly operations: {
     execute<Input, Output>(operation: Operation<Input, Output>, input: Input): Promise<Output>
   }
@@ -90,7 +90,7 @@ export async function createManagedApplication(config: ApplicationConfig, option
   }
 
   function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, principal: TrustedPrincipal, locale: string | undefined, isActive: () => boolean): Context {
-    const { participate, ...services } = transaction
+    const { participate, hasRecordAccess: _hasRecordAccess, ...services } = transaction
     const documents = Object.freeze(Object.fromEntries(Object.entries(services).map(([name, method]) => [
       name, (input: unknown) => {
         if (!isActive()) return Promise.reject(new OperationError('INVALID_OPERATION', 'This execution context is no longer active.'))

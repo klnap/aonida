@@ -2,8 +2,8 @@ import {
   allSecretFieldPermissions, canonicalLocale, containsReadableRelationship, createManagementPolicy, isRoleSupportedField,
   isRoleQueryablePath, permissionSegment, principalFieldPermissions, principalOperationContext, projectRoleDocument,
   roleCanReadRelationshipTargets, roleReadableFields, roleReadPermission, whereFieldNames,
-  canReadCommentAnchor, canReadNotificationModel, changePresetLibrary, collectionChanges, discussion,
-  listEditorialCalendar, PresetError, swapAdjacentDraftRanks, withInboxAccess,
+  authorizeDiscussion, changePresetLibrary, collectionChanges, createInboxOperations, discussion,
+  listEditorialCalendar, PresetError, swapAdjacentDraftRanks, trashWithReceipt,
 } from '@aonida/runtime/internal'
 import type { CommentAccess } from '@aonida/runtime/internal'
 export { isRoleQueryablePath, projectRoleDocument, secretFieldPermissions } from '@aonida/runtime/internal'
@@ -2419,46 +2419,33 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const stage = resolveStage(model, context.req.query('stage'))
       const principal = currentPrincipal()
       const compiled = runtime.schema.models.find(candidate => candidate.id === model.id)
-      const access = principal?.type === 'user' && compiled && canReadNotificationModel(principal, compiled, stage)
-        ? await options.comments?.(context.req.raw, principal) : undefined
-      if (!access || principal?.type !== 'user' || access.actor.id !== principal.id || !compiled) {
-        return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
-      }
+      const scoped = principal?.type === 'user' && compiled
+        ? authorizeDiscussion(principal, compiled, stage, await options.comments?.(context.req.raw, principal)) : undefined
+      if (!scoped) return errorResponse(context, 403, 'FORBIDDEN', 'You do not have access to these comments.')
       const body = context.req.method === 'POST' ? await readObjectBody(context.req.raw) : undefined
-      const scoped: CommentAccess = { ...access, allows(subject, action, anchor) {
-        if (!canReadCommentAnchor(principal, compiled, anchor)) return false
-        if (action === 'write' && !authorizeHumanPermissions(principal, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed) return false
-        return access.allows(subject, action, anchor)
-      } }
       return context.json(await discussion(runtime, scoped, { model: model.id, id: context.req.param('id'), stage },
         new URL(context.req.url).searchParams, dashboardContext, body))
     } catch (error) { return handleError(context, error) }
   })
 
-  const notificationRecipient = () => {
+  const inbox = createInboxOperations(runtime.api, runtime.schema.models, runtime.notifications)
+  const inboxPrincipal = () => {
     const principal = currentPrincipal()
-    return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id)
-      ? principal.id.slice('user:'.length) : undefined
+    return principal?.type === 'user' && /^user:[A-Za-z0-9_-]{1,128}$/.test(principal.id) ? principal : undefined
   }
-  const withNotificationAccess = async <T>(request: Request,
-    selection: { ids?: readonly string[]; unread?: boolean },
-    run: (store: NonNullable<import('@aonida/runtime/database').DatabaseTransaction['notifications']>, resources: readonly import('@aonida/runtime').NotificationResource[]) => Promise<T>) => {
-    const principal = currentPrincipal()
-    if (principal?.type !== 'user') throw new OperationError('INVALID_OPERATION', 'Notifications require a signed-in user.')
-    const commentAccess = await options.comments?.(request, principal)
-    return withInboxAccess(runtime.api, { principal, context: activeDashboardContext(runtime), comments: commentAccess },
-      runtime.schema.models, selection, run)
-  }
+  const inboxScope = async (principal: HumanPrincipal, request: Request) => ({
+    principal, context: activeDashboardContext(runtime), comments: await options.comments?.(request, principal),
+  })
   app.get('/api/admin/notifications/types', context => {
     context.header('Cache-Control', 'private, no-store')
-    if (!notificationRecipient()) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+    if (!inboxPrincipal()) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
     return context.json({ types: runtime.notifications.types, categories: runtime.notifications.categories })
   })
   app.get('/api/admin/notifications', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const recipientId = notificationRecipient()
-      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const principal = inboxPrincipal()
+      if (!principal) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
       const store = runtime.database?.documents.notifications
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
       const query = new URL(context.req.url).searchParams
@@ -2473,34 +2460,34 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const rawLimit = query.get('limit')
       const limit = rawLimit === null ? 20 : parseInteger(rawLimit, 50, 'limit')
       if (limit < 1) throw new OperationError('QUERY_VALIDATION_ERROR', 'Page size must be between 1 and 50.')
-      const page = await withNotificationAccess(context.req.raw, unreadValue === 'true' ? { unread: true } : {},
-        (store, visibleResources) => store.list({ recipientId, visibleResources, ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}), ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit }))
+      const page = await inbox.list(await inboxScope(principal, context.req.raw), {
+        ...(category ? { category } : {}), ...(type ? { type } : {}), ...(unreadValue === 'true' ? { unread: true } : {}),
+        ...(query.get('cursor') ? { cursor: query.get('cursor')! } : {}), limit,
+      })
       return context.json(page)
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/notifications/:id', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const recipientId = notificationRecipient()
-      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const principal = inboxPrincipal()
+      if (!principal) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
       const id = context.req.param('id')
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
-      const { items: [item] } = await withNotificationAccess(context.req.raw, { ids: [id] },
-        (store, visibleResources) => store.list({ recipientId, id, visibleResources, limit: 1 }))
+      const { items: [item] } = await inbox.list(await inboxScope(principal, context.req.raw), { id, limit: 1 })
       return item ? context.json({ item }) : errorResponse(context, 404, 'NOT_FOUND', 'Notification unavailable.')
     } catch (error) { return handleError(context, error) }
   })
   app.post('/api/admin/notifications/read-state', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const recipientId = notificationRecipient()
-      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
+      const principal = inboxPrincipal()
+      if (!principal) return errorResponse(context, 403, 'FORBIDDEN', 'Notifications are available to signed-in users only.')
       const store = runtime.database?.documents.notifications
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
       const body = await readObjectBody(context.req.raw)
       if (body.action === 'allRead' && Object.keys(body).length === 1) {
-        const changed = await withNotificationAccess(context.req.raw, { unread: true },
-          (store, visibleResources) => store.markAllRead(recipientId, visibleResources))
+        const changed = await inbox.markAllRead(await inboxScope(principal, context.req.raw))
         return context.json({ changed })
       }
       if ((body.action !== 'read' && body.action !== 'unread') || !Array.isArray(body.ids) || body.ids.length > 100 ||
@@ -2508,47 +2495,34 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
         throw new OperationError('INVALID_OPERATION', 'Invalid notification read-state update.')
       }
       const ids = [...new Set(body.ids as string[])]
-      const changed = await withNotificationAccess(context.req.raw, { ids },
-        (store, visibleResources) => store.setRead({ recipientId, visibleResources, ids, read: body.action === 'read' }))
+      const changed = await inbox.setRead(await inboxScope(principal, context.req.raw), ids, body.action === 'read')
       return context.json({ changed })
     } catch (error) { return handleError(context, error) }
   })
   app.get('/api/admin/notification-preferences', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const recipientId = notificationRecipient()
-      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
+      const principal = inboxPrincipal()
+      if (!principal) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
       const store = runtime.database?.documents.notifications
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
-      const saved = new Map((await store.preferences(recipientId)).map(item => [`${item.category}:${item.channel}`, item.enabled]))
-      const preferences = runtime.notifications.categories.flatMap(category => {
-        const types = runtime.notifications.types.filter(item => item.category === category)
-        const channels = [...new Set(types.flatMap(item => item.channels))]
-        return channels.map(channel => ({ category, channel, enabled: saved.get(`${category}:${channel}`) ?? channel === 'inApp' }))
-      })
-      return context.json({ preferences })
+      return context.json({ preferences: await inbox.preferences(principal) })
     } catch (error) { return handleError(context, error) }
   })
   app.put('/api/admin/notification-preferences', async context => {
     context.header('Cache-Control', 'private, no-store')
     try {
-      const recipientId = notificationRecipient()
-      if (!recipientId) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
+      const principal = inboxPrincipal()
+      if (!principal) return errorResponse(context, 403, 'FORBIDDEN', 'Notification preferences are available to signed-in users only.')
       const store = runtime.database?.documents.notifications
       if (!store) return errorResponse(context, 501, 'NOTIFICATIONS_UNAVAILABLE', 'Notifications are not supported by this database adapter.')
       const body = await readObjectBody(context.req.raw)
       if (!Array.isArray(body.preferences) || body.preferences.length > 100 || Object.keys(body).some(key => key !== 'preferences')) throw new OperationError('INVALID_OPERATION', 'Invalid notification preferences.')
       const preferences = body.preferences.map(value => {
         if (!isRecord(value) || typeof value.category !== 'string' || (value.channel !== 'inApp' && value.channel !== 'email') || typeof value.enabled !== 'boolean') throw new OperationError('INVALID_OPERATION', 'Invalid notification preference.')
-        const definitions = runtime.notifications.types.filter(item => item.category === value.category)
-        if (!definitions.length || !definitions.some(item => item.channels.includes(value.channel as 'inApp' | 'email')) ||
-            definitions.some(item => item.optional === false && item.channels.includes(value.channel as 'inApp' | 'email')) && !value.enabled) {
-          throw new OperationError('INVALID_OPERATION', 'This notification preference is not available.')
-        }
-        return { category: value.category, channel: value.channel as 'inApp' | 'email', enabled: value.enabled }
+        return { category: value.category, channel: value.channel, enabled: value.enabled } as const
       })
-      if (new Set(preferences.map(item => `${item.category}:${item.channel}`)).size !== preferences.length) throw new OperationError('INVALID_OPERATION', 'Notification preferences contain duplicates.')
-      await runtime.database!.transaction(async tx => { await tx.notifications!.savePreferences(recipientId, preferences) })
+      await inbox.savePreferences(principal, preferences)
       return context.json({ ok: true })
     } catch (error) { return handleError(context, error) }
   })
@@ -3442,15 +3416,7 @@ export function createAdminAPI(runtime: Runtime, options: { readonly origin?: st
       const impactToken = readImpactToken(body.impactToken)
       const input = { model: model.id, id: context.req.param('id'), context: dashboardContext, ...(impactToken ? { impactToken } : {}), ...(expectedVersion !== undefined ? { expectedVersion } : {}) }
       if (body.includeTrashReceipt === true && !model.upload && !model.singleton) {
-        return context.json(await runtime.api.transaction(async tx => {
-          const deleted = await tx.delete(input)
-          if (!deleted) return { deleted }
-          const { entries } = await tx.listTrash({ model: input.model, query: input.id, page: 1 })
-          const entry = entries.find(candidate => candidate.id === input.id)
-          return entry
-            ? { deleted, trashReceipt: { model: entry.model, id: entry.id, trashedAt: entry.trashedAt, ...(entry.version === undefined ? {} : { version: entry.version }) } }
-            : { deleted }
-        }))
+        return context.json(await trashWithReceipt(runtime.api, input))
       }
       const deleted = await runtime.api.delete(input)
       return context.json({ deleted })

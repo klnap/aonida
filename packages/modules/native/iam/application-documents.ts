@@ -11,7 +11,7 @@ import {
 import { canonicalLocale } from './management-policy.js'
 import { roleHasEveryFieldGrant } from './permissions.js'
 
-type DocumentMethod = keyof Omit<LocalTransactionAPI, 'participate'>
+type DocumentMethod = keyof Omit<LocalTransactionAPI, 'participate' | 'hasRecordAccess'>
 
 const operations: Partial<Record<DocumentMethod, string>> = {
   find: 'listDocuments',
