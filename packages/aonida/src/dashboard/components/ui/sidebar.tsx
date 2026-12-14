@@ -283,7 +283,8 @@ function SidebarTrigger({
   label,
   ...props
 }: React.ComponentProps<typeof IconButton> & { label: string }) {
-  const { toggleSidebar } = useSidebar()
+  const { toggleSidebar, isMobile, openMobile, open } = useSidebar()
+  const expanded = isMobile ? openMobile : open
 
   return (
     <IconButton type="button"
@@ -291,14 +292,15 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="small"
-      className={cn(className)}
+      aria-expanded={expanded}
+      className={cn("aria-expanded:not-hover:bg-ui-button-transparent", className)}
       onClick={(event) => {
         onClick?.(event)
         toggleSidebar()
       }}
       {...props}
     >
-      <Icon icon={icons.control.sidebar} />
+      <Icon icon={expanded ? icons.control.collapseSidebar : icons.control.expandSidebar} />
       <span className="sr-only">{label}</span>
     </IconButton>
   )

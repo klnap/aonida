@@ -31,7 +31,7 @@ function ShellFrame({ sidebar, rail, breadcrumbs, published, children }: PropsWi
   published: boolean
 }>) {
   const { t } = useTranslation('dashboard')
-  const { isMobile, openMobile, setOpenMobile, state } = useSidebar()
+  const { isMobile, openMobile, setOpenMobile } = useSidebar()
   const mainId = useId()
   const main = useRef<HTMLElement>(null)
   const mobileTrigger = useRef<HTMLButtonElement>(null)
@@ -76,8 +76,7 @@ function ShellFrame({ sidebar, rail, breadcrumbs, published, children }: PropsWi
         <Topbar sticky published={published} navigation={<>
           <SidebarTrigger ref={mobileTrigger} label={isMobile && !openMobile ? t('navigation.openNavigation') : t('navigation.toggleSidebar')} className="-ml-1"
             aria-label={isMobile && !openMobile ? t('navigation.openNavigation') : t('navigation.toggleSidebar')}
-            data-dashboard-mobile-navigation={isMobile ? '' : undefined}
-            aria-expanded={isMobile ? openMobile : state === 'expanded'} />
+            data-dashboard-mobile-navigation={isMobile ? '' : undefined} />
           {breadcrumbs}
         </>}>{children}</Topbar>
         <div className="flex w-full min-w-0 max-w-[1600px] shrink-0 flex-col gap-y-3 px-3 pt-3 pb-6 sm:px-5 sm:pt-5 sm:pb-8" data-content-gutter>
