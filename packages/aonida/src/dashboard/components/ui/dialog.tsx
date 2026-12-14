@@ -44,7 +44,7 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       data-modal-backdrop=""
       className={cn(
-        "fixed inset-0 isolate z-[60] duration-100 motion-reduce:animate-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "modal-motion fixed inset-0 isolate z-[60]",
         className
       )}
       {...props}
@@ -70,7 +70,7 @@ function DialogContent({
         <DialogPrimitive.Popup
           data-slot="dialog-content"
           className={cn(
-            "relative flex max-h-full min-w-0 w-full max-w-md flex-col overflow-clip rounded-lg bg-ui-bg-base text-sm text-ui-fg-base shadow-elevation-modal ring-1 ring-ui-border-base duration-100 outline-none motion-reduce:animate-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "relative flex max-h-full min-w-0 w-full max-w-md flex-col overflow-clip rounded-lg bg-ui-bg-base text-sm text-ui-fg-base shadow-elevation-modal modal-motion ring-1 ring-ui-border-base outline-none",
             className,
           )}
           {...props}

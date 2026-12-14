@@ -77,7 +77,7 @@ function FocusModalContent({
             }
           }}
           className={cn(
-            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-ui-bg-base text-sm text-ui-fg-base border border-ui-border-base shadow-elevation-modal duration-100 outline-none sm:rounded-lg data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-ui-bg-base text-sm text-ui-fg-base border border-ui-border-base shadow-elevation-modal modal-motion outline-none sm:rounded-lg",
             className,
           )}
         >
