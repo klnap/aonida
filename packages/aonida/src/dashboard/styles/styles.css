@@ -36,6 +36,15 @@
 }
 
 @layer base {
+  .dark, [data-mode="dark"] {
+    --bg-canvas: #141415;
+    --bg-subtle: #18191c;
+    --bg-base: #1f2023;
+    --border-base: #282a2f;
+    /* The preset draws surface edges with a shadow ring as well as CSS borders. */
+    --borders-base: 0 0 0 1px var(--border-base), 0 0 1px 1.5px rgb(0 0 0 / 24%), 0 2px 2px rgb(0 0 0 / 24%);
+  }
+
   :where([data-modal-backdrop]) {
     @apply bg-black/15 backdrop-blur-xs;
   }
@@ -64,7 +73,8 @@
 
   body {
     position: relative;
-    @apply bg-ui-bg-subtle text-ui-fg-base font-sans antialiased;
+    background-color: var(--bg-canvas, var(--bg-subtle));
+    @apply text-ui-fg-base font-sans antialiased;
   }
 }
 
