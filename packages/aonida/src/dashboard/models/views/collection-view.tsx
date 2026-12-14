@@ -796,7 +796,7 @@ function CollectionTable({ showHeading, allLocales, model, locale, stage, writab
     </DropdownMenu.Content>
   </DropdownMenu>
   const beforeTable = <>
-    {collectionLayout.editing ? collectionLayout.editor : collectionLayout.layouts.isError &&
+    {collectionLayout.editing ? collectionLayout.editor : collectionLayout.available && collectionLayout.layouts.isError &&
       <InlineError error={collectionLayout.layouts.error} retry={() => void collectionLayout.layouts.refetch()} />}
     {!editing && !staleRows && listError}
     {manual && writable && !canOrder && !refreshing && !listError && <Text size="small" className="text-ui-fg-subtle">

@@ -27,7 +27,7 @@ import { formatDate } from 'aonida/dashboard/components/dashboard-format.js'
 import { editorialTabs } from 'aonida/dashboard/workspace/workspace-preferences.js'
 import type { EditorialTab } from 'aonida/dashboard/workspace/workspace-preferences.js'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/modules/browser'
-import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from 'aonida/dashboard/layouts/resolve-layout.js'
+import { layoutCustomizationEnabled, resolveLayout, toLayoutPreference, validateLayoutDefinition } from 'aonida/dashboard/layouts/resolve-layout.js'
 import type { LayoutDefinition, LayoutEntry, LayoutPreference } from 'aonida/dashboard/layouts/types.js'
 import type { DashboardHomeWidget } from 'aonida/dashboard/extensions/dashboard-actions.js'
 import { DashboardExtensionsContext } from 'aonida/dashboard/extensions/dashboard-actions.js'
@@ -81,7 +81,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
   const layouts = useQuery({
     queryKey: layoutQueryKey,
     queryFn: ({ signal }) => client.getLayouts(homeLayout.id, signal),
-    enabled: bootstrap.authentication?.status === 'authenticated' && Boolean(scopeIdentity),
+    enabled: layoutCustomizationEnabled && bootstrap.authentication?.status === 'authenticated' && Boolean(scopeIdentity),
   })
   const [draft, setDraft] = useState<{ preference: LayoutPreference; projectRevision: number | null }>()
   const [layoutAction, setLayoutAction] = useState<'savePersonal' | 'saveProject' | 'resetPersonal' | 'resetProject'>()
@@ -99,7 +99,7 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
     }))],
   }
   validateLayoutDefinition(definition)
-  const state = layouts.data?.layouts
+  const state = layoutCustomizationEnabled ? layouts.data?.layouts : undefined
   const resolved = resolveLayout(definition, {
     personal: draft?.preference ?? state?.personal?.preference,
     project: state?.project?.preference,
@@ -209,13 +209,13 @@ function HomeLayout({ bootstrap, stage, locale, preferences, destinations, widge
   }
   const zoneLabel = (zone: string) => t(`navigation.home.zones.${zone}`)
   return <div className="grid min-w-0 gap-3">
-    {!draft && <div className="flex justify-end">
+    {layoutCustomizationEnabled && !draft && <div className="flex justify-end">
       <Button type="button" size="sm" variant="secondary" disabled={!canEdit} onClick={() => {
         setError(undefined)
         setDraft({ preference: toLayoutPreference(resolved), projectRevision: state?.project?.revision ?? null })
       }}><Icon icon={dashboardIcons.action.configure} />{t('navigation.home.customizeLayout')}</Button>
     </div>}
-    {layouts.isError && <InlineError error={message('navigation.home.layoutUnavailable')} retry={() => void layouts.refetch()} />}
+    {layoutCustomizationEnabled && layouts.isError && <InlineError error={message('navigation.home.layoutUnavailable')} retry={() => void layouts.refetch()} />}
     {error !== undefined && <InlineError error={error} />}
     {draft && <Container className="grid gap-3 p-4">
       <Heading level="h2">{t('navigation.home.customizeLayout')}</Heading>

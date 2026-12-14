@@ -3,6 +3,8 @@ import type { LayoutPreference } from 'aonida/contracts/dashboard'
 import { LayoutDefinitionError } from './types.js'
 import type { LayoutDefinition, LayoutEntry, LayoutSource, ResolvedLayout } from './types.js'
 
+export const layoutCustomizationEnabled = false
+
 const identifier = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/
 const maximumEntries = 200
 

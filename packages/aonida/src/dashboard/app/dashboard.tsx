@@ -931,7 +931,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
     if (entry.id === 'recents') return t('productivity.recents')
     return customizableRows.find(row => navLayoutId(row.id) === entry.id)?.label ?? entry.id
   }, t('navigation.layout.customizeSidebar'), { close: () => setLayoutOpen(false) })
-  const openLayout = workspaceIdentity && actorIdentity ? (opener: HTMLButtonElement | null) => {
+  const openLayout = layout.available ? (opener: HTMLButtonElement | null) => {
     layoutOpener.current = opener
     layout.startEditing()
     setLayoutOpen(true)

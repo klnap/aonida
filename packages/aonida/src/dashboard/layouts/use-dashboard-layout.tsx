@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next'
 import { useDashboardPrompt } from '../components/dashboard-prompt.js'
 import { InlineError } from '../components/dashboard-states.js'
 import { useDashboardClient } from '../api/dashboard-queries.js'
-import { resolveLayout, toLayoutPreference, validateLayoutDefinition } from './resolve-layout.js'
+import { layoutCustomizationEnabled, resolveLayout, toLayoutPreference, validateLayoutDefinition } from './resolve-layout.js'
 import type { LayoutDefinition, LayoutEntry, LayoutPreference } from './types.js'
 
 /** Persistent personal/project layout state shared by framework-owned Dashboard surfaces. */
@@ -21,7 +21,7 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
   const confirm = useDashboardPrompt()
   validateLayoutDefinition(definition)
   const layoutQueryKey = ['dashboard', 'layouts', client.recoveryEndpoint, workspaceIdentity, actorIdentity, definition.id]
-  const available = Boolean(workspaceIdentity && actorIdentity) && definition.id.length <= 120
+  const available = layoutCustomizationEnabled && Boolean(workspaceIdentity && actorIdentity) && definition.id.length <= 120
   const layouts = useQuery({
     queryKey: layoutQueryKey,
     queryFn: ({ signal }) => client.getLayouts(definition.id, signal),
@@ -36,7 +36,7 @@ export function useDashboardLayout(definition: LayoutDefinition, workspaceIdenti
     setDraft(undefined)
     setError(undefined)
   }, [workspaceIdentity, actorIdentity, definition.id])
-  const state = layouts.data?.layouts
+  const state = available ? layouts.data?.layouts : undefined
   const resolved = useMemo(() => resolveLayout(definition, {
     personal: draft?.preference ?? state?.personal?.preference,
     project: state?.project?.preference,
