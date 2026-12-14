@@ -1,12 +1,12 @@
-import { createRuntime } from '@aonida/runtime/internal'
-import { postgres } from '@aonida/runtime/postgres'
-import type { Config } from 'aonida'
+import { createAppServices } from 'aonida/internal'
+import { postgres } from 'aonida/database/postgres'
+import type { AppDefinition } from 'aonida/internal'
 import { config } from './config.js'
 
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error('Set DATABASE_URL to an isolated local PostgreSQL database after running bun run db:migrate.')
 
-const runtime = await createRuntime({ ...config, database: postgres({ url: databaseUrl }) } satisfies Config)
+const runtime = await createAppServices({ ...config, database: postgres({ url: databaseUrl }) } satisfies AppDefinition)
 const suffix = Date.now().toString(36)
 
 try {

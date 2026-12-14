@@ -1,0 +1,83 @@
+import type { FilterExpression } from 'aonida/contracts/dashboard'
+
+import type { MediaFraming } from './framing.js'
+import type { ErrorCode, OperationErrorReason, OperationMessage, OperationParameters } from "aonida/errors"
+
+import { mediaKinds, mediaSorts } from 'aonida/contracts/dashboard'
+export { mediaKinds, mediaSorts, mediaFilterOperators, mediaFilterComparison, parseMediaFilterExpression } from 'aonida/contracts/dashboard'
+export type MediaKind = typeof mediaKinds[number]
+export type MediaSort = typeof mediaSorts[number]
+export interface MediaIdentity { readonly model: string; readonly id: string }
+export interface MediaFileDetails {
+  readonly filename: string
+  readonly contentType: string
+  readonly size: number
+  readonly width?: number
+  readonly height?: number
+  readonly format?: string
+  readonly duration?: number
+  readonly orientation?: number
+  readonly rotation?: number
+  readonly videoCodec?: string
+  readonly audioCodec?: string
+  readonly trackCount?: number
+}
+export interface MediaCatalogEntry extends MediaIdentity {
+  readonly filename: string
+  readonly createdAt: string
+  readonly kind: MediaKind | null
+  readonly file: MediaFileDetails | null
+  readonly framing?: MediaFraming
+  readonly poster?: MediaIdentity & { readonly file: MediaFileDetails; readonly framing?: MediaFraming }
+}
+export interface MediaCatalogQuery {
+  /** Trusted server context; never parsed from URL or request body. */
+  readonly context?: import('../content/types.js').OperationContext
+  readonly filterExpression?: FilterExpression
+  readonly models?: readonly string[]
+  readonly kinds?: readonly MediaKind[]
+  readonly search?: string
+  readonly sort?: MediaSort
+  readonly page?: number
+  readonly limit?: number
+  readonly from?: string
+  readonly to?: string
+  readonly minBytes?: number
+  readonly maxBytes?: number
+}
+export interface MediaCatalogPage {
+  readonly docs: readonly MediaCatalogEntry[]
+  readonly total: number
+  readonly page: number
+  readonly limit: number
+}
+export interface MediaReferenceEntry {
+  readonly model: string
+  readonly id: string
+  readonly recordId: string
+  readonly locale: string | null
+  readonly scope: 'working' | 'published' | 'revision'
+  readonly path: string
+  readonly title: string | null
+  readonly poster: boolean
+}
+export interface MediaUsagePage {
+  readonly ready: boolean
+  readonly total: number
+  readonly documents: number
+  readonly working: number
+  readonly published: number
+  readonly historical: number
+  readonly posters: number
+  readonly docs: readonly MediaReferenceEntry[]
+}
+export interface MediaDeleteResult extends MediaIdentity {
+  readonly status: 'deleted' | 'pending' | 'blocked' | 'failed'
+  readonly reason?: 'assetReferenced' | 'outcomeUnknown' | 'operationFailed'
+  readonly errorCode?: ErrorCode
+  readonly errorReason?: OperationErrorReason
+  readonly params?: OperationParameters
+  readonly presentation?: OperationMessage
+  /** @deprecated Use reason, errorCode, params, and presentation. */
+  readonly message?: string
+}

@@ -1,0 +1,115 @@
+import { describe, expect, test } from 'vite-plus/test'
+import { collectDiagnostics, diagnosticFromError } from './health.js'
+
+describe('shared runtime diagnostics', () => {
+  test('distinguishes intentionally disabled features from unavailable infrastructure', async () => {
+    const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false })
+    expect(report.checks.find(item => item.capability === 'database')?.status).toBe('unavailable')
+    expect(report.checks.find(item => item.capability === 'storage')?.status).toBe('disabled')
+    expect(report.checks.find(item => item.capability === 'translation')?.status).toBe('disabled')
+    expect(report.checks.find(item => item.capability === 'import-export')?.status).toBe('disabled')
+    expect(report.checks.find(item => item.capability === 'background-import-export')?.status).toBe('disabled')
+  })
+
+  test('does not infer worker health from a healthy PostgreSQL connection', async () => {
+    const database = {
+      operations: {
+        ping: async () => undefined,
+        migrationStatus: async () => ({ state: 'up-to-date' as const, applied: 1, pending: 0 }),
+      },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      outbox: { status: async () => ({ pending: { count: 0, capped: false }, claimed: { count: 0, capped: false }, accepted: { count: 0, capped: false }, skipped: { count: 0, capped: false }, rejected: { count: 0, capped: false }, exhausted: { count: 0, capped: false }, oldestDueSeconds: null }) },
+    } as never
+    const report = await collectDiagnostics({ database, storageConfigured: true, storagePurposes: ['media', 'private'], translationConfigured: false, registeredModules: 3, importExportConfigured: true })
+    expect(report.checks.find(item => item.capability === 'database')?.status).toBe('healthy')
+    expect(report.checks.find(item => item.capability === 'modules')?.message).toContain('3 application modules')
+    expect(report.checks.find(item => item.capability === 'worker')?.status).toBe('disabled')
+    expect(report.checks.find(item => item.capability === 'storage')?.status).toBe('unknown')
+    expect(report.checks.find(item => item.capability === 'storage')?.message).toContain('media, private')
+    expect(report.checks.find(item => item.capability === 'import-export')?.status).toBe('unknown')
+  })
+
+  test('reports optional processing and upload providers without probing them', async () => {
+    const report = await collectDiagnostics({ database: undefined, storageConfigured: false, translationConfigured: false,
+      mediaProcessingConfigured: true, uploadTransportConfigured: false })
+    expect(report.checks.find(item => item.capability === 'media-processing')).toMatchObject({ status: 'unknown', message: expect.stringContaining('no media was processed') })
+    expect(report.checks.find(item => item.capability === 'upload-transport')).toMatchObject({ status: 'disabled', message: expect.stringContaining('native upload path') })
+  })
+
+  test('does not claim database or queue readiness without bounded evidence and a current schema', async () => {
+    const database = {
+      operations: { migrationStatus: async () => ({ state: 'pending' as const, applied: 2, pending: 1 }) },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      jobs: {},
+    } as never
+    const report = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
+    expect(report.database).toBe('unknown')
+    expect(report.checks.find(item => item.capability === 'database')?.status).toBe('unknown')
+    expect(report.checks.find(item => item.capability === 'queue')?.status).toBe('unknown')
+  })
+
+  test('probes persistent queue state independently from a worker heartbeat', async () => {
+    const database = {
+      operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' as const }) },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      jobs: { list: async () => [], workerStatus: async () => ({ active: 0, stale: 0 }) },
+    } as never
+    const report = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
+    expect(report.checks.find(item => item.capability === 'queue')?.status).toBe('healthy')
+    expect(report.checks.find(item => item.capability === 'worker')?.status).toBe('unknown')
+  })
+
+  test('reports active, stale, and unreadable worker heartbeat evidence independently', async () => {
+    const database = {
+      operations: { ping: async () => undefined, migrationStatus: async () => ({ state: 'up-to-date' as const }) },
+      localization: { read: async () => ({ initialized: true, defaultLocale: 'en' }) },
+      jobs: { list: async () => [], workerStatus: async () => ({ active: 2, stale: 0 }) },
+    } as never
+    const active = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
+    expect(active.worker).toEqual({ state: 'active', active: 2, stale: 0 })
+    expect(active.checks.find(item => item.capability === 'worker')?.status).toBe('healthy')
+
+    database.jobs.workerStatus = async () => ({ active: 0, stale: 1 })
+    const stale = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
+    expect(stale.checks.find(item => item.capability === 'worker')?.status).toBe('degraded')
+
+    database.jobs.workerStatus = async () => { throw new Error('probe failed') }
+    const unavailable = await collectDiagnostics({ database, storageConfigured: false, translationConfigured: false })
+    expect(unavailable.checks.find(item => item.capability === 'worker')?.status).toBe('unavailable')
+  })
+
+  test('normalizes failed startup into safe, actionable structured diagnostics', () => {
+    const error = Object.assign(new Error('Cannot connect to postgres://user:password@db.example/app; token=secret-value'), { code: 'DATABASE_OPERATION_ERROR' })
+    const diagnostic = diagnosticFromError(error, '/project')
+    expect(diagnostic).toMatchObject({ code: 'DATABASE_OPERATION_ERROR', severity: 'error', capability: 'application', status: 'unavailable' })
+    expect(diagnostic.message).toContain('Connection details withheld')
+    expect(diagnostic.message).not.toContain('secret-value')
+    expect(diagnostic.remediation).toContain('database connectivity')
+  })
+
+  test('redacts environment-style and JSON secret assignments from diagnostic messages', () => {
+    const error = new Error('Failure BETTER_AUTH_SECRET=super-secret, {"AONIDA_API_KEY":"private-key"}')
+    const message = diagnosticFromError(error).message
+    expect(message).not.toContain('super-secret')
+    expect(message).not.toContain('private-key')
+    expect(message).toContain('Exception details withheld')
+  })
+
+  test('keeps actionable project source locations and omits framework dependency paths', () => {
+    const error = new Error('Invalid model declaration')
+    error.stack = 'Error: Invalid model declaration\n    at defineConfig (/project/app.config.ts:12:9)\n    at load (/project/node_modules/aonida/dist/config.js:2:1)'
+    expect(diagnosticFromError(error, '/project').location).toEqual({ file: 'app.config.ts', line: 12, column: 9 })
+  })
+})
+
+test('limits hostile causes and retains a nested connectivity diagnosis without provider text', () => {
+  const nested = Object.assign(new Error('private SQL'), { code: 'ECONNREFUSED' })
+  const error = new Error('confidential', { cause: nested })
+  nested.cause = error
+  const result = diagnosticFromError(error)
+  expect(result).toMatchObject({ code: 'CONNECTION_UNAVAILABLE', causeCode: 'ECONNREFUSED', status: 'unavailable' })
+  expect(JSON.stringify(result)).not.toMatch(/private|confidential/)
+  for (const thrown of [null, 'secret', { get cause() { throw new Error('secret') } }]) {
+    expect(diagnosticFromError(thrown).code).toBe('APPLICATION_ERROR')
+  }
+})

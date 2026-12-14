@@ -1,0 +1,30 @@
+import { OperationError } from '../errors.js'
+import { jsonLogger } from '../logging.js'
+import { createAppServices } from './app-services.js'
+import { postgres } from '../database/postgres/index.js'
+import { localStorage } from '@aonida/storage-local'
+import { migrationOptions } from './config.js'
+import type { AppConfig } from './config.js'
+
+/** Maps the project-facing config to concrete application-owned adapters at the single composition boundary. */
+export function createAppServicesFromConfig(config: AppConfig, options: { readonly root?: string; readonly deliverEvent?: import('../database/postgres/index.js').PostgresOptions['deliverEvent']; readonly getApp?: () => import('./instance.js').App } = {}) {
+  const { url, folder } = migrationOptions(config, options.root ?? process.cwd())
+  const { database: _database, dashboard, administration: _administration, authentication: _authentication, delivery, remoteMcp: _remoteMcp, providers, ...native } = config
+  const logger = native.logger ?? jsonLogger()
+  const outbox = delivery?.outbox
+  if (outbox !== undefined && (!Array.isArray(outbox.targets) || outbox.targets.length > 0 && typeof outbox.dispatcher?.dispatch !== 'function')) {
+    throw new OperationError('INVALID_CONFIG', 'Configure a signed webhook dispatcher in delivery.outbox.')
+  }
+  // Local Storage is the development default; durable production requirements are checked by application startup.
+  const primary = providers?.storage?.default ?? (providers?.storage?.media
+    ? localStorage({ id: 'local-default', directory: './data/storage' })
+    : localStorage())
+  const storage = { ...providers?.storage, default: primary, media: providers?.storage?.media ?? primary }
+  return createAppServices({
+    ...native,
+    providers: { ...providers, storage },
+    ...(dashboard?.i18n ? { dashboard: { i18n: dashboard.i18n } } : {}),
+    logger,
+    database: postgres({ url, deliverEvent: options.deliverEvent, migrations: { folder }, ...(outbox ? { outbox: { ...outbox, logger } } : {}) }),
+  }, options.getApp)
+}

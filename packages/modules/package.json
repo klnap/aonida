@@ -6,32 +6,138 @@
     "dist"
   ],
   "exports": {
+    "./comments": {
+      "types": "./dist/packages/modules/comments/index.d.ts",
+      "import": "./dist/packages/modules/comments/index.js"
+    },
+    "./content": {
+      "types": "./dist/packages/modules/content/index.d.ts",
+      "import": "./dist/packages/modules/content/index.js"
+    },
+    "./content/ui": {
+      "types": "./dist/packages/modules/content/ui/index.d.ts",
+      "import": "./dist/packages/modules/content/ui/index.js"
+    },
+    "./content-transfer": {
+      "types": "./dist/packages/modules/content-transfer/module.d.ts",
+      "import": "./dist/packages/modules/content-transfer/module.js"
+    },
     "./auth": {
-      "types": "./dist/auth/authentication.d.ts",
-      "import": "./dist/auth/authentication.js"
+      "types": "./dist/packages/modules/auth/index.d.ts",
+      "import": "./dist/packages/modules/auth/index.js"
     },
     "./auth/email": {
-      "types": "./dist/auth/email.d.ts",
-      "import": "./dist/auth/email.js"
-    },
-    "./import-export": {
-      "types": "./dist/import-export/module.d.ts",
-      "import": "./dist/import-export/module.js"
+      "types": "./dist/packages/modules/auth/email.d.ts",
+      "import": "./dist/packages/modules/auth/email.js"
     },
     "./redirects": {
-      "types": "./dist/redirects/module.d.ts",
-      "import": "./dist/redirects/module.js"
+      "types": "./dist/packages/modules/redirects/module.d.ts",
+      "import": "./dist/packages/modules/redirects/module.js"
+    },
+    "./jobs": {
+      "types": "./dist/packages/modules/jobs/index.d.ts",
+      "import": "./dist/packages/modules/jobs/index.js"
+    },
+    "./localization": {
+      "types": "./dist/packages/modules/localization/index.d.ts",
+      "import": "./dist/packages/modules/localization/index.js"
+    },
+    "./media": {
+      "types": "./dist/packages/modules/media/index.d.ts",
+      "import": "./dist/packages/modules/media/index.js"
+    },
+    "./media/ui": {
+      "types": "./dist/packages/modules/media/ui/index.d.ts",
+      "import": "./dist/packages/modules/media/ui/index.js"
+    },
+    "./notifications": {
+      "types": "./dist/packages/modules/notifications/index.d.ts",
+      "import": "./dist/packages/modules/notifications/index.js"
+    },
+    "./ordering": {
+      "types": "./dist/packages/modules/ordering/index.d.ts",
+      "import": "./dist/packages/modules/ordering/index.js"
+    },
+    "./taxonomy": {
+      "types": "./dist/packages/modules/taxonomy/index.d.ts",
+      "import": "./dist/packages/modules/taxonomy/index.js"
+    },
+    "./browser": {
+      "types": "./dist/packages/modules/browser.d.ts",
+      "import": "./dist/packages/modules/browser.js"
+    },
+    "./content/rich-text": {
+      "types": "./dist/packages/modules/content/rich-text/index.d.ts",
+      "import": "./dist/packages/modules/content/rich-text/index.js"
+    },
+    "./media/image-processing": {
+      "types": "./dist/packages/modules/media/image-processing.d.ts",
+      "import": "./dist/packages/modules/media/image-processing.js"
+    },
+    "./media/protocol/sanity-upload": {
+      "types": "./dist/packages/modules/media/protocol/sanity-upload.d.ts",
+      "import": "./dist/packages/modules/media/protocol/sanity-upload.js"
+    },
+    "./content/rich-text/react": {
+      "types": "./dist/packages/modules/content/rich-text/react.d.ts",
+      "import": "./dist/packages/modules/content/rich-text/react.js"
+    },
+    "./auth/dashboard/*.js": {
+      "types": "./dist/packages/modules/auth/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/auth/dashboard/*.js"
+    },
+    "./comments/dashboard/*.js": {
+      "types": "./dist/packages/modules/comments/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/comments/dashboard/*.js"
+    },
+    "./content/dashboard/*.js": {
+      "types": "./dist/packages/modules/content/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/content/dashboard/*.js"
+    },
+    "./content-transfer/dashboard/*.js": {
+      "types": "./dist/packages/modules/content-transfer/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/content-transfer/dashboard/*.js"
+    },
+    "./jobs/dashboard/*.js": {
+      "types": "./dist/packages/modules/jobs/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/jobs/dashboard/*.js"
+    },
+    "./localization/dashboard/*.js": {
+      "types": "./dist/packages/modules/localization/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/localization/dashboard/*.js"
+    },
+    "./media/dashboard/*.js": {
+      "types": "./dist/packages/modules/media/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/media/dashboard/*.js"
+    },
+    "./notifications/dashboard/*.js": {
+      "types": "./dist/packages/modules/notifications/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/notifications/dashboard/*.js"
+    },
+    "./ordering/dashboard/*.js": {
+      "types": "./dist/packages/modules/ordering/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/ordering/dashboard/*.js"
+    },
+    "./redirects/dashboard/*.js": {
+      "types": "./dist/packages/modules/redirects/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/redirects/dashboard/*.js"
+    },
+    "./taxonomy/dashboard/*.js": {
+      "types": "./dist/packages/modules/taxonomy/dashboard/*.d.ts",
+      "import": "./dist/packages/modules/taxonomy/dashboard/*.js"
     }
   },
   "dependencies": {
-    "@aonida/runtime": "workspace:*",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
-    "react-email": "6.11.19",
-    "pg": "8.23.1",
+    "aonida": "workspace:*",
     "better-auth": "1.7.29",
-    "openjsxl": "1.1.0"
+    "openjsxl": "1.1.0",
+    "pg": "8.23.1",
+    "react-email": "6.11.19",
+    "zod": "^4.6.6",
+    "tailwind-variants": "4.1.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
@@ -39,8 +145,8 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "test": "bun test redirects import-export native",
-    "test:integration": "bun test --max-concurrency=1 auth",
+    "test": "vp test --maxWorkers=2 auth comments content content-transfer jobs localization media notifications ordering redirects taxonomy",
+    "test:integration": "vp test --maxWorkers=1 auth",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
@@ -70,7 +176,29 @@
     "@tiptap/extension-task-list": "3.35.1",
     "@tiptap/extension-unique-id": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
-    "country-flag-icons": "1.6.20"
+    "country-flag-icons": "1.6.20",
+    "@base-ui/react": "1.9.0",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@tanstack/react-hotkeys": "0.30.1",
+    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-router": "1.170.46",
+    "@tanstack/react-table": "9.3.1",
+    "@tiptap/react": "3.35.1",
+    "@tiptap/suggestion": "3.35.1",
+    "acorn": "^8.19.0",
+    "cn": "0.5.2",
+    "codemirror": "^6.0.2",
+    "i18next": "26.7.2",
+    "react-aria-components": "^1.23.0",
+    "react-hook-form": "7.92.0",
+    "react-i18next": "17.1.13"
   },
   "private": true
 }

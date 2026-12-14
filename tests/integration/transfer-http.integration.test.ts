@@ -1,14 +1,14 @@
-import { expect, test } from 'bun:test'
+import { expect, test } from 'vite-plus/test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { contentTransferModule } from '../../packages/modules/import-export/module.js'
+import { importExportModule } from 'aonida'
 import { localStorage } from '../../packages/providers/storage/local/src/index.js'
-import { createRuntime } from '@aonida/runtime/internal'
-import type { Config, JobExecution } from '@aonida/runtime'
-import { createAdminAPI } from '../../packages/api/src/admin-api.js'
+import { createAppServices, actorOperationContext } from 'aonida/internal'
+import type { AppDefinition, JobExecution } from 'aonida/internal'
+import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
 import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
-import { migrate, postgres } from '@aonida/runtime/postgres'
+import { migrate, postgres } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('Management transfer jobs use durable private files and current authorizations across runtimes', async () => {
@@ -19,17 +19,17 @@ test('Management transfer jobs use durable private files and current authorizati
       await sql`ALTER TABLE categories ADD COLUMN details_note text, ADD COLUMN details_restricted text`
       for (const id of ['transfer-owner', 'transfer-editor', 'transfer-peer']) {
         await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-        await sql`INSERT INTO cms_users (user_id) VALUES (${id})`
+        await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
       }
-      await sql`INSERT INTO cms_administrators (user_id, origin) VALUES ('transfer-owner', 'first-administrator')`
+      await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('transfer-owner', 'first-administrator')`
       const storage = localStorage({ id: 'private-transfer-fixture', directory, durable: true })
       const afterCommit = Promise.withResolvers<void>()
       const resume = Promise.withResolvers<void>()
-      const config: Config = {
+      const config: AppDefinition = {
         models: [{ id: 'categories', localization: 'none', fields: [{ name: 'identifier', type: 'text' },
           { name: 'details', type: 'group', fields: [{ name: 'note', type: 'text' }, { name: 'restricted', type: 'text' }] }],
           access: { read: { identifier: { ne: 'private-after-export' } } } }],
-        modules: [contentTransferModule, { id: 'transfer-fixture', hooks: [{
+        modules: [importExportModule, { name: 'transferFixture', hooks: [{
           model: 'categories',
           async afterCreate({ data }) {
             if (data.identifier === 'unknown-input') throw new Error('Simulated post-commit interruption.')
@@ -39,19 +39,22 @@ test('Management transfer jobs use durable private files and current authorizati
             }
           },
         }] }],
-        storage: [storage],
+        providers: { storage: { private: storage } },
         database: postgres({ url, maxConnections: 4 }),
       }
-      const runtime = await createRuntime(config)
-      const worker = await createRuntime(config)
+      const runtime = await createAppServices(config)
+      const worker = await createAppServices(config)
       const authentication = {
-        principal: async () => ({ status: 'forbidden' }),
+        actor: async () => ({ status: 'forbidden' }),
         sessionIdentity: async (request: Request) => {
           const id = request.headers.get('x-fixture-user') ?? 'transfer-editor'
           return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
         },
       } as AdminAuthentication
-      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true })
+      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+        runRequest: (actor, source, work) => actor
+          ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+          : Promise.reject(new Error('Fixture request has no authenticated actor.')) })
       const request = (path: string, body?: object, user = 'transfer-editor') => app.request(`http://localhost/api/admin/management/v1${path}`, {
         headers: { host: 'localhost', 'x-fixture-user': user, ...(body ? { origin: 'http://localhost' } : {}),
           ...(body && !(body instanceof FormData) ? { 'content-type': 'application/json' } : {}) },
@@ -89,7 +92,7 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(download.headers.get('cache-control')).toBe('private, no-store')
         expect(await download.json()).toMatchObject({ documents: [{ id: source.id, data: { identifier: 'ordinary-export' } }] })
         expect((await request(`${jobPath(exported.id)}/artifact`, undefined, 'transfer-peer')).status).toBe(404)
-        const [artifact] = await sql`SELECT id, storage_key FROM cms_transfer_artifact WHERE job_id = ${exported.id}::uuid AND purpose = 'output'`
+        const [artifact] = await sql`SELECT id, storage_key FROM aonida_transfer.cms_transfer_artifact WHERE job_id = ${exported.id}::uuid AND purpose = 'output'`
         expect(await storage.stat(artifact!.storage_key)).not.toBeNull()
 
         const partlyVisible = await runtime.api.create({ model: 'categories', data: {
@@ -175,10 +178,10 @@ test('Management transfer jobs use durable private files and current authorizati
         expect(await worker.api.count({ model: 'categories', where: { identifier: { eq: 'revoked-input' } } })).toBe(0)
         expect((await runtime.database!.documents.notifications!.list({ recipientId: 'transfer-editor' })).items.map(item => item.type))
           .toEqual(expect.arrayContaining(['job.succeeded', 'job.failed']))
-        await sql`UPDATE cms_transfer_artifact SET expires_at = clock_timestamp() - interval '1 minute' WHERE id = ${artifact!.id}::uuid`
+        await sql`UPDATE aonida_transfer.cms_transfer_artifact SET expires_at = clock_timestamp() - interval '1 minute' WHERE id = ${artifact!.id}::uuid`
         await worker.jobs.processBatch({ limit: 1 })
         expect(await storage.stat(artifact!.storage_key)).toBeNull()
-        expect(await sql`SELECT id FROM cms_transfer_artifact WHERE id = ${artifact!.id}::uuid`).toEqual([])
+        expect(await sql`SELECT id FROM aonida_transfer.cms_transfer_artifact WHERE id = ${artifact!.id}::uuid`).toEqual([])
       } finally {
         await worker.close()
         await runtime.close()

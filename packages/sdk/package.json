@@ -1,8 +1,10 @@
 {
   "name": "@aonida/sdk",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "files": [
+    "LICENSE",
     "dist"
   ],
   "exports": {
@@ -17,7 +19,7 @@
   },
   "scripts": {
     "build": "vp pack",
-    "test": "bun test test",
+    "test": "vp test --maxWorkers=2 test",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {

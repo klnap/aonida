@@ -3,6 +3,7 @@ import { openAsBlob } from 'node:fs'
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import * as p from '@clack/prompts'
 import { concat, exchange, invalidArguments as usage, managementApi as api, ManagementClientError as CLIError, request, resolveManagementTarget, safeMessage, segment, transferTimeoutMs } from '@aonida/mcp/management-client'
 import process from 'node:process'
 import type {
@@ -11,7 +12,7 @@ import type {
   ManagementConfigurationResponse,
   ManagementModelLocalePolicyResponse,
   ManagementTranslationResponse,
-} from '@aonida/runtime'
+} from 'aonida/contracts/management'
 
 const maxInputBytes = 1_048_576
 const maxUploadBytes = 100 * 1_048_576
@@ -54,9 +55,9 @@ const commands: Record<string, Command> = {
   'status': { usage: 'status', run: get(() => `${api}/project`) },
   'diagnostics': { usage: 'diagnostics', run: get(() => `${api}/diagnostics`) },
   'openapi': { usage: 'openapi', run: get(() => `${api}/openapi.json`) },
-  'config export': { usage: 'config export [--output cms.json] [--overwrite]', options: ['output', 'overwrite'], async run(c) { return emit(c, (await request<ManagementConfigurationResponse>(c.target, 'GET', `${api}/configuration`)).configuration) } },
+  'config export': { usage: 'config export [--output app-settings.json] [--overwrite]', options: ['output', 'overwrite'], async run(c) { return emit(c, (await request<ManagementConfigurationResponse>(c.target, 'GET', `${api}/configuration`)).configuration) } },
   'config plan': {
-    usage: 'config plan --file cms.json [--output plan.json] [--overwrite]', options: ['file', 'output', 'overwrite'],
+    usage: 'config plan --file app-settings.json [--output plan.json] [--overwrite]', options: ['file', 'output', 'overwrite'],
     async run(c) {
       const { plan } = await request<ManagementConfigurationPlanResponse>(c.target, 'POST', `${api}/configuration/plan`, { configuration: await readJSONInput(requiredOption(c.options, 'file')) })
       return emit(c, plan, { eligible: plan.eligible, changesRequired: plan.changesRequired, changes: plan.changes.map(change => change.description), blockers: plan.blockers.map(blocker => blocker.message) })
@@ -164,17 +165,21 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(helpText())
     return
   }
-  const target = resolveManagementTarget(typeof parsed.options.get('url') === 'string' ? parsed.options.get('url') as string : undefined)
-  const match = [3, 2, 1].map(length => ({ length, command: commands[parsed.positionals.slice(0, length).join(' ')] })).find(entry => entry.command)
+  const match = [3, 2, 1].map(length => {
+    const name = parsed.positionals.slice(0, length).join(' ')
+    return { length, command: Object.hasOwn(commands, name) ? commands[name] : undefined }
+  }).find(entry => entry.command)
   const command = match?.command
   const args = parsed.positionals.slice(match?.length ?? 0)
-  if (!command) usage(`Unknown or incomplete command: ${parsed.positionals.join(' ')}`)
+  if (!command) usage('Unknown or incomplete command. Run aonida management --help.')
   if (args.length !== [...command.usage.matchAll(/<[^>]+>/g)].length) usage(`Usage: ${command.usage}`)
   allowOptions(parsed.options, ['url', 'json', ...(command.options ?? [])])
+  const target = resolveManagementTarget(typeof parsed.options.get('url') === 'string' ? parsed.options.get('url') as string : undefined)
   const result = await command.run({ target, args, options: parsed.options })
   // The MCP server owns stdout for protocol messages; it returns nothing to print.
   if (result === undefined) return
-  process.stdout.write(`${JSON.stringify(result, null, parsed.options.has('json') ? undefined : 2)}\n`)
+  if (parsed.options.has('json')) process.stdout.write(`${JSON.stringify(result)}\n`)
+  else p.note(typeof result === 'string' ? result : JSON.stringify(result, null, 2), 'Result')
 }
 
 function parseArguments(argv: readonly string[]): ParsedArguments {
@@ -186,7 +191,7 @@ function parseArguments(argv: readonly string[]): ParsedArguments {
     if (!arg.startsWith('--')) { positionals.push(arg); continue }
     const separator = arg.indexOf('=')
     const name = arg.slice(2, separator < 0 ? undefined : separator)
-    if (!name || options.has(name)) usage(`Invalid or repeated option --${name}.`)
+    if (!/^[a-z][a-z-]{0,62}$/.test(name) || options.has(name)) usage('Invalid or repeated option.')
     if (boolean.has(name)) {
       if (separator >= 0) usage(`Option --${name} does not accept a value.`)
       options.set(name, true)
@@ -360,13 +365,18 @@ export async function runManagementCLI(argv: readonly string[]): Promise<number>
     return 0
   } catch (error) {
     const failure = error instanceof CLIError ? error : new CLIError('The command could not be completed.', 'CLI_FAILURE', 3, 'not_started')
-    process.stderr.write(`${JSON.stringify({ error: {
+    const errorResult = { error: {
       code: failure.code,
       message: failure.message,
       outcome: failure.outcome,
-      ...(failure.status === undefined ? {} : { status: failure.status }),
       ...(failure.details === undefined ? {} : { details: failure.details }),
-    } })}\n`)
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+    } }
+    if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(errorResult)}\n`)
+    else {
+      p.log.error(`${failure.code}: ${failure.message}`)
+      p.log.message(`Outcome: ${failure.outcome}${failure.status === undefined ? '' : ` (HTTP ${failure.status})`}`)
+    }
     return failure.exitCode
   }
 }

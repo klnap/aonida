@@ -12,15 +12,36 @@ const client = createClient<ContentSchema>({
   url: process.env.AONIDA_CONTENT_URL!,
   locale: 'en',
 })
-const articles = await client.find({ collection: 'articles', select: { title: true } })
+const articles = await client.find({ model: 'article', select: { title: true } })
 ```
 
-The SDK maps the public Content API contract and does not require server Runtime or PostgreSQL.
+The SDK maps the public Content API contract and runs independently of the server framework and PostgreSQL.
+
+Use `client.single({ model: 'homepage' })` for a single model. Content requests identify their target with `model` and single reads use `operation: 'single'`. Regenerate SDK types and update saved query source using the former collection or singleton keys before reuse. Management MCP exposes `aonida_get_single` and `aonida_save_single`.
+
+## Contract inventory and recovery
+
+| Boundary | Authoritative input and successful result | Failure or recovery |
+| --- | --- | --- |
+| Declarations | `defineConfig`, `defineModel`, `defineField` and `defineModule` feed the compiler. Inspect `app:info --json` for compiled fields, targets, dependencies and capabilities. | Correct unsupported keys in closed declarations. Named storage, custom field properties and domain data retain their own contracts. |
+| App and Local API | `app.api.find` returns authorized `docs` and pagination. `create` returns a document. Transaction-bound `ctx.documents` supplies updates and publication. | Inspect the returned version. Refresh on conflict. Never replace the reviewed version automatically. |
+| Operations and Events | `run` receives parsed input. The caller receives the returned value or parsed output. Await in-process Event handlers. Durable delivery is asynchronous. | Invalid output rejects before commit. A follow-up failure after commit requires reconciliation. Durable handlers must tolerate duplicate delivery. |
+| Jobs and providers | Enqueue returns a durable execution snapshot. An idempotency key may resolve to an existing execution. Email `accepted` records provider acceptance only. Storage lookup can return null. | Read Job status and attempt history. Cancellation may be cooperative. Reconcile provider side effects before replay. |
+| Content API and SDK | `find` returns `{ items, pageInfo }`, including `items: []`. Counts may be zero. `findOne`, `findById`, `single` and redirect lookup may return null. Composite keys correspond to requests. | Inspect `ContentRequestError.category` and `problem`. Invalid response envelopes reject even on HTTP success. The SDK cannot reconstruct erased field validators. Regenerate types after schema changes. |
+| Management and Dashboard | Authenticated operations return scoped results. Bulk preview issues a review token. Read each execution record independently. | A batch can contain completed, unchanged, blocked, failed, conflicting or uncertain records. A committed follow-up failure must never requeue the write. Resolve editor conflicts with an explicit choice. |
+| Dashboard extensions | Registered routes, views, actions and components consume the authorized Dashboard contracts. | Keep validation beside the affected field. Use the existing shared fallback for unexpected rendering failures. |
+| CLI and MCP | Local inspection reads trusted project declarations. Management commands and fixed MCP tools use the authenticated Management API. | Check CLI exit status or MCP `isError` before using the payload. Unknown writes require a fresh authorized read. |
+
+See [application contracts](application.md) and [diagnostic fields and recovery](cli-and-diagnostics.md). Discovery grants no additional permissions.
 
 ## CLI
 
 Use the project-local executable with `bun run aonida ...`. Supported commands are shown by `bun run aonida --help`. Migration and type-generation commands use the configured application. Management commands connect to a running application and require their configured authorization.
 
+Management commands with `--json` now write the failure object to stdout, matching the result stream. Read `error.code`, `error.outcome` and optional safe `error.details`. Management exit codes are 0 for success, 1 for rejection, 2 for invalid usage and 3 for transport or server failure. Local inspections have their own diagnostic shape and exit codes. Stdio MCP reserves stdout for protocol messages.
+
 ## MCP
 
-Local MCP is an opt-in interface to the local Management API. Remote MCP is separately configured and uses approved OAuth grants. Both retain the Management API authorization boundary; neither exposes database access or arbitrary filesystem and shell tools.
+Local MCP is an opt-in interface to the local Management API. Remote MCP is incompatible with combined login and unavailable on the built-in production server. Local MCP remains available with its own authorization checks. Remote MCP is separately configured and uses approved OAuth grants. Both retain the Management API authorization boundary; neither exposes database access or arbitrary filesystem and shell tools.
+
+In development an administrator can register a public client with HTTPS callbacks on remote hosts. Native clients may use HTTP callbacks on exact loopback hosts (`localhost`, `127.0.0.1` or `[::1]`). Use authorization code with S256 PKCE. Each authorization requires explicit consent. Silent authorization is unavailable. Offline access can outlive the browser session. Refresh rotation cannot extend the 14-day default window from original authentication. After that window, sign in again and renew authorization. Remove the application to retire its grants before changing authentication policy. The grant does not attest how recently or by which factors the administrator authenticated.

@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import type { EmailAdapterResult, EmailService } from '@aonida/runtime'
+import type { EmailAdapterResult, EmailService } from 'aonida/email'
 import { renderAuthenticationEmail } from './email-templates.js'
 
 export type AuthenticationEmailKind = 'invitation' | 'email-otp' | 'password-recovery' | 'set-password'

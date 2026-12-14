@@ -1,11 +1,94 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "rootDir": ".",
+    "rootDir": "../..",
     "outDir": "dist",
     "declaration": true,
     "jsx": "react-jsx",
-    "allowImportingTsExtensions": false
+    "allowImportingTsExtensions": false,
+    "paths": {
+      "aonida/models": [
+        "../aonida/src/models/index.ts"
+      ],
+      "aonida/internal": [
+        "../aonida/src/execution/internal.ts"
+      ],
+      "aonida/models/schema": [
+        "../aonida/src/models/schema.ts"
+      ],
+      "aonida/errors": [
+        "../aonida/src/errors.ts"
+      ],
+      "aonida/contracts/dashboard": [
+        "../aonida/src/contracts/dashboard/index.ts"
+      ],
+      "aonida/contracts/management": [
+        "../aonida/src/contracts/management/index.ts"
+      ],
+      "aonida/database": [
+        "../aonida/src/database/index.ts"
+      ],
+      "aonida/database/postgres": [
+        "../aonida/src/database/postgres/index.ts"
+      ],
+      "aonida/database/postgres/types": [
+        "../aonida/src/database/postgres/types.ts"
+      ],
+      "aonida/storage": [
+        "../aonida/src/providers/storage/index.ts"
+      ],
+      "aonida/logging": [
+        "../aonida/src/logging.ts"
+      ],
+      "aonida/email": [
+        "../aonida/src/providers/email/index.ts"
+      ],
+      "aonida/execution/*": [
+        "../aonida/src/execution/*"
+      ],
+      "aonida/contracts/actor": [
+        "../aonida/src/contracts/actor.ts"
+      ],
+      "aonida/models/*": [
+        "../aonida/src/models/*"
+      ],
+      "aonida/database/postgres/filter-condition": [
+        "../aonida/src/database/postgres/filter-condition.ts"
+      ],
+      "aonida/database/postgres/orm/sql": [
+        "../aonida/src/database/postgres/orm/sql.ts"
+      ],
+      "aonida/database/postgres/result": [
+        "../aonida/src/database/postgres/result.ts"
+      ],
+      "aonida/models/exact-number": [
+        "../aonida/src/models/exact-number.ts"
+      ],
+      "aonida/models/identity": [
+        "../aonida/src/models/identity.ts"
+      ],
+      "aonida/models/kebab-case": [
+        "../aonida/src/models/kebab-case.ts"
+      ],
+      "aonida/models/registry": [
+        "../aonida/src/models/registry.ts"
+      ],
+      "aonida/models/types": [
+        "../aonida/src/models/types.ts"
+      ],
+      "@aonida/modules/auth": [
+        "./auth/index.ts"
+      ],
+      "@aonida/modules/auth/email": [
+        "./auth/email.ts"
+      ],
+      "@aonida/modules/content-transfer": [
+        "./content-transfer/module.ts"
+      ],
+      "@aonida/modules/localization": [
+        "./localization/index.ts"
+      ]
+    }
   },
   "include": [
     "**/*.ts",
@@ -15,6 +98,6 @@
     "**/*.test.ts",
     "**/*.type-test.ts",
     "dist/**",
-    "native/**"
+    "**/*.test.tsx"
   ]
 }

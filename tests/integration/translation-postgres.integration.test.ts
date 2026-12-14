@@ -1,11 +1,10 @@
-import { createRuntime } from '../../packages/runtime/src/internal-runtime.js'
-import { expect, test } from 'bun:test'
-import { createTableRowId, deterministicTranslationProvider, table } from '../../packages/runtime/src/index.js'
-import type { OperationContext, TranslationProvider } from '../../packages/runtime/src/index.js'
-import { createAdminAPI } from '../../packages/api/src/admin-api.js'
+import { createAppServices, actorOperationContext } from 'aonida/internal'
+import { expect, test } from 'vite-plus/test'
+import { createTableRowId, deterministicTranslationProvider, table } from 'aonida'
+import type { OperationContext, TranslationProvider } from 'aonida/internal'
+import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
 import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
-import { postgres } from '../../packages/runtime/src/postgres/index.js'
-import { migrate } from '../../packages/runtime/src/postgres/migrations.js'
+import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('translation authorizes both locale snapshots and reviews selected structures without saving', async () => {
@@ -15,9 +14,9 @@ test('translation authorizes both locale snapshots and reviews selected structur
     await sql`ALTER TABLE categories_locales_published ADD COLUMN specs jsonb, ADD COLUMN body jsonb, ADD COLUMN details_subtitle text`
     for (const id of ['translator', 'translation-owner']) {
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-      await sql`INSERT INTO cms_users (user_id) VALUES (${id})`
+      await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
     }
-    await sql`INSERT INTO cms_administrators (user_id, origin) VALUES ('translation-owner', 'first-administrator')`
+    await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('translation-owner', 'first-administrator')`
     const deterministic = deterministicTranslationProvider()
     const requests: string[][] = []
     let duringCall: (() => Promise<void>) | undefined
@@ -29,7 +28,7 @@ test('translation authorizes both locale snapshots and reviews selected structur
         return deterministic.translate(request)
       },
     }
-    const runtime = await createRuntime({
+    const runtime = await createAppServices({
       models: [{ id: 'categories', publishing: true, localization: 'field', access: {
         read: ({ user, locale }) => Boolean(locale && user?.permissions.includes(`read:${locale}`)) && { identifier: { eq: 'shared' } },
         update: ({ user, locale }) => Boolean(locale && user?.permissions.includes(`write:${locale}`)),
@@ -37,15 +36,15 @@ test('translation authorizes both locale snapshots and reviews selected structur
         { name: 'identifier', type: 'text', localized: false },
         { name: 'name', type: 'text', localized: true },
         { name: 'details', type: 'group', localized: true, fields: [{ name: 'subtitle', type: 'text' }] },
-        table({ name: 'specs', localized: true, columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', label: 'Quantity' }] }),
+        { name: 'specs', ...table({ localized: true, columns: [{ name: 'label', type: 'text', label: 'Label' }, { name: 'quantity', type: 'number', label: 'Quantity' }] }) },
         { name: 'body', type: 'richText', localized: true },
       ] }],
-      modules: [{ id: 'translation-fixture', permissions: [
+      modules: [{ name: 'translationFixture', permissions: [
         { resource: 'read', action: 'en', id: 'read:en', label: 'Read English', group: 'fixture' },
         { resource: 'read', action: 'pl', id: 'read:pl', label: 'Read Polish', group: 'fixture' },
         { resource: 'write', action: 'pl', id: 'write:pl', label: 'Write Polish', group: 'fixture' },
       ] }],
-      translation: { provider },
+      providers: { translation: provider },
       database: postgres({ url, maxConnections: 2 }),
     })
     const context = (...permissions: string[]): OperationContext => ({
@@ -92,10 +91,13 @@ test('translation authorizes both locale snapshots and reviews selected structur
       const role = await runtime.accessManagement.createRole({ name: 'Selected translation', permissions, actorId })
       await runtime.accessManagement.assignRoles({ userId: 'translator', roleIds: [role.id], actorId })
       const authentication = {
-        principal: async () => ({ status: 'forbidden' }),
+        actor: async () => ({ status: 'forbidden' }),
         sessionIdentity: async () => ({ status: 'ok', user: { id: 'translator', name: 'Translator', email: 'translator@example.test' }, setCookies: [] }),
       } as AdminAuthentication
-      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true })
+      const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+        runRequest: (actor, source, work) => actor
+          ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+          : Promise.reject(new Error('Fixture request has no authenticated actor.')) })
       const translate = (field: string) => app.request(`http://localhost/api/admin/management/v1/models/categories/documents/${document.id}/translation/field`, {
         method: 'POST', headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json' },
         body: JSON.stringify({ field, sourceLocale: 'en', targetLocale: 'pl', overwrite: true }),
@@ -120,8 +122,8 @@ test('translation authorizes both locale snapshots and reviews selected structur
 
 test('translation requires opt-in before using an external or undeclared provider', async () => {
   for (const provider of [{ ...deterministicTranslationProvider(), dataBoundary: 'external' as const }, { translate: deterministicTranslationProvider().translate }]) {
-    await expect(createRuntime({ models: [], translation: { provider } })).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
-    const runtime = await createRuntime({ models: [], translation: { provider, allowExternalContent: true } })
+    await expect(createAppServices({ models: [], providers: { translation: provider } })).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
+    const runtime = await createAppServices({ models: [], providers: { translation: provider }, translation: { allowExternalContent: true } })
     try { expect(runtime.translation.status().available).toBe(true) }
     finally { await runtime.close() }
   }

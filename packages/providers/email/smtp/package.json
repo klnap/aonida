@@ -12,13 +12,13 @@
     }
   },
   "dependencies": {
-    "@aonida/runtime": "workspace:*",
-    "nodemailer": "10.6.4"
+    "nodemailer": "10.6.4",
+    "aonida": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test src",
+    "test": "vp test --maxWorkers=2 src",
     "verify:mailpit": "bun src/verify-mailpit.ts"
   },
   "devDependencies": {

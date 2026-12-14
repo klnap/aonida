@@ -69,12 +69,12 @@ export async function exchange(target: URL, method: string, path: string, payloa
   const mutating = sendsOrigin && !path.endsWith('/configuration/plan')
   // A lost translation response may still have been billed, so it is reported like an unknown mutation and never retried.
   const body = transfer.body ?? payload.body
+  if (transfer.signal?.aborted) throw new ManagementClientError('Request cancelled before dispatch.', 'CANCELLED', 3, 'not_started')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), transfer.timeoutMs ?? requestTimeoutMs)
   timer.unref()
   // Caller cancellation (for example an MCP host) aborts the exchange; a mutation then reports an unknown outcome.
-  if (transfer.signal?.aborted) controller.abort()
-  else transfer.signal?.addEventListener('abort', () => controller.abort(), { once: true })
+  const signal = transfer.signal ? AbortSignal.any([controller.signal, transfer.signal]) : controller.signal
   let response: Response
   try {
     response = await (transfer.fetcher ?? fetch)(new URL(path, target), {
@@ -86,12 +86,13 @@ export async function exchange(target: URL, method: string, path: string, payloa
         ...(transfer.fetcher ? {} : credentialHeader()),
       },
       ...(body === undefined ? {} : { body }),
-      signal: controller.signal,
+      signal,
       redirect: 'error',
     })
   } catch (error) {
     clearTimeout(timer)
-    throw new ManagementClientError(`Could not complete the request: ${safeMessage(error)}`, 'TRANSPORT_ERROR', 3,
+    if (error instanceof ManagementClientError) throw error
+    throw new ManagementClientError('Could not complete the request.', transfer.signal?.aborted ? 'CANCELLED' : 'TRANSPORT_ERROR', 3,
       mutating ? 'unknown' : 'not_applicable')
   }
   // A successful binary download is streamed by the caller under the transfer timeout.
@@ -101,7 +102,7 @@ export async function exchange(target: URL, method: string, path: string, payloa
   try { text = await readBounded(response) }
   catch (error) {
     clearTimeout(timer)
-    throw new ManagementClientError(`The response could not be read safely: ${safeMessage(error)}`, 'INVALID_RESPONSE', 3,
+    throw new ManagementClientError('The response could not be read safely.', transfer.signal?.aborted ? 'CANCELLED' : 'INVALID_RESPONSE', 3,
       mutating ? 'unknown' : 'not_applicable', response.status)
   }
   clearTimeout(timer)
@@ -113,9 +114,25 @@ export async function exchange(target: URL, method: string, path: string, payloa
     const envelope = typeof payloadValue === 'object' && payloadValue !== null && !Array.isArray(payloadValue) ? (payloadValue as Record<string, unknown>).error : undefined
     const failure = typeof envelope === 'object' && envelope !== null && !Array.isArray(envelope) ? envelope as Record<string, unknown> : {}
     const status = response.status
-    throw new ManagementClientError(typeof failure.message === 'string' ? failure.message : `The server rejected the request (HTTP ${status}).`,
-      typeof failure.code === 'string' ? failure.code : 'HTTP_ERROR', status >= 500 ? 3 : 1,
-      mutating ? (status >= 500 ? 'unknown' : 'rejected') : 'not_applicable', status, failure)
+    const code = typeof failure.code === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/.test(failure.code) ? failure.code : 'HTTP_ERROR'
+    const requestId = response.headers.get('x-request-id') ?? failure.requestId
+    const details = {
+      ...(typeof requestId === 'string' && /^[\w.:-]{1,128}$/.test(requestId) ? { requestId } : {}),
+      ...(typeof failure.domainCode === 'string' && /^[a-z][\w.-]{1,159}$/.test(failure.domainCode) ? { domainCode: failure.domainCode } : {}),
+      ...(Array.isArray(failure.validationIssues) && status < 500 && ![401,403,404].includes(status) ? {
+        validationIssues: failure.validationIssues.slice(0, 25).flatMap(issue =>
+          typeof issue?.path === 'string' && /^[\w.[\]-]{1,256}$/.test(issue.path) && typeof issue.code === 'string' && /^[\w-]{1,80}$/.test(issue.code)
+            ? [{ path: issue.path, code: issue.code }] : []),
+      } : {}),
+    }
+    throw new ManagementClientError(`Management request failed (HTTP ${status}).`, code, status >= 500 ? 3 : 1,
+      mutating ? (failure.outcome === 'not_started' || failure.outcome === 'committed' || failure.outcome === 'rolled_back' ? failure.outcome :
+        status >= 500 || status === 408 || failure.outcome === 'unknown' ? 'unknown' : 'rejected') : 'not_applicable', status, details)
+  }
+  if (payloadValue === null || typeof payloadValue !== 'object' || Array.isArray(payloadValue) ||
+      'error' in payloadValue || ('contractVersion' in payloadValue && payloadValue.contractVersion !== 1)) {
+    throw new ManagementClientError('Expected a Management response object.', 'INVALID_RESPONSE', 3,
+      mutating ? 'unknown' : 'not_applicable', response.status)
   }
   return payloadValue
 }

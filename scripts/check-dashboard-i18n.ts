@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findKeys } from 'i18next-cli'
 import ts from 'typescript'
-import { builtInDashboardTranslations } from '../packages/dashboard/src/i18n/config.ts'
-import { resolveDashboardI18n } from '../packages/runtime/src/i18n.ts'
-import type { TranslationMessages } from '../packages/dashboard/src/i18n/types.ts'
+import { builtInDashboardTranslations } from '../packages/aonida/src/dashboard/i18n/config.ts'
+import { resolveDashboardI18n } from '../packages/aonida/src/models/i18n.ts'
+import type { TranslationMessages } from '../packages/aonida/src/dashboard/i18n/types.ts'
 import config from '../i18next.config.ts'
 
 const resources = new Map<string, string>()
@@ -37,7 +37,7 @@ function literalCatalog(node: ts.Expression): unknown {
 }
 
 const modules: { id: string; dashboardTranslations: Readonly<Record<string, TranslationMessages>> }[] = []
-for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/runtime/src/**/*.{ts,tsx}']) {
+for (const pattern of ['{modules,apps}/**/*.{ts,tsx}', 'packages/modules/**/*.{ts,tsx}', 'packages/aonida/src/**/*.{ts,tsx}']) {
 for await (const file of new Bun.Glob(pattern).scan()) {
   const contents = await readFile(file, 'utf8')
   if (!contents.includes('dashboardTranslations')) continue
@@ -46,11 +46,11 @@ for await (const file of new Bun.Glob(pattern).scan()) {
     if (ts.isObjectLiteralExpression(node)) {
       const properties = node.properties.filter(ts.isPropertyAssignment)
       const declaration = properties.find(property => propertyName(property.name) === 'dashboardTranslations')
-      const id = properties.find(property => propertyName(property.name) === 'id')?.initializer
-      if (declaration && id && ts.isStringLiteralLike(id)) {
+      const name = properties.find(property => propertyName(property.name) === 'name')?.initializer
+      if (declaration && name && ts.isStringLiteralLike(name)) {
         if (ts.isObjectLiteralExpression(declaration.initializer)) {
-          modules.push({ id: id.text, dashboardTranslations: literalCatalog(declaration.initializer) as Readonly<Record<string, TranslationMessages>> })
-        } else console.warn(`${file}: ${id.text} uses a computed catalog, validated at registration.`)
+          modules.push({ name: name.text, dashboardTranslations: literalCatalog(declaration.initializer) as Readonly<Record<string, TranslationMessages>> })
+        } else console.warn(`${file}: ${name.text} uses a computed catalog, validated at registration.`)
       }
     }
     ts.forEachChild(node, visitModule)
@@ -127,7 +127,7 @@ for (const key of resources.keys()) {
 const inputPatterns = typeof config.extract.input === 'string' ? [config.extract.input] : config.extract.input
 for (const pattern of inputPatterns) {
   for await (const file of new Bun.Glob(pattern).scan()) {
-    if (file.endsWith('.generated.ts') || file.startsWith('packages/dashboard/src/i18n/translations/')) continue
+    if (file.endsWith('.generated.ts') || file.startsWith('packages/aonida/src/dashboard/i18n/translations/')) continue
     const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true)
     function report(node: ts.Node, problem: string) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))

@@ -1,0 +1,85 @@
+import { describe, expect, test } from 'vite-plus/test'
+import { defineConfig, requireProductionLogin } from './config.js'
+import { compileAppSchema } from './app-services.js'
+import type { StorageAdapter } from '../providers/storage/types.js'
+
+const storage = (): StorageAdapter => ({
+  id: 'checked-storage',
+  durable: true,
+  capabilities: { rangeReads: true, directUpload: false, imageTransformations: false, videoTransformations: false, signedDelivery: false, publiclyReadable: false },
+  async put() { throw new Error('not used') },
+  async get() { return null },
+  async stat() { return null },
+  async delete() {},
+})
+
+describe('application schema configuration validation', () => {
+  test('production login rejects a single factor and requires independent recovery approval', () => {
+    const database = { url: 'postgres://cms@127.0.0.1/cms' }
+    for (const authentication of [{}, { requireEmailCode: false }, { emailOtp: true }]) {
+      expect(() => requireProductionLogin(defineConfig({ database, authentication }))).toThrow('authentication.requireEmailCode')
+    }
+    const providers = { email: { name: 'capture', delivers: true, defaultFrom: 'test@example.test', async send() { return { accepted: true } } } }
+    const authentication = { requireEmailCode: true, async authorizePasswordRecovery() { return false } }
+    expect(() => defineConfig({ database, authentication })).toThrow('Combined login')
+    expect(() => defineConfig({ database, providers, authentication: { requireEmailCode: true } })).toThrow('Combined login')
+    expect(() => requireProductionLogin(defineConfig({ database, providers, authentication }))).not.toThrow()
+  })
+
+  test('accepts explicit anonymous access policy and rejects invalid technical options', () => {
+    const database = { url: 'postgres://cms@127.0.0.1/cms' }
+    for (const anonymous of [false, true]) {
+      expect(defineConfig({ database, contentAPI: { anonymous } }).contentAPI.anonymous).toBe(anonymous)
+    }
+    for (const options of [
+      { contentAPI: { anonymous: 'false' } },
+      { contentAPI: { anonymuos: false } },
+      { dashboard: { developerTools: { queryPlayground: 'false' } } },
+      { administration: { readOnly: 1 } },
+      { authentication: { emailOtp: 'false' } },
+      { database: { ...database, migrations: ' ' } },
+    ]) expect(() => defineConfig({ database, ...options } as never)).toThrow(/INVALID_CONFIG/)
+  })
+
+  test('validates the database URL and complete model schema while loading the application config', () => {
+    expect(() => defineConfig({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [] })).not.toThrow()
+    expect(() => defineConfig({ database: { url: 'mysql://127.0.0.1/cms' }, models: [] }))
+      .toThrow('database.url must use postgres:// or postgresql://')
+    expect(() => defineConfig({ database: { url: 'postgres://cms@127.0.0.1/cms' }, models: [
+      { id: 'articles', fields: [{ name: 'body', type: 'not-registered' }] },
+    ] as never })) .toThrow('Unknown field type')
+  })
+
+  test('accepts named storage providers and rejects incomplete runtime adapters', () => {
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: storage(), archive: { ...storage(), id: 'archive' } } } })).not.toThrow()
+    const invalid = { ...storage(), put: undefined }
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: invalid as unknown as StorageAdapter } } }))
+      .toThrow('must implement put()')
+  })
+
+  test('validates named private storage before it can be used by a transfer module', () => {
+    const invalid = { ...storage(), stat: undefined }
+    expect(() => compileAppSchema({ models: [], providers: { storage: { private: invalid as unknown as StorageAdapter } } }))
+      .toThrow('must implement stat()')
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: storage(), 'Bad Purpose': storage() } } }))
+      .toThrow('lowercase identifier')
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: storage(), archive: storage() } } }))
+      .toThrow('refers to different adapter instances')
+  })
+
+  test('rejects legacy storage selectors and malformed media processing providers', () => {
+    expect(() => compileAppSchema({ models: [], defaultStorage: storage() } as never))
+      .toThrow('Configure provider selections under AppConfig.providers.')
+    expect(() => compileAppSchema({ models: [], media: { serverProcessor: { process() {} } } } as never))
+      .toThrow('must implement process and captureVideoPoster')
+  })
+
+  test('binds an external upload transport to the selected media storage purpose', () => {
+    const direct = { ...storage(), id: 'media-direct', capabilities: { ...storage().capabilities, directUpload: true, directUploadProtocols: ['fixture-v1'] } }
+    const archive = { ...storage(), id: 'archive' }
+    const upload = { id: 'fixture', endpoint: 'https://upload.example.test', storage: 'archive', protocol: 'fixture-v1', secret: crypto.randomUUID() }
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct, archive }, upload } }))
+      .toThrow('provider-supported upload protocol')
+    expect(() => compileAppSchema({ models: [], providers: { storage: { media: direct, archive }, upload: { ...upload, storage: 'media-direct' } } })).not.toThrow()
+  })
+})

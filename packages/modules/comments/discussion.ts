@@ -1,0 +1,374 @@
+import { isDocumentId } from 'aonida/models/identity'
+import { OperationError } from "aonida/errors"
+import { resolveDashboardText } from 'aonida/models/i18n'
+import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
+import type { HumanActor } from 'aonida/contracts/actor'
+import type { DatabaseAdapter, DatabaseTransaction, DocumentReference } from "aonida/database"
+import { authorizeHumanPermissions, canReadEditorialDocument } from "../auth/authorization.js"
+import { permissionSegment } from "../auth/field-access.js"
+import { fieldPermissionId } from "../auth/permissions.js"
+import { effectiveModelLocales } from "../localization/localization.js"
+import type { LocalAPI, OperationContext } from "../content/types.js"
+import type { NotificationAPI } from "../notifications/registry.js"
+import { commentAnchorKey } from './types.js'
+import type { CommentAnchor, CommentEntry, CommentIdentity, CommentPart, CommentThread } from './types.js'
+
+interface DiscussionServices {
+  readonly schema: Pick<CompiledSchema, 'models'>
+  readonly database?: DatabaseAdapter
+  readonly api: Pick<LocalAPI, 'transaction'>
+  readonly notifications: Pick<NotificationAPI, 'send'>
+}
+
+type Subject = DocumentReference & { readonly stage: 'draft' | 'published' }
+type Action = 'read' | 'write'
+export interface CommentAccess {
+  readonly actor: CommentIdentity
+  allows(subject: Subject, action: Action, anchor: CommentAnchor): boolean | Promise<boolean>
+  mentionable(subject: Subject, anchor: CommentAnchor, query?: string): Promise<readonly CommentIdentity[]>
+}
+
+export const documentAnchor = { scope: 'document' } as const
+const fieldLabel = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, char => char.toUpperCase())
+const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const rowId = /^@((?:itm|blk)_[0-9a-hjkmnp-tv-z]{26})(?::([a-z][a-z0-9-]*))?$/
+const nativeActorId = (id: string) => id.includes(':') ? id : `user:${id}`
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+const invalid = (message: string, errorReason?: import("aonida/errors").OperationErrorReason): never => {
+  throw new OperationError('INVALID_OPERATION', message, errorReason ? { errorReason } : undefined)
+}
+const denied = (): never => { throw new OperationError('COMMENT_ACCESS_DENIED', 'You do not have access to these comments.') }
+const missing = (): never => { throw new OperationError('OPERATION_NOT_FOUND', 'The document or discussion is unavailable.') }
+const conflict = (): never => { throw new OperationError('CONCURRENCY_CONFLICT', 'This discussion changed. Review the latest version and try again.') }
+
+export function canReadCommentAnchor(actor: HumanActor, model: CompiledModel, anchor: CommentAnchor): boolean {
+  if (anchor.scope === 'document') return true
+  let fields = model.fields
+  let path = ''
+  let blockId: string | undefined
+  for (let index = 0; index < anchor.path.length; index++) {
+    const name = anchor.path[index]!
+    const field = fields.find(candidate => candidate.name === name)
+    if (!field) return false
+    path = path ? `${path}.${name}` : name
+    if (!authorizeHumanPermissions(actor, [fieldPermissionId(model.id, path, 'read', blockId)]).allowed) return false
+    if (index === anchor.path.length - 1) return field.localized === (anchor.scope === 'localized')
+    if (field.type === 'group') fields = field.fields ?? []
+    else {
+      const token = rowId.exec(anchor.path[++index] ?? '')
+      if (!token || index === anchor.path.length - 1) return false
+      if (field.type === 'array' && token[1]?.startsWith('itm_') && !token[2]) fields = field.fields ?? []
+      else if (field.type === 'blocks' && token[1]?.startsWith('blk_') && token[2]) {
+        blockId = token[2]
+        fields = field.blocks?.find(block => block.id === blockId)?.fields ?? []
+      } else return false
+    }
+  }
+  return false
+}
+
+function readAnchor(value: unknown, model: CompiledModel, locales: readonly string[]): CommentAnchor {
+  const item = record(value)
+  if (item?.scope === 'document' && Object.keys(item).length === 1) return documentAnchor
+  if (!item || (item.scope !== 'shared' && item.scope !== 'localized') ||
+      Object.keys(item).some(key => !['scope', 'path', 'locale'].includes(key))) return invalid('Invalid field comment target.')
+  if (!Array.isArray(item.path) || item.path.length < 1 || item.path.length > 32 ||
+      !item.path.every((part: unknown) => typeof part === 'string' && part.length <= 160 && (/^[a-zA-Z][a-zA-Z0-9]*$/.test(part) || rowId.test(part)))) return invalid('Invalid comment field path.')
+  if (item.scope === 'localized') {
+    if (model.localization === 'none' || typeof item.locale !== 'string' || !locales.includes(item.locale)) return invalid('Choose a registered content language.', 'localeNotSupported')
+    return { scope: 'localized', path: item.path as string[], locale: item.locale }
+  }
+  if (item.locale !== undefined) return invalid('Shared fields do not have a locale.')
+  return { scope: 'shared', path: item.path as string[] }
+}
+
+function inspectAnchor(model: CompiledModel, anchor: CommentAnchor, data: unknown): { label: string; valid: boolean } {
+  if (anchor.scope === 'document') return { label: 'Document', valid: true }
+  let fields: readonly CompiledField[] = model.fields
+  let values = record(data)
+  let field: CompiledField | undefined
+  let available = true
+  const labels: string[] = []
+  for (let index = 0; index < anchor.path.length; index++) {
+    const name = anchor.path[index]!
+    field = fields.find(item => item.name === name)
+    if (!field) return {
+      label: [...labels, ...anchor.path.slice(index).filter(part => !part.startsWith('@')).map(fieldLabel)].join(' / '),
+      valid: false,
+    }
+    labels.push(resolveDashboardText(field.label, 'en') ?? fieldLabel(field.name))
+    const value = values?.[name]
+    if (index === anchor.path.length - 1) break
+    if (field.type === 'group') {
+      fields = field.fields ?? []
+      values = record(value)
+      continue
+    }
+    const token = rowId.exec(anchor.path[++index] ?? '')
+    if (!token || index === anchor.path.length - 1) return { label: labels.join(' / '), valid: false }
+    const row = Array.isArray(value) ? record(value.find(item => record(item)?.id === token[1])) : undefined
+    if (field.type === 'array' && token[1]?.startsWith('itm_') && !token[2]) {
+      fields = field.fields ?? []
+      available &&= Boolean(row)
+    } else if (field.type === 'blocks' && token[1]?.startsWith('blk_') && token[2]) {
+      const block = field.blocks?.find(candidate => candidate.id === token[2])
+      fields = block?.fields ?? []
+      available &&= Boolean(block && row?.type === token[2])
+    } else return { label: labels.join(' / '), valid: false }
+    values = row
+  }
+  return { label: labels.join(' / '), valid: available && Boolean(field) && field?.localized === (anchor.scope === 'localized') }
+}
+
+async function parseContent(value: unknown, people: () => Promise<readonly CommentIdentity[]>): Promise<readonly CommentPart[]> {
+  if (!Array.isArray(value) || !value.length || value.length > 101) return invalid('Enter a comment of up to 4,000 characters.', 'commentLength')
+  let size = 0
+  let recipients: ReadonlyMap<string, string> | undefined
+  const result: CommentPart[] = []
+  for (const part of value) {
+    const item = record(part)
+    if (item?.type === 'text' && typeof item.text === 'string' && Object.keys(item).length === 2) {
+      if (item.text.includes(String.fromCharCode(0))) return invalid('The comment contains an unsupported character.', 'commentCharacterUnsupported')
+      size += item.text.length
+      result.push({ type: 'text', text: item.text })
+    } else if (item?.type === 'mention' && typeof item.id === 'string' && item.id.length <= 160 &&
+      Object.keys(item).every(key => ['type', 'id', 'label'].includes(key))) {
+      recipients ??= new Map((await people()).map(person => [person.id, person.name]))
+      const id = recipients.has(item.id) ? item.id : nativeActorId(item.id)
+      const label = recipients.get(id)
+      if (!label) return invalid('This mention is no longer available.', 'commentMentionUnavailable')
+      size += label.length + 1
+      result.push({ type: 'mention', id, label })
+    } else return invalid('Comments support only text and verified mentions.', 'commentContentUnsupported')
+    if (size > 4000) return invalid('Enter a comment of up to 4,000 characters.', 'commentLength')
+  }
+  if (!result.some(part => part.type === 'mention' || part.text.trim())) return invalid('Enter a comment before posting.', 'commentRequired')
+  return result
+}
+
+export function authorizeDiscussion(actor: HumanActor, model: CompiledModel, stage: Subject['stage'], access: CommentAccess | undefined): CommentAccess | undefined {
+  if (!access || access.actor.id !== actor.id || !canReadEditorialDocument(actor, model, stage)) return
+  const canWrite = authorizeHumanPermissions(actor, ['documents:write', `model.${permissionSegment(model.id)}:update`]).allowed
+  return { ...access, allows(subject, action, anchor) {
+    return (action === 'read' || canWrite) && canReadCommentAnchor(actor, model, anchor) && access.allows(subject, action, anchor)
+  } }
+}
+
+export function discussion(runtime: DiscussionServices, access: CommentAccess | undefined, subject: Subject, query: URLSearchParams,
+  operationContext: OperationContext, body?: Record<string, unknown>) {
+  if (!access?.actor.id || !access.actor.name) return denied()
+  const model = runtime.schema.models.find(model => model.id === subject.model)
+  const database = runtime.database
+  if (!model || !isDocumentId(subject.id)) return missing()
+  if (!database?.documents.comments) return denied()
+  const action = body === undefined ? 'read' : 'write'
+  if (action === 'write' && subject.stage === 'published') return denied()
+  const notify = async (tx: DatabaseTransaction, type: 'comment.mentioned' | 'comment.reply', recipients: readonly string[], entry: CommentEntry, threadId: string, anchor: CommentAnchor, locale?: string) => {
+    // Older discussions can contain directory IDs recorded before the actor namespace was applied.
+    const unique = [...new Set(recipients.map(nativeActorId))]
+      .filter(id => id !== nativeActorId(access.actor.id) && /^user:[A-Za-z0-9_-]{1,128}$/.test(id))
+    for (let offset = 0; offset < unique.length; offset += 100) {
+      await runtime.notifications.send({
+        type, recipients: unique.slice(offset, offset + 100), actorId: access.actor.id,
+        data: {},
+        resource: { kind: 'document.comment', model: subject.model, id: subject.id, stage: subject.stage,
+          ...(locale ? { locale } : {}), threadId, commentId: entry.id, anchor },
+        idempotencyKey: `${entry.id}:${type}`,
+      }, { transaction: tx })
+    }
+  }
+  return runtime.api.transaction(async (api, db) => {
+    const store = db.comments
+    const localizationStore = db.localization
+    if (action === 'write' && model.localization !== 'none' && localizationStore) {
+      // Match the content writer lock order so policy restriction cannot race a new localized anchor.
+      await localizationStore.lockConfiguration(false)
+      await localizationStore.lockModelLocalePolicy(model.id, false)
+    }
+    const localization = await localizationStore?.read()
+    const locales = localization ? effectiveModelLocales(model, localization) : []
+    if (!store || !await access.allows(subject, action, documentAnchor)) return denied()
+    if (action === 'write') await db.integrity?.lock(subject, false)
+    const parent = await db.getDocument({ ...subject, stage: subject.stage })
+    if (!parent || subject.stage === 'published' && !model.publishing) return missing()
+    const projections = new Map<string, Promise<unknown>>()
+    const fieldView = async (anchor: CommentAnchor) => {
+      if (anchor.scope !== 'localized') return inspectAnchor(model, anchor, parent.data)
+      const locale = anchor.locale
+      if (model.localization === 'none' || !locales.includes(locale)) {
+        return { ...inspectAnchor(model, anchor, undefined), valid: false }
+      }
+      let projection = projections.get(locale)
+      if (!projection) {
+        projection = db.getDocumentWithLocale({ ...subject, locale }).then(item => item?.localeDocument?.data)
+        projections.set(locale, projection)
+      }
+      const data = await projection
+      const found = inspectAnchor(model, anchor, data)
+      // Working placeholders can discuss top-level fields before a locale is created.
+      return { ...found, valid: found.valid && (subject.stage === 'draft' || data !== undefined) }
+    }
+    const localeOf = (anchor: CommentAnchor) => model.localization === 'none' ? undefined
+      : (anchor.scope === 'localized' ? anchor.locale : query.get('locale') ?? localization?.defaultLocale) ?? undefined
+    const readableByLocale = new Map<string | undefined, Promise<boolean>>()
+    const allows = async (intent: Action, anchor: CommentAnchor) => {
+      if (!await access.allows(subject, intent, anchor)) return false
+      const key = localeOf(anchor)
+      if (model.localization !== 'none' && (!key || !locales.includes(key))) return false
+      let readable = readableByLocale.get(key)
+      if (!readable) {
+        readable = api.hasRecordAccess({ ...subject, operation: 'read', ...(key ? { locale: key, allowMissingLocale: true } : {}), context: operationContext })
+        readableByLocale.set(key, readable)
+      }
+      return readable
+    }
+    const authorize = async (anchor: CommentAnchor) => {
+      if (!await allows(action, anchor)) return denied()
+    }
+    await authorize(documentAnchor)
+    const readThread = async (id: unknown, lock = false) => {
+      if (typeof id !== 'string' || !idPattern.test(id)) return missing()
+      const thread = await store.get({ ...subject, threadId: id, lock })
+      if (!thread) return missing()
+      await authorize(thread.anchor)
+      return thread
+    }
+    const paged = <T>(offset: number, limit: number, items: readonly T[]) =>
+      ({ items: items.slice(0, limit), next: items.length > limit ? offset + limit : null })
+    const threadView = async (item: CommentThread) => {
+      const field = await fieldView(item.anchor)
+      const writable = subject.stage === 'draft' && await allows('write', item.anchor)
+      return { ...item, label: field.label, unavailable: !field.valid, writable }
+    }
+
+    if (body === undefined) {
+      const view = query.get('view') ?? 'threads'
+      const offset = Number(query.get('offset') ?? '0')
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) return invalid('Invalid comment page.')
+      if (view === 'mentions') {
+        const anchor = parseQueryAnchor(query, model, locales) ?? documentAnchor
+        if (subject.stage === 'published') return denied()
+        if (!await allows('write', documentAnchor) || !await allows('write', anchor)) return denied()
+        if (!(await fieldView(anchor)).valid &&
+          !(await store.anchors(subject)).some(item => commentAnchorKey(item.anchor) === commentAnchorKey(anchor))) return missing()
+        const term = (query.get('q') ?? '').trim().toLowerCase().slice(0, 100)
+        return { people: (await access.mentionable(subject, anchor, term)).filter(person => person.name.toLowerCase().includes(term)).slice(0, 10) }
+      }
+      if (view === 'replies') {
+        const thread = await readThread(query.get('thread'))
+        const around = query.get('around')
+        if (around !== null && !idPattern.test(around)) return invalid('Invalid reply reference.')
+        const [detail, replies] = await Promise.all([
+          threadView(thread), store.replies(thread.id, offset, 30, around ?? undefined),
+        ])
+        if (!replies.targetFound) return missing()
+        return { thread: detail, items: replies.items, next: replies.next, previous: replies.previous }
+      }
+      if (view === 'thread') {
+        const item = await readThread(query.get('thread'))
+        const detail = await threadView(item)
+        return {
+          thread: detail,
+          access: {
+            actorId: access.actor.id,
+            writable: subject.stage === 'draft' && await allows('write', documentAnchor) &&
+              await allows('write', item.anchor),
+          },
+        }
+      }
+      if (view !== 'threads' && view !== 'counts') return invalid('Unknown comments view.')
+      const anchors = (await Promise.all((await store.anchors(subject)).map(async item =>
+        await allows('read', item.anchor) ? item : undefined))).filter(item => item !== undefined)
+      if (view === 'counts') return {
+        total: anchors.reduce((sum, item) => sum + item.open, 0),
+        fields: Object.fromEntries(anchors.map(item => [commentAnchorKey(item.anchor), item.open])),
+        writable: subject.stage === 'draft' && await allows('write', documentAnchor),
+        actorId: access.actor.id,
+      }
+      const anchor = parseQueryAnchor(query, model, locales)
+      if (anchor) await authorize(anchor)
+      const scope = query.get('scope') ?? 'all'
+      const status = query.get('status') ?? 'open'
+      if ((scope !== 'all' && scope !== 'document' && scope !== 'fields') ||
+          (status !== 'all' && status !== 'open' && status !== 'resolved')) return invalid('Invalid discussion filter.')
+      const items = await store.list({ ...subject, keys: anchors.map(item => commentAnchorKey(item.anchor)),
+        ...(anchor ? { anchorKey: commentAnchorKey(anchor) } : {}), scope, status, offset, limit: 21 })
+      return {
+        ...paged(offset, 20, await Promise.all(items.map(threadView))),
+        access: {
+          actorId: access.actor.id,
+          writable: subject.stage === 'draft' && await allows('write', documentAnchor) &&
+            (!anchor || await allows('write', anchor)),
+        },
+      }
+    }
+
+    const intent = body.action
+    if (intent !== 'create' && intent !== 'reply' && intent !== 'edit' && intent !== 'delete' && intent !== 'resolve' && intent !== 'reopen') return invalid('Unknown comment action.')
+    const allowed = intent === 'create' ? ['action', 'anchor', 'content'] : intent === 'reply' ? ['action', 'threadId', 'content', 'replyToCommentId']
+      : intent === 'edit' ? ['action', 'threadId', 'commentId', 'version', 'content']
+        : intent === 'delete' ? ['action', 'threadId', 'commentId', 'version'] : ['action', 'threadId', 'version']
+    if (Object.keys(body).some(key => !allowed.includes(key))) return invalid('Unknown comment input.')
+    const thread = intent === 'create' ? undefined : await readThread(body.threadId, true)
+    const anchor = thread?.anchor ?? readAnchor(body.anchor, model, locales)
+    await authorize(anchor)
+    if (intent === 'create' && !(await fieldView(anchor)).valid) return invalid('This field is not available. Save new rows before commenting on them.', 'commentFieldUnavailable')
+    const date = new Date().toISOString()
+    if (intent === 'resolve' || intent === 'reopen') {
+      if (!thread || body.version !== thread.version || Boolean(thread.resolvedAt) !== (intent === 'reopen')) return conflict()
+      if (!await store.resolve({ threadId: thread.id, version: thread.version, actor: intent === 'resolve' ? access.actor : null,
+        resolvedAt: intent === 'resolve' ? date : null })) return conflict()
+    } else if (intent === 'delete') {
+      const { commentId, version } = body
+      if (typeof commentId !== 'string' || !idPattern.test(commentId) || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) return invalid('Invalid comment deletion.')
+      if (!await store.delete({ threadId: thread!.id, commentId, actorId: access.actor.id, version })) return conflict()
+    } else {
+      const content = await parseContent(body.content, () => access.mentionable(subject, anchor))
+      if (intent === 'create') {
+        const entry: CommentEntry = { id: crypto.randomUUID(), author: access.actor, content, createdAt: date, editedAt: null, version: 1 }
+        const threadId = crypto.randomUUID()
+        if (anchor.scope === 'localized') {
+          if (!localizationStore) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized discussion anchors require the runtime locale registry.')
+          const current = await localizationStore.read()
+          if (!current.initialized || !effectiveModelLocales(model, current).includes(anchor.locale)) {
+            return invalid('Choose a registered language available for this model.', 'localeNotSupported')
+          }
+        }
+        await store.create({ ...subject, threadId, anchor, root: entry })
+        await notify(db, 'comment.mentioned', content.flatMap(part => part.type === 'mention' ? [part.id] : []), entry, threadId, anchor, localeOf(anchor))
+        return { ok: true, threadId, commentId: entry.id }
+      }
+      let replyToCommentId: string | undefined
+      if (intent === 'reply' && body.replyToCommentId !== undefined) {
+        if (typeof body.replyToCommentId !== 'string' || !idPattern.test(body.replyToCommentId) ||
+          !await store.replyTarget(thread!.id, body.replyToCommentId)) return missing()
+        replyToCommentId = body.replyToCommentId
+      }
+      const entry: CommentEntry = {
+        id: crypto.randomUUID(), author: access.actor, content, createdAt: date, editedAt: null, version: 1,
+        ...(replyToCommentId ? { replyToCommentId } : {}),
+      }
+      if (intent === 'reply' && thread) {
+        if (thread.resolvedAt) return conflict()
+        await store.reply(thread.id, entry)
+        const mentioned = [...new Set(content.flatMap(part => part.type === 'mention' ? [part.id] : []))]
+        await notify(db, 'comment.mentioned', mentioned, entry, thread.id, thread.anchor, localeOf(thread.anchor))
+        const participants = (await store.participants(thread.id)).filter(id => !mentioned.includes(nativeActorId(id)))
+        await notify(db, 'comment.reply', participants, entry, thread.id, thread.anchor, localeOf(thread.anchor))
+        return { ok: true, threadId: thread.id, commentId: entry.id }
+      } else if (thread && intent === 'edit') {
+        const { commentId, version } = body
+        if (typeof commentId !== 'string' || !idPattern.test(commentId) || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) return invalid('Invalid comment edit.')
+        if (!await store.edit({ threadId: thread.id, commentId, actorId: access.actor.id, version, content, editedAt: date })) return conflict()
+      }
+    }
+    return { ok: true }
+  })
+}
+
+function parseQueryAnchor(query: URLSearchParams, model: CompiledModel, locales: readonly string[]) {
+  const value = query.get('anchor')
+  if (value === null) return undefined
+  try { return readAnchor(JSON.parse(value), model, locales) } catch { return invalid('Invalid comment field filter.') }
+}

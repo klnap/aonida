@@ -1,39 +1,114 @@
-# Application execution and Context
+# Application and operations
 
-Create a managed application from the consumer configuration. Application owns initialization and the resources it creates; call `close()` during orderly shutdown.
+Create one App for each process or worker lifecycle. The returned `App` owns its resources and must be closed during orderly shutdown.
 
-Configure provider-neutral email delivery on the top-level `email` option. Authentication-specific branding, translations, locale resolution, and template overrides belong under `authentication.email`; the authentication module renders those messages before sending them through the shared delivery adapter. Password recovery stays disabled when the adapter does not deliver, and email OTP remains opt-in.
+## Read and create documents
+
+Use the Actor returned by authentication at the request boundary. Inside an operation, omit the second argument to share its Actor and transaction. The document service checks grants and field access. It assigns new IDs using the registered model prefix.
 
 ```ts
-import { createApplication } from 'aonida'
+const identity = await app.auth.authenticate(request)
+if (identity.status !== 'ok') throw new Error('Authentication required')
+const options = { actor: identity.actor }
+const results = await app.api.find({ model: 'article', where: {}, select: { title: true }, sort: ['-updatedAt'], limit: 10 }, options)
+const draft = await app.api.create({ model: 'article', data: { title: 'First post' } }, options)
+```
 
-const app = await createApplication(config)
-try {
-  const identity = await app.authenticate(request)
+A nonempty `select` returns the requested top-level fields after authorization. Omit it or use `{}` to keep the full authorized result. Retain the inferred config type when passing it to `createApp` for model-specific fields, filters and results.
+
+## Custom operations
+
+```ts
+import { createApp, defineOperation } from 'aonida'
+import { z } from 'zod'
+import config from './app.config.js'
+
+const findArticle = defineOperation({
+  name: 'articles.find',
+  input: z.object({ id: z.string().min(1) }),
+  access: { permission: 'documents:read' },
+  run: ({ input, ctx }) => ctx.documents.findById({ model: 'article', id: input.id }),
+})
+
+// Create the App once at startup and close it during shutdown.
+const app = await createApp(config)
+
+export async function readArticle(request: Request, id: string) {
+  const identity = await app.auth.authenticate(request)
   if (identity.status !== 'ok') throw new Error('Authentication required')
-  const article = await app.execute(readArticle, { id }, { principal: identity.principal })
-} finally {
-  await app.close()
+  return app.api.execute(findArticle, { id }, { actor: identity.actor })
 }
 ```
 
-An operation receives `input` and its execution-bound `ctx`. Use `ctx.documents` for document work and `ctx.operations.execute()` for nested business operations. These services retain the current principal, authorization, locale, and transaction participation; callers do not forward those values to each service call.
+Every Operation declares a Zod input schema and an access rule. An optional output schema validates the result before commit. With a concrete module registry, a literal registered name infers its input and result just like the Operation object. A dynamic string returns `Promise<unknown>`. `app.api.execute()` verifies the actor, validates input, authorizes the operation, opens a transaction, and supplies `{ input, app, ctx }`. Nested calls use the active actor and transaction; they cannot switch identity. `ctx.documents` is transaction-bound and checks document permissions. Context services become invalid when execution ends. An output mismatch rejects the operation before commit and does not include the returned value in the error.
+
+The app exposes domain capabilities directly: `api`, `auth`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
+
+Events run in process by default. Define an event with `defineEvent()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
 
 ```ts
-const publishArticle = {
-  async execute({ input, ctx }) {
-    const article = await ctx.documents.findById({ model: articles.id, id: input.id })
-    return ctx.documents.update({
-      model: articles.id,
-      id: article.id,
-      data: { featured: true },
-    })
-  },
-}
+import { defineEvent, defineModule } from 'aonida'
+import { z } from 'zod'
+
+const articleOpened = defineEvent({ name: 'articles.opened', schema: z.object({ id: z.string().min(1) }) })
+
+export const auditModule = defineModule({
+  name: 'articleAudit',
+  events: [articleOpened],
+  subscriptions: [app => app.events.on(articleOpened, ({ payload, actor }) => {
+    app.logger({ level: 'info', component: 'article-audit', event: 'article.opened', actor: actor?.id, article: payload.id })
+  })],
+})
 ```
 
-Secret Keys and delegated credentials can use classified document operations within their model and locale scopes. Secret Key field grants also control document reads, filters, sorts, and writes. Publishable Keys are scoped to the Content API. Administrative operations such as permanent deletion and activity recording require the protected Super Admin.
+In-process delivery awaits each handler and rejects emission inside a transaction. For deferred delivery, configure `delivery.outbox`, declare a durable event, and register a stable handler ID in a module shared by the App and worker.
 
-Context-bound services become invalid when execution ends. A participating failure makes the shared transaction rollback-only, even if a caller catches that failure. Admitted nested work is settled before finalization. A PostgreSQL transaction uses one connection; concurrent calls do not imply parallel database execution. Detached work belongs in Jobs or Events and must execute later with a fresh authorized context.
+```ts
+const indexed = defineEvent({
+  name: 'catalog.indexed',
+  durable: true,
+  schema: z.object({ id: z.string() }),
+})
 
-The built-in HTTP server and CLI job worker share Managed Application startup, readiness and shutdown. An admitted Management request carries its verified principal and the IAM decision within one execution scope. The Content API preserves its public projections and credential grants. The job runner opens a fresh scope for each claimed attempt and checks that any recorded user is still active. Shutdown stops admitting work and lets in-flight handlers and batches settle before closing PostgreSQL and authentication resources. Document operations own their transaction scopes. A whole HTTP request or job batch can include independent operations, so it has no implicit outer transaction.
+export const catalog = defineModule({
+  name: 'catalog',
+  events: [indexed],
+  subscriptions: [app => app.events.on(indexed, async ({ payload, eventId, signal }) => {
+    await recordIndexUpdate(payload.id, { eventId, signal })
+  }, { id: 'catalog.audit' })],
+})
+```
+
+Await `app.events.emit(indexed, { id })` inside the operation. Rollback removes the pending delivery. Outside an operation, emission opens a transaction. Use stable JSON payloads up to 256 KiB. Delivery revalidates the stored payload and supplies an event ID for deduplication. No user authority travels with the event. Run `aonida outbox:worker` with the same registrations. Internal handler targets stay separate from external webhooks. Missing handlers follow the Outbox retry and exhaustion policy.
+
+## Jobs
+
+Register `defineJob({ name: 'catalog.syncProducts', input: syncProductsSchema, run: async ({ input, app, ctx }) => { /* deferred work */ } })` in a module's `jobs`. The execution ID and idempotency key stay stable across retries. Each attempt receives its own attempt number, cancellation signal and progress reporter on `ctx`. It does not inherit the enqueueing transaction. Use `authorize` to recheck work initiated by a user.
+
+When `createApp` receives modules with literal job declarations, TypeScript checks job names and inputs for `enqueue`, `schedule`, `batch`, `chain` and `createSchedule`. Keep the inferred config type to retain those checks. A widened `App` or dynamic registry uses runtime validation. Execution results come from durable records and remain JSON values. A void handler completes with a null result. Check status before reading the result. A failed Job can carry partial output. The manual retry flag reflects the current registration, failed state and attempt budget. Check for external side effects even when retry is available.
+
+`app.jobs` is the canonical access to durable Jobs and scheduling. `app.jobs.batch()` and `app.jobs.chain()` atomically persist up to 100 executions and return a durable group identity; `getBatch()` and `getChain()` read aggregate state. Batch members may run concurrently. Chain steps are gated on predecessor success; a terminal failure cancels later steps, and retrying the failed step restores them. These APIs use the configured PostgreSQL-backed Jobs store and return `QUEUE_NOT_CONFIGURED` when it is absent. `app.processJobs()` is the bounded worker entrypoint. Its processing limit is distinct from business-job grouping. BullMQ currently provides scheduled wakeups; PostgreSQL remains the authoritative job and schedule store.
+
+The HTTP Admin API and public Content API remain transport adapters with separate contracts. The Dashboard uses the Admin API, and consumer SDKs use the Content API. Internal application operations execute in process; they do not make HTTP requests to either API.
+
+The built-in server and CLI worker share application startup, readiness, and shutdown. An admitted request carries its verified Actor and authorization decision within one execution scope. The Content API retains its public projections and credential grants. The job runner opens a fresh scope for each claimed attempt and checks that any recorded user is still active. Shutdown stops admitting work and settles in-flight handlers before closing database and authentication resources.
+
+### Operating an App
+
+Use `/health/live` for process liveness and `/health/ready` for routing. Readiness checks database access, project settings, authentication and migration history. Concurrent calls share work only while a check is in progress. A new check reads current state. Allow for both application and authentication connections when sizing PostgreSQL across replicas and workers.
+
+On a persistent host, supervise `aonida jobs:worker` and allow time for shutdown. In a serverless deployment, invoke `app.processJobs({ limit, signal })` from an authenticated scheduled trigger. Invoke `app.processOutbox({ limit, signal })` when delivery is configured. Await each batch before returning. Close an invocation-owned App in `finally`. A platform that reuses a process can reuse its App while it remains open.
+
+The Jobs limit bounds claims per batch. Lease duration is 5–300 seconds, with a 30-second default. Set job timeouts within the platform execution window and pass the handler signal to downstream work. Preserve the execution idempotency key across external side effects. An interruption may leave an effect committed before PostgreSQL records completion. Check the platform scheduler separately from persistent worker heartbeats.
+
+Configure provider-neutral email under `providers.email`. Authentication-specific branding, translations, locale resolution, and template overrides belong under `authentication.email`. Password recovery stays disabled when the adapter does not deliver, and email OTP remains opt-in.
+
+Context-bound work belongs in Operations, Jobs, hooks, or Events according to its transaction and delivery guarantees. Do not retain an `AppContext` after the current operation or use in-process Events when durable delivery is required.
+
+### Recovery checks
+
+Set `delivery.outbox.source` to a stable absolute HTTP(S) URL without credentials, query or fragment. Use `targets: []` for internal handlers only. External targets require a dispatcher. Run `bun run aonida config:validate --json` before startup. A successful configuration check cannot establish provider reachability.
+
+After interruption, inspect readiness and `bun run aonida doctor --json` before resuming traffic. Reconcile uncertain mutations against the stored document and version. A worker can lose its lease after an external side effect but before acknowledgement. Reuse the job idempotency key or durable event ID when reconciling delivery. Allow lease recovery before considering manual retries.
+
+Operators own backups and restore testing. Quiesce writes and workers or use coordinated snapshots of PostgreSQL and all referenced storage. Retain the matching application configuration, migration history and provider paths. Restore into an isolated environment with external dispatch disabled. Verify migration status, representative records, permissions, Media metadata and object bytes. Review pending jobs, sessions, grants and external delivery history before admitting traffic. A database restore can revive revoked authority or already delivered work.

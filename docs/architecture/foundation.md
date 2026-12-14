@@ -4,22 +4,28 @@ This is the implementation map for the integrated aonida distribution. Consumer 
 
 ## Composition and ownership
 
+Models own document data. Modules register behavior, Operations run business logic, Events describe outcomes and Jobs defer work. Providers supply infrastructure. Core enforces shared guarantees. Each App resolves its own registrations, initializes required and present optional dependencies first, and disposes resources in reverse order. Public names map to stable persistence identities independently of presentation and file paths.
+
 - createApp(config) composes one instance per application lifecycle. It owns PostgreSQL, MikroORM metadata, Kysely operations, Better Auth, configured providers, module event listeners, readiness, and orderly shutdown. startApp() is the HTTP host adapter over the same private application host; it is not another application factory.
 - AppConfig is defined in app.config.ts and contains database, models, modules, and providers, with explicit authentication, Dashboard, media, and delivery policy only where those integrations need it.
 - packages/aonida/src/application/ owns composition and lifecycle. packages/modules/ owns native domain models, operations, validation, business rules, and PostgreSQL query integrations. packages/providers/ owns replaceable technical adapters. The application composition boundary resolves dependencies once and validates deterministic module order and unique contributions.
 - Root and module models enter one model registry. The compiled logical schema drives persistence metadata, validation, API projections, Dashboard metadata, and TypeGen. PostgreSQL is the supported database; MikroORM owns metadata and the connection lifecycle, while Kysely-backed SQL remains the runtime query path.
+- Declared migration owners have independent histories and namespaces. Model-owned storage overrides module ownership. Native Redirects can opt in. Required native services use the owner histories below. The application retains the immutable history of their original creation.
+- Model relationships are logical references expressed with `reference({ to, many })`. Target IDs and source-owned many-reference storage are ordinary indexed values, not PostgreSQL dependencies on target tables. Content checks all live references inside the transaction, including links carrying legacy weak metadata. Locale rows, revision rows, and relation source rows may retain only the exact foreign-key edges required by their owning model's storage lifecycle. Schema generation never drops a model's tables just because it is absent from the current configuration.
+- The Content module maintains a scalar `content_reference_index` as a transactional reverse-reference projection. It has no foreign keys into model or module tables. The same schema-aware extractor feeds this projection and integrity checks; source writes, publication changes, Trash, restoration, and permanent purge update it in their owning transaction. Model-level transaction advisory locks coordinate reindexing with document mutations. New and changed documents are indexed immediately; an existing model is not trusted to use the index until its schema fingerprint has been explicitly reindexed. Before that, integrity checks keep using the authoritative bounded scan. Unregistered source owners in the index make destructive impact analysis unavailable and block deletion without disclosing their document contents.
+- The migration diff emits reviewed, data-preserving drops for foreign keys on model-owned tables except lifecycle-internal edges, and creates the reverse-reference projection. The Playground and starter include an additive migration removing legacy model and notification-recipient reference constraints after the projection tables exist. It does not drop content tables or rewrite stored IDs. Owner-scoped migration history, supported per-owner reversal/retirement, and a consumer-facing reindex command remain incomplete; do not infer them from the global MikroORM migration history. Drain old application writers before applying the constraint-removal migration: older binaries do not participate in the new lock/index protocol.
 - Operations receive { app, ctx, input } through app.api.execute(). A trusted Actor comes from the authentication boundary or a trusted system worker; caller-provided identity and permission claims never establish authority. Nested work shares the admitted Actor and transaction. Durable effects use transaction-bound records or the Outbox as appropriate.
 
 ## Capabilities and providers
 
-The public application exposes app.api, app.auth, app.notify, app.email, app.media, app.storage, app.locale, app.events, app.queue, and app.logger. Each capability belongs to its native module or the application foundation; technical providers are replaceable and optional where unrelated application work can proceed without them.
+The public application exposes app.api, app.auth, app.notifications, app.email, app.media, app.storage, app.locale, app.events, app.jobs, and app.logger. Each capability belongs to its native module or the application foundation; technical providers are replaceable and optional where unrelated application work can proceed without them.
 
 - Better Auth remains internal to the native authentication module. PostgreSQL sessions and IAM records are authoritative. Protected setup, session verification, API-key grants, delegated OAuth grants, and operation access checks remain server-owned.
 - Email composes React Email messages and delegates delivery to the configured email adapter. The default development adapter does not deliver. Email send is synchronous; queued delivery must be explicitly requested by a feature.
 - Storage providers are named by purpose. Local Storage is the development default; Sanity remains a provider-specific external asset store. Storage, upload transport, media metadata, and browser/server processing are separate boundaries.
 - Translation is optional. Localized content operations work without a translation provider; external content requires explicit policy. Suggestions are returned for explicit acceptance.
-- app.events runs typed in-process handlers and is not durable. Durable events are written to the PostgreSQL Outbox in the owning transaction. Delivery is at-least-once and consumers must be idempotent.
-- Native Jobs state and execution currently remain PostgreSQL-owned. The optional @aonida/jobs-bullmq integration uses BullMQ 6.7.13 with Redis or its PostgreSQL backend for recurring worker wakeups; it calls app.processJobs() and does not own aonida execution records, retries, or transaction-bound job writes. The PostgreSQL backend is compatible with PostgreSQL 13+ (14+ recommended), while this adapter is not yet a BullMQ-owned queue migration. BullMQ schema migrations are explicit and library-owned. See [Jobs and scheduling](../jobs.md).
+- app.events supports synchronous handlers and explicit durable declarations with stable subscriber IDs. Durable events are written to the PostgreSQL Outbox in the owning transaction. Delivery is at-least-once and consumers must be idempotent.
+- Native Jobs state and execution currently remain PostgreSQL-owned. The optional `aonida/jobs/bullmq` entrypoint uses BullMQ 6.7.13 with Redis or its PostgreSQL backend for recurring worker wakeups; it calls `app.processJobs()` and does not own aonida execution records, retries, or transaction-bound job writes. The PostgreSQL backend is compatible with PostgreSQL 13+ (14+ recommended), while this adapter is not yet a BullMQ-owned queue migration. BullMQ schema migrations are explicit and library-owned. See [Jobs and scheduling](../jobs.md).
 - No process-global app, provider registry, dependency injection container, workflow service, implicit scheduler, or synchronous job fallback is used. Missing optional capabilities fail explicitly at the operation that requires them.
 
 ## Interfaces and browser boundary
@@ -32,8 +38,41 @@ The design system owns its component source following the shadcn source model. B
 
 The aonida/testing subpath reuses application composition and replaces public provider boundaries with per-instance fakes. It is not re-exported from the normal entrypoint. Fakes do not establish PostgreSQL, provider, BullMQ, or end-to-end guarantees; use disposable PostgreSQL databases for integration tests.
 
+## Reference benchmark evidence
+
+`packages/aonida/scripts/reference-benchmark.ts` compares FK, unchecked, source-owned index, shared transactional index, and the Content API against disposable loopback PostgreSQL. On PostgreSQL 18.7 with 500 source/target pairs and three references per source, raw incoming-lookup p50/p95/p99 were 0.187/0.432/0.513 ms (FK), 0.162/0.295/0.335 ms (unchecked), 0.216/0.260/0.275 ms (source index), and 0.222/0.288/0.369 ms (shared index). The integrated Content API after explicit reindex measured 5.309/6.254/8.109 ms for incoming draft integrity lookup, 13.107/14.217/16.792 ms for creates, 14.944/18.958/21.507 ms for reference updates, and 5.019/7.411/9.507 ms for reference filtering/sorting/pagination. The shared-index synthetic fixture occupied about 1.41 MB versus 0.70 MB for the FK fixture; it is not used as the model query index, which continues to filter and sort against scalar content columns before pagination. These are bounded local measurements, not production benchmarks. The FK case is a database-enforced baseline; unchecked references are only a speed lower bound and do not provide equivalent integrity. The shared transactional index was selected for its indexed incoming dependency lookup and lack of physical target-schema dependencies.
+
+## Content query semantics
+
+The public query planner rejects root sorting through relationships (single or many) because no cross-reference sort contract is defined. Nested related-record selections may sort on authorized scalar target fields; many-reference nested results have a bounded limit and use target ID as a deterministic tie breaker. Many-reference filters require explicit `some`, `none`, or `every` quantifiers. Relationship predicates compile as `EXISTS` or scalar subqueries, so they do not multiply root rows. Model visibility and authorized source projections are applied in PostgreSQL before filters, exact counts, stable ID-tiebroken ordering, and pagination. Missing or perspective-invisible targets do not resolve in projections. Query depth, expansion, nested limits, and response bytes are bounded.
+
 ## Durable compatibility
 
 Some persisted identifiers retain historical cms or tbd.cms strings: IAM table names, migration names, job names, and Outbox event types. They are storage and delivery contracts with existing data or consumers, not current application API terminology. Renaming them requires an explicit data and consumer compatibility migration and is outside this consolidation.
 
-The BullMQ integration remains a wakeup adapter, reusable app.queue.batch and app.queue.chain APIs are not implemented, and complete ordinary-user authorization coverage remains partial. Do not describe these as completed capabilities until implementation and focused acceptance evidence exist.
+The BullMQ integration remains a wakeup adapter; PostgreSQL owns job state, retries and schedules. Durable `app.jobs.batch()` and `app.jobs.chain()` APIs are implemented with PostgreSQL persistence and focused tests for aggregate status, chain failure, retry and lease recovery. Their Dashboard aggregate view and group-level cancellation are not implemented. Complete ordinary-user authorization coverage remains partial. Do not describe the BullMQ engine consolidation or broad Dashboard workflows as complete.
+
+## Native PostgreSQL ownership
+
+The application migrator replays the supplied SQL journal and MikroORM files in order. A historical prefix ending before `Migration20261212060000_managed_media` remains a historical database. A bare current install uses the distributed starter history after `FrameworkSchema0001`. The loader does not fill gaps in a supplied starter history. At the managed Media boundary the migrator applies the reviewed `Native0001_<id>` transitions, then later application migrations. Each transition runs through MikroORM with its own schema and history in the same migration transaction. Model and module folders remain separately guarded.
+
+| Native ID | PostgreSQL schema | Responsibility |
+| --- | --- | --- |
+| auth | auth | Better Auth accounts, sessions, OAuth, keys and preferences together with IAM users, administrators, invitations, teams, roles and grants |
+| localization | aonida_localization | Locale registry, policies and project settings |
+| content | aonida_content | Trash, activity and revision links, reverse reference index and state, Query Playground persistence |
+| comments | aonida_comments | Threads, comments and editor presence |
+| notifications | aonida_notifications | Inbox and preferences |
+| publication | aonida_publication | Releases and publication schedules |
+| jobs | aonida_jobs | Executions, attempts, groups, schedules and worker leases |
+| transfer | aonida_transfer | Private import and export artifact metadata |
+| outbox | aonida_outbox | Transactional events and delivery state |
+| media | aonida_media | Managed media, media_reference, index state and renditions |
+| ordering | aonida_ordering | Rankings, positions, scope versions and sources |
+| hierarchy | aonida_hierarchy | Hierarchy settings and nodes when required or previously installed |
+
+The application keeps its own history, unassigned models and default Redirects in public. Registered owners keep their hashed schemas, model records, revisions, pair tables and projection functions. PostgreSQL extensions are shared infrastructure. Content search remains an explicitly provisioned, rebuildable projection in `tbd_search`. Its logical Media cursor follows the managed table. Search triggers run on backing records.
+
+The adapter supplies domain query contracts on the active EntityManager's Kysely context. For example, Jobs supplies the terminal execution predicate used by Transfer. Media supplies the SQL for its central usages. Better Auth retains its existing pool. No owner creates a separate application runtime pool.
+
+The adoption manifest enumerates physical tables and required columns. PostgreSQL moves the tables in place with their indexes and constraints. Views follow relation identity. The Media transition updates text bodies of generated projection functions, including retained owners. Readiness compares owner histories and relations, checks for duplicate placement and rejects cross-schema foreign keys involving managed tables. This is a structural check, not a full drift comparison of every function or constraint.

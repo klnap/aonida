@@ -1,0 +1,295 @@
+import { declarationHint } from '../declaration-checks.js'
+import { OperationError, errorCategory, isOperationError } from "../errors.js"
+import type { DatabaseAdapter, MigrationStatus, OutboxStatus } from '../database/types.js'
+import type { DiagnosticCheck, DiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
+export type { DiagnosticCheck, DiagnosticStatus } from '../contracts/dashboard/diagnostics.js'
+import { relative } from 'node:path'
+
+/** Operational evidence, never configuration alone. `unknown` means it could not be determined, not that it is fine. */
+export interface AppDiagnostics {
+  readonly process: 'available'
+  /** From a bounded trivial query. */
+  readonly database: 'available' | 'unavailable' | 'unconfigured' | 'unknown'
+  /** From reading the project registry: `incompatible` means a required table or column is missing. */
+  readonly schema: 'available' | 'incompatible' | 'unavailable' | 'unknown'
+  readonly project: 'initialized' | 'uninitialized' | 'unknown'
+  /** Needs the application's migration manifest; `unavailable` when it was not supplied or cannot be read. */
+  readonly migrations: MigrationStatus
+  /** Storage adapters and the media database are wired; their availability is not probed. */
+  readonly storage: 'configured' | 'unconfigured'
+  /** An adapter is wired; the provider is never called. */
+  readonly translation: 'configured' | 'unconfigured'
+  /** Persisted queue state. `degraded` means terminal failures exist or due deliveries are overdue. */
+  readonly outbox: { readonly state: 'unconfigured' | 'available' | 'degraded' | 'unavailable' } & Partial<OutboxStatus>
+  /** Evidence from persistent worker leases; this does not assert serverless scheduler availability. */
+  readonly worker: { readonly state: 'disabled' | 'active' | 'stale' | 'none' | 'unavailable' | 'unknown'; readonly active?: number; readonly stale?: number }
+  /** Webhook dispatcher availability is not probed; use the persisted delivery status. */
+  readonly dispatcher: 'unknown'
+  /** One normalized, bounded view used by CLI, Management API, Dashboard and MCP. */
+  readonly checks: readonly DiagnosticCheck[]
+}
+
+/** Only controlled summaries cross diagnostic boundaries. Source text and exception messages are private. */
+export function diagnosticFromError(error: unknown, root?: string): DiagnosticCheck {
+  try { return describeFailure(error, root) }
+  catch { return describeFailure(undefined) }
+}
+
+function describeFailure(error: unknown, root?: string): DiagnosticCheck {
+  type Failure = { name?: string; code?: string; cause?: unknown; stack?: string; message?: string; position?: { file: string; line: number; column: number }; errors?: unknown[] }
+  const chain: Failure[] = []
+  for (let next = error; next && typeof next === 'object' && chain.length < 5 && !chain.includes(next);) {
+    const item = next as Failure
+    chain.push(item)
+    next = item.cause ?? (Array.isArray(item.errors) ? item.errors[0] : undefined)
+  }
+  const known = chain.find(isOperationError)
+  const hint = root && known ? declarationHint(known) : undefined
+  const syntax = chain.find(item => item.name === 'BuildMessage' || item.name === 'SyntaxError')
+  const connection = chain.find(item => ['ECONNREFUSED','ETIMEDOUT','ENOTFOUND','ECONNRESET','EAI_AGAIN','28P01'].includes(item.code ?? ''))
+  const code = known?.code ?? (chain.some(item => item.code === 'ERR_MODULE_NOT_FOUND' || item.code === 'MODULE_NOT_FOUND') ? 'IMPORT_FAILED'
+    : syntax ? 'SOURCE_SYNTAX_ERROR' : connection ? connection.code === '28P01' ? 'DATABASE_CONNECTION_ERROR' : 'CONNECTION_UNAVAILABLE'
+    : chain.some(item => item.code === 'EADDRINUSE') ? 'ADDRESS_IN_USE'
+    : chain.some(item => item.code === 'DATABASE_OPERATION_ERROR') ? 'DATABASE_OPERATION_ERROR'
+    : chain.some(item => item.name === 'AbortError') ? 'CANCELLED' : 'APPLICATION_ERROR')
+  const category = errorCategory(code)
+  const schema = category === 'schema' || code === 'MODEL_NOT_FOUND'
+  const config = schema || category === 'configuration' || code === 'IMPORT_FAILED' || code === 'SOURCE_SYNTAX_ERROR'
+  const migration = category === 'migration'
+  const database = category === 'persistence' || code === 'DATABASE_CONNECTION_ERROR'
+  const status = config || migration ? 'misconfigured' : database || category === 'unavailable' || code === 'ADDRESS_IN_USE' ? 'unavailable' : 'unknown'
+  const message = code === 'SOURCE_SYNTAX_ERROR' ? 'The project source could not be parsed.'
+    : code === 'IMPORT_FAILED' ? 'A project import could not be resolved.'
+    : code === 'ADDRESS_IN_USE' ? 'The configured listening address is in use.'
+    : migration ? 'The database schema or migration history is incompatible.'
+    : code === 'CONNECTION_UNAVAILABLE' ? 'A configured service could not be reached.'
+    : database ? 'The database operation failed. Connection details withheld.'
+    : schema ? 'The model declaration could not be compiled.'
+    : config ? 'The application configuration is invalid.'
+    : code === 'CANCELLED' ? 'The operation was cancelled.' : 'The application operation failed. Exception details withheld.'
+  const remediation = code === 'IMPORT_FAILED' ? 'Check import paths, file casing and installed package exports.'
+    : code === 'SOURCE_SYNTAX_ERROR' ? 'Correct the syntax and rerun config:validate.'
+    : code === 'ADDRESS_IN_USE' ? 'Check PORT and the existing process before starting another instance.'
+    : migration ? 'Check aonida migration:status and apply only reviewed forward-only migrations.'
+    : code === 'CONNECTION_UNAVAILABLE' ? 'Check the configured service address, network and service readiness.'
+    : database ? 'Check database connectivity and credentials, then rerun Doctor.'
+    : code === 'MISSING_DEPENDENCY' ? 'Register the required module or correct modules.required.'
+    : code === 'MODULE_CYCLE' ? 'Remove a dependency edge from the reported cycle.'
+    : code === 'DUPLICATE_MODEL' ? 'Register the model once, either directly or through its owning module.'
+    : code === 'MODEL_NOT_FOUND' ? 'Check the referenced model ID and register its owning module.'
+    : code === 'UNKNOWN_FIELD_TYPE' ? 'Register the field definition in a configured module.'
+    : config ? 'Check app.config.ts and the indicated declaration, then rerun config:validate.'
+    : 'Inspect the failing phase and run aonida doctor --json before retrying.'
+  const positions = chain.flatMap(item => {
+    if (item.position?.file) return [item.position]
+    if (typeof item.stack !== 'string') return []
+    return item.stack.slice(0, 12000).split('\n').slice(1, 24).flatMap(line => {
+      const match = line.match(/(?:^\s*at |\()(?:file:\/\/)?(\/[^()]+):(\d+):(\d+)\)?$/)
+      return match ? [{ file: match[1]!, line: Number(match[2]), column: Number(match[3]) }] : []
+    })
+  })
+  const frames = root ? positions.flatMap(({ file, line, column }) => {
+    const path = relative(root, file).replaceAll('\\', '/')
+    if (!/^[\w./ -]{1,240}\.[cm]?[jt]sx?$/.test(path) || /(^|\/)(\.\.|node_modules|\.aonida)\//.test(path) ||
+      !Number.isSafeInteger(line) || line < 1 || !Number.isSafeInteger(column) || column < 1) return []
+    return [{ file: path, line, column }]
+  }).slice(0, 5) : []
+  const location = frames[0]
+  const detail = known?.message.slice(0, 500).replace(/^\[[A-Z_]+\] /, '')
+  // Retain identifier-only declaration templates. Never echo user-defined validator text.
+  const configurationMessages = [
+    'Unknown declaration property.',
+    'Expected an object declaration.',
+    'Run aonida build before starting the application.',
+    'Run this command from the project directory containing app.config.ts.',
+    'app.config.ts requires a default configuration export.',
+    'app.config.ts must define a models array.',
+    'Combined login requires email delivery and operator proofing without alternative authentication paths.',
+    'Production login requires authentication.requireEmailCode: true, a delivering email provider and authentication.authorizePasswordRecovery.',
+    'Invalid email provider configuration.',
+    'Email adapters must provide a name, delivers flag, and send function.',
+    'Invalid storage provider configuration.',
+  ]
+  const declaration = detail && (configurationMessages.includes(detail) || /^(?:(?:Circular module dependency|Missing module dependency): [\w.-]+(?: -> [\w.-]+)*|Model id "[\w-]+" (?:is registered more than once|from module "[\w-]+" conflicts with an existing model)|Field "[\w.\[\]-]+" references missing model "[\w-]+"|Invalid configuration for field "[\w.\[\]-]+"|Unknown field type "[\w-]+" at [\w.\[\]-]+|Set DATABASE_URL and pass it as database.url in app.config.ts|database.url must (?:be a PostgreSQL connection URL|use postgres:\/\/ or postgresql:\/\/))\.$/.test(detail)) ? detail : undefined
+  return { code, severity: 'error', capability: 'application', status, message: declaration ?? message, remediation,
+    ...hint,
+    ...(location ? { location } : {}), ...(connection?.code ? { causeCode: connection.code } : {}),
+    ...(frames.length && process.env.NODE_ENV !== 'production' ? { frames } : {}) }
+}
+
+export interface Readiness { readonly ready: boolean; readonly reason?: 'database-unavailable' | 'schema-incompatible' }
+
+export interface HealthDependencies {
+  readonly database: DatabaseAdapter | undefined
+  readonly referenceIndexes?: () => Promise<'healthy' | 'incomplete' | 'disabled'>
+  readonly storageConfigured: boolean
+  readonly storagePurposes?: readonly string[]
+  readonly translationConfigured: boolean
+  readonly emailDeliveryAvailable?: boolean
+  readonly mediaProcessingConfigured?: boolean
+  readonly uploadTransportConfigured?: boolean
+  readonly registeredModules?: number
+  readonly importExportConfigured?: boolean
+  readonly backgroundImportExportConfigured?: boolean
+}
+
+const probeMs = 3_000
+const overdueSeconds = 600
+
+export function bounded<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>
+  return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('probe timed out')), probeMs) })]).finally(() => clearTimeout(timer))
+}
+
+/** Database reachable and its schema readable. An uninitialized project is ready: it is waiting for first-run setup. */
+export async function checkReadiness(dependencies: HealthDependencies): Promise<Readiness> {
+  const { database } = dependencies
+  if (!database) return { ready: true }
+  try { await bounded(database.operations ? database.operations.ping() : Promise.resolve()) }
+  catch { return { ready: false, reason: 'database-unavailable' } }
+  if (!database.localization) return { ready: true }
+  try { await bounded(database.localization.read()); return { ready: true } }
+  catch (error) { return { ready: false, reason: error instanceof OperationError && error.code === 'DATABASE_MIGRATION_ERROR' ? 'schema-incompatible' : 'database-unavailable' } }
+}
+
+export async function collectDiagnostics(dependencies: HealthDependencies): Promise<AppDiagnostics> {
+  const { database } = dependencies
+  const base = { process: 'available', storage: dependencies.storageConfigured ? 'configured' : 'unconfigured', translation: dependencies.translationConfigured ? 'configured' : 'unconfigured', dispatcher: 'unknown' } as const
+  if (!database) return { ...base, database: 'unconfigured', schema: 'unknown', project: 'unknown', migrations: { state: 'unavailable', detail: 'No database is configured.' }, outbox: { state: 'unconfigured' }, worker: { state: 'disabled' }, checks: [
+    check('database', 'unavailable', 'Database is not configured.', 'Configure database.url.'),
+    ...optionalProviderChecks(dependencies),
+    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      : 'Storage is intentionally not configured.'), check('translation', 'disabled', 'Translation is not configured.'),
+    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'Email delivery is configured but not probed.' : 'No delivering email adapter is configured.'),
+    check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
+      ? 'Import/export is registered; operations require current authorization and database availability.' : 'Import/export is not registered.'),
+    check('background-import-export', dependencies.backgroundImportExportConfigured ? 'unknown' : 'disabled', dependencies.backgroundImportExportConfigured
+      ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
+    check('authentication', 'unknown', 'Authentication readiness is not verified without an initialized application.'),
+    check('queue', 'disabled', 'No database-backed queue is configured.'), check('scheduling', 'disabled', 'Scheduling is not configured.'),
+    check('outbox', 'disabled', 'Transactional Outbox is not configured.'), check('worker', 'disabled', 'No persistent Jobs capability is configured.'),
+  ] }
+  let reachable: boolean | undefined = typeof database.operations?.ping === 'function' ? true : undefined
+  try { if (reachable === true) await bounded(database.operations!.ping()) } catch { reachable = false }
+  if (reachable === false) return { ...base, database: 'unavailable', schema: 'unknown', project: 'unknown', migrations: { state: 'unavailable', detail: 'The database is unavailable.' }, outbox: { state: database.outbox ? 'unavailable' : 'unconfigured' }, worker: { state: database.jobs ? 'unknown' : 'disabled' }, checks: [
+    check('database', 'unavailable', 'The database is unavailable.', 'Check database connectivity and credentials.'),
+    check('schema', 'unknown', 'Schema state could not be checked while the database was unavailable.'),
+    ...optionalProviderChecks(dependencies),
+    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      : 'Storage is intentionally not configured.'),
+    check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured
+      ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
+    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable
+      ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
+    check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
+      ? 'Import/export is registered; operations require database availability.' : 'Import/export is not registered.'),
+    check('background-import-export', dependencies.backgroundImportExportConfigured ? 'unknown' : 'disabled', dependencies.backgroundImportExportConfigured
+      ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
+    check('queue', database.jobs ? 'unavailable' : 'disabled', database.jobs ? 'Queue connectivity could not be checked.' : 'No database-backed queue is configured.'),
+    check('references', 'unknown', 'Reference-index readiness could not be checked while the database was unavailable.'),
+    check('worker', 'unknown', 'Worker availability is not currently verifiable; no worker heartbeat is registered.'),
+    check('outbox', database.outbox ? 'unavailable' : 'disabled', database.outbox ? 'Outbox state could not be checked.' : 'Transactional Outbox is not configured.'),
+  ] }
+
+  let schema: AppDiagnostics['schema'] = 'unknown'
+  let project: AppDiagnostics['project'] = 'unknown'
+  try {
+    const state = database.localization ? await bounded(database.localization.read()) : undefined
+    if (state) { schema = 'available'; project = state.initialized ? 'initialized' : 'uninitialized' }
+  } catch (error) { schema = error instanceof OperationError && error.code === 'DATABASE_MIGRATION_ERROR' ? 'incompatible' : 'unavailable' }
+
+  let migrations: MigrationStatus = { state: 'unavailable', detail: 'The adapter cannot report migration status.' }
+  try { if (database.operations) migrations = await bounded(database.operations.migrationStatus()) } catch { migrations = { state: 'unavailable', detail: 'Migration status could not be read.' } }
+
+  let outbox: AppDiagnostics['outbox'] = { state: 'unconfigured' }
+  if (database.outbox) {
+    try {
+      const status = await bounded(database.outbox.status())
+      const failed = status.rejected.count + status.exhausted.count > 0
+      const overdue = (status.oldestDueSeconds ?? 0) > overdueSeconds
+      outbox = { state: failed || overdue ? 'degraded' : 'available', ...status }
+    } catch { outbox = { state: 'unavailable' } }
+  }
+  let queueState: DiagnosticStatus = database.jobs ? 'unknown' : 'disabled'
+  if (database.jobs && typeof database.jobs.list === 'function') {
+    try { await bounded(database.jobs.list({ limit: 1 })); queueState = 'healthy' }
+    catch { queueState = 'unavailable' }
+  }
+  let worker: AppDiagnostics['worker'] = { state: database.jobs ? 'unknown' : 'disabled' }
+  if (database.jobs?.workerStatus) {
+    try {
+      const status = await bounded(database.jobs.workerStatus())
+      worker = { state: status.active > 0 ? 'active' : status.stale > 0 ? 'stale' : 'none', ...status }
+    } catch { worker = { state: 'unavailable' } }
+  }
+  let referenceState: DiagnosticStatus = 'unknown'
+  try {
+    const state = dependencies.referenceIndexes ? await bounded(dependencies.referenceIndexes()) : 'disabled'
+    referenceState = state === 'healthy' ? 'healthy' : state === 'incomplete' ? 'degraded' : 'disabled'
+  } catch { referenceState = 'unavailable' }
+  const checks = [
+    check('modules', 'healthy', `${dependencies.registeredModules ?? 0} application modules were registered and validated.`),
+    check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),
+    check('schema', schema === 'available' ? 'healthy' : schema === 'incompatible' ? 'misconfigured' : schema === 'unavailable' ? 'unavailable' : 'unknown', schema === 'available' ? 'The application schema is readable.' : schema === 'incompatible' ? 'The application schema is incompatible with the installed models.' : 'Schema health could not be established.', schema === 'incompatible' ? 'Review and apply the generated forward-only migrations.' : undefined),
+    check('migrations', migrations.state === 'up-to-date' ? 'healthy' : migrations.state === 'pending' || migrations.state === 'incompatible' ? 'misconfigured' : migrations.state === 'unavailable' ? 'unavailable' : 'unknown', `Migration state: ${migrations.state}.`, migrations.state === 'pending' ? 'Review pending migrations, then run aonida migrate.' : migrations.state === 'incompatible' ? 'Compare the migration journal with the applied history; restore missing history entries or resolve the schema with a reviewed forward-only migration.' : migrations.state === 'unavailable' ? 'Check the migration manifest and database connectivity.' : undefined),
+    check('storage', dependencies.storageConfigured ? 'unknown' : 'disabled', dependencies.storageConfigured
+      ? `Storage is configured for ${[...(dependencies.storagePurposes ?? [])].sort().join(', ') || 'unnamed'} purpose(s); provider reachability is not probed.`
+      : 'Storage is intentionally not configured.'),
+    check('translation', dependencies.translationConfigured ? 'unknown' : 'disabled', dependencies.translationConfigured ? 'Translation is configured; no external provider call was made.' : 'Translation is intentionally not configured.'),
+    check('email', dependencies.emailDeliveryAvailable ? 'unknown' : 'disabled', dependencies.emailDeliveryAvailable ? 'A delivering email adapter is configured; recipient delivery is not probed.' : 'No delivering email adapter is configured.'),
+    ...optionalProviderChecks(dependencies),
+    check('import-export', dependencies.importExportConfigured ? 'unknown' : 'disabled', dependencies.importExportConfigured
+      ? 'Import/export is registered; operations require current authorization and database availability.' : 'Import/export is not registered.'),
+    check('background-import-export', dependencies.backgroundImportExportConfigured ? 'unknown' : 'disabled', dependencies.backgroundImportExportConfigured
+      ? 'Persistent background import/export is configured; worker execution is reported separately.' : 'Background import/export requires persistent Jobs and private, durable storage.'),
+    check('authentication', 'unknown', 'Authentication and administrator provisioning are checked by the protected Management diagnostics endpoint.'),
+    check('queue', queueState, queueState === 'healthy' ? 'A bounded read against persistent job state succeeded; worker availability is reported separately.' : queueState === 'unavailable' ? 'The configured persistent job store could not be queried.' : queueState === 'disabled' ? 'No persistent job queue capability is configured.' : 'The queue is configured, but this adapter does not provide a bounded queue readiness probe.', queueState === 'unavailable' ? 'Check the Jobs schema and database connectivity, then rerun Doctor.' : undefined),
+    check('references', referenceState, referenceState === 'healthy' ? 'Reference indexes for models that declare references are marked current.' : referenceState === 'degraded' ? 'One or more reference indexes are not marked current; integrity checks use the bounded authoritative scan fallback.' : referenceState === 'disabled' ? 'No model declares reference fields.' : referenceState === 'unavailable' ? 'Reference-index readiness could not be read.' : 'Reference-index readiness is not available from this database adapter.', referenceState === 'degraded' ? 'Run the explicit, model-scoped content reference reindex operation, then rerun Doctor.' : undefined),
+    check('scheduling', database.jobs ? 'unknown' : 'disabled', database.jobs ? 'Persistent schedules are configured; actual worker execution is not proven.' : 'Scheduling is not configured.'),
+    check('outbox', outbox.state === 'available' ? 'healthy' : outbox.state === 'degraded' ? 'degraded' : outbox.state === 'unavailable' ? 'unavailable' : 'disabled', outbox.state === 'available' ? 'Transactional Outbox has no overdue or terminal deliveries.' : outbox.state === 'degraded' ? 'Transactional Outbox has overdue or terminal deliveries.' : outbox.state === 'unavailable' ? 'Transactional Outbox state could not be read.' : 'Transactional Outbox is not configured.', outbox.state === 'degraded' ? 'Inspect Outbox failures and retry or resolve the affected deliveries.' : undefined),
+    check('worker', worker.state === 'active' ? 'healthy' : worker.state === 'stale' ? 'degraded' : worker.state === 'none' ? 'unknown' : worker.state === 'disabled' ? 'disabled' : worker.state === 'unavailable' ? 'unavailable' : 'unknown',
+      worker.state === 'active' ? `${worker.active} persistent Jobs worker(s) have current heartbeats.`
+        : worker.state === 'stale' ? `No persistent Jobs worker is active; ${worker.stale} worker heartbeat(s) expired within the last day.`
+          : worker.state === 'none' ? 'The job store is available, but no persistent Jobs worker heartbeat is present. A scheduled serverless invocation is not measured by this check.'
+            : worker.state === 'disabled' ? 'No persistent Jobs capability is configured.'
+              : worker.state === 'unavailable' ? 'The job store is reachable, but worker heartbeat status could not be read.'
+                : 'Worker availability is not verifiable from this database adapter.',
+      worker.state === 'stale' ? 'Run `aonida jobs:worker` on a persistent host, or verify the configured bounded serverless invocation separately.' : undefined),
+  ]
+  return { ...base, database: reachable === true ? 'available' : 'unknown', schema, project, migrations, outbox, worker, checks }
+}
+
+function optionalProviderChecks(dependencies: HealthDependencies): DiagnosticCheck[] {
+  return [
+    check('media-processing', dependencies.mediaProcessingConfigured ? 'unknown' : 'disabled', dependencies.mediaProcessingConfigured
+      ? 'An explicit server-side media processor is configured; no media was processed.'
+      : 'Server-side media processing is disabled; browser processing remains available.'),
+    check('upload-transport', dependencies.uploadTransportConfigured ? 'unknown' : 'disabled', dependencies.uploadTransportConfigured
+      ? 'An external upload transport is configured; no upload was started.'
+      : 'No external upload transport is configured; the native upload path remains available.'),
+  ]
+}
+
+export function diagnosticCheck(capability: string, status: DiagnosticStatus, message: string, remediation?: string, code?: string): DiagnosticCheck {
+  const severity = status === 'unavailable' || status === 'misconfigured' ? 'error' : status === 'degraded' ? 'warning' : 'info'
+  return { code: code ?? `${capability.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_${status.toUpperCase()}`, severity, capability, status, message, ...(remediation ? { remediation } : {}) }
+}
+
+const check = diagnosticCheck
+
+/** Framework-independent probe handler for `/health/live` and `/health/ready`. Responses are minimal and never cached. */
+export function createHealthHandler(readiness: () => Promise<Readiness>): (request: Request) => Promise<Response> {
+  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+  return async request => {
+    const { pathname } = new URL(request.url)
+    if (request.method !== 'GET' && request.method !== 'HEAD') return Response.json({ status: 'method-not-allowed' }, { status: 405, headers: { ...headers, Allow: 'GET, HEAD' } })
+    if (pathname.endsWith('/live')) return Response.json({ status: 'ok' }, { headers })
+    if (pathname.endsWith('/ready')) {
+      const result = await readiness().catch(() => ({ ready: false }))
+      return Response.json({ status: result.ready ? 'ready' : 'unavailable' }, { status: result.ready ? 200 : 503, headers })
+    }
+    return Response.json({ status: 'not-found' }, { status: 404, headers })
+  }
+}

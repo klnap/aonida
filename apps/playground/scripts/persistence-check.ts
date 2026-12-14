@@ -1,10 +1,10 @@
-import { createCMS, createRuntime } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import { SQL } from 'bun'
 import { createTableColumnId, localStorage, OperationError } from 'aonida'
 import { diffContent, equalContent as equalValue } from 'aonida/browser'
 import type { JsonValue } from 'aonida'
-import { postgres } from '@aonida/runtime/postgres'
-import { config } from '../aonida.config.js'
+import { postgres } from 'aonida/database/postgres'
+import { config } from '../app.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /**
@@ -23,7 +23,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }),
   }
   try {
-    const invalidRuntime = await createRuntime({ ...invalidDefaultConfig, database: postgres({ url, maxConnections: 2 }) })
+    const invalidRuntime = await createAppServices({ ...invalidDefaultConfig, database: postgres({ url, maxConnections: 2 }) })
     await invalidRuntime.close()
     throw new Error('Invalid fixed table default unexpectedly compiled.')
   } catch (error) {
@@ -40,9 +40,9 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   assert(tableDiff.changes.length === 2 && tableDiff.changes.every(change => change.kind === 'moved'),
     'stable identities classify row and column reordering as moves rather than replacement')
   const folder = new URL('../migrations', import.meta.url).pathname
-  const cms = await createCMS({
+  const cms = await createAppServices({
     ...config,
-    storage: [localStorage({ directory: storageDirectory })],
+    providers: { ...config.providers, storage: { ...config.providers?.storage, media: localStorage({ directory: storageDirectory }) } },
     database: postgres({ url, maxConnections: 6, migrations: { folder } }),
   })
   const sql = new SQL(url, { max: 1 })
@@ -65,7 +65,8 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const won = attempts.filter(attempt => attempt.status === 'fulfilled')
     const lost = attempts.filter((attempt): attempt is PromiseRejectedResult => attempt.status === 'rejected')
     assert(won.length === 1, `exactly one concurrent writer wins (got ${won.length})`)
-    assert(lost.every(attempt => attempt.reason instanceof OperationError && attempt.reason.code === 'CONCURRENCY_CONFLICT'), 'every other writer receives CONCURRENCY_CONFLICT')
+    assert(lost.every(attempt => attempt.reason instanceof Error && (attempt.reason as OperationError).code === 'CONCURRENCY_CONFLICT'),
+      `every other writer receives CONCURRENCY_CONFLICT (${lost.map(attempt => attempt.reason instanceof Error ? `${attempt.reason.name} (${String((attempt.reason as OperationError).code)}): ${attempt.reason.message}` : String(attempt.reason)).join('; ')})`)
     const stored = await cms.api.findById({ model: 'articles', id: created.id, locale: 'pl' })
     assert(stored !== null && stored.version === version + 1, 'the document version advanced exactly once')
 
@@ -122,14 +123,14 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const persistedTables = await sql.unsafe(`SELECT p.specifications, l.size_chart FROM products p JOIN products_locales l ON l.parent_id = p.id WHERE p.id = $1 AND l.locale = 'pl'`, [tableDocument.id]) as { size_chart: unknown; specifications: unknown }[]
     assert((persistedTables[0]?.size_chart as { rows: unknown[] }).rows.length === 1 && (persistedTables[0]?.specifications as { columns: unknown[] }).columns.length === 8,
       'PostgreSQL stores the shared dynamic table and localized fixed table in their native JSONB scopes')
-    const transfer = cms.transfer
-    if (!transfer) throw new Error('Content Transfer did not register in the Playground.')
+    const importExport = cms.importExport
+    if (!importExport) throw new Error('Import/export did not register in the Playground.')
     const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }
     for (const format of ['json', 'csv', 'xlsx'] as const) {
-      const file = await transfer.exportFile({ model: 'products', locale: 'pl', format, ids: [tableDocument.id],
+      const file = await importExport.exportFile({ model: 'products', locale: 'pl', format, ids: [tableDocument.id],
         fields: ['specifications', 'sizeChart'], authorization })
       const before = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
-      const result = await transfer.importFile({ bytes: file.bytes, filename: file.filename, model: 'products', mode: 'update',
+      const result = await importExport.importFile({ bytes: file.bytes, filename: file.filename, model: 'products', mode: 'update',
         ...(format === 'json' ? {} : { mapping: [{ column: 'specifications', field: 'specifications' }, { column: 'sizeChart', field: 'sizeChart' }],
           idColumn: 'id', localeColumn: 'locale' }), authorization })
       const after = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
@@ -162,18 +163,18 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     tableValue = await cms.api.update({ model: 'products', id: tableDocument.id, locale: 'pl', expectedVersion: nullableTable.version!,
       data: { sizeChart: { rows: [{ id: chart.rows[0]!.id, cells: { size: 'M', width: 42, length: 60 } }] } } })
     await cms.api.publish({ model: 'products', id: tableDocument.id, locale: 'pl', includeShared: true, expectedVersion: tableValue!.version as number })
-    const publicRuntime = await createRuntime({ ...config, database: postgres({ url, maxConnections: 2 }) })
+    const publicRuntime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
     try {
-      const publicResult = await publicRuntime.content.query({ operation: 'findById', collection: 'products', id: tableDocument.id,
+      const publicResult = await publicRuntime.content.query({ operation: 'findById', model: 'products', id: tableDocument.id,
         locale: 'pl', select: { specifications: true } }) as { specifications?: { columns: { id: string }[]; rows: { cells: Record<string, unknown> }[] } }
       const publicTable = publicResult.specifications
       assert(publicTable?.columns.length === 8 && publicTable.rows[0]?.cells[publicTable.columns[2]!.id] === 80 && publicTable.rows[0]?.cells[publicTable.columns[3]!.id] === true,
         'Content API serializes all supported dynamic cell types without coercion')
-      const fixedResult = await publicRuntime.content.query({ operation: 'findById', collection: 'products', id: tableDocument.id,
+      const fixedResult = await publicRuntime.content.query({ operation: 'findById', model: 'products', id: tableDocument.id,
         locale: 'pl', select: { sizeChart: true } }) as { sizeChart?: { columns: { name: string; type: string }[]; rows: { cells: Record<string, unknown> }[] } }
       assert(fixedResult.sizeChart?.columns[0]?.name === 'size' && fixedResult.sizeChart.rows[0]?.cells.width === 42,
         'Content API includes fixed column contracts and preserves typed cells')
-      await expectRejected(() => publicRuntime.content.query({ operation: 'findById', collection: 'products', id: tableDocument.id,
+      await expectRejected(() => publicRuntime.content.query({ operation: 'findById', model: 'products', id: tableDocument.id,
         locale: 'pl', select: { specifications: { columns: true } } } as never), 'Content API rejects unsupported nested table projection')
     } finally { await publicRuntime.close() }
     const publishedDraft = await cms.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
@@ -245,9 +246,9 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const nestedLocaleRevision = nestedLocaleHistory.docs[0]
     const nestedSharedRevision = nestedSharedHistory.docs[0]
     if (!nestedLocaleRevision || !nestedSharedRevision) throw new Error('Nested table publication did not create scope revisions.')
-    const nestedPublicRuntime = await createRuntime({ ...config, database: postgres({ url, maxConnections: 2 }) })
+    const nestedPublicRuntime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
     try {
-      const nestedPublic = await nestedPublicRuntime.content.query({ operation: 'findById', collection: 'products', id: nestedDocument.id, locale: 'pl', select: {
+      const nestedPublic = await nestedPublicRuntime.content.query({ operation: 'findById', model: 'products', id: nestedDocument.id, locale: 'pl', select: {
         tableGroup: { contents: true }, tableRows: { label: true, contents: true }, tableBlocks: { $on: { 'table-content': { contents: true } } },
       } }) as { tableGroup?: typeof groupTable; tableRows?: typeof polishArray; tableBlocks?: typeof polishBlocks }
       assert(nestedPublic.tableGroup?.contents.rows[0]?.cells.quantity === 2 && nestedPublic.tableRows?.[0]?.contents.rows[0]?.cells.label === 'Polish item' &&
@@ -298,7 +299,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert(operations.totalDocs >= 3, 'the operation ledger recorded create, update and publish')
     await cms.close()
     cmsClosed = true
-    const restartedCMS = await createCMS({ ...config, database: postgres({ url }), storage: [localStorage({ directory: storageDirectory })] })
+    const restartedCMS = await createAppServices({ ...config, database: postgres({ url }), providers: { ...config.providers, storage: { ...config.providers?.storage, media: localStorage({ directory: storageDirectory }) } } })
     try {
       const restoredAfterRestart = await restartedCMS.api.findById({ model: 'products', id: tableDocument.id, locale: 'pl' })
       const tableAfterRestart = restoredAfterRestart?.specifications as unknown as { columns: { id: string }[]; rows: { id: string }[] }
@@ -324,7 +325,7 @@ async function expectRejected(operation: () => Promise<unknown>, message: string
 }
 
 async function rejectTableCell(
-  cms: Awaited<ReturnType<typeof createCMS>>,
+  cms: Awaited<ReturnType<typeof createAppServices>>,
   id: string,
   version: number,
   table: { columns: { id: string }[]; rows: { id: string; cells: Record<string, unknown> }[] },

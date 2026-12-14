@@ -9,5 +9,5 @@
     "jsx": "react-jsx",
     "types": ["node"]
   },
-  "include": ["aonida.config.ts", "src", "migrations"]
+  "include": ["app.config.ts", "src", "migrations"]
 }

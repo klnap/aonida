@@ -1,26 +1,32 @@
-import { randomBytes } from 'node:crypto'
+import { createPasswordCodec, passwordScreen } from './password.js'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { apiKey } from '@better-auth/api-key'
 import { mcp, requireMcpAuth } from '@better-auth/mcp'
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { betterAuth } from 'better-auth'
 import type { BetterAuthOptions } from 'better-auth'
 import { jwt } from 'better-auth/plugins'
 import { emailOTP } from 'better-auth/plugins/email-otp'
 import { Pool } from 'pg'
-import { isPermission, OperationError, permissions as knownPermissions } from '@aonida/runtime'
+import { isPermission, permissions as knownPermissions } from './authorization.js'
+import { OperationError } from 'aonida/errors'
 import { createLayoutPreferences } from './layout-preferences.js'
+import type { ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential } from './management-contracts.js'
 import type { AuthenticationEmailService } from './email.js'
-import type { DelegatedPrincipal, HumanPrincipal, Logger, MachineAccess, MachinePrincipal, ManagementApplication, ManagementApplicationRegisterInput, ManagementCredential, Permission, PublishableModelGrant, SecretFieldGrant, TrustedPrincipal } from '@aonida/runtime'
+import type { DelegatedActor, HumanActor, MachineActor, TrustedActor } from 'aonida/contracts/actor'
+import type { Logger } from 'aonida/logging'
+import type { MachineAccess, Permission, PublishableModelGrant, SecretFieldGrant } from './authorization.js'
 
 /**
  * Supported Better Auth integration (`@aonida/modules/auth`). Better Auth owns passwords, sessions,
- * cookies and API-key hashing and verification; this module turns a valid session into a human principal (checked
- * against the framework’s administrator grant) and a verified API key into a machine principal that acts as itself with
+ * cookies and API-key hashing and verification; this module turns a valid session into a human actor (checked
+ * against the framework’s administrator grant) and a verified API key into a machine actor that acts as itself with
  * exactly the permissions, models and locales recorded on the key. Applications supply configuration, the HTTP
- * host and this module's transactional email service, which delegates delivery to Runtime. Nothing here is imported
+ * host and this module's transactional email service, which delegates delivery to the application email provider. Nothing here is imported
  * by Core, the public Content API or browser bundles.
  *
- * Persistence: Better Auth's `pg` pool is separate from the CMS adapter's postgres-js client, because Better
+ * Persistence: Better Auth's `pg` pool is separate from the application PostgreSQL client, because Better
  * Auth's Kysely dialect needs a `pg` pool. It is owned by this module (at most 3 connections), selects the
  * `auth` schema only for its own connections through `search_path`, and is closed by `close()`.
  */
@@ -36,13 +42,31 @@ export interface AuthenticationOptions {
   readonly production: boolean
   /** Path where the Dashboard is served, used to build password-reset links. */
   readonly dashboardPath?: string
+  /** May shorten the human session deadline, never extend it beyond one day. */
   readonly sessionDays?: number
   /** Authentication-owned message service. Password recovery is disabled when its delivery adapter does not deliver. */
   readonly email?: AuthenticationEmailService
   /** Defaults to enabled when email delivery is configured, matching the Access Suite recovery default. */
   readonly passwordRecovery?: boolean
+  /** Offline common and breached password set, lowercase SHA-256 of exact UTF-8 input. */
+  readonly blockedPasswordSha256?: readonly string[]
+  /** Enable padded Pwned Passwords range checks on new passwords. */
+  readonly checkBreachedPasswords?: boolean
+  /** Fixed ISO UTC upgrade deadline for legacy credentials, at most 30 days ahead. */
+  readonly legacyPasswordUntil?: string
   /** Optional email-code sign-in, disabled by default as in Access Suite. */
   readonly emailOtp?: boolean
+  /** Require a password and mailbox confirmation together. Disables email-only recovery. */
+  readonly requireEmailCode?: boolean
+  /** Consume a fresh enrollment-equivalent identity approval before operator recovery. Required in combined mode. */
+  readonly authorizePasswordRecovery?: (account: { readonly userId: string; readonly email: string }) => Promise<boolean>
+  /** Server-side IAM lookup used to mint role actors from verified browser sessions. */
+  readonly resolveUserAccess?: (userId: string) => Promise<{
+    readonly status: 'active' | 'inactive'
+    readonly superAdmin: boolean
+    readonly permissions: readonly string[]
+    readonly roles: readonly { readonly id: string }[]
+  } | null>
   /** Header that a trusted reverse proxy sets to the client address. Without it the socket address is used. */
   readonly trustedProxyHeader?: string
   readonly logger: Logger
@@ -93,8 +117,8 @@ export class ConsentError extends Error {
 
 export type RemoteMcp = ReturnType<typeof createRemote>
 
-export type PrincipalResult =
-  | { readonly status: 'ok'; readonly principal: TrustedPrincipal; readonly setCookies: readonly string[] }
+export type ActorResult =
+  | { readonly status: 'ok'; readonly actor: TrustedActor; readonly setCookies: readonly string[] }
   | { readonly status: 'unauthenticated' }
   | { readonly status: 'forbidden' }
   | { readonly status: 'unavailable' }
@@ -102,7 +126,7 @@ export type PrincipalResult =
   | { readonly status: 'ambiguous' }
   | { readonly status: 'rate-limited' }
 
-export type HumanPrincipalResult = Exclude<PrincipalResult, { status: 'ok' }> | { readonly status: 'ok'; readonly principal: HumanPrincipal; readonly setCookies: readonly string[] }
+export type HumanActorResult = Exclude<ActorResult, { status: 'ok' }> | { readonly status: 'ok'; readonly actor: HumanActor; readonly setCookies: readonly string[] }
 export type SessionIdentityResult =
   | { readonly status: 'ok'; readonly user: { readonly id: string; readonly name: string; readonly email: string }; readonly setCookies: readonly string[] }
   | { readonly status: 'unauthenticated' | 'forbidden' | 'unavailable' }
@@ -128,6 +152,7 @@ const apiKeyHeader = 'x-api-key'
 const keyPattern = /^[\x21-\x7e]{16,256}$/
 const provisioningLock = 94071332
 /** Only these Better Auth endpoints are reachable over HTTP. Everything else is refused before it reaches the handler. */
+const revocations = new Set(['/revoke-session', '/revoke-sessions', '/revoke-other-sessions'])
 const allowedRoutes = new Set(['POST /sign-in/email', 'POST /sign-out', 'GET /get-session', 'GET /list-sessions', 'POST /revoke-session', 'POST /revoke-sessions', 'POST /revoke-other-sessions', 'POST /change-password'])
 const otpRoutes = new Set(['POST /email-otp/send-verification-otp', 'POST /sign-in/email-otp'])
 const recoveryRoutes = new Set(['POST /request-password-reset', 'POST /reset-password'])
@@ -203,22 +228,27 @@ function parseSecretFieldGrants(raw: unknown): SecretFieldGrant[] | undefined {
 function safeJson(text: string): unknown { try { return JSON.parse(text) } catch { return undefined } }
 
 export function createAuthentication(options: AuthenticationOptions) {
-  // Principal identity belongs to this Authentication instance. A structural object supplied by a caller is never
-  // promoted into the trusted set, and frozen principals cannot have their authority changed after verification.
-  const trustedPrincipals = new WeakSet<object>()
-  const principalSessions = new WeakMap<HumanPrincipal, string>()
-  const registerPrincipal = <T extends TrustedPrincipal>(principal: T): T => {
+  // Actor identity belongs to this Authentication instance. A structural object supplied by a caller is never
+  // promoted into the trusted set, and frozen actors cannot have their authority changed after verification.
+  const trustedActors = new WeakSet<object>()
+  const actorSessions = new WeakMap<HumanActor, string>()
+  const registerActor = <T extends TrustedActor>(actor: T): T => {
     const freeze = (value: unknown): void => {
       if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
       for (const child of Object.values(value)) freeze(child)
       Object.freeze(value)
     }
-    freeze(principal)
-    trustedPrincipals.add(principal)
-    return principal
+    freeze(actor)
+    trustedActors.add(actor)
+    return actor
   }
   const availablePermissions = new Set<string>([...knownPermissions, ...(options.availablePermissions ?? [])])
   const base = new URL(options.baseURL)
+  const lifetime = Math.min(options.sessionDays ?? 1, 1) * 86_400
+  if (!Number.isFinite(lifetime) || lifetime < 1) throw new TypeError('Expected a positive session lifetime.')
+  const passwordCodec = createPasswordCodec(options.legacyPasswordUntil)
+  const blockedPassword = passwordScreen(base.hostname, options.blockedPasswordSha256, options.checkBreachedPasswords)
+  const chooseAnother = 'Choose a different password without common or site-specific terms.'
   if (options.production && (base.protocol !== 'https:' || !options.trustedOrigins.length)) throw new Error('Production authentication requires an https base URL and explicit trusted origins.')
   let secret = options.secret
   if (!secret) {
@@ -228,10 +258,26 @@ export function createAuthentication(options: AuthenticationOptions) {
     options.logger({ level: 'warn', component: 'authentication', event: 'ephemeral-secret', message: 'BETTER_AUTH_SECRET is not set; using a development-only secret. Sessions end on restart.' })
   } else if (secret.length < 32) throw new Error('BETTER_AUTH_SECRET must contain at least 32 characters.')
 
+  const requireEmailCode = options.requireEmailCode === true
+  const authorizeRecovery = options.authorizePasswordRecovery
+  if (requireEmailCode) {
+    if (!options.email?.deliveryAvailable || options.passwordRecovery || options.emailOtp || options.remote) {
+      throw new Error('Password plus email code requires delivery and cannot be combined with passwordless sign-in, email-only recovery or Remote MCP.')
+    }
+    if (typeof authorizeRecovery !== 'function') {
+      throw new Error('Password plus email code requires an operator identity proofing policy (authorizePasswordRecovery).')
+    }
+    // A session signed under the ordinary policy cannot become a combined-factor session.
+    secret = 'aonida:password-and-code:v1:' + secret
+  }
   const remote = options.remote ? validateRemote(options.remote, base, options.production) : undefined
-  const pool = new Pool({ connectionString: options.databaseUrl, max: 3, options: '-c search_path=auth' })
+  const pool = new Pool({ connectionString: options.databaseUrl, max: 3, connectionTimeoutMillis: 10_000, options: '-c search_path=auth' })
+  // pg evicts disconnected idle clients. Without a listener its pool error would
+  // become an uncaught process exception before the next request can reconnect.
+  pool.on('error', () => options.logger({ level: 'error', component: 'authentication',
+    event: 'database.connection_lost', code: 'DATABASE_CONNECTION_LOST' }))
   const dashboardPath = options.dashboardPath ?? '/dashboard'
-  const recoveryEnabled = options.email?.deliveryAvailable === true && options.passwordRecovery !== false
+  const recoveryEnabled = !requireEmailCode && options.email?.deliveryAvailable === true && options.passwordRecovery !== false
   const otpEnabled = options.email?.deliveryAvailable === true && options.emailOtp === true
   const shared = {
     appName: 'aonida.',
@@ -241,29 +287,101 @@ export function createAuthentication(options: AuthenticationOptions) {
     trustedOrigins: [...options.trustedOrigins],
     telemetry: { enabled: false },
     disabledPaths,
-    session: { expiresIn: (options.sessionDays ?? 7) * 86_400, updateAge: 86_400, cookieCache: { enabled: false } },
+    session: { expiresIn: lifetime, disableSessionRefresh: true, cookieCache: { enabled: false } },
     advanced: {
-      useSecureCookies: options.production,
-      cookiePrefix: 'tbd',
+      // Better Auth prepends __Secure- when enabled. Supply the stricter prefix and attributes together.
+      useSecureCookies: false,
+      cookiePrefix: options.production ? '__Host-tbd' : 'tbd',
       ipAddress: { ipAddressHeaders: ['x-tbd-client-ip'] },
-      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' as const },
+      defaultCookieAttributes: { secure: options.production, path: '/', httpOnly: true, sameSite: 'lax' as const },
     },
   } satisfies BetterAuthOptions
+  // Better Auth hashes and consumes the complete OTP. Only the decimal part travels by email.
+  const challengeCookie = shared.advanced.cookiePrefix + '.login_challenge'
+  function boundCode(challenge: string | null | undefined, code: unknown) {
+    if (!challenge || !/^[a-f0-9]{32}$/.test(challenge) || typeof code !== 'string' || !/^[0-9]{8}$/.test(code)) {
+      throw new APIError('UNAUTHORIZED')
+    }
+    return challenge + code
+  }
   const auth = betterAuth({
     ...shared,
+    databaseHooks: {
+      session: { create: { before: async (session, ctx) => {
+        const rotating = ctx?.path === '/change-password'
+        if (requireEmailCode && !rotating) {
+          const otp = ctx?.headers?.get('x-aonida-login-code')
+          if (ctx?.path !== '/sign-in/email' || !otp) throw new APIError('UNAUTHORIZED')
+          const user = await ctx.context.internalAdapter.findUserById(session.userId)
+          if (!user) throw new APIError('UNAUTHORIZED')
+          await auth.api.verifyEmailOTP({ body: { email: user.email, otp: boundCode(ctx.getCookie(challengeCookie), otp) } })
+        }
+        // Rotation replaces a token, not the original authentication instant.
+        const prior = ctx?.context.session?.session
+        const now = Date.now()
+        if (rotating && (!prior || prior.userId !== session.userId || prior.expiresAt.getTime() <= now)) throw new APIError('UNAUTHORIZED')
+        const createdAt = rotating && prior ? prior.createdAt : session.createdAt
+        const expiresAt = new Date(Math.min(now + 3_600_000, createdAt.getTime() + lifetime * 1000))
+        if (expiresAt.getTime() <= now) throw new APIError('UNAUTHORIZED')
+        return { data: { ...session, createdAt, expiresAt, token: 'v2_' + session.token } }
+      } } },
+    },
+    hooks: {
+      before: createAuthMiddleware(async ctx => {
+        if (remote && ctx.path === '/oauth2/token' && ctx.body?.grant_type === 'refresh_token') {
+          // Better Auth rotates expiresAt but carries the original authTime forward.
+          // Match its default SHA-256 token storage. Missing legacy anchors fail closed.
+          const value = ctx.body.refresh_token
+          const digest = typeof value === 'string' && createHash('sha256').update(value).digest('base64url')
+          const live = digest && await pool.query(`SELECT 1 FROM "oauthRefreshToken"
+            WHERE token = $1 AND "authTime" <= clock_timestamp()
+              AND "authTime" + $2 * interval '1 second' > clock_timestamp()`, [digest, remote.refreshTokenDays * 86_400])
+          if (!live || !live.rowCount) throw new APIError('BAD_REQUEST', { error: 'invalid_grant', error_description: 'Authorize the application again.' })
+        }
+        const token = await ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret)
+        if (token && !token.startsWith('v2_')) {
+          // Pre-policy sessions lack trustworthy activity history. Retire only the presented human session.
+          await pool.query('UPDATE "session" SET "expiresAt" = to_timestamp(0) WHERE token = $1 AND "expiresAt" > now()', [token])
+        } else if (token && ctx.path === '/get-session' && ctx.request?.method === 'GET' &&
+          ctx.headers?.get('x-aonida-activity') === '1' && ctx.headers.get('sec-fetch-site') === 'same-origin') {
+          // Serialize against revocation and competing activity. Never revive an expired row.
+          await pool.query(`UPDATE "session" SET "updatedAt" = clock_timestamp(),
+            "expiresAt" = least("createdAt" + $2 * interval '1 second', clock_timestamp() + interval '1 hour')
+            WHERE token = $1 AND "expiresAt" > clock_timestamp()
+              AND "createdAt" + $2 * interval '1 second' > clock_timestamp()`, [token, lifetime])
+        }
+        if (ctx.path === '/email-otp/send-verification-otp' && ctx.body?.type !== (requireEmailCode ? 'email-verification' : 'sign-in')) {
+          throw new APIError('BAD_REQUEST')
+        }
+        if (ctx.path === '/sign-in/email-otp') {
+          return { context: { body: { ...ctx.body, otp: boundCode(ctx.getCookie(challengeCookie), ctx.body?.otp) } } }
+        }
+        if ((ctx.path === '/reset-password' || ctx.path === '/change-password') &&
+          typeof ctx.body?.newPassword === 'string' && ctx.body.newPassword.length <= 128 && await blockedPassword(ctx.body.newPassword)) {
+          throw new APIError('BAD_REQUEST', { code: 'PASSWORD_BLOCKED', message: chooseAnother })
+        }
+        if (!revocations.has(ctx.path)) return
+        const password = ctx.body?.currentPassword
+        if (!ctx.headers || typeof password !== 'string' || !password || password.length > 128) {
+          throw new APIError('FORBIDDEN', { message: 'Confirm your current password.' })
+        }
+        await auth.api.verifyPassword({ headers: ctx.headers, body: { password } })
+      }),
+    },
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,
       autoSignIn: false,
       requireEmailVerification: false,
       minPasswordLength,
+      password: passwordCodec,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 3600,
       ...(recoveryEnabled ? {
         // Better Auth keeps the HTTP response generic for unknown accounts. Delivery is awaited by its background
         // callback runner; failures are reported without logging the address, URL, or recovery token.
         sendResetPassword: async ({ user, token }: { user: { name: string; email: string }; token: string }, _request?: Request) => {
-          const resetUrl = `${base.origin}${dashboardPath}/reset-password?token=${encodeURIComponent(token)}`
+          const resetUrl = `${base.origin}${dashboardPath}/reset-password#token=${encodeURIComponent(token)}`
           try {
             const result = await options.email!.sendTemplate({ kind: 'password-recovery', to: user.email, data: { name: user.name, url: resetUrl } })
             if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
@@ -279,18 +397,24 @@ export function createAuthentication(options: AuthenticationOptions) {
     // API keys: hashed at rest, finite expiry, named, per-key rate limit, and never a session. The plugin's own HTTP
     // routes are disabled and not on the allow-list; keys are issued only by createCredential below.
     plugins: [
-      ...(otpEnabled ? [emailOTP({
+      ...(otpEnabled || requireEmailCode ? [emailOTP({
         disableSignUp: true,
         expiresIn: 300,
         allowedAttempts: 3,
         storeOTP: 'hashed',
+        generateOTP: (_data, ctx) => {
+          if (!ctx) throw new APIError('BAD_REQUEST')
+          const challenge = randomBytes(16).toString('hex')
+          ctx.setCookie(challengeCookie, challenge, { ...shared.advanced.defaultCookieAttributes, maxAge: 300 })
+          return challenge + randomInt(100_000_000).toString().padStart(8, '0')
+        },
         sendVerificationOTP: async ({ email, otp, type }) => {
-          if (type !== 'sign-in') throw new Error('This email OTP operation is not enabled.')
+          if (type !== (requireEmailCode ? 'email-verification' : 'sign-in')) throw new Error('This email OTP operation is not enabled.')
           try {
-            const result = await options.email!.sendTemplate({ kind: 'email-otp', to: email, data: { otp, expiresInMinutes: 5 } })
+            const result = await options.email!.sendTemplate({ kind: 'email-otp', to: email, data: { otp: otp.slice(-8), expiresInMinutes: 5 } })
             if (!result.accepted) throw new Error('Email adapter accepted no recipients.')
           } catch {
-            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`sign-in-otp-${email}`]) }
+            try { await pool.query('DELETE FROM "verification" WHERE "identifier" = $1', [`${type}-otp-${email}`]) }
             catch { options.logger({ level: 'error', component: 'authentication', event: 'otp.invalidated.failed', code: 'OTP_INVALIDATION_FAILED' }) }
             options.logger({ level: 'error', component: 'authentication', event: 'otp-email.failed', code: 'OTP_EMAIL_FAILED' })
             throw new Error('Sign-in code email could not be sent.')
@@ -310,6 +434,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       enabled: true, storage: 'database', modelName: 'rate_limit', window: 60, max: 60,
       customRules: {
         '/sign-in/email': { window: 60, max: 5 },
+        ...Object.fromEntries([...revocations].map(path => [path, { window: 60, max: 5 }])),
         '/change-password': { window: 60, max: 5 },
         '/request-password-reset': { window: 300, max: 3 },
         '/reset-password': { window: 300, max: 5 },
@@ -319,31 +444,30 @@ export function createAuthentication(options: AuthenticationOptions) {
   })
   // Same database and secret, never mounted over HTTP: its only use is creating the Super Admin server-side
   // while public signup stays disabled on the instance above.
-  const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength }, rateLimit: { enabled: false } })
+  const provisioningAuth = betterAuth({ ...shared, emailAndPassword: { enabled: true, disableSignUp: false, autoSignIn: false, requireEmailVerification: false, minPasswordLength, password: passwordCodec }, rateLimit: { enabled: false } })
 
-  const principals = new WeakMap<Request, Promise<PrincipalResult>>()
-  const humans = new WeakMap<Request, Promise<HumanPrincipalResult>>()
+  const actors = new WeakMap<Request, Promise<ActorResult>>()
+  const humans = new WeakMap<Request, Promise<HumanActorResult>>()
   const identities = new WeakMap<Request, Promise<SessionIdentityResult>>()
   const isMissingRelation = (error: unknown) => typeof error === 'object' && error !== null && ((error as { code?: string }).code === '42P01' || (error as { code?: string }).code === '3F000')
-  const sessionCookie = /(?:^|;\s*)(?:__Secure-)?tbd\.session_token=/
+  const sessionCookie = /(?:^|;\s*)(?:__Host-|__Secure-)?tbd\.session_token=/
 
-  async function resolveHuman(request: Request): Promise<HumanPrincipalResult> {
+  async function resolveHuman(request: Request): Promise<HumanActorResult> {
     try {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const granted = await pool.query(`SELECT 1 FROM public.cms_administrators a
-        JOIN public.cms_users u ON u.user_id = a.user_id
+      const granted = await pool.query(`SELECT 1 FROM auth.cms_administrators a
+        JOIN auth.cms_users u ON u.user_id = a.user_id
         WHERE a.user_id = $1 AND u.status = 'active'`, [session.user.id])
       if (!granted.rowCount) return { status: 'forbidden' }
-      // A refreshed session returns a new cookie; it must reach the browser for the sliding expiry to hold.
-      const principal = registerPrincipal<HumanPrincipal>({
+      const actor = registerActor<HumanActor>({
         type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email, superAdmin: true, permissions: [],
       })
-      principalSessions.set(principal, session.session.id)
-      return { status: 'ok', setCookies: result.headers.getSetCookie(), principal }
+      actorSessions.set(actor, session.session.id)
+      return { status: 'ok', setCookies: result.headers.getSetCookie(), actor }
     } catch (error) {
-      options.logger({ level: 'error', component: 'authentication', event: 'principal.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      options.logger({ level: 'error', component: 'authentication', event: 'actor.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
     }
   }
@@ -354,7 +478,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
       const session = result.response
       if (!session) return { status: 'unauthenticated' }
-      const active = await pool.query(`SELECT 1 FROM public.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
+      const active = await pool.query(`SELECT 1 FROM auth.cms_users WHERE user_id = $1 AND status = 'active'`, [session.user.id])
       if (!active.rowCount) return { status: 'forbidden' }
       return { status: 'ok', user: { id: session.user.id, name: session.user.name, email: session.user.email }, setCookies: result.headers.getSetCookie() }
     } catch (error) {
@@ -363,7 +487,30 @@ export function createAuthentication(options: AuthenticationOptions) {
     }
   }
 
-  async function resolveMachine(key: string): Promise<PrincipalResult> {
+  /** A verified browser session plus current server-side IAM grants; never accepts caller-supplied role claims. */
+  async function resolveRoleActor(request: Request): Promise<HumanActorResult> {
+    if (request.headers.has(apiKeyHeader) || !options.resolveUserAccess) return { status: 'forbidden' }
+    try {
+      const result = await auth.api.getSession({ headers: request.headers, returnHeaders: true })
+      const session = result.response
+      if (!session) return { status: 'unauthenticated' }
+      const active = await pool.query('SELECT 1 FROM auth.cms_users WHERE user_id = $1 AND status = \'active\'', [session.user.id])
+      if (!active.rowCount) return { status: 'forbidden' }
+      const access = await options.resolveUserAccess(session.user.id)
+      if (access?.status !== 'active') return { status: 'forbidden' }
+      const actor = registerActor<HumanActor>({
+        type: 'user', id: `user:${session.user.id}`, name: session.user.name, email: session.user.email,
+        superAdmin: access.superAdmin, permissions: [...access.permissions], roles: access.roles.map(role => role.id),
+      })
+      actorSessions.set(actor, session.session.id)
+      return { status: 'ok', actor, setCookies: result.headers.getSetCookie() }
+    } catch (error) {
+      options.logger({ level: 'error', component: 'authentication', event: 'role-actor.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
+      return { status: 'unavailable' }
+    }
+  }
+
+  async function resolveMachine(key: string): Promise<ActorResult> {
     if (!keyPattern.test(key)) return { status: 'unauthenticated' }
     try {
       // Official verification: hash comparison, expiry, enabled flag and the per-key rate limit. Authorization is
@@ -373,7 +520,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       // A credential is only as durable as the administrator who issued it: an issuer whose grant was removed (or who no
       // longer exists) takes the credential with them. No independent unmanaged service identities exist in this product.
       const issuer = result.key.referenceId
-      if (!issuer || !(await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+      if (!issuer || !(await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
         WHERE a.user_id = $1 AND u.status = 'active'`, [issuer])).rowCount) return { status: 'forbidden' }
       const metadata = typeof result.key.metadata === 'string' ? safeJson(result.key.metadata) : result.key.metadata
       const scope = (metadata && typeof metadata === 'object' ? metadata : {}) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown }
@@ -381,15 +528,15 @@ export function createAuthentication(options: AuthenticationOptions) {
       const access: MachineAccess = { permissions: parsePermissions(result.key.permissions, availablePermissions), models: parseScope(scope.models), locales: parseScope(scope.locales),
         ...(scope.kind === 'publishable' ? { content: parseContentGrants(scope.contentGrants) } : {}),
         ...(fieldGrants !== undefined ? { fields: fieldGrants } : {}) }
-      const principal: MachinePrincipal = registerPrincipal({ type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access })
-      return { status: 'ok', setCookies: [], principal }
+      const actor: MachineActor = registerActor({ type: 'machine', kind: scope.kind === 'publishable' ? 'publishable' : 'secret', id: `key:${result.key.id}`, name: result.key.name ?? 'credential', access })
+      return { status: 'ok', setCookies: [], actor }
     } catch (error) {
       options.logger({ level: 'error', component: 'authentication', event: 'credential.failed', code: isMissingRelation(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
     }
   }
 
-  async function resolvePrincipal(request: Request): Promise<PrincipalResult> {
+  async function resolveActor(request: Request): Promise<ActorResult> {
     const key = request.headers.get(apiKeyHeader)
     if (key === null) return resolveHuman(request)
     // A credential is never combined with, or silently replaced by, a browser session.
@@ -402,7 +549,7 @@ export function createAuthentication(options: AuthenticationOptions) {
     return forwarded || socketAddress
   }
 
-  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerPrincipal }) : undefined
+  const remoteMcp = remote ? createRemote({ auth, pool, secret, remote, logger: options.logger, base, registerActor }) : undefined
   async function withCredentialMutationLock<T>(id: string, operation: () => Promise<T>): Promise<T | 'busy'> {
     const client = await pool.connect()
     let releaseError: Error | undefined
@@ -423,6 +570,7 @@ export function createAuthentication(options: AuthenticationOptions) {
   return {
     recoveryEnabled,
     otpEnabled,
+    requireEmailCode,
     emailDeliveryAvailable: options.email?.deliveryAvailable === true,
     minPasswordLength,
     /** Resolves a client address from the socket unless an explicitly trusted proxy header is configured. */
@@ -437,6 +585,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !firstName || firstName.length > 120 || !lastName || lastName.length > 120 || input.password.length < minPasswordLength || input.password.length > 128) {
         throw new ProvisioningError('INVALID', `Use valid names and a password of ${minPasswordLength} to 128 characters.`)
       }
+      if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
       const existing = await pool.query('SELECT id FROM "user" WHERE lower(email) = $1 LIMIT 1', [email])
       if (existing.rows[0]?.id) return String(existing.rows[0].id)
       try {
@@ -486,41 +635,53 @@ export function createAuthentication(options: AuthenticationOptions) {
     /** Present only when Remote MCP is enabled. */
     remote: remoteMcp,
     /** Resolved once per request and cached; the browser never supplies identity or authority. */
-    principal(request: Request): Promise<PrincipalResult> {
-      let pending = principals.get(request)
-      if (!pending) { pending = resolvePrincipal(request); principals.set(request, pending) }
+    actor(request: Request): Promise<ActorResult> {
+      let pending = actors.get(request)
+      if (!pending) { pending = resolveActor(request); actors.set(request, pending) }
       return pending
     },
-    /** Checks provenance without providing a way to issue or upgrade principals. */
-    isTrustedPrincipal(principal: unknown): principal is TrustedPrincipal {
-      return typeof principal === 'object' && principal !== null && trustedPrincipals.has(principal)
+    /** Checks provenance without providing a way to issue or upgrade actors. */
+    isTrustedActor(actor: unknown): actor is TrustedActor {
+      return typeof actor === 'object' && actor !== null && trustedActors.has(actor)
+    },
+    /** Returns the verified non-secret session row identity for per-session features such as editor presence. */
+    sessionId(actor: unknown): string | undefined {
+      if (typeof actor !== 'object' || actor === null || !trustedActors.has(actor) || (actor as TrustedActor).type !== 'user') return undefined
+      return actorSessions.get(actor as HumanActor)
     },
     /** Re-checks revocation and current credential grants for an already issued identity. It cannot issue from caller data. */
-    async currentPrincipal(principal: unknown): Promise<TrustedPrincipal | undefined> {
-      if (typeof principal !== 'object' || principal === null || !trustedPrincipals.has(principal)) return undefined
-      const trusted = principal as TrustedPrincipal
+    async currentActor(actor: unknown): Promise<TrustedActor | undefined> {
+      if (typeof actor !== 'object' || actor === null || !trustedActors.has(actor)) return undefined
+      const trusted = actor as TrustedActor
       if (trusted.type === 'user') {
-        const sessionId = principalSessions.get(trusted)
+        const sessionId = actorSessions.get(trusted)
         if (!sessionId) return undefined
         const userId = trusted.id.replace(/^user:/, '')
         const current = await pool.query(`SELECT 1 FROM "session" s
-          JOIN public.cms_administrators a ON a.user_id = s."userId"
-          JOIN public.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
-          WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > now()`, [sessionId, userId])
-        return current.rowCount ? trusted : undefined
+          JOIN auth.cms_users u ON u.user_id = s."userId" AND u.status = 'active'
+          WHERE s.id = $1 AND s."userId" = $2 AND s."expiresAt" > now()
+            AND (($3::boolean AND EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id))
+              OR (NOT $3::boolean AND NOT EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.user_id)))`, [sessionId, userId, trusted.superAdmin])
+        if (!current.rowCount) return undefined
+        if (!options.resolveUserAccess) return trusted.superAdmin ? trusted : undefined
+        const access = await options.resolveUserAccess(userId)
+        if (!access || access.status !== 'active' || access.superAdmin !== trusted.superAdmin) return undefined
+        const refreshed = registerActor<HumanActor>({ ...trusted, permissions: [...access.permissions], roles: access.roles.map(role => role.id) })
+        actorSessions.set(refreshed, sessionId)
+        return refreshed
       }
       if (trusted.type === 'machine') {
         const keyId = trusted.id.replace(/^key:/, '')
         const { rows } = await pool.query(`SELECT k."referenceId", k.name, k.permissions, k.metadata
-          FROM apikey k JOIN public.cms_administrators a ON a.user_id = k."referenceId"
-          JOIN public.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
+          FROM apikey k JOIN auth.cms_administrators a ON a.user_id = k."referenceId"
+          JOIN auth.cms_users u ON u.user_id = a.user_id AND u.status = 'active'
           WHERE k.id = $1 AND k.enabled = true AND (k."expiresAt" IS NULL OR k."expiresAt" > now())`, [keyId])
         const row = rows[0]
         if (!row?.referenceId) return undefined
         const metadata = (typeof row.metadata === 'string' ? safeJson(row.metadata) : row.metadata) as { kind?: unknown; models?: unknown; locales?: unknown; contentGrants?: unknown; fieldGrants?: unknown } | undefined
         const kind = metadata?.kind === 'publishable' ? 'publishable' : 'secret'
         const fieldGrants = parseSecretFieldGrants(metadata?.fieldGrants)
-        return registerPrincipal({
+        return registerActor({
           type: 'machine', kind, id: trusted.id, name: typeof row.name === 'string' ? row.name : 'credential',
           access: { permissions: parsePermissions(row.permissions, availablePermissions), models: parseScope(metadata?.models), locales: parseScope(metadata?.locales),
             ...(kind === 'publishable' ? { content: parseContentGrants(metadata?.contentGrants) } : {}),
@@ -533,8 +694,8 @@ export function createAuthentication(options: AuthenticationOptions) {
         FROM mcp_grant g
         JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
         JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
-        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
-        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
+        JOIN auth.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
+        LEFT JOIN auth.cms_administrators a ON a.user_id = g."userId"
         WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, trusted.clientId])
       const row = rows[0]
       if (!row || row.administrator !== true) return undefined
@@ -542,12 +703,12 @@ export function createAuthentication(options: AuthenticationOptions) {
       const permissions = trusted.access.permissions.filter((permission): permission is Permission =>
         remote.permissions.includes(permission as Permission) && currentPermissions.has(permission as Permission))
       if (!permissions.length) return undefined
-      return registerPrincipal({ type: 'delegated', id: trusted.id, name: typeof row.name === 'string' && row.name ? row.name : 'application',
+      return registerActor({ type: 'delegated', id: trusted.id, name: typeof row.name === 'string' && row.name ? row.name : 'application',
         clientId: trusted.clientId, grantedBy: trusted.grantedBy,
         access: { permissions, models: intersectScope(trusted.access.models, parseScope(row.models)), locales: intersectScope(trusted.access.locales, parseScope(row.locales)) } })
     },
     /** Browser session only. The Dashboard and account endpoints never accept an API key. */
-    humanPrincipal(request: Request): Promise<HumanPrincipalResult> {
+    humanActor(request: Request): Promise<HumanActorResult> {
       let pending = humans.get(request)
       if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveHuman(request); humans.set(request, pending) }
       return pending
@@ -558,17 +719,34 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!pending) { pending = request.headers.has(apiKeyHeader) ? Promise.resolve({ status: 'unauthenticated' as const }) : resolveSessionIdentity(request); identities.set(request, pending) }
       return pending
     },
+    roleActor: resolveRoleActor,
     /** Forwards an allow-listed Better Auth request. The client address header is always set by the server. */
     async handle(request: Request, socketAddress: string | undefined): Promise<Response> {
       const path = new URL(request.url).pathname.replace(/^\/api\/auth/, '') || '/'
       const route = `${request.method} ${path}`
-      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(remote && remoteRoutes.has(route))) {
+      if (!allowedRoutes.has(route) && !(recoveryEnabled && recoveryRoutes.has(route)) && !(otpEnabled && otpRoutes.has(route)) && !(requireEmailCode && route === 'POST /email-otp/send-verification-otp') && !(remote && remoteRoutes.has(route))) {
         return Response.json({ error: { code: 'NOT_FOUND', message: 'This authentication route is not available.' } }, { status: 404 })
       }
       const headers = new Headers(request.headers)
       headers.delete('x-tbd-client-ip')
       const address = clientAddress(request, socketAddress)
       if (address) headers.set('x-tbd-client-ip', address)
+      if (path === '/reset-password' && new URL(request.url).search) {
+        return Response.json({ code: 'INVALID_REQUEST' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
+      }
+      // A public client cannot authenticate itself. Require a new decision even
+      // when the provider remembers an earlier grant for these scopes.
+      if (route === 'GET /oauth2/authorize') {
+        const url = new URL(request.url)
+        const prompts = url.searchParams.getAll('prompt')
+        if (prompts.length > 1 || prompts[0]?.split(' ').includes('none')) {
+          return Response.json({ error: 'interaction_required' }, { status: 400, headers: { 'Cache-Control': 'no-store' } })
+        }
+        const requested = new Set(prompts[0]?.split(' ').filter(Boolean))
+        requested.add('consent')
+        url.searchParams.set('prompt', [...requested].join(' '))
+        request = new Request(url, { headers, signal: request.signal })
+      }
       const response = await auth.handler(new Request(request, { headers }))
       response.headers.set('Cache-Control', 'no-store')
       return response
@@ -576,19 +754,19 @@ export function createAuthentication(options: AuthenticationOptions) {
     /** Evidence for diagnostics and readiness. It never exposes users, sessions or secrets. */
     async status(): Promise<{ schema: 'available' | 'incompatible' | 'unavailable'; superAdmin: 'provisioned' | 'unprovisioned' | 'unknown' }> {
       try {
-        // These touch exactly the tables sign-in and authorization need.
-        await pool.query('SELECT 1 FROM "user" LIMIT 1')
-        await pool.query('SELECT 1 FROM "session" LIMIT 1')
-        await pool.query('SELECT 1 FROM "account" LIMIT 1')
-        await pool.query('SELECT 1 FROM "verification" LIMIT 1')
-        await pool.query('SELECT 1 FROM rate_limit LIMIT 1')
-        if (remote) for (const table of ['"oauthClient"', '"oauthConsent"', 'mcp_grant', 'jwks']) await pool.query(`SELECT 1 FROM ${table} LIMIT 1`)
-        const granted = await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')
-        return { schema: 'available', superAdmin: granted.rowCount ? 'provisioned' : 'unprovisioned' }
+        // A single snapshot verifies SELECT access to every required table, even when empty.
+        const result = await pool.query(`SELECT
+          EXISTS (SELECT 1 FROM "user"), EXISTS (SELECT 1 FROM "session"),
+          EXISTS (SELECT 1 FROM "account"), EXISTS (SELECT 1 FROM "verification"),
+          EXISTS (SELECT 1 FROM rate_limit),
+          ${remote ? `EXISTS (SELECT 1 FROM "oauthClient"), EXISTS (SELECT 1 FROM "oauthConsent"),
+            EXISTS (SELECT 1 FROM mcp_grant), EXISTS (SELECT 1 FROM jwks),` : ''}
+          EXISTS (SELECT 1 FROM auth.cms_administrators) AS provisioned`)
+        return { schema: 'available', superAdmin: result.rows[0].provisioned ? 'provisioned' : 'unprovisioned' }
       } catch (error) { return { schema: isMissingRelation(error) || (error as { code?: string })?.code === '42703' ? 'incompatible' : 'unavailable', superAdmin: 'unknown' } }
     },
     async hasSuperAdmin(): Promise<boolean> {
-      try { return Boolean((await pool.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) }
+      try { return Boolean((await pool.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) }
       catch (error) { throw new ProvisioningError('UNAVAILABLE', isMissingRelation(error) ? 'The authentication schema is not migrated. Apply the migrations first.' : 'Authentication storage is unavailable.') }
     },
     /**
@@ -603,6 +781,7 @@ export function createAuthentication(options: AuthenticationOptions) {
       if (!name || name.length > 120) throw new ProvisioningError('INVALID', 'Enter a name of up to 120 characters.')
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new ProvisioningError('INVALID', 'Enter a valid email address.')
       if (input.password.length < minPasswordLength || input.password.length > 128) throw new ProvisioningError('INVALID', `Use a password of ${minPasswordLength} to 128 characters.`)
+      if (await blockedPassword(input.password)) throw new ProvisioningError('INVALID', chooseAnother)
       const client = await pool.connect()
       let locked = false
       try {
@@ -613,15 +792,15 @@ export function createAuthentication(options: AuthenticationOptions) {
           if (Date.now() >= deadline) throw new ProvisioningError('BUSY', 'Another provisioning attempt is in progress. Try again shortly.')
           await new Promise(resolve => setTimeout(resolve, 250))
         }
-        if ((await client.query('SELECT 1 FROM public.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
+        if ((await client.query('SELECT 1 FROM auth.cms_administrators LIMIT 1')).rowCount) throw new ProvisioningError('ALREADY_PROVISIONED', 'A Super Admin already exists. The setup credential no longer provisions accounts.')
         await beforeAccount?.()
         // An earlier interrupted attempt may have left a user without a grant. No other creation path exists, so it is replaced.
-        await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM public.cms_administrators)', [email])
+        await client.query('DELETE FROM "user" WHERE lower(email) = $1 AND id NOT IN (SELECT user_id FROM auth.cms_administrators)', [email])
         const created = await provisioningAuth.api.signUpEmail({ body: { name, email, password: input.password } })
         await client.query('BEGIN')
         try {
-          await client.query('INSERT INTO public.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
-          await client.query(`INSERT INTO public.cms_users (user_id, first_name, last_name)
+          await client.query('INSERT INTO auth.cms_administrators (user_id, origin) VALUES ($1, $2)', [created.user.id, 'first-administrator'])
+          await client.query(`INSERT INTO auth.cms_users (user_id, first_name, last_name)
             VALUES ($1, $2, '') ON CONFLICT (user_id) DO NOTHING`, [created.user.id, name.trim().slice(0, 120)])
           await client.query('COMMIT')
         } catch (error) {
@@ -753,12 +932,26 @@ export function createAuthentication(options: AuthenticationOptions) {
     /** Trusted-operator password reset: authority is shell access to the database and server secret. Revokes all sessions. */
     async operatorResetPassword(email: string, password: string): Promise<void> {
       if (password.length < minPasswordLength || password.length > 128) throw new Error(`Use a password of ${minPasswordLength} to 128 characters.`)
+      if (await blockedPassword(password)) throw new ProvisioningError('INVALID', chooseAnother)
       const context = await auth.$context
       const found = await context.internalAdapter.findUserByEmail(email.trim().toLowerCase())
       if (!found) throw new Error('No such user.')
-      await context.internalAdapter.updatePassword(found.user.id, await context.password.hash(password))
-      const sessions = await context.internalAdapter.listSessions(found.user.id)
-      if (sessions.length) await context.internalAdapter.deleteSessions(sessions.map(session => session.token))
+      const userId = found.user.id
+      const hash = await context.password.hash(password)
+      if (authorizeRecovery) {
+        let approved = false
+        try { approved = await authorizeRecovery({ userId, email: found.user.email }) }
+        catch { /* Do not expose proofing service errors or proof material to the CLI. */ }
+        if (approved !== true) throw new Error('Operator recovery requires fresh identity proof for this account.')
+      }
+      // Separate adapter calls. Keep traffic paused and repeat proofing on interruption.
+      await context.internalAdapter.deleteUserSessions(userId)
+      if (await context.internalAdapter.findCredentialAccount(userId)) {
+        await context.internalAdapter.updatePassword(userId, hash)
+      } else {
+        await context.internalAdapter.createAccount({ userId, providerId: 'credential', accountId: userId, password: hash })
+      }
+      await context.internalAdapter.deleteUserSessions(userId)
     },
     async close(): Promise<void> { await pool.end() },
   }
@@ -766,7 +959,7 @@ export function createAuthentication(options: AuthenticationOptions) {
 
 export type Authentication = ReturnType<typeof createAuthentication>
 /** What the HTTP layer needs. A fixture harness may supply its own; the server always passes the real one. */
-export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'principal' | 'isTrustedPrincipal' | 'currentPrincipal' | 'humanPrincipal' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'sessionIdentity' | 'emailDeliveryAvailable' | 'sendInvitationEmail'>>
+export type AdminAuthentication = Pick<Authentication, 'remote' | 'layouts' | 'actor' | 'isTrustedActor' | 'currentActor' | 'sessionId' | 'humanActor' | 'listCredentials' | 'createCredential' | 'updateCredential' | 'rotateCredential' | 'revokeCredential' | 'handle' | 'status' | 'recoveryEnabled' | 'otpEnabled' | 'minPasswordLength' | 'provisionSuperAdmin' | 'establishInvitedAccount' | 'revokeUserSessions' | 'listUserSessions' | 'revokeUserSession' | 'resolveClientAddress'> & Partial<Pick<Authentication, 'requireEmailCode' | 'sessionIdentity' | 'roleActor' | 'emailDeliveryAvailable' | 'sendInvitationEmail'>>
 
 /** In-process, per-instance limiter for the setup endpoints. Better Auth's own routes use its database-backed limiter. */
 export function attemptLimiter(limit: number, windowMs: number) {
@@ -806,13 +999,13 @@ function validateRemote(remote: RemoteMcpOptions, base: URL, production: boolean
 
 /**
  * Better Auth's official JWT and MCP (OAuth provider) plugins. Client registration is administrator-only through
- * createApplication below: anonymous dynamic registration and Client ID Metadata Documents stay disabled (a safe
+ * the application authentication setup below: anonymous dynamic registration and Client ID Metadata Documents stay disabled (a safe
  * metadata transport is not established on Bun), so no discovery document advertises them. Session JWTs and ID tokens
  * are not issued for this purpose: the `/token` route is disabled and `openid` is not offered.
  */
 function remotePlugins(remote: ValidatedRemote | undefined, dashboardPath: string, pool: Pool): never[] {
   if (!remote) return []
-  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM public.cms_administrators a JOIN public.cms_users u ON u.user_id = a.user_id
+  const administrator = async (userId: string | undefined) => userId !== undefined && Boolean((await pool.query(`SELECT 1 FROM auth.cms_administrators a JOIN auth.cms_users u ON u.user_id = a.user_id
     WHERE a.user_id = $1 AND u.status = 'active'`, [userId])).rowCount)
   return [
     jwt({ disableSettingJwtHeader: true }),
@@ -845,7 +1038,7 @@ type RemoteAuth = Parameters<typeof requireMcpAuth>[0] & { handler(request: Requ
 
 const mcpLimiter = attemptLimiter(600, 60_000)
 
-function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerPrincipal<T extends TrustedPrincipal>(principal: T): T }) {
+function createRemote(context: { auth: unknown; pool: Pool; secret: string; remote: ValidatedRemote; logger: Logger; base: URL; registerActor<T extends TrustedActor>(actor: T): T }) {
   const { pool, remote, secret, logger } = context
   const auth = context.auth as RemoteAuth
   const resourcePath = remote.url.pathname.replace(/\/$/, '')
@@ -855,7 +1048,7 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
   const authorizationServerPath = '/.well-known/oauth-authorization-server/api/auth'
   const jsonRpcError = (status: number, message: string, headers: Record<string, string> = {}) => Response.json({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }, { status, headers: { 'cache-control': 'no-store', ...headers } })
 
-  async function resolveGrant(claims: { sub?: unknown; azp?: unknown; scope?: unknown }): Promise<{ status: 'ok'; principal: DelegatedPrincipal } | { status: 'revoked' } | { status: 'forbidden' } | { status: 'unavailable' }> {
+  async function resolveGrant(claims: { sub?: unknown; azp?: unknown; scope?: unknown }): Promise<{ status: 'ok'; actor: DelegatedActor } | { status: 'revoked' } | { status: 'forbidden' } | { status: 'unavailable' }> {
     const userId = typeof claims.sub === 'string' ? claims.sub : undefined
     const clientId = typeof claims.azp === 'string' ? claims.azp : undefined
     if (!userId || !clientId) return { status: 'revoked' }
@@ -866,8 +1059,8 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
         FROM mcp_grant g
         JOIN "oauthClient" oc ON oc."clientId" = g."clientId" AND oc.disabled IS NOT TRUE
         JOIN "oauthConsent" c ON c."userId" = g."userId" AND c."clientId" = g."clientId"
-        JOIN public.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
-        LEFT JOIN public.cms_administrators a ON a.user_id = g."userId"
+        JOIN auth.cms_users u ON u.user_id = g."userId" AND u.status = 'active'
+        LEFT JOIN auth.cms_administrators a ON a.user_id = g."userId"
         WHERE g."userId" = $1 AND g."clientId" = $2 LIMIT 1`, [userId, clientId])
       const row = rows[0]
       if (!row) return { status: 'revoked' }
@@ -877,7 +1070,7 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
       // verified token scopes ∩ persisted grant ∩ installation policy; the administrator check above is the fourth bound.
       const permissions = granted.filter(permission => tokenScopes.has(permission) && remote.permissions.includes(permission))
       if (!permissions.length) return { status: 'forbidden' }
-      return { status: 'ok', principal: context.registerPrincipal({ type: 'delegated', id: `grant:${clientId}:${userId}`, name: typeof row.name === 'string' && row.name ? row.name : 'application', clientId, grantedBy: `user:${userId}`, access: { permissions, models: parseScope(row.models), locales: parseScope(row.locales) } }) }
+      return { status: 'ok', actor: context.registerActor({ type: 'delegated', id: `grant:${clientId}:${userId}`, name: typeof row.name === 'string' && row.name ? row.name : 'application', clientId, grantedBy: `user:${userId}`, access: { permissions, models: parseScope(row.models), locales: parseScope(row.locales) } }) }
     } catch (error) {
       logger({ level: 'error', component: 'authentication', event: 'grant.failed', code: isMissingRelationError(error) ? 'AUTH_SCHEMA_MISSING' : 'AUTH_UNAVAILABLE' })
       return { status: 'unavailable' }
@@ -945,17 +1138,17 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
     },
     /**
      * Verifies the bearer access token with Better Auth (signature, issuer, audience = this resource, expiry, authorized
-     * party) and then resolves the live grant. The handler receives a delegated principal only after both succeed. A browser
+     * party) and then resolves the live grant. The handler receives a delegated actor only after both succeed. A browser
      * session or an API key is never accepted here.
      */
-    async protect(request: Request, handler: (principal: DelegatedPrincipal) => Promise<Response>): Promise<Response> {
+    async protect(request: Request, handler: (actor: DelegatedActor) => Promise<Response>): Promise<Response> {
       const verified = requireMcpAuth(auth, async (_request, claims) => {
         const resolved = await resolveGrant(claims)
         if (resolved.status === 'revoked') return jsonRpcError(401, 'The authorization was revoked. Authorize the application again.', { 'www-authenticate': `Bearer error="invalid_token", error_description="The authorization is no longer valid", resource_metadata="${metadataUrl}"` })
         if (resolved.status === 'forbidden') return jsonRpcError(403, 'The grant no longer allows access.')
         if (resolved.status === 'unavailable') return jsonRpcError(503, 'Authorization is unavailable.')
-        if (!mcpLimiter(resolved.principal.id)) return jsonRpcError(429, 'The application exceeded its rate limit.', { 'retry-after': '60' })
-        return handler(resolved.principal)
+        if (!mcpLimiter(resolved.actor.id)) return jsonRpcError(429, 'The application exceeded its rate limit.', { 'retry-after': '60' })
+        return handler(resolved.actor)
       }, { resource: remote.resource, challengeScopes: ['schema:read', 'documents:read'] })
       return verified(request)
     },
@@ -967,7 +1160,7 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
      * authorization code only for the scopes passed here, which are the intersection of what was requested, what the
      * administrator selected and what this installation allows.
      */
-    async decideAuthorization(headers: Headers, administrator: HumanPrincipal, input: ConsentInput): Promise<{ readonly url: string }> {
+    async decideAuthorization(headers: Headers, administrator: HumanActor, input: ConsentInput): Promise<{ readonly url: string }> {
       const request = await describe(input.oauthQuery)
       if (!request) throw new ConsentError('INVALID_REQUEST', 'This authorization request is no longer valid. Start again from the application.')
       if (!input.accept) {
@@ -1001,15 +1194,24 @@ function createRemote(context: { auth: unknown; pool: Pool; secret: string; remo
       const name = input.name.trim()
       if (!name || name.length > 64) throw new RangeError('Name the application with 1 to 64 characters.')
       if (!input.redirectUris.length || input.redirectUris.length > 5) throw new RangeError('Register 1 to 5 redirect URIs.')
+      let native = false
       for (const value of input.redirectUris) {
         let uri: URL
         try { uri = new URL(value) } catch { throw new RangeError('Redirect URIs must be absolute URLs.') }
+        // Better Auth accepts HTTP loopback callbacks only for native public clients.
+        if (uri.protocol === 'http:') native = true
         if (uri.hash || uri.username || uri.password || !(uri.protocol === 'https:' || (uri.protocol === 'http:' && loopback(uri.hostname)))) throw new RangeError('Redirect URIs must use https (http only for localhost), without credentials or a fragment.')
       }
       if (Number((await pool.query('SELECT count(*)::int AS count FROM "oauthClient"')).rows[0]?.count) >= 50) throw new RangeError('Too many applications. Remove unused ones first.')
       const created = await auth.api.createOAuthClient({ headers, body: {
+        application_type: native ? 'native' : 'web',
         client_name: name, redirect_uris: [...input.redirectUris], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'],
-      } })
+      } }).catch((error: unknown) => {
+        if (error instanceof APIError && error.status === 'BAD_REQUEST') {
+          throw new RangeError('Check the registered redirect URIs. Use HTTPS for remote hosts or HTTP for exact loopback addresses (localhost, 127.0.0.1 or [::1]).')
+        }
+        throw error
+      })
       logger({ level: 'info', component: 'authentication', event: 'application.registered', clientId: created.client_id })
       const found = asApplication((await pool.query(`${applicationQuery} WHERE oc."clientId" = $1`, [created.client_id])).rows)[0]
       if (!found) throw new Error('The application was registered but could not be read back.')

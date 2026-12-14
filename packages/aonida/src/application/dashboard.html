@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" class="scheme-light [&.dark]:scheme-dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="__AONIDA_FAVICON__" />
+    <title>Dashboard | aonida.</title>
+    <script>
+      try {
+        const theme = localStorage.getItem('tbd-studio-theme') ?? 'system'
+        const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.classList.toggle('dark', dark)
+        document.documentElement.dataset.mode = dark ? 'dark' : 'light'
+      } catch {}
+    </script>
+  </head>
+  <body class="min-w-[320px] bg-background font-sans text-sm text-foreground
+    motion-reduce:[&_*]:scroll-auto! motion-reduce:[&_*]:[animation-duration:.01ms]! motion-reduce:[&_*]:[transition-duration:.01ms]!">
+    <div id="root"></div>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

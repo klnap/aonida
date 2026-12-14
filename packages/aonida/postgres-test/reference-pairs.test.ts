@@ -1,0 +1,148 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { expect, test } from 'vite-plus/test'
+import { compileAppSchema, createAppServices } from '../src/application/app-services.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { ReferenceProjectionError } from '../src/database/postgres/reference-pairs.js'
+import { diffSchema, migrate } from '../src/database/postgres/migrations.js'
+import { compilePostgresSchema, postgres } from '../src/database/postgres/index.js'
+import { array, defineModel, media, reference, text } from '../src/models/declarations.js'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+test('reconciles references into one pair and preserves filtered, ordered reads and rollback', async () => {
+  const author = defineModel({ name: 'pairAuthor', localization: 'none', fields: { title: text() } })
+  const topic = defineModel({ name: 'pairTopic', localization: 'none', fields: { title: text() } })
+  const post = defineModel({ name: 'pairPost', localization: 'none', fields: {
+    title: text(), writer: reference({ to: author.name }), editor: reference({ to: author.name }),
+    credits: array({ fields: { person: reference({ to: author.name }), subject: reference({ to: [author.name, topic.name] }), label: text() } }),
+    destinations: reference({ to: [author.name, topic.name], many: true }),
+    reviewers: reference({ to: author.name, many: true }),
+  } })
+  const models = [author, post, topic]
+  const schema = compilePostgresSchema(compileAppSchema({ models }))
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const first = await app.api.create({ model: author.name, data: { title: 'First' } })
+      const second = await app.api.create({ model: author.name, data: { title: 'Second' } })
+      const tag = await app.api.create({ model: topic.name, data: { title: 'Topic' } })
+      const destinations = [{ model: topic.name, id: tag.id }, { model: author.name, id: first.id }]
+      const credits = [{ id: 'itm_01m9qxh9chen8t6p536wzprsvt', person: second.id, subject: { model: topic.name, id: tag.id }, label: 'Assistant' }]
+      const data = { title: 'Post', credits, destinations, writer: second.id, editor: first.id, reviewers: [second.id, first.id] }
+      const saved = await app.api.create({ model: post.name, data })
+      const plan = await diffSchema({ url, schema })
+      const apply = () => sql.begin(async transaction => {
+        for (const statement of plan) await transaction.unsafe(statement)
+      })
+      await sql`UPDATE pair_post SET writer='missing'`
+      await expect(apply()).rejects.toThrow('Unresolved reference')
+      expect(await sql`SELECT writer FROM pair_post`).toEqual([{ writer: 'missing' }])
+      await sql`UPDATE pair_post SET writer=${second.id}`
+      await apply()
+      expect(await sql`SELECT field,position,target_id FROM pair_post_pair_author ORDER BY field, position`).toEqual([
+        { field: 'credits[itm_01m9qxh9chen8t6p536wzprsvt].person', position: 0, target_id: second.id },
+        { field: 'destinations', position: 1, target_id: first.id },
+        { field: 'editor', position: 0, target_id: first.id }, { field: 'reviewers', position: 0, target_id: second.id },
+        { field: 'reviewers', position: 1, target_id: first.id }, { field: 'writer', position: 0, target_id: second.id },
+      ])
+      expect(await diffSchema({ url, schema })).toEqual([])
+      const changed = defineModel({ name: post.name, localization: 'none', fields: {
+        title: text(), caption: text(), writer: reference({ to: author.name }), editor: reference({ to: author.name }),
+      } })
+      const changedSchema = compilePostgresSchema(compileAppSchema({ models: [author, changed, topic] }))
+      await expect(diffSchema({ url, schema: changedSchema })).rejects.toBeInstanceOf(ReferenceProjectionError)
+      const current = () => app.api.findById({ model: post.name, id: saved.id })
+      expect(await current()).toMatchObject(data)
+      await expect(app.api.transaction(async tx => {
+        await tx.update({ model: post.name, id: saved.id, data: { writer: first.id, reviewers: [] } })
+        throw new Error('roll back')
+      })).rejects.toThrow('roll back')
+      expect(await current()).toMatchObject(data)
+      const created = await app.api.create({ model: post.name, data })
+      await app.api.update({ model: post.name, id: created.id, data: { writer: first.id, reviewers: [first.id] } })
+      expect((await app.api.find({ model: post.name, where: { writer: { eq: first.id } } })).docs).toMatchObject([{ id: created.id, reviewers: [first.id] }])
+      await app.api.delete({ model: post.name, id: created.id })
+      expect(await sql`SELECT source_id FROM pair_post_pair_author WHERE source_id=${created.id}`).toHaveLength(5)
+      const entry = (await app.api.listTrash({ model: post.name, query: created.id })).entries[0]!
+      const impact = await app.api.previewImpact({ model: post.name, id: created.id, operation: 'purge' })
+      await app.api.purgeTrash({ model: post.name, id: created.id, trashedAt: entry.trashedAt,
+        expectedVersion: entry.version, impactToken: impact.token })
+      expect(await sql`SELECT source_id FROM pair_post_pair_author WHERE source_id=${created.id}`).toEqual([])
+    } finally { await app.close() }
+  })
+}, 30000)
+
+test('managed usage metadata and ordered occurrences survive migration and index rebuilding', async () => {
+  const models = [
+    defineModel({ name: 'pairUpload', localization: 'none', upload: true, fields: { title: text() } }),
+    defineModel({ name: 'pairGallery', localization: 'none', fields: { cover: media(), slides: media({ many: true }), attachments: reference({ to: 'pairUpload', many: true }) } }),
+  ]
+  const schema = compilePostgresSchema(compileAppSchema({ models }))
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema) })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const assetId = 'pair_upload_01m9qxh9chen8t6p536wzprsvs'
+    const usage = { model: 'pairUpload', assetId, caption: 'Original' }
+    const slides = [{ id: 'itm_01m9qxh9chen8t6p536wzprsvt', asset: usage }]
+    await sql`INSERT INTO pair_upload (id) VALUES (${assetId})`
+    await sql`INSERT INTO aonida_media.media (model,id,storage,object_key,state,kind,created_at)
+      VALUES ('pairUpload',${assetId},'original','image.jpg','ready','image',now())`
+    await sql`INSERT INTO pair_gallery (id,cover,slides) VALUES ('gallery',${JSON.stringify(usage)}::jsonb,${JSON.stringify(slides)}::jsonb)`
+    await sql`INSERT INTO pair_gallery_attachments_relations VALUES ('gallery',${assetId},0)`
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async transaction => { for (const statement of plan) await transaction.unsafe(statement) })
+    expect(await diffSchema({ url, schema })).toEqual([])
+    expect(await sql`SELECT cover, slides FROM pair_gallery`).toEqual([{ cover: usage, slides }])
+    expect(await sql`SELECT target_id FROM pair_gallery_attachments_relations`).toEqual([{ target_id: assetId }])
+    await sql`DELETE FROM pair_gallery_attachments_relations WHERE source_id='gallery'`
+    await sql`INSERT INTO pair_gallery_attachments_relations VALUES ('gallery',${assetId},0)`
+    await sql`UPDATE pair_gallery SET cover=jsonb_set(cover,'{caption}','"Updated"')`
+    await sql`INSERT INTO aonida_media.media_reference (asset_model,asset_id,owner_model,owner_id,scope,record_id,locale,path)
+      VALUES ('pairUpload',${assetId},'disabled','old','working','old','','image')`
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      await app.database!.transaction!(tx => tx.media!.rebuildIndex())
+      expect(await sql`SELECT owner_model FROM aonida_media.media_reference WHERE asset_id=${assetId} ORDER BY owner_model`)
+        .toEqual([{ owner_model: 'disabled' }, { owner_model: 'pairGallery' }, { owner_model: 'pairGallery' }, { owner_model: 'pairGallery' }])
+      expect(await sql`SELECT cover, slides FROM pair_gallery`).toEqual([{ cover: { ...usage, caption: 'Updated' }, slides }])
+      expect(await sql`SELECT storage FROM aonida_media.media WHERE id=${assetId}`).toEqual([{ storage: 'original' }])
+    } finally { await app.close() }
+  })
+}, 30000)
+
+test('localized pair rows keep the published target and immutable revision when a draft changes', async () => {
+  const models = [
+    defineModel({ name: 'pairTag', localization: 'none', fields: { title: text() } }),
+    defineModel({ name: 'pairStory', localization: 'field', publishing: true, fields: {
+      title: text({ localized: true }), tag: reference({ to: 'pairTag', localized: true }),
+    } }),
+  ]
+  const schema = compilePostgresSchema(compileAppSchema({ models }))
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const plan = await diffSchema({ url, schema })
+    await sql.begin(async transaction => { for (const statement of plan) await transaction.unsafe(statement) })
+    expect(await diffSchema({ url, schema })).toEqual([])
+    const app = await createAppServices({ models, database: postgres({ url }) })
+    try {
+      const first = await app.api.create({ model: 'pairTag', data: { title: 'First' } })
+      const second = await app.api.create({ model: 'pairTag', data: { title: 'Second' } })
+      const { id } = await app.api.create({ model: 'pairStory', locale: 'en', data: { title: 'Story', tag: first.id } })
+      const request = { model: 'pairStory', locale: 'en', id }
+      const version = async () => (await app.api.getLifecycleMetadata({ model: 'pairStory', ids: [id] }))[0]!.version
+      await app.api.publish({ ...request, expectedVersion: await version() })
+      await app.api.update({ ...request, expectedVersion: await version(), data: { tag: second.id } })
+      expect(await app.api.findById(request)).toMatchObject({ tag: second.id })
+      expect(await app.api.findById({ ...request, stage: 'published' })).toMatchObject({ tag: first.id })
+      const revisions = await app.api.findRevisions({ ...request, scope: 'locale' })
+      const original = revisions.docs.find(item => item.operation === 'create')!
+      expect(await app.api.findRevision({ model: request.model, id, revisionId: original.id })).toMatchObject({ snapshot: { tag: first.id } })
+      expect(await sql`SELECT perspective,target_id FROM pair_story_pair_tag ORDER BY perspective`).toEqual([
+        { perspective: 'pair_story_locales', target_id: second.id }, { perspective: 'pair_story_locales_published', target_id: first.id },
+      ])
+    } finally { await app.close() }
+  })
+}, 30000)

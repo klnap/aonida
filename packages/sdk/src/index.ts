@@ -19,7 +19,7 @@ export interface ContentClientOptions<S extends ContentSchemaDefinition> extends
   readonly locale?: string
 }
 
-type Method = 'find' | 'findOne' | 'findById' | 'singleton' | 'count'
+type Method = 'find' | 'findOne' | 'findById' | 'single' | 'count'
 type Call<S extends ContentSchemaDefinition, M extends Method> = <const Q extends QueryInput<S, M> & Exact<Q, QueryInput<S, M>>>(
   query: Q, options?: ContentRequestOptions,
 ) => Promise<QueryResult<S, M, Q>>
@@ -28,7 +28,7 @@ export interface ContentClient<S extends ContentSchemaDefinition> {
   readonly find: Call<S, 'find'>
   readonly findOne: Call<S, 'findOne'>
   readonly findById: Call<S, 'findById'>
-  readonly singleton: Call<S, 'singleton'>
+  readonly single: Call<S, 'single'>
   readonly count: Call<S, 'count'>
   query<const Q extends CompositeInput<S> & Exact<Q, CompositeInput<S>>>(query: Q, options?: ContentRequestOptions): Promise<CompositeResult<S, Q>>
   resolveRedirect(path: string | ContentRedirectRequest, options?: ContentRequestOptions): Promise<ContentRedirectResult | null>
@@ -51,8 +51,8 @@ export function createClient<S extends ContentSchemaDefinition>(config: ContentC
     async findById<const Q extends QueryInput<S, 'findById'> & Exact<Q, QueryInput<S, 'findById'>>>(query: Q, options?: ContentRequestOptions): Promise<QueryResult<S, 'findById', Q>> {
       return await transport({ ...withLocale(query), operation: 'findById' }, options) as QueryResult<S, 'findById', Q>
     },
-    async singleton<const Q extends QueryInput<S, 'singleton'> & Exact<Q, QueryInput<S, 'singleton'>>>(query: Q, options?: ContentRequestOptions): Promise<QueryResult<S, 'singleton', Q>> {
-      return await transport({ ...withLocale(query), operation: 'singleton' }, options) as QueryResult<S, 'singleton', Q>
+    async single<const Q extends QueryInput<S, 'single'> & Exact<Q, QueryInput<S, 'single'>>>(query: Q, options?: ContentRequestOptions): Promise<QueryResult<S, 'single', Q>> {
+      return await transport({ ...withLocale(query), operation: 'single' }, options) as QueryResult<S, 'single', Q>
     },
     async count<const Q extends QueryInput<S, 'count'> & Exact<Q, QueryInput<S, 'count'>>>(query: Q, options?: ContentRequestOptions): Promise<QueryResult<S, 'count', Q>> {
       return await transport({ ...withLocale(query), operation: 'count' }, options) as QueryResult<S, 'count', Q>

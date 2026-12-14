@@ -7,8 +7,8 @@ export function ExampleHome() {
   return <Page>
     <Page.Header title={t('navigation.dashboard')} subtitle={t('developer.navigationExample.homeDescription')} />
     <div className="flex flex-wrap gap-4">
-      <Link to={dashboardRoutes.model} params={{ model: 'editorial' }} className="text-sm text-link">{t('developer.navigationExample.editorialOverview')}</Link>
-      <Link to={dashboardRoutes.media} search={{ stage: 'draft' }} className="text-sm text-link">{t('navigation.media')}</Link>
+      <Link to={dashboardRoutes.model} params={{ model: 'editorial' }} className="text-sm text-ui-fg-interactive">{t('developer.navigationExample.editorialOverview')}</Link>
+      <Link to={dashboardRoutes.media} search={{ stage: 'draft' }} className="text-sm text-ui-fg-interactive">{t('navigation.media')}</Link>
     </div>
   </Page>
 }
@@ -17,7 +17,7 @@ export function EditorialOverview() {
   const { t } = useTranslation('dashboard')
   return <Page>
     <Page.Header title={t('developer.navigationExample.editorialOverview')} subtitle={t('developer.navigationExample.overviewDescription')} />
-    <Link to={dashboardRoutes.model} params={{ model: 'articles' }} className="text-sm text-link">{t('developer.navigationExample.openArticles')}</Link>
+    <Link to={dashboardRoutes.model} params={{ model: 'articles' }} className="text-sm text-ui-fg-interactive">{t('developer.navigationExample.openArticles')}</Link>
   </Page>
 }
 

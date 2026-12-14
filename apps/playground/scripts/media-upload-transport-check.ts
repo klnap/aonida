@@ -1,12 +1,12 @@
-import { createCMS, principalOperationContext } from '@aonida/runtime/internal'
+import { createAppServices, actorOperationContext } from 'aonida/internal'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { type StorageObjectBody, type StorageObjectMetadata, type StorageProvider } from 'aonida'
 import { createServerMediaProcessor } from 'aonida/media/server-processing'
 import { sanityStorage, type SanityStorageClient } from 'aonida/storage/sanity'
-import { postgres } from '@aonida/runtime/postgres'
-import { createAdminAPI } from '@aonida/api'
+import { postgres } from 'aonida/database/postgres'
+import { createAdminAPI } from 'aonida'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'
@@ -19,17 +19,19 @@ await withIsolatedFixture(async ({ url }) => {
   const cmsConfig = {
     ...config,
     database: postgres({ url }),
-    storage: [provider],
-    defaultStorage: provider.id,
-    uploadTransport: { id: 'cloudflare', endpoint: 'http://127.0.0.1:8787', storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
+    providers: {
+      ...config.providers,
+      storage: { ...config.providers?.storage, media: provider },
+      upload: { id: 'cloudflare', endpoint: 'http://127.0.0.1:8787', storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
+    },
   }
-  let cms = await createCMS(cmsConfig)
+  let cms = await createAppServices(cmsConfig)
   const png = fixturePng()
   let identity: { model: string; id: string }
   let objectKey: string
   try {
-    await assert.rejects(createCMS({ ...cmsConfig, uploadTransport: { ...cmsConfig.uploadTransport, protocol: 'unsupported-provider-protocol' } }))
-    await assert.rejects(createCMS({ ...cmsConfig, uploadTransport: { ...cmsConfig.uploadTransport, maxSizeBytes: 90_000_001 } }))
+    await assert.rejects(createAppServices({ ...cmsConfig, providers: { ...cmsConfig.providers, upload: { ...cmsConfig.providers.upload, protocol: 'unsupported-provider-protocol' } } }))
+    await assert.rejects(createAppServices({ ...cmsConfig, providers: { ...cmsConfig.providers, upload: { ...cmsConfig.providers.upload, maxSizeBytes: 90_000_001 } } }))
     const transfer = await cms.media.createUploadTransfer({ model: 'assets', filename: 'transport-check.png', contentType: 'image/png', size: png.byteLength, subject: 'fixture-actor', origin: 'https://cms.test' })
     identity = { model: transfer.model, id: transfer.id }
     assert(transfer.ticket.length > 43)
@@ -62,7 +64,7 @@ await withIsolatedFixture(async ({ url }) => {
     await assert.rejects(cms.media.completeUploadTransfer({ ...cancelIdentity, ticket: cancelled.ticket, receipt, subject: 'fixture-actor' }))
   } finally { await cms.close() }
 
-  cms = await createCMS(cmsConfig)
+  cms = await createAppServices(cmsConfig)
   try {
     const metadata = await cms.media.stat(identity!)
     assert(metadata)
@@ -113,18 +115,26 @@ async function acceptWorkerSanityIntegration(url: string, png: Buffer) {
   }
   const workerServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => cloudflareUploadWorker.fetch(request, env) })
   const cmsConfig = {
-    ...config, database: postgres({ url }), storage: [provider], defaultStorage: provider.id,
-    uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
-    ...(ffmpegPath && ffprobePath ? { serverMediaProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }) } : {}),
+    ...config,
+    database: postgres({ url }),
+    providers: {
+      ...config.providers,
+      storage: { ...config.providers?.storage, media: provider },
+      upload: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: provider.id, protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 },
+    },
+    ...(ffmpegPath && ffprobePath ? { media: { serverProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }) } } : {}),
   }
-  let cms: Awaited<ReturnType<typeof createCMS>> | undefined
+  let cms: Awaited<ReturnType<typeof createAppServices>> | undefined
   let cmsServer: ReturnType<typeof Bun.serve> | undefined
   const originalFetch = globalThis.fetch
   try {
-    cms = await createCMS(cmsConfig)
+    cms = await createAppServices(cmsConfig)
     const app = createAdminAPI(cms, { origin: 'http://127.0.0.1', allowLocalMutations: true,
       authentication: {} as Parameters<typeof createAdminAPI>[1]['authentication'],
-      runRequest: (principal, source, work) => cms!.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)) })
+      runRequest: (actor, source, work) => {
+        if (!actor) return Promise.reject(new Error('The Dashboard fixture requires an authenticated actor.'))
+        return cms!.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+      } })
     cmsServer = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch })
     env.CMS_BASE_URL = cmsServer.url.origin
     globalThis.fetch = (async (input: URL | RequestInfo, init?: RequestInit) => {

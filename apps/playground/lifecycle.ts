@@ -1,9 +1,9 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import { createOperationId, diffContent, localStorage, type Module, type PublicContentChange } from 'aonida'
-import { postgres } from '@aonida/runtime/postgres'
+import { postgres } from 'aonida/database/postgres'
 import { validateRichText } from 'aonida/rich-text'
 import { renameExampleRecord } from '@aonida/example-module'
-import { config } from './aonida.config.js'
+import { config } from './app.config.js'
 
 import { withIsolatedFixture } from './scripts/isolated-fixture.js'
 
@@ -13,10 +13,10 @@ async function runLifecycle({ url: databaseUrl, storageDirectory }: { url: strin
   const events: PublicContentChange[] = []
   let queryCount = 0
   const lifecycleObserver: Module = {
-    id: 'lifecycle-manual-observer',
+    name: 'lifecycleManualObserver',
     hooks: [{ model: 'articles', onPublicContentChange: event => { events.push(event) } }],
   }
-  const cms = await createCMS({ ...config, storage: [localStorage({ directory: storageDirectory })], modules: [...(config.modules ?? []), lifecycleObserver], database: postgres({ url: databaseUrl, maxConnections: 4, onQuery: () => { queryCount++ } }) })
+  const cms = await createAppServices({ ...config, providers: { ...config.providers, storage: { ...config.providers?.storage, media: localStorage({ directory: storageDirectory }) } }, modules: [...(config.modules ?? []), lifecycleObserver], database: postgres({ url: databaseUrl, maxConnections: 4, onQuery: () => { queryCount++ } }) })
 
   try {
     const suffix = Date.now().toString(36)

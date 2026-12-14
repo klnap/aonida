@@ -20,6 +20,6 @@ The recorded schedule owner must retain the applicable publication permissions a
 - PostgreSQL and the native bounded runner are sufficient. Optional BullMQ only wakes that runner and never owns invocation state.
 - Publication schedules currently target one document. Multi-document coordinated releases are a separate capability and are not implemented by this API.
 - The Dashboard provides schedule actions and status on a document and the cross-document Content Calendar. The calendar reads bounded execution-time ranges from publication schedule records; a window renders its stored publication and unpublication instants as separate boundaries.
-- A process interruption after a schedule row enters `modifying` can leave it awaiting explicit recovery; automatic orphan reconciliation is not yet implemented.
+- Schedule creation, rescheduling, cancellation, and retry persist the schedule generation and its PostgreSQL job in one transaction. A failed enqueue or update rolls both back, so there is no externally visible half-modified schedule state.
 
 Create and apply the generated forward-only migration through the application's normal migration workflow. Runtime startup never applies it.

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SQL } from 'bun'
-import { migrate } from '@aonida/runtime/postgres'
+import { migrate } from 'aonida/database/postgres'
 import { playgroundPostgres, playgroundPostgresBinding } from '../local-postgres.js'
 
 /** Only create and drop a fresh database in the labelled local Playground container. */
@@ -11,7 +11,16 @@ export async function withIsolatedFixture<T>(run: (fixture: { url: string; stora
   const container = process.env.AONIDA_DASHBOARD_FIXTURE_CONTAINER
   const label = process.env.AONIDA_DASHBOARD_FIXTURE_LABEL
   let adminUrl: string = playgroundPostgres.adminUrl
-  if (override) {
+  const isolatedAdmin = process.env.AONIDA_TEST_POSTGRES_ADMIN_URL
+  if (isolatedAdmin) {
+    let url: URL
+    try { url = new URL(isolatedAdmin) } catch { throw new Error('AONIDA_TEST_POSTGRES_ADMIN_URL must be a PostgreSQL admin URL.') }
+    if (!['postgres:', 'postgresql:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+        !url.port || !['/postgres', '/template1'].includes(url.pathname) || url.search || url.hash) {
+      throw new Error('The disposable Dashboard fixture admin URL must target the local postgres or template1 database on an explicit port.')
+    }
+    adminUrl = isolatedAdmin
+  } else if (override) {
     if (!container || !label) throw new Error('A custom Dashboard fixture database requires its task-owned container name and label.')
     let url: URL
     try { url = new URL(override) } catch { throw new Error('The Dashboard fixture database URL must be a PostgreSQL URL.') }

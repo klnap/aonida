@@ -7,9 +7,9 @@ Notifications are persistent, recipient-owned records. The existing Sonner toast
 Modules register stable semantic types through the existing `Module` contract:
 
 ```ts
-import { defineNotification } from 'aonida'
+import { defineModule, defineNotification } from 'aonida'
 
-const mentioned = defineNotification({
+const mentioned = defineNotification<Readonly<Record<string, unknown>>>({
   name: 'example.review-requested',
   category: 'editorial.review',
   channels: ['inApp'],
@@ -20,13 +20,13 @@ const mentioned = defineNotification({
   },
 })
 
-export const exampleModule = {
-  id: 'example',
+export const exampleModule = defineModule({
+  name: 'example',
   notifications: [mentioned],
   dashboardTranslations: {
     en: { notifications: { reviewRequested: 'A review was requested.' } },
   },
-}
+})
 ```
 
 The framework validates type and category identities, supported channels, data size and shape, resource identity and recipient IDs. Store only semantic arguments and stable resource references; do not copy document or comment text into notification data. Types that offer only in-app delivery work without an email configuration.
@@ -34,7 +34,7 @@ The framework validates type and category identities, supported channels, data s
 ## Send from trusted server code
 
 ```ts
-await cms.notifications.send({
+await app.notifications.send({
   type: 'example.review-requested',
   recipients: ['user:better-auth-user-id'],
   data: { documentId },
@@ -62,4 +62,4 @@ The focused PostgreSQL route fixture verifies recipient isolation, record and lo
 
 ## Current delivery boundary
 
-In-app creation remains independent of optional email delivery. Runtime provides provider-neutral email delivery and the SMTP adapter implements that contract. The authentication module owns its React Email templates and localized transactional messages. Mailpit verification covers generic delivery and authentication messages, not notification email. Notification email remains unavailable: the notification registry advertises only in-app channels until IAM provides a stable eligible-user/contact and per-category channel-preference contract plus notification-specific localized rendering. Native Jobs is integrated through its public API, including transaction-scoped enqueue and PostgreSQL execution; no notification-email job or automatic retention schedule is registered yet. The bounded `notifications.prune()` operation remains available to a trusted caller. External provider acceptance does not guarantee inbox delivery. The existing transactional HTTP outbox remains unchanged.
+In-app creation remains independent of optional email delivery. When the shared email provider is configured for delivery and PostgreSQL Jobs is available, mention and reply notifications are enqueued transactionally with the notification record. The delivery job resolves the current recipient through IAM, rechecks account status and email preference immediately before sending, and retries provider failures through Jobs. Email is only advertised as a supported channel when that delivery path is composed. React Email templates are used for notification messages. Controlled Mailpit verification exercised actual SMTP delivery and preference suppression after enqueue. Without delivery readiness, in-app notifications continue to work and email is not advertised; queued work is never synchronously substituted or discarded. Delivery is at-least-once across the provider-acceptance/job-completion crash window. The bounded `notifications.prune()` operation remains available to a trusted caller; no automatic retention schedule is registered. The existing transactional HTTP Outbox remains unchanged.

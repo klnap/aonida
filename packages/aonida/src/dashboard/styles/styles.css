@@ -1,0 +1,73 @@
+@import "tailwindcss";
+@import "@medusajs/ui-preset/theme.css";
+@import "@fontsource-variable/archivo";
+@import "./toast.css";
+
+@source "../";
+@source "../../../../modules/**/dashboard/**/*";
+@source "../../../../modules/media/player.tsx";
+@source "../../application/dashboard.html";
+
+@theme inline {
+  --font-sans: "Archivo Variable", Archivo, ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  :where([data-modal-backdrop]) {
+    @apply backdrop-blur-md;
+  }
+
+  :where([data-slot="input"], [data-slot="textarea"], [data-slot="input-group"], [data-slot="select-trigger"], [data-slot="combobox-trigger"], [data-slot="rich-text-field"]) {
+    @apply bg-ui-bg-field shadow-borders-base transition-fg;
+    &:hover { @apply bg-ui-bg-field-hover; }
+    &:is(:disabled, [aria-disabled="true"], [data-disabled], [data-readonly="true"]) { @apply bg-ui-bg-disabled; }
+    &:focus-visible,
+    &:has(:where([data-slot="input-group-control"], [role="textbox"]):focus-visible) {
+      @apply shadow-borders-focus;
+      @media (forced-colors: active) { outline: 2px solid Highlight; }
+    }
+    &:is([aria-invalid="true"], [data-invalid="true"], :user-invalid),
+    &:has([data-slot="input-group-control"]:is([aria-invalid="true"], :user-invalid)) {
+      @apply shadow-borders-error;
+      @media (forced-colors: active) { outline: 2px solid Mark; }
+    }
+  }
+
+  :where([data-slot="document-field"]) :is([data-slot="switch"], [data-slot="button"], [data-slot="media-field-control"])[aria-invalid="true"],
+  :where([data-slot="document-field-control"][data-invalid="true"]):not(:has(:is([data-slot="input"], [data-slot="textarea"], [data-slot="input-group-control"], [data-slot="select-trigger"], [data-slot="combobox-trigger"], [data-slot="rich-text-field"], [data-slot="button"], [data-slot="switch"], [data-slot="media-field-control"])[aria-invalid="true"])) {
+    @apply rounded-md shadow-borders-error;
+    @media (forced-colors: active) { outline: 2px solid Mark; }
+  }
+
+  body {
+    position: relative;
+    @apply bg-ui-bg-subtle text-ui-fg-base font-sans antialiased;
+  }
+}
+
+@utility dashboard-icon {
+  @apply inline-block size-4 shrink-0 align-middle text-current;
+}
+
+@layer utilities {
+  /* The preset's text utilities hard-code a font stack. Keep their type scale and use the Dashboard font. */
+  :is([class^="txt-"], [class*=" txt-"], .h1-core, .h2-core, .h3-core):not(:where(.font-mono, .font-serif)) {
+    font-family: var(--font-sans);
+  }
+
+  html:has(:is([data-reorder-moving="true"], [data-drag-cursor="grabbing"])) * {
+    cursor: grabbing;
+  }
+  html:has([data-query-resizing] [role="separator"][data-active][aria-orientation="vertical"]) * {
+    cursor: col-resize;
+  }
+  html:has([data-query-resizing] [role="separator"][data-active][aria-orientation="horizontal"]) * {
+    cursor: row-resize;
+  }
+  html:has([data-drag-cursor="nwse-resize"]) * {
+    cursor: nwse-resize;
+  }
+  html:has([data-drag-cursor="nesw-resize"]) * {
+    cursor: nesw-resize;
+  }
+}

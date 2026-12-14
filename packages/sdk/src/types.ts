@@ -12,13 +12,13 @@ type Children<F> = F extends { fields: infer C extends Fields } ? C : []
 type Blocks<F> = F extends { blocks: readonly (infer B)[] } ? B : never
 type MediaKeys<F> = F extends { media: readonly (infer K extends ContentMediaField)[] } ? K : never
 type Model<S extends ContentSchemaDefinition, N> = Extract<S['models'][number], { id: N }>
-type Models<S extends ContentSchemaDefinition, Singleton extends boolean> = Extract<S['models'][number], { singleton: Singleton }>['id']
+type Models<S extends ContentSchemaDefinition, Single extends boolean> = Extract<S['models'][number], { single: Single }>['id']
 type Relation<S extends ContentSchemaDefinition, F> = F extends { relationTo: infer N } ? Model<S, N>['fields'] : []
 type Next<D extends readonly unknown[]> = [...D, 0]
 type NonEmpty<T> = { [K in keyof T]-?: Required<Pick<T, K>> & Omit<T, K> }[keyof T]
 type OneOf<T> = { [K in keyof T]: Required<Pick<T, K>> & { [P in Exclude<keyof T, K>]?: never } }[keyof T]
 type Identity = { readonly id?: true }
-type LogicalId = `doc_${string}`
+type LogicalId = `${string}_${string}`
 
 export interface RichTextMark {
   readonly type: string
@@ -185,39 +185,38 @@ type SortOrRanking<S extends ContentSchemaDefinition, N extends S['models'][numb
 type Listing<S extends ContentSchemaDefinition, N extends S['models'][number]['id']> = SortOrRanking<S, N> & ({ readonly pagination?: Page; readonly search?: string } |
   (S['cursor'] extends true ? { readonly pagination: Cursor; readonly search?: never } : never))
 
-type CollectionOperation = 'find' | 'findOne' | 'findById' | 'count'
-type Method = CollectionOperation | 'singleton'
-type CollectionInput<S extends ContentSchemaDefinition, N extends Models<S, false>, O extends CollectionOperation> =
-  { readonly collection: N } & (O extends 'find' ? Reader<S, N> & Filtered<S, N> & Listing<S, N>
+type ManyOperation = 'find' | 'findOne' | 'findById' | 'count'
+type Method = ManyOperation | 'single'
+type ManyInput<S extends ContentSchemaDefinition, N extends Models<S, false>, O extends ManyOperation> =
+  { readonly model: N } & (O extends 'find' ? Reader<S, N> & Filtered<S, N> & Listing<S, N>
     : O extends 'findOne' ? Reader<S, N> & Filtered<S, N>
     : O extends 'findById' ? Reader<S, N> & { readonly id: string }
     : Filtered<S, N>)
-type SingletonInput<S extends ContentSchemaDefinition> = {
-  [N in Models<S, true>]: { readonly singleton: N } & Reader<S, N>
+type SingleInput<S extends ContentSchemaDefinition> = {
+  [N in Models<S, true>]: { readonly model: N } & Reader<S, N>
 }[Models<S, true>]
-type Collections<S extends ContentSchemaDefinition, O extends CollectionOperation> = {
-  [N in Models<S, false>]: CollectionInput<S, N, O>
+type ManyModels<S extends ContentSchemaDefinition, O extends ManyOperation> = {
+  [N in Models<S, false>]: ManyInput<S, N, O>
 }[Models<S, false>]
 export type QueryInput<S extends ContentSchemaDefinition, O extends Method> = Context<S> &
-  (O extends CollectionOperation ? Collections<S, O> : SingletonInput<S>)
+  (O extends ManyOperation ? ManyModels<S, O> : SingleInput<S>)
 
 type Subquery<S extends ContentSchemaDefinition> = { readonly locale?: string } & (
-  | (Collections<S, 'find'> & { readonly operation?: 'find' })
-  | (Collections<S, 'findOne'> & { readonly operation: 'findOne' })
-  | (Collections<S, 'findById'> & { readonly operation: 'findById' })
-  | (Collections<S, 'count'> & { readonly operation: 'count' })
-  | (SingletonInput<S> & { readonly operation?: 'singleton' })
+  | (ManyModels<S, 'find'> & { readonly operation?: 'find' })
+  | (ManyModels<S, 'findOne'> & { readonly operation: 'findOne' })
+  | (ManyModels<S, 'findById'> & { readonly operation: 'findById' })
+  | (ManyModels<S, 'count'> & { readonly operation: 'count' })
+  | (SingleInput<S> & { readonly operation: 'single' })
 )
 export type CompositeInput<S extends ContentSchemaDefinition> = Context<S> & { readonly queries: Readonly<Record<string, Subquery<S>>> }
 
 export type QueryResult<S extends ContentSchemaDefinition, O extends Method, Q> =
-  O extends 'count' ? number : Q extends { collection: infer N } | { singleton: infer N }
+  O extends 'count' ? number : Q extends { model: infer N }
     ? O extends 'find' ? { items: DocumentResult<S, Q, Model<S, N>['fields']>[]; pageInfo: PaginationResult<Selected<Q, 'pagination', undefined>> }
       : DocumentResult<S, Q, Model<S, N>['fields']> | null
     : never
 type SubqueryResult<S extends ContentSchemaDefinition, Q> = Q extends { operation: infer O extends Method }
-  ? QueryResult<S, O, Q> : Q extends { singleton: string }
-    ? QueryResult<S, 'singleton', Q> : QueryResult<S, 'find', Q>
+  ? QueryResult<S, O, Q> : QueryResult<S, 'find', Q>
 export type CompositeResult<S extends ContentSchemaDefinition, Q extends CompositeInput<S>> = {
   -readonly [K in keyof Q['queries']]: SubqueryResult<S, Q['queries'][K]>
 }

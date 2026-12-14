@@ -10,7 +10,7 @@ import 'server-only'
  */
 export interface WebsiteConfig {
   readonly url: string
-  /** Names this CMS installation in cache keys and tags. */
+  /** Names this content source in cache keys and tags. */
   readonly namespace: string
   readonly locales: readonly string[]
   readonly defaultLocale: string

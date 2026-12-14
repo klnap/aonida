@@ -15,5 +15,5 @@ export function EmailOtpEmail({ data, copy, appName, locale, logoUrl }: Authenti
 
 export default Object.assign(EmailOtpEmail, { PreviewProps: {
   kind: 'email-otp', to: 'editor@example.test', data: { otp: '482913', expiresInMinutes: 5 },
-  appName: 'Example CMS', locale: 'en', copy: { subject: 'Your sign-in code', preview: 'Your sign-in code', title: 'Verify your identity', body: 'Use this code to complete your sign-in.', action: 'Verification code', expires: 'This code expires in 5 minutes.', footer: 'Never share this code.' },
+  appName: 'Example Application', locale: 'en', copy: { subject: 'Your sign-in code', preview: 'Your sign-in code', title: 'Verify your identity', body: 'Use this code to complete your sign-in.', action: 'Verification code', expires: 'This code expires in 5 minutes.', footer: 'Never share this code.' },
 } as AuthenticationEmailTemplateInput<'email-otp'> })

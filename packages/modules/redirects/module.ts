@@ -1,7 +1,8 @@
-import type { Module, RedirectsConfiguration } from '@aonida/runtime'
+import type { Module } from 'aonida/models/types'
+import type { RedirectsConfiguration } from './redirects.js'
 
 export function redirectsModule(configuration: RedirectsConfiguration = {}): Module {
-  return { id: 'redirects', redirects: configuration, permissions: [
+  return { name: 'redirects', redirects: configuration, permissions: [
     { id: 'redirects:read', resource: 'redirects', action: 'read', label: 'Read redirects', group: 'redirects' },
     { id: 'redirects:create', resource: 'redirects', action: 'create', label: 'Create redirects', group: 'redirects' },
     { id: 'redirects:update', resource: 'redirects', action: 'update', label: 'Update redirects', group: 'redirects' },

@@ -1,4 +1,4 @@
-import type { JsonValue, LocalTransactionAPI, Runtime } from '@aonida/runtime'
+import type { JsonValue, LocalTransactionAPI, AppServices } from 'aonida/internal'
 import { seedMedia } from './seed-media.js'
 
 type Translation = readonly [title: string, slug: string]
@@ -59,7 +59,7 @@ const products: readonly Product[] = [
 const locales = ['en', 'pl', 'fr'] as const
 const seedIdentifier = (key: string) => `playground-hierarchy-${key}`
 
-export async function seedHierarchy(runtime: Runtime) {
+export async function seedHierarchy(runtime: AppServices) {
   const project = await runtime.project.get()
   if (!project.initialized) throw new Error('Initialize the existing Playground project before seeding hierarchy data.')
   const registered = locales.filter(locale => project.locales.some(item => item.code === locale))

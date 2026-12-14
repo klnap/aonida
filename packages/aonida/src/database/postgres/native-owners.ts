@@ -1,0 +1,186 @@
+import { Migration, type Migrator } from '@mikro-orm/migrations'
+import type { EntityManager } from '@mikro-orm/postgresql'
+import type { MigrationStatus } from 'aonida/database'
+import { databaseOf, sql, type Database } from './orm/index.js'
+import { compareHistory, OwnerMigrationError } from './owner-migrations.js'
+import { hierarchySchemaStatements } from '../../../../modules/taxonomy/postgres/hierarchy-schema.js'
+import { orderableSchemaStatements } from '../../../../modules/ordering/postgres/orderable-schema.js'
+
+// The last shared baseline. Earlier journal prefixes are still replayable in isolation.
+export const nativeBaseline = 'Migration20261212060000_managed_media'
+interface NativeOwner {
+  id: string
+  schema: string
+  tables: Record<string, string>
+}
+
+// Frozen adoption contract. Column lists verify legacy identities before moving any relation.
+const owners: NativeOwner[] = [
+  { id: 'auth', schema: 'auth', tables: {
+    cms_administrators: 'user_id origin granted_at',
+    cms_users: 'user_id first_name last_name status profile version created_at updated_at',
+    cms_invitations: 'id email role_ids token_digest status expires_at created_at created_by accepted_at accepted_user_id revoked_at team_ids',
+    cms_roles: 'id name description permissions version created_at updated_at created_by updated_by',
+    cms_user_roles: 'user_id role_id granted_by granted_at',
+    cms_teams: 'id name description version created_at updated_at authorization_version',
+    cms_team_members: 'team_id user_id created_at',
+    cms_team_roles: 'team_id role_id assigned_by assigned_at',
+  } },
+  { id: 'localization', schema: 'aonida_localization', tables: {
+    cms_content_locales: 'code label direction flag',
+    cms_model_locale_policies: 'model locale',
+    cms_project_settings: 'id project_name default_locale initialized_at default_scheduling_time_zone',
+  } },
+  { id: 'content', schema: 'aonida_content', tables: {
+    operation_logs: 'id operation_id correlation_id action actor_type actor_id source resource_type resource_model resource_id locale scope version_before version_after changed_fields changes revision_references created_at',
+    content_trash: 'model document_id trashed_at actor_id',
+    content_reference_index: 'source_model source_id target_model target_id path kind weak stage scope locale media_kind trashed',
+    content_reference_index_state: 'model fingerprint indexed_at',
+    query_playground_installation: 'singleton id',
+    query_playground_library: 'actor library',
+  } },
+  { id: 'comments', schema: 'aonida_comments', tables: {
+    editorial_comment_threads: 'id model document_id anchor_key anchor created_at resolved_at resolved_by version',
+    editorial_comments: 'id thread_id is_root author content created_at edited_at version reply_to_comment_id',
+    cms_editor_presence: 'model document_id actor_id session_id client_id actor locale field_path activity updated_at expires_at',
+  } },
+  { id: 'notifications', schema: 'aonida_notifications', tables: {
+    cms_notifications: 'id recipient_id type category data actor_id resource group_key idempotency_key created_at read_at',
+    cms_notification_preferences: 'recipient_id category channel enabled',
+  } },
+  { id: 'publication', schema: 'aonida_publication', tables: {
+    cms_content_release: 'id name description status entries scheduled_at time_zone execution_id history created_by failure_code failure_message result created_at updated_at version',
+    cms_publication_schedule: 'id model document_id locales action starts_at ends_at time_zone expected_version include_shared content_hash published_hash impact_tokens end_impact_tokens status created_by start_execution_id end_execution_id last_execution_id last_phase failure_code failure_message result created_at updated_at version generation',
+  } },
+  { id: 'jobs', schema: 'aonida_jobs', tables: {
+    cms_job_execution: 'id job_name input status scheduled_at started_at completed_at attempts attempts_in_budget max_attempts progress result error_code error_message lease_owner lease_until cancel_requested idempotency_key actor_type actor_id schedule_id scheduled_tick created_at updated_at group_id group_kind group_step',
+    cms_job_attempt: 'execution_id attempt started_at finished_at status error_code error_message',
+    cms_job_group: 'id kind status total queued running succeeded failed cancelled completed_steps current_step created_at completed_at',
+    cms_job_schedule: 'id job_name input every_ms time_zone overlap max_attempts active next_run_at last_run_at created_at updated_at cron_expression',
+    cms_job_worker: 'id started_at heartbeat_at expires_at',
+  } },
+  { id: 'transfer', schema: 'aonida_transfer', tables: {
+    cms_transfer_artifact: 'id job_id owner_id storage_id storage_key purpose filename content_type size expires_at',
+  } },
+  { id: 'outbox', schema: 'aonida_outbox', tables: {
+    content_outbox_event: 'id event created_at',
+    content_outbox_delivery: 'event_id target status attempts available_at lease_token lease_until last_outcome finished_at last_error_code last_http_status',
+  } },
+  { id: 'media', schema: 'aonida_media', tables: {
+    media: 'model id storage state kind created_at file object_key upload_intent',
+    media_index_state: 'id schema',
+    media_reference: 'asset_model asset_id owner_model owner_id scope record_id locale path field position usage',
+    media_renditions: 'model asset_id rendition_id storage object_key state kind recipe created_at file',
+  } },
+  { id: 'ordering', schema: 'aonida_ordering', tables: {
+    cms_ordering_rankings: 'model source context_id mode enabled version updated_at',
+    cms_ordering_positions: 'model source context_id locale document_id rank',
+    cms_ordering_scope_versions: 'model source context_id locale version',
+    cms_ordering_sources: 'model source context_model field_path direction enabled',
+  } },
+  { id: 'hierarchy', schema: 'aonida_hierarchy', tables: {
+    cms_hierarchy_nodes: 'model locale stage document_id parent_id mpath sibling_rank icon',
+    cms_hierarchy_settings: 'model mode version updated_at',
+  } },
+]
+const authTables = ['account','apikey','jwks','layout_preference','mcp_grant','oauthAccessToken','oauthClient',
+  'oauthClientAssertion','oauthClientResource','oauthConsent','oauthRefreshToken','oauthResource','rate_limit','session','user','verification']
+const namespaces = owners.map(owner => owner.schema)
+const names = owners.flatMap(owner => Object.keys(owner.tables))
+
+// Only this built-in transition can take possession of the enumerated public tables.
+// Consumer migrations always use the guarded owner loader.
+export const nativeOwnerIds = owners.map(owner => owner.id)
+
+export const nativeMigrations: { name: string; class: new (...args: ConstructorParameters<typeof Migration>) => Migration }[] = owners.map(({ id, schema, tables }) => ({
+  name: 'Native0001_' + id,
+  class: class extends Migration {
+    override async up() {
+      const create = id === 'ordering' ? orderableSchemaStatements : id === 'hierarchy' ? hierarchySchemaStatements : undefined
+      if (create && !(await this.execute(`SELECT to_regclass('public.${Object.keys(tables)[0]}') AS source`))[0]?.source) {
+        this.addSql(`SET LOCAL search_path TO "${schema}", public`)
+        for (const statement of create) this.addSql(statement)
+        this.addSql('SET LOCAL search_path TO public')
+      } else {
+        for (const table of Object.keys(tables)) this.addSql(`ALTER TABLE public."${table}" SET SCHEMA "${schema}"`)
+      }
+      if (id === 'media') {
+        // Views follow relation OIDs. SQL/PLpgSQL bodies are text, including those of
+        // disabled owners. Rebind only functions attached to our generated projections.
+        this.addSql(`DO $rebind$
+        DECLARE definition text;
+        BEGIN
+          FOR definition IN
+            SELECT pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+            WHERE (n.nspname='public' OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
+              AND p.prokind='f' AND NOT p.prosecdef AND p.prosrc LIKE '%public.media_reference%'
+              AND (EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+                WHERE t.tgfoid=p.oid AND t.tgname IN ('write_record','insert_link','unlink_record')
+                  AND c.relnamespace=p.pronamespace AND (obj_description(c.oid,'pg_class') LIKE 'model-pair:%'
+                    OR t.tgname='unlink_record' AND (
+                      EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid=d.objid
+                        WHERE d.classid='pg_rewrite'::regclass AND d.refclassid='pg_class'::regclass
+                          AND d.refobjid=c.oid AND obj_description(r.ev_class,'pg_class') LIKE 'model-pair:%')
+                      OR EXISTS (SELECT 1 FROM pg_trigger link JOIN pg_proc writer ON writer.oid=link.tgfoid
+                        WHERE link.tgname='insert_link' AND writer.pronamespace=c.relnamespace
+                          AND obj_description(link.tgrelid,'pg_class') LIKE 'model-pair:%'
+                          AND strpos(writer.prosrc, 'FROM "' || n.nspname || '"."' || c.relname || '" s ') > 0))))
+                OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid=d.objid
+                  WHERE d.classid='pg_rewrite'::regclass AND d.refclassid='pg_proc'::regclass AND d.refobjid=p.oid
+                    AND obj_description(r.ev_class,'pg_class') LIKE 'model-pair:%'))
+          LOOP
+            EXECUTE replace(definition,'public.media_reference','aonida_media.media_reference');
+          END LOOP;
+        END $rebind$`)
+      }
+    }
+  },
+}))
+
+export async function nativeStatuses(db: Database, hierarchy: boolean) {
+  const rows = await db.execute(sql`SELECT n.nspname, c.relname, c.relkind,
+    ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped) AS columns,
+    EXISTS (SELECT 1 FROM pg_constraint k JOIN pg_class target ON target.oid=k.confrelid
+      JOIN pg_class source ON source.oid=k.conrelid WHERE k.contype='f' AND c.oid IN (k.conrelid,k.confrelid)
+      AND source.relnamespace<>target.relnamespace) AS foreign_edge
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE (n.nspname IN (${sql.join(['public', ...namespaces])}) OR n.nspname ~ '^aonida_owner_[a-f0-9]{48}$')
+      AND c.relkind IN ('r','p','v','m','f') AND (c.relname IN (${sql.join([...names,'mikro_orm_migrations'])})
+        OR n.nspname='auth' AND c.relname IN (${sql.join(authTables)}))`)
+  const reads = namespaces.filter(schema => rows.some(r => r.nspname === schema && r.relname === 'mikro_orm_migrations' && r.relkind === 'r'))
+    .map(schema => sql`SELECT ${schema}::text AS schema, ARRAY(SELECT name::text FROM ${sql.identifier(schema,'mikro_orm_migrations')} ORDER BY id) AS names`)
+  const histories = reads.length ? await db.execute(sql.join(reads, sql` UNION ALL `)) : []
+  const result: (MigrationStatus & { owner: string; schema: string })[] = []
+  for (const { id, schema, tables } of owners) {
+    const installed = rows.filter(r => Object.hasOwn(tables, r.relname))
+    const history = histories.find(r => r.schema === schema)
+    if (id === 'hierarchy' && !hierarchy && !installed.length && !history) continue
+    const status = compareHistory(['Native0001_' + id], history?.names ?? [])
+    const expected = status.applied ? schema : 'public'
+    const missing = installed.length !== Object.keys(tables).length
+    const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering')
+    const conflict = missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+      tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
+      || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
+        r.relkind === 'r' && (!status.applied || !r.foreign_edge)))
+    result.push({ owner: 'native:' + id, schema, ...status, ...(conflict && { state: 'incompatible' as const }) })
+  }
+  return result
+}
+
+export async function migrateNative(em: EntityManager, migrator: Migrator, hierarchy: boolean) {
+  const db = databaseOf(em)
+  const before = await nativeStatuses(db, hierarchy)
+  const conflict = before.find(entry => entry.state === 'incompatible')
+  if (conflict) throw new OwnerMigrationError('Conflicting storage or history for ' + conflict.owner)
+  const owners = []
+  for (const { owner, schema, state } of before) {
+    if (state !== 'pending') continue
+    const migrations = ['Native0001_' + owner.slice('native:'.length)]
+    const applied = await migrator.up({ schema, migrations, transaction: em.getTransactionContext() })
+    owners.push({ owner, schema, applied: applied.map(entry => entry.name) })
+  }
+  const problem = (await nativeStatuses(db, hierarchy)).find(entry => entry.state !== 'up-to-date')
+  if (problem) throw new OwnerMigrationError('Invalid native migration result for ' + problem.owner)
+  return owners
+}

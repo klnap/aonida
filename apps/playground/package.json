@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "aonida": "workspace:*",
     "@aonida/example-module": "workspace:*",
     "@aonida/sdk": "workspace:*",
-    "@tabler/icons-react": "3.55.0",
+    "@klnap/cache-invalidation": "0.5.0",
+    "@tanstack/react-router": "1.170.46",
+    "aonida": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@tanstack/react-router": "1.170.46",
     "react-i18next": "17.1.13"
   },
   "devDependencies": {
@@ -18,10 +18,9 @@
     "@types/react-dom": "19.3.0",
     "@hono/bun": "1.0.1",
     "@aonida/cloudflare-upload": "workspace:*",
-    "@aonida/runtime": "workspace:*",
     "@aonida/modules": "workspace:*",
     "@aonida/email-smtp": "workspace:*",
-    "@aonida/api": "workspace:*"
+    "aonida": "workspace:*"
   },
   "scripts": {
     "start": "aonida start",
@@ -34,7 +33,7 @@
     "media:sanity:check": "bun run scripts/media-sanity-check.ts",
     "media:upload-transport:check": "bun run scripts/media-upload-transport-check.ts",
     "media:processing:check": "bun run scripts/media-processing-check.ts",
-    "content:typegen": "aonida types:generate .generated/cms.generated.ts",
+    "content:typegen": "bun ../../packages/aonida/dist/packages/aonida/src/cli.js types:generate .generated/cms.generated.ts",
     "search:index": "bun scripts/search-index.ts",
     "db:seed": "bun run scripts/seed.ts",
     "build:dashboard": "aonida build",

@@ -3,6 +3,7 @@
 import { cp, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { log } from '@clack/prompts'
 
 const args = process.argv.slice(2)
 if (!args.length || args.includes('--help')) {
@@ -32,9 +33,10 @@ if (!args.length || args.includes('--help')) {
       const install = Bun.spawn([process.execPath, 'install'], { cwd: destination, stdout: 'inherit', stderr: 'inherit' })
       if (await install.exited !== 0) throw new Error('Project created. Run bun install in the project directory to retry installation.')
     }
-    console.log(`Created ${relative(process.cwd(), destination)}. Configure your environment from .env.example, then run aonida migration:create and aonida migrate with bun run.`)
+    log.success(`Created ${relative(process.cwd(), destination)}.`)
+    log.message('Configure your environment from .env.example. On a fresh database run `bun run aonida migrate` first to apply the framework migrations, then `bun run aonida migration:create` and `bun run aonida migrate` to install your model schema.')
   } catch (error) {
-    console.error(error instanceof Error && error.code === 'EEXIST' ? 'The project destination already exists.' : error.message)
+    log.error(error instanceof Error && error.code === 'EEXIST' ? 'The project destination already exists.' : error instanceof Error ? error.message : 'Project creation failed.')
     process.exitCode = 1
   }
 }

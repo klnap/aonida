@@ -1,21 +1,22 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import assert from 'node:assert/strict'
+import { localStorage } from 'aonida'
+import { join } from 'node:path'
 
 import type { StorageObjectBody, StorageObjectMetadata, StorageProvider } from 'aonida'
-import { postgres } from '@aonida/runtime/postgres'
+import { postgres } from 'aonida/database/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
-await withIsolatedFixture(async ({ url }) => {
-  const first = memoryProvider('fixture-a')
+await withIsolatedFixture(async ({ url, storageDirectory }) => {
+  const first = localStorage({ id: 'fixture-a', directory: join(storageDirectory, 'local-a') })
   const second = memoryProvider('fixture-b')
-  const input = (defaultStorage: string) => ({
+  const input = (storage: StorageProvider) => ({
     ...config,
-    defaultStorage,
     database: postgres({ url }),
-    storage: [first, second],
+    providers: { ...config.providers, storage: { ...config.providers?.storage, media: storage } },
   })
-  let cms = await createCMS(input(first.id))
+  let cms = await createAppServices(input(first))
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64')
   let identity: { model: string; id: string }
   let key: string
@@ -24,7 +25,7 @@ await withIsolatedFixture(async ({ url }) => {
   try {
     const uploaded = await cms.media.upload({ model: 'assets', filename: 'provider-contract.png', contentType: 'image/png', data: {}, body: new Blob([png]).stream() })
     identity = { model: 'assets', id: uploaded.document.id }
-    key = first.keys()[0]!
+    key = (await listKeys(first))[0]!
     assert.notEqual(key, identity.id, 'provider object identity is independent from the asset identity')
     const streamed = await cms.media.get(identity)
     assert(streamed)
@@ -32,7 +33,7 @@ await withIsolatedFixture(async ({ url }) => {
     assert.deepEqual([...new Uint8Array(await new Response(streamed.body).arrayBuffer())], [...png])
     const rendition = await cms.media.createRendition({ ...identity, recipe: { kind: 'image', output: { format: 'image/png' } }, body: new Blob([png]).stream() })
     renditionId = rendition.renditionId
-    renditionKey = first.keys().find(value => value !== key)!
+    renditionKey = (await listKeys(first)).find(value => value !== key)!
     assert.equal(rendition.file.width, 1)
     assert.equal((await cms.media.renditions(identity)).length, 1)
     const renditionStream = await cms.media.get({ ...identity, renditionId })
@@ -40,8 +41,18 @@ await withIsolatedFixture(async ({ url }) => {
     assert.deepEqual([...new Uint8Array(await new Response(renditionStream.body).arrayBuffer())], [...png])
   } finally { await cms.close() }
 
-  // Change the configured default while keeping the original provider registered.
-  cms = await createCMS(input(second.id))
+  // The same key on a different provider must never expose or stand in for the existing asset.
+  await second.put({ key: key!, body: new Blob([png]).stream(), contentType: 'image/png', filename: 'unrelated.png', maxBytes: png.length })
+  cms = await createAppServices(input(second))
+  try {
+    assert.equal(await cms.media.get(identity!), null)
+    assert.equal(await cms.media.stat(identity!), null)
+    assert.equal(await cms.media.get({ ...identity!, renditionId: renditionId! }), null)
+    assert((await cms.media.reconcile()).issues.some(issue => issue.id === identity!.id && issue.status === 'storage-unavailable'))
+    assert(await first.stat(key!)); assert(await first.stat(renditionKey!))
+    assert(second.has(key!))
+  } finally { await cms.close() }
+  cms = await createAppServices(input(first))
   try {
     const metadata = await cms.media.stat(identity!)
     assert(metadata)
@@ -53,16 +64,22 @@ await withIsolatedFixture(async ({ url }) => {
     const renditionResponse = await cms.media.get({ ...identity!, renditionId: renditionId! })
     assert(renditionResponse)
     assert.deepEqual([...new Uint8Array(await new Response(renditionResponse.body).arrayBuffer())], [...png])
-    assert(first.has(key!), 'the original provider still owns the stored binary')
-    assert(first.has(renditionKey!), 'the original provider still owns the immutable rendition')
-    assert(!second.has(key!), 'the new default provider did not reinterpret the existing object key')
+    assert(await first.stat(key!), 'the original provider still owns the stored binary')
+    assert(await first.stat(renditionKey!), 'the original provider still owns the immutable rendition')
+    assert(second.has(key!), 'the unrelated object remains untouched')
     await cms.media.reconcile()
     assert.equal(await cms.media.delete(identity!), true)
-    assert(!first.has(key!), 'guarded deletion removed the binary through its persisted provider')
-    assert(!first.has(renditionKey!), 'guarded deletion removed the rendition after the asset became unavailable')
+    assert.equal(await first.stat(key!), null, 'guarded deletion removed the binary through its persisted provider')
+    assert.equal(await first.stat(renditionKey!), null, 'guarded deletion removed the rendition after the asset became unavailable')
   } finally { await cms.close() }
-  console.log('Media storage contract passed: independent provider, opaque object identity, persisted provider selection and streaming delivery.')
+  console.log('Media storage contract passed: real Local Storage files, independent provider identity, opaque object keys, PostgreSQL restart recovery, streaming delivery, and guarded cleanup.')
 })
+
+async function listKeys(provider: StorageProvider): Promise<readonly string[]> {
+  const keys = new Set<string>()
+  for await (const key of provider.listKeys?.() ?? []) keys.add(key)
+  return [...keys]
+}
 
 function memoryProvider(id: string) {
   const objects = new Map<string, { readonly metadata: StorageObjectMetadata; readonly bytes: Uint8Array }>()

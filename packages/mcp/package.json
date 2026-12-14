@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@aonida/runtime": "workspace:*"
+    "aonida": "workspace:*"
   },
   "devDependencies": {},
   "scripts": {

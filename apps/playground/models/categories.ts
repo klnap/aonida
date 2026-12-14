@@ -1,17 +1,16 @@
-import { identifier } from 'aonida'
-import type { Collection } from 'aonida'
+import { defineModel, identifier, text } from 'aonida'
 
-export const Categories: Collection = {
-  id: 'categories',
+export const Categories = defineModel({
+  name: 'categories',
   content: { public: true },
   labels: { singular: 'Category', plural: 'Categories' },
   publishing: true,
   localization: 'field',
   hierarchy: true,
   path: { mode: 'path' },
-  fields: [
-    identifier({ from: 'name', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
-    { name: 'name', type: 'text', localized: true, content: { public: true, filter: ['equals', 'contains', 'startsWith'], sort: true, search: true } },
-    { name: 'slug', type: 'text', localized: true, content: { public: true, filter: ['equals'] } },
-  ],
-}
+  fields: {
+    identifier: identifier({ label: 'Identifier', from: 'name', previousName: 'code', content: { public: true, filter: ['equals'], sort: true } }),
+    name: text({ localized: true, content: { public: true, filter: ['equals', 'contains', 'startsWith'], sort: true, search: true } }),
+    slug: text({ localized: true, content: { public: true, filter: ['equals'] } }),
+  },
+})

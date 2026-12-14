@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { hashPassword } from 'better-auth/crypto'
+import { describe, expect, test } from 'vite-plus/test'
 import { createElement } from 'react'
-import { readFile } from 'node:fs/promises'
-import { consoleEmailAdapter, createEmailService } from '@aonida/runtime'
-import type { LogEntry } from '@aonida/runtime'
+import { migrate } from 'aonida/database/postgres'
+import { consoleEmailAdapter, createEmailService } from 'aonida/email'
+import type { LogEntry } from 'aonida/logging'
 import { createAuthentication } from './authentication.js'
 import { createAuthenticationEmailService } from './email.js'
 import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
@@ -13,21 +15,21 @@ const request = (path: string) => new Request(`http://127.0.0.1:4178/api/auth${p
 
 describe('Better Auth Email Service integration', () => {
   test('authentication owns safe transactional email rendering, translations, and overrides', async () => {
-    let captured: import('@aonida/runtime').EmailMessage | undefined
+    let captured: import('aonida/email').EmailMessage | undefined
     const delivery = createEmailService({
       from: 'cms@example.test',
       adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
     })
     const email = createAuthenticationEmailService(delivery, {
-      brandName: 'Example <CMS>', logoUrl: 'https://example.test/logo.png', defaultLocale: 'pl',
+      brandName: 'Example <Application>', logoUrl: 'https://example.test/logo.png', defaultLocale: 'pl',
       translations: { pl: { 'password-recovery': { title: 'Zresetuj hasło', action: 'Resetuj' } } },
     })
     await email.sendTemplate({ kind: 'password-recovery', to: 'user@example.test', data: { url: 'https://example.test/reset?token=secret', expiresAt: '2026-12-15T12:00:00.000Z' } })
     expect(captured?.subject).toBe('Reset your password')
     expect(captured?.text).toContain('ZRESETUJ HASŁO')
-    expect(captured?.html).toContain('Example &lt;CMS&gt;')
+    expect(captured?.html).toContain('Example &lt;Application&gt;')
     expect(captured?.html).toContain('lang="pl"')
-    expect(captured?.html).toContain('alt="Example &lt;CMS&gt;"')
+    expect(captured?.html).toContain('alt="Example &lt;Application&gt;"')
 
     const overridden = createAuthenticationEmailService(delivery, {
       templates: { invitation: ({ locale, data }) => createElement('main', null, `Custom ${locale}: ${data.url}`) },
@@ -45,12 +47,14 @@ describe('Better Auth Email Service integration', () => {
     const result = await email.sendTemplate({ kind: 'email-otp', to: 'user@example.test', data: { otp: '739164', expiresInMinutes: 5 } })
     expect(result.accepted).toBe(false)
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ event: 'delivery.skipped', to: 'user@example.test', subject: 'Your sign-in code' })
+    expect(entries[0]).toEqual({ level: 'info', component: 'email', event: 'delivery.skipped', recipients: 1 })
+    expect(JSON.stringify(entries)).not.toContain('user@example.test')
+    expect(JSON.stringify(entries)).not.toContain('Your sign-in code')
     expect(JSON.stringify(entries)).not.toContain('739164')
   })
 
   test('invitation links use the configured application origin and dashboard path', async () => {
-    let captured: import('@aonida/runtime').EmailMessage | undefined
+    let captured: import('aonida/email').EmailMessage | undefined
     const delivery = createEmailService({
       from: 'cms@example.test',
       adapter: { name: 'capture', delivers: true, async send(message) { captured = message; return { accepted: true } } },
@@ -96,17 +100,7 @@ describe('Better Auth Email Service integration', () => {
 
   test('delivery failures are logged and invalidate un-delivered OTP and recovery credentials', async () => {
     await withDatabase(async (url, sql) => {
-      for (const file of ['0025_authentication.sql', '0026_api_keys.sql']) {
-        const source = await readFile(`${playgroundMigrations}/${file}`, 'utf8')
-        for (const statement of source.split('--> statement-breakpoint')) if (statement.trim()) await sql.unsafe(statement)
-      }
-      await sql.unsafe(`CREATE TABLE public.cms_users (
-        user_id text PRIMARY KEY REFERENCES auth."user" (id) ON DELETE CASCADE,
-        first_name text NOT NULL DEFAULT '', last_name text NOT NULL DEFAULT '',
-        status text NOT NULL DEFAULT 'active', profile jsonb NOT NULL DEFAULT '{}'::jsonb,
-        version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now(),
-        updated_at timestamptz NOT NULL DEFAULT now()
-      )`)
+      await migrate({ url, folder: playgroundMigrations })
       const events: LogEntry[] = []
       const email = createAuthenticationEmailService(createEmailService({ adapter: { name: 'failing-provider', delivers: true, async send() { throw new Error('provider credential must stay private') } } }))
       const auth = createAuthentication({
@@ -137,3 +131,276 @@ describe('Better Auth Email Service integration', () => {
     })
   }, 30_000)
 })
+
+test('production sessions and recovery use host cookies and body-only reset credentials', async () => {
+  await withDatabase(async (url) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    let html = ''
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) { html = message.html ?? ''; return { accepted: true } } },
+    })
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {}, email: createAuthenticationEmailService(delivery), emailOtp: true,
+    })
+    const post = (path: string, body: object, cookie = '') => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    try {
+      const email = 'editor@example.test'
+      const password = crypto.randomUUID()
+      await auth.provisionSuperAdmin({ name: 'Editor', email, password })
+      const login = await post('sign-in/email', { email, password })
+      expect(login.status).toBe(200)
+      const session = login.headers.getSetCookie().find(value => value.startsWith('__Host-tbd.session_token='))
+      expect(Boolean(session)).toBe(true)
+      for (const attr of ['Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax']) expect(session!.split('; ')).toContain(attr)
+      expect(/domain=/i.test(session!)).toBe(false)
+      const cookie = session!.split(';')[0]!
+      const actor = () => auth.actor(new Request(origin, { headers: { cookie } }))
+      expect((await actor()).status).toBe('ok')
+      const second = await post('sign-in/email', { email, password })
+      const listed = await auth.handle(new Request(origin + '/api/auth/list-sessions', { headers: { cookie, origin } }), '127.0.0.1')
+      expect(listed.status).toBe(200)
+      expect((await listed.json()).length).toBe(2)
+      const tokenToRevoke = (await second.json()).token as string
+      expect(Boolean(tokenToRevoke)).toBe(true)
+      for (const path of ['revoke-session', 'revoke-other-sessions', 'revoke-sessions']) {
+        expect((await post(path, { token: tokenToRevoke }, cookie)).status).toBe(403)
+      }
+      const secondCookie = second.headers.getSetCookie()[0]!.split(';')[0]!
+      const other = () => auth.actor(new Request(origin, { headers: { cookie: secondCookie } }))
+      expect((await post('revoke-session', { token: tokenToRevoke, currentPassword: crypto.randomUUID() }, cookie)).status).toBe(400)
+      expect((await other()).status).toBe('ok')
+      expect((await post('revoke-session', { token: tokenToRevoke, currentPassword: password }, cookie)).status).toBe(200)
+      expect((await other()).status).not.toBe('ok')
+      const third = await post('sign-in/email', { email, password })
+      const thirdCookie = third.headers.getSetCookie()[0]!.split(';')[0]!
+      const thirdActor = () => auth.actor(new Request(origin, { headers: { cookie: thirdCookie } }))
+      expect((await thirdActor()).status).toBe('ok')
+      expect((await post('revoke-other-sessions', { currentPassword: password }, cookie)).status).toBe(200)
+      expect((await actor()).status).toBe('ok')
+      expect((await thirdActor()).status).not.toBe('ok')
+      // First proof of an unverified address replaces unproven account access.
+      const sent = await post('email-otp/send-verification-otp', { email, type: 'sign-in' })
+      expect(sent.status).toBe(200)
+      const challenge = sent.headers.getSetCookie()[0]!.split(';')[0]!
+      const otp = />([0-9]{8})</.exec(html)?.[1]
+      expect(Boolean(otp)).toBe(true)
+      expect((await post('sign-in/email-otp', { email, otp })).status).toBe(401)
+      const verified = await post('sign-in/email-otp', { email, otp }, challenge)
+      expect(verified.status).toBe(200)
+      const otpCookie = verified.headers.getSetCookie()[0]!.split(';')[0]!
+      const verifiedActor = () => auth.actor(new Request(origin, { headers: { cookie: otpCookie } }))
+      expect((await verifiedActor()).status).toBe('ok')
+      expect((await actor()).status).not.toBe('ok')
+      expect((await post('sign-in/email', { email, password })).status).toBe(401)
+      expect((await post('request-password-reset', { email })).status).toBe(200)
+      const href = /href="([^"]*\/reset-password[^"]*)"/.exec(html)?.[1]
+      expect(Boolean(href)).toBe(true)
+      const link = new URL(href!)
+      expect(link.search).toBe('')
+      const token = new URLSearchParams(link.hash.slice(1)).get('token')
+      expect(Boolean(token)).toBe(true)
+      const newPassword = crypto.randomUUID()
+      expect((await post('reset-password?token=invalid', { newPassword })).status).toBe(400)
+      expect((await post('reset-password', { token, newPassword })).status).toBe(200)
+      expect((await verifiedActor()).status).not.toBe('ok')
+      const recovered = await post('sign-in/email', { email, password: newPassword })
+      expect(recovered.status).toBe(200)
+      const recoveredCookie = recovered.headers.getSetCookie()[0]!.split(';')[0]!
+      expect((await post('revoke-sessions', { currentPassword: newPassword }, recoveredCookie)).status).toBe(200)
+      expect((await auth.actor(new Request(origin, { headers: { cookie: recoveredCookie } }))).status).not.toBe('ok')
+    } finally { await auth.close() }
+  })
+}, 30_000)
+
+test('password enrollment, change and recovery share the local screen while legacy hashes still verify', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://editor.example.test'
+    const blocked = crypto.randomUUID()
+    const additional = crypto.randomUUID()
+    const email = 'account@example.test'
+    let html = ''
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) { html = message.html ?? ''; return { accepted: true } } },
+    })
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {}, email: createAuthenticationEmailService(delivery),
+      legacyPasswordUntil: new Date(Date.now() + 600_000).toISOString(),
+      blockedPasswordSha256: [blocked, additional].map(value => createHash('sha256').update(value).digest('hex')),
+    })
+    const post = (path: string, body: object, cookie = '') => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    try {
+      for (const password of [blocked, additional, 'AONIDA-' + crypto.randomUUID(), 'Editor-' + crypto.randomUUID()]) {
+        await expect(auth.provisionSuperAdmin({ name: 'Account', email, password })).rejects.toThrow('Choose a different password')
+        await expect(auth.establishInvitedAccount({ firstName: 'First', lastName: 'Last', email, password })).rejects.toThrow('Choose a different password')
+      }
+      const password = 'Ａ' + crypto.randomUUID()
+      const normalized = password.normalize('NFKC')
+      await auth.provisionSuperAdmin({ name: 'Account', email, password })
+      await expect(auth.operatorResetPassword(email, blocked)).rejects.toThrow('Choose a different password')
+      expect((await post('sign-in/email', { email, password: normalized })).status).toBe(401)
+      const signed = await post('sign-in/email', { email, password })
+      expect(signed.status).toBe(200)
+      const cookie = signed.headers.getSetCookie()[0]!.split(';')[0]!
+      expect((await post('change-password', { currentPassword: password, newPassword: blocked }, cookie)).status).toBe(400)
+      expect((await post('request-password-reset', { email })).status).toBe(200)
+      const token = /reset-password#token=([\w-]+)/.exec(html)?.[1]
+      expect(Boolean(token)).toBe(true)
+      const rejected = await post('reset-password', { token, newPassword: blocked })
+      expect(rejected.status).toBe(400)
+      expect((await rejected.json()).code).toBe('PASSWORD_BLOCKED')
+      const next = crypto.randomUUID()
+      expect((await post('reset-password', { token, newPassword: next })).status).toBe(200)
+      const legacy = await hashPassword(password)
+      await sql.unsafe('UPDATE auth.account SET password = $1 WHERE "providerId" = $2', [legacy, 'credential'])
+      const old = await post('sign-in/email', { email, password: normalized })
+      expect(old.status).toBe(200)
+      const oldCookie = old.headers.getSetCookie()[0]!.split(';')[0]!
+      expect((await post('change-password', { currentPassword: normalized, newPassword: password }, oldCookie)).status).toBe(200)
+      expect((await post('sign-in/email', { email, password: normalized })).status).toBe(401)
+      expect((await post('sign-in/email', { email, password })).status).toBe(200)
+    } finally { await auth.close() }
+  })
+}, 30_000)
+
+test('combined policy requires both factors before issuing a session and preserves credential ownership', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    let html = ''
+    const delivery = createEmailService({
+      from: 'cms@example.test',
+      adapter: { name: 'capture', delivers: true, async send(message) { html = message.html ?? ''; return { accepted: true } } },
+    })
+    const config = {
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {}, email: createAuthenticationEmailService(delivery),
+    }
+    expect(() => createAuthentication({ ...config, requireEmailCode: true })).toThrow('authorizePasswordRecovery')
+    let approvedId: string | undefined
+    const auth = createAuthentication({ ...config, requireEmailCode: true, authorizePasswordRecovery: async account => {
+      if (approvedId === 'unavailable') throw new Error('private proofing error')
+      const approved = account.userId === approvedId && account.email === email
+      approvedId = undefined
+      return approved
+    } })
+    const email = 'owner@example.test'
+    const password = crypto.randomUUID()
+    const post = (path: string, body: object, code = '', cookie = '') => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json', 'x-aonida-login-code': code }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      expect(auth.recoveryEnabled).toBe(false)
+      expect(auth.otpEnabled).toBe(false)
+      expect((await post('request-password-reset', { email })).status).toBe(404)
+      expect((await post('sign-in/email-otp', { email })).status).toBe(404)
+      expect((await post('sign-in/email', { email, password })).status).toBe(401)
+      expect((await sql.unsafe('select id from auth.session')).length).toBe(0)
+      const send = () => post('email-otp/send-verification-otp', { email, type: 'email-verification' })
+      const first = await send()
+      const previous = first.headers.getSetCookie()[0]!.split(';')[0]!
+      const sent = await send()
+      expect(sent.status).toBe(200)
+      const header = sent.headers.getSetCookie()[0]!
+      for (const attr of ['Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=300']) expect(header.split('; ')).toContain(attr)
+      const challenge = header.split(';')[0]!
+      expect(challenge).not.toBe(previous)
+      expect(html).not.toContain(challenge.split('=')[1]!)
+      const code = />([0-9]{8})</.exec(html)?.[1]
+      expect(Boolean(code)).toBe(true)
+      const login = (binding: string) => post('sign-in/email', { email, password }, code, binding)
+      expect((await login('')).status).toBe(401)
+      expect((await login(previous)).ok).toBe(false)
+      expect(await sql.unsafe('select id from auth.session')).toHaveLength(0)
+      const attempts = await Promise.all([login(challenge), login(challenge)])
+      expect(attempts.map(response => response.status).sort()).toEqual([200, 400])
+      const result = attempts.find(response => response.ok)!
+      const cookie = result.headers.getSetCookie().find(item => item.startsWith('__Host-tbd.session_token='))!.split(';')[0]!
+      expect((await auth.actor(new Request(origin, { headers: { cookie } }))).status).toBe('ok')
+      expect(await sql.unsafe('select id from auth.session')).toHaveLength(1)
+      const replacement = crypto.randomUUID()
+      await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('identity proof')
+      expect((await auth.actor(new Request(origin, { headers: { cookie } }))).status).toBe('ok')
+      approvedId = 'different-account'
+      await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('identity proof')
+      approvedId = 'unavailable'
+      await expect(auth.operatorResetPassword(email, replacement)).rejects.toThrow('identity proof')
+      expect((await post('revoke-sessions', { currentPassword: password }, '', cookie)).status).toBe(200)
+      approvedId = String((await sql.unsafe('select id from auth."user"'))[0]!.id)
+      await auth.operatorResetPassword(email, replacement)
+      await expect(auth.operatorResetPassword(email, password)).rejects.toThrow('identity proof')
+      expect(await sql.unsafe('select id from auth.session')).toHaveLength(0)
+    } finally { await auth.close() }
+  })
+}, 30_000)
+
+test('only explicit activity renews a live human session and rotation preserves its absolute deadline', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const origin = 'https://cms.example.test'
+    const auth = createAuthentication({
+      databaseUrl: url, baseURL: origin, trustedOrigins: [origin], production: true,
+      secret: crypto.randomUUID(), logger: () => {},
+    })
+    const email = 'session@example.test'
+    const password = crypto.randomUUID()
+    const replacement = crypto.randomUUID()
+    let cookie = ''
+    const post = (path: string, body: unknown) => auth.handle(new Request(origin + '/api/auth/' + path, {
+      method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }), '127.0.0.1')
+    const sessionCookie = (response: Response) => response.headers.getSetCookie().find(value => value.startsWith('__Host-tbd.session_token='))!.split(';')[0]!
+    const read = (activity = false, site = 'same-origin') => auth.handle(new Request(origin + '/api/auth/get-session', {
+      headers: { cookie, 'sec-fetch-site': site, ...(activity ? { 'x-aonida-activity': '1' } : {}) },
+    }), '127.0.0.1').then(response => response.json())
+    const request = () => new Request(origin, { headers: { cookie } })
+    const clocks = async () => (await sql.unsafe(`SELECT extract(epoch from ("expiresAt" - now()))::int AS remaining,
+      extract(epoch from ("expiresAt" - "createdAt"))::int AS lifetime FROM auth.session`))[0]!
+    try {
+      await auth.provisionSuperAdmin({ name: 'Owner', email, password })
+      cookie = sessionCookie(await post('sign-in/email', { email, password }))
+      expect((await clocks()).remaining).toBeGreaterThan(3590)
+      expect((await clocks()).remaining).toBeLessThanOrEqual(3600)
+      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '2 hours',
+        "updatedAt" = now() - interval '59 minutes', "expiresAt" = now() + interval '1 minute'`)
+      expect(await read()).toBeTruthy()
+      expect(await read(true, 'cross-site')).toBeTruthy()
+      expect((await auth.actor(request())).status).toBe('ok')
+      expect((await clocks()).remaining).toBeLessThanOrEqual(60)
+      expect(await read(true)).toBeTruthy()
+      expect((await clocks()).remaining).toBeGreaterThan(3590)
+      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '23 hours 55 minutes',
+        "expiresAt" = now() + interval '2 minutes'`)
+      await Promise.all([read(true), read(true), read()])
+      expect((await clocks()).lifetime).toBe(86400)
+      const old = cookie
+      cookie = sessionCookie(await post('change-password', { currentPassword: password, newPassword: replacement, revokeOtherSessions: true }))
+      expect(cookie === old).toBe(false)
+      expect((await clocks()).lifetime).toBe(86400)
+      const actor = await auth.actor(request())
+      if (actor.status !== 'ok') throw new Error('Expected authenticated session')
+      await sql.unsafe(`UPDATE auth.session SET "createdAt" = now() - interval '24 hours', "expiresAt" = now()`)
+      expect(await Promise.all([read(true), read(true), read()])).toEqual([null, null, null])
+      expect(await auth.currentActor(actor.actor)).toBeUndefined()
+      expect((await auth.humanActor(request())).status).toBe('unauthenticated')
+      expect((await auth.sessionIdentity(request())).status).toBe('unauthenticated')
+      const previous = cookie
+      cookie = sessionCookie(await post('sign-in/email', { email, password: replacement }))
+      expect(cookie === previous).toBe(false)
+      expect((await clocks()).remaining).toBeGreaterThan(3590)
+      await sql.unsafe(`UPDATE auth.session SET "updatedAt" = now() - interval '61 minutes', "expiresAt" = now() - interval '1 minute'`)
+      expect(await read(true)).toBeNull()
+      expect((await auth.actor(request())).status).toBe('unauthenticated')
+    } finally { await auth.close() }
+  })
+}, 30_000)

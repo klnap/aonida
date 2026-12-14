@@ -33,11 +33,11 @@ Every rule has exactly one `scope_id`; source uniqueness is `(scope_id, source_p
 A Next.js application uses the SDK from its own server-side request boundary and chooses the scope explicitly. For example, a Route Handler or application-owned routing adapter can resolve the current URL and construct the HTTP response:
 
 ```ts
-import { cms, upstream } from '@/cms/client'
+import { contentClient, upstream } from '@/content/client'
 
 export async function resolveIncomingRedirect(request: Request): Promise<Response | null> {
   const current = new URL(request.url)
-  const rule = await upstream(() => cms().resolveRedirect({
+  const rule = await upstream(() => contentClient().resolveRedirect({
     scope: 'website',
     path: current.pathname + current.search,
   }))
@@ -45,7 +45,7 @@ export async function resolveIncomingRedirect(request: Request): Promise<Respons
 }
 ```
 
-The application decides which requests to check, where redirect lookup fits its route precedence, and how to handle lookup outages. Keep the explicit scope in application configuration; do not infer it from forwarded host headers. The CMS response does not itself match incoming requests or emit HTTP redirects.
+The application decides which requests to check, where redirect lookup fits its route precedence, and how to handle lookup outages. Keep the explicit scope in application configuration; do not infer it from forwarded host headers. The Content API response does not itself match incoming requests or emit HTTP redirects.
 
 ## Rule behavior
 
@@ -66,9 +66,9 @@ The composite `(scope_id, source_path)` B-tree serves exact resolution, duplicat
 
 The module contributes `redirects:read`, `redirects:create`, `redirects:update`, `redirects:delete`, `redirects:resolve`, and `redirects:scopes-{read,create,update,delete}`. Management operations enforce them through the existing authorization gate. Automatic publication changes run as trusted internal lifecycle work. Public lookup is opt-in with `contentAPI.redirectsPublic: true`; it exposes only enabled destination and status. This explicit anonymous-public setting is the current access configuration.
 
-The `GET /api/content/v1/redirects?scope=...&path=...` endpoint performs one exact indexed lookup. `runtime.content.resolveRedirect({ scope, path })` is available only when Redirects is registered and public lookup is enabled. SDK clients expose `resolveRedirect({ scope, path })` and return `{ destinationPath, statusCode } | null`. The older string form maps to `default`. Invalid input is a 400, an unknown scope is a 404, an unavailable database is a 503, and a disabled or missing rule returns `null`. Management mutations append the standard `tbd.cms.redirect.changed.v1` Outbox event in the same transaction; before/after records include scope UUID and key. Notes and user information are excluded.
+The `GET /api/content/v1/redirects?scope=...&path=...` endpoint performs one exact indexed lookup. Public Content API lookup is available only when Redirects is registered and public lookup is enabled. SDK clients expose `resolveRedirect({ scope, path })` and return `{ destinationPath, statusCode } | null`. The older string form maps to `default`. Invalid input is a 400, an unknown scope is a 404, an unavailable database is a 503, and a disabled or missing rule returns `null`. Management mutations append the standard `tbd.cms.redirect.changed.v1` Outbox event in the same transaction; before/after records include scope UUID and key. Notes and user information are excluded.
 
-Publishable and Secret Key work is being integrated on a separate branch. The handoff is: anonymous lookup is permitted only under `redirectsPublic`; publishable keys require `redirects:resolve`; secret-key management uses `redirects:read/create/update/delete` and scope administration uses `redirects:scopes-read/create/update/delete`. Key credentials remain principals under the existing authorization system. This branch does not add credential storage or key authentication.
+Anonymous lookup is permitted only under `redirectsPublic`; publishable keys require `redirects:resolve`; Secret Key management uses `redirects:read/create/update/delete` and scope administration uses `redirects:scopes-read/create/update/delete`. Key credentials are machine Actors under the existing authorization system.
 
 ## Consumer integration and cache responsibility
 
@@ -78,11 +78,11 @@ Add the Dashboard extension to trusted consumer code with `extensions: [redirect
 import { createClient } from '@aonida/sdk'
 import { NextResponse, type NextRequest } from 'next/server'
 
-const cms = createClient({ url: process.env.AONIDA_CONTENT_URL! })
+const client = createClient({ url: process.env.AONIDA_CONTENT_URL! })
 export async function proxy(request: NextRequest) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return NextResponse.next()
   try {
-    const rule = await cms.resolveRedirect({ scope: 'website', path: request.nextUrl.pathname + request.nextUrl.search })
+    const rule = await client.resolveRedirect({ scope: 'website', path: request.nextUrl.pathname + request.nextUrl.search })
     return rule ? NextResponse.redirect(new URL(rule.destinationPath, request.url), rule.statusCode) : NextResponse.next()
   } catch {
     return NextResponse.next() // This consumer chooses fail-open behavior.

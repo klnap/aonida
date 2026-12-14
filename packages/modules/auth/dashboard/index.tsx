@@ -1,0 +1,24 @@
+import { defineDashboardExtension, type DashboardExtension } from 'aonida/dashboard/extensions/dashboard-actions.js'
+import { icons as dashboardIcons } from 'aonida/dashboard/components/icons.js'
+import { AccountSettings } from './account/account-settings.js'
+import { AccessManagement } from './access/access-management.js'
+import { AccessTokens } from './account/access-tokens.js'
+import { TeamsManagement } from './access/teams-management.js'
+import { AuthenticationFlow } from './authentication/authentication-screens.js'
+import { OAuthConsent } from './authentication/oauth-consent.js'
+const pages = [
+  { id: 'account-settings', path: '/account', label: 'Account', labelKey: 'account.title', icon: dashboardIcons.navigation.account, component: AccountSettings },
+  { id: 'access-management', path: '/access-management', label: 'Access Management', icon: dashboardIcons.navigation.account, component: AccessManagement, settings: { group: 'access', order: 10 }, administratorOnly: true },
+  { id: 'access-teams', path: '/settings/access/teams', label: 'Teams', labelKey: 'settings.teams.title', icon: dashboardIcons.navigation.account, component: TeamsManagement, settings: { group: 'access', order: 20 }, administratorOnly: true },
+  { id: 'access-api-keys', path: '/settings/access/api-keys', label: 'API Keys', labelKey: 'account.tokens.title', icon: dashboardIcons.navigation.tokens, component: AccessTokens, settings: { group: 'access', order: 30 }, administratorOnly: true }
+] as const
+
+
+
+const extension: DashboardExtension = defineDashboardExtension({
+  id: 'auth',
+  pages,
+  views: { AuthenticationFlow, OAuthConsent },
+})
+
+export default extension

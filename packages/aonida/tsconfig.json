@@ -1,10 +1,98 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "dist"
+    "rootDir": "../..",
+    "outDir": "dist",
+    "paths": {
+      "aonida/ui": ["./src/ui.ts"],
+      "aonida/icons": ["./src/icons.ts"],
+      "aonida/dashboard": [
+        "./src/dashboard/index.ts"
+      ],
+      "aonida/dashboard/*": [
+        "./src/dashboard/*"
+      ],
+      "aonida/internal": [
+        "./src/execution/internal.ts"
+      ],
+      "aonida/models": [
+        "./src/models/index.ts"
+      ],
+      "aonida/models/*": [
+        "./src/models/*"
+      ],
+      "aonida/errors": [
+        "./src/errors.ts"
+      ],
+      "aonida/logging": [
+        "./src/logging.ts"
+      ],
+      "aonida/contracts/*": [
+        "./src/contracts/*/index.ts"
+      ],
+      "aonida/database": [
+        "./src/database/index.ts"
+      ],
+      "aonida/database/postgres": [
+        "./src/database/postgres/index.ts"
+      ],
+      "aonida/execution/*": [
+        "./src/execution/*"
+      ],
+      "aonida/email": [
+        "./src/providers/email/index.ts"
+      ],
+      "aonida/storage": [
+        "./src/providers/storage/index.ts"
+      ],
+      "aonida/contracts/actor": [
+        "./src/contracts/actor.ts"
+      ],
+      "aonida/database/postgres/filter-condition": [
+        "./src/database/postgres/filter-condition.ts"
+      ],
+      "aonida/database/postgres/orm/sql": [
+        "./src/database/postgres/orm/sql.ts"
+      ],
+      "aonida/database/postgres/types": [
+        "./src/database/postgres/types.ts"
+      ],
+      "aonida/database/postgres/result": [
+        "./src/database/postgres/result.ts"
+      ],
+      "aonida/models/exact-number": [
+        "./src/models/exact-number.ts"
+      ],
+      "aonida/models/identity": [
+        "./src/models/identity.ts"
+      ],
+      "aonida/models/kebab-case": [
+        "./src/models/kebab-case.ts"
+      ],
+      "aonida/models/registry": [
+        "./src/models/registry.ts"
+      ],
+      "aonida/models/types": [
+        "./src/models/types.ts"
+      ],
+      "sharp": [
+        "./node_modules/sharp"
+      ],
+      "@aonida/modules/browser": [
+        "../modules/browser.ts"
+      ]
+    },
+    "jsx": "react-jsx"
   },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "../modules/browser.ts",
+    "../modules/media/index.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.type-test.ts"
   ]
 }

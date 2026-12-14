@@ -1,8 +1,9 @@
 # PostgreSQL and migrations
 
-PostgreSQL is the supported persistence foundation. Create and review application-owned migrations explicitly:
+PostgreSQL is the supported persistence foundation. On a new database, apply the framework migrations bundled with the installed package before generating application-model migrations. Then create and review application-owned migrations explicitly:
 
 ```sh
+bun run aonida migrate
 bun run aonida migration:create add_articles
 bun run aonida migration:status
 bun run aonida migrate
@@ -10,7 +11,57 @@ bun run aonida migrate
 
 Application migration files live in `migrations/orm/`. Startup never applies migrations. Keep applied migration identities and SQL stable; add forward migrations for schema changes. Use a disposable PostgreSQL database for local verification, not the normal application database.
 
-The framework's migration history and application migrations use the coordinated history maintained by the installed version. Do not edit historical applied migrations or run schema-update/fresh operations against a real database.
+## Native installations and upgrades
+
+The current framework requires the complete native baseline. A historical SQL journal alone can be replayed for inspection but cannot start a current App. The bundled starter history is used for bare installations. Preserve your original project history and add the reviewed missing framework migrations when upgrading an older project.
+
+Stop older writers and workers. Test the upgrade on a restored database first. Check for custom SQL targeting public native tables, including pending application migrations. After the managed Media migration, `bun run aonida migrate` transfers the enumerated native tables in place and records each transition in that schema's MikroORM history. Auth and IAM share `auth`. Other native schemas use `aonida_<id>`. Run `bun run aonida migration:status --json` and inspect each owner before starting the App. Reconcile duplicate tables or missing history against the backup. Never insert migration rows manually.
+
+Native adoption is forward-only. Keep a restorable backup. Required domains stay installed. Hierarchy installs on demand and retains its state if its models are removed. Adding hierarchy to an existing project requires running `migrate` before generating the model diff. Rebuild derived search after the transition and check Media usage, revisions and reference integrity before resuming writes.
+
+## Independent owner migrations
+
+The framework also exposes owner-scoped migrations through `aonida/database/postgres` and `aonida/migrations`. A stable module or model identifier receives its own PostgreSQL schema, `aonida_owner_<sha256-prefix>`, and its own MikroORM `mikro_orm_migrations` history:
+
+```ts
+import { migrateOwner, ownerMigrationStatus, rollbackOwnerMigration } from 'aonida/migrations'
+
+const owner = { url: process.env.DATABASE_URL!, owner: 'module:catalog', folder: 'migrations/owners/catalog' }
+await migrateOwner(owner)
+const status = await ownerMigrationStatus(owner) // read-only; does not create schema/history
+await rollbackOwnerMigration({ ...owner, migration: 'Migration20261212000000_initial' })
+```
+
+Owner folders contain only `orm/*.ts` MikroORM migrations; they must not copy or adopt the application-wide Drizzle journal. Unqualified DDL runs with the owner's schema as its search path. The migration runner compares PostgreSQL catalog snapshots before and after each migration and checks catalogued dependencies in both directions. A detected external structural change or cross-owner dependency throws inside the migration transaction, rolling back both DDL and owner history. `DROP ... CASCADE` is rejected. Rollback is explicit, limited to the latest owner migration, and requires that migration to implement `down()`; otherwise the operation is reported as irreversible. Reinstalling after rollback reruns that owner's unchanged history without changing another owner's schema.
+
+Register a relative `migrations` directory on a Model or Module to include its history in CLI migration, readiness and diagnostics. A module-owned Model inherits its Module's directory unless the Model declares an independent directory. Standalone Models without a directory retain application history. The directory must contain reviewed migrations for the complete physical storage of that owner. The application diff excludes these tables. Removing registration preserves both the namespace and history. Reinstall with the same identity and directory. A conflicting public table requires explicit reconciliation before moving ownership.
+
+Import the base class from `aonida/migrations` in the same installation that runs the CLI and App. Owner discovery requires a real MikroORM Migration subclass. Use the same reviewed manifests in every process. If readiness reports unavailable history, check the installed package, directory and exports with `migration:status --json` before changing the database.
+
+For a new project with no owner migrations yet, install the starter history before adding the owner declarations, then generate, review and apply the owner files. For an existing installation, keep the current registration until a reviewed transfer is ready. Test on a restored copy with writers stopped.
+
+1. Inventory source tables, sequences, constraints, pair and backing tables, views, functions, search triggers and revisions. Record row counts, IDs, provider keys and history. Resolve cross-owner dependencies before transfer.
+2. Use an explicit forward migration under the old application history to move the complete storage into the intended schema or into a retained staging schema. PostgreSQL schema moves preserve rows. Recreate schema-qualified routines and projections against their new locations. Never move the application history table.
+3. Register the new owner with a reviewed initial migration that validates the transferred storage or copies from staging with explicit columns and stable IDs. Include fresh-install behavior. Apply through the migrator so its own history records the actual work. Generic generation deliberately refuses conflicting installations.
+4. Compare identities and counts, check reference order, revisions and Media metadata, reindex references and reprovision search. Require an empty second diff and healthy readiness before resuming writers. Retain the backup and any staging data until separately reviewed.
+
+## Reference migration
+
+Generate and review a forward migration against an isolated copy. Apply it in one transaction. Migrated models use source-owned model-pair tables for current domain links. The field path and source perspective separate occurrences, ordered links and publication states. The document and ordered-field views project these links for existing SQL queries. Direct dependencies on the replaced tables or columns require review. Keep revision snapshots intact.
+
+For registered owners, search provisioning attaches the synchronization trigger to the owner’s backing records. Rebuild derived search after a change of physical ownership. Managed Media projections read central usage rows through owner-local functions with caller privileges. The managed Media migration renames the existing resource and reference tables in place and preserves provider keys. The generated model migration moves supported Media field usages to `media_reference`. Resolve missing targets before proceeding. Check the generated plan carefully for disabled targets, custom schemas and nested fields. A changed projection that the generator cannot reconcile needs a reviewed forward migration. Never bypass these checks by editing historical SQL.
+
+## Historical recovery and mixed versions
+
+`migrate()` refuses to apply a manifest entry that is older than already-applied history. After reviewing the exact immutable migration artifact and running it against an isolated copy, apply only that named entry with `aonida migration:recover <exact-name>` or `migrate({ ..., recoverOutOfOrder: ['<exact-name>'] })`. The recovery command does not also apply newer pending migrations. Processes running an older manifest then fail closed because the database records a migration they do not recognize; deploy compatible code before resuming them.
+
+If the artifact or ledger diverges, do not edit an applied migration or insert fabricated history. Restore the exact artifact from the matching source/release, compare its SQL and expected schema to an isolated database copy, then use explicit recovery. If that cannot be established, stop migrations and create a reviewed forward repair from the actual schema. Schema rollback does not recover deleted data; irreversible changes require a separate data recovery plan.
+
+Current schema diffs preserve tables belonging to models absent from the active configuration. For databases created by earlier releases, migration generation includes data-preserving removal of model reference foreign keys while retaining IDs and creating the scalar Content reverse-reference index. The Playground and starter also have an additive migration removing legacy cross-module notification-recipient constraints. Review generated migrations and verify them against an isolated copy before applying them. Existing model data is not silently rewritten during migration; until a model's reference index is explicitly rebuilt and fingerprinted, integrity checks continue to use the existing bounded scan. Reindexing takes a transaction-scoped model lock, verifies every source row, and commits rows plus readiness marker atomically. If a stored reference shape cannot be interpreted, the transaction rolls back and the model remains on scan-based checks. Drain pre-isolation application and worker processes before applying migrations that remove the old constraints; those processes do not maintain the transactional reverse index.
+
+Run `bun run aonida references:reindex <model> --json` as a trusted maintainer after migration. This verifies live targets and rebuilds the derived incoming dependency index atomically. Resolve reported references explicitly. Reindexing does not move storage or restore historical data.
+
+The framework's application migration history uses the coordinated history maintained by the installed version; owner histories are independent schema-local histories described above. Do not edit historical applied migrations or run schema-update/fresh operations against a real database.
 
 The Super Admin is the single protected grant created during initial setup. Existing installations retain the same grant in `cms_administrators` with its historical `first-administrator` origin. Existing credentials and user IDs remain valid, and no data migration or repeat setup is required for this change.
 

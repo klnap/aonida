@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'vite-plus/test'
 import { createRedirectTransport } from '../src/transport.js'
 
 describe('scoped redirect SDK lookup', () => {

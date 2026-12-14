@@ -1,0 +1,261 @@
+import { migrationOwnerSchema } from './owner-migrations.js'
+import { registeredStatus, routeOwnedModels } from './registered-owners.js'
+import { postgresOutbox } from "../../../../modules/content/postgres/outbox.js"
+import type { PostgresOutboxOptions } from "../../../../modules/content/postgres/outbox.js"
+export type { PostgresOutboxOptions } from "../../../../modules/content/postgres/outbox.js"
+import type { PresetLibrary } from '../../../../modules/content/public/query-presets.js'
+import { postgresComments, commentCounts, purgeComments } from "../../../../modules/comments/postgres/comments.js"
+import { postgresNotifications } from "../../../../modules/notifications/postgres/notifications.js"
+import { postgresImportExportArtifacts } from "../../../../modules/content-transfer/postgres/transfer-artifacts.js"
+import { postgresAccessControl, activeUser } from "../../../../modules/auth/postgres/access-control.js"
+import { postgresSearch } from "../../../../modules/content/postgres/search.js"
+import { postgresJobs, terminalExecution } from "../../../../modules/jobs/postgres/jobs.js"
+import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
+import { postgresContentReleases } from "../../../../modules/content/publication/postgres/content-releases.js"
+import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
+export { postgresPublicSearchMatches } from "../../../../modules/content/postgres/search.js"
+export type { PublicSearchMatchesInput } from "../../../../modules/content/postgres/search.js"
+export { preparePostgresSearch, backfillPostgresSearch } from './search-provisioning.js'
+export type { PostgresSearchProvisioning, SearchBackfillProgress } from './search-provisioning.js'
+import { createOrm, databaseOf, sql } from './orm/index.js'
+import { readMigrationStatus } from './migrations.js'
+/** Base class for application migrations created with `db:generate` or written by hand. */
+export { Migration } from '@mikro-orm/migrations'
+export { migrate, diffSchema, createMigration, MigrationHistoryError } from './migrations.js'
+export type { MigrateOptions, MigrateResult, SchemaDiffOptions, CreateMigrationOptions } from './migrations.js'
+export { migrationOwnerSchema, migrateOwner, ownerMigrationStatus, rollbackOwnerMigration, OwnerMigrationError } from './owner-migrations.js'
+export type { OwnerMigrationOptions, OwnerMigrationResult } from './owner-migrations.js'
+import type { Database, Executor } from './orm/index.js'
+import { ContentError } from "../../../../modules/content/public/types.js"
+import { OperationError } from "../../errors.js"
+import { postgresContentSession } from "../../../../modules/content/postgres/content.js"
+import { postgresMedia } from "../../../../modules/media/postgres/media.js"
+import { postgresHierarchy, lockAssignments, validateAssignmentsAfterMove, validatePostgresPaths } from "../../../../modules/taxonomy/postgres/hierarchy.js"
+import { postgresOrderable, removeRankings, removeLocaleRanking } from "../../../../modules/ordering/postgres/orderable.js"
+import type { CompiledSchema, DatabaseAdapter, DatabaseAdapterConfig, DatabaseCapabilities, DatabaseConnectionContext, DatabaseTransaction, OutboxEvent } from '../index.js'
+import { compilePostgresSchema } from './schema.js'
+import type { PostgresModelSchema } from './schema.js'
+import { postgresDocuments, readEditorialFeed } from "../../../../modules/content/postgres/documents.js"
+import { postgresLocalization } from "../../../../modules/localization/postgres/localization.js"
+import { databaseError, firstRow, safeOperation } from './result.js'
+
+export interface PostgresOptions {
+  readonly url: string
+  readonly outbox?: PostgresOutboxOptions
+  readonly deliverEvent?: Parameters<typeof postgresOutbox>[2]
+  /** The application's migration folder (frozen `meta/_journal.json` history plus `orm/` migrations). Only used to report migration status; the adapter never applies migrations. */
+  readonly migrations?: { readonly folder: string }
+  readonly maxConnections?: number
+  readonly connectTimeoutSeconds?: number
+  /** Optional query-count hook. Receives no SQL text or parameters. */
+  readonly onQuery?: () => void
+}
+
+export function postgresDatabase(options: PostgresOptions): DatabaseAdapterConfig {
+  if (!options.url.trim()) throw new OperationError('DATABASE_ADAPTER_ERROR', 'PostgreSQL connection URL cannot be empty.')
+  if (options.maxConnections !== undefined && (!Number.isInteger(options.maxConnections) || options.maxConnections < 1)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'maxConnections must be a positive integer.')
+  if (options.connectTimeoutSeconds !== undefined && (!Number.isFinite(options.connectTimeoutSeconds) || options.connectTimeoutSeconds <= 0)) throw new OperationError('DATABASE_ADAPTER_ERROR', 'connectTimeoutSeconds must be a positive number.')
+  return {
+    id: 'postgres',
+    async initialize(schema) {
+      const physical = compilePostgresSchema(schema)
+      const orm = await createOrm({ url: options.url, ...(options.maxConnections !== undefined ? { maxConnections: options.maxConnections } : {}), ...(options.connectTimeoutSeconds !== undefined ? { connectTimeoutSeconds: options.connectTimeoutSeconds } : {}) })
+      try { return createAdapter(options, schema, physical, orm) }
+      catch (error) {
+        await orm.close().catch(() => undefined)
+        throw error
+      }
+    },
+  }
+}
+
+export { postgresDatabase as postgres }
+export { compilePostgresSchema }
+// Pool construction and executor creation stay private. Shared SQL executor types
+// remain available to native persistence implementations.
+export type { SQL } from './orm/sql.js'
+export type { Row, Executor, Database, TransactionOptions } from './types.js'
+export { filterConditionSql } from './filter-condition.js'
+export { firstRow, isRecord, rowsOf, timestampValue, safeOperation } from './result.js'
+export type { PhysicalColumn, PhysicalRelation, PhysicalTable, PostgresModelSchema, PostgresSchema } from './schema.js'
+
+type RunAtomic = <T>(callback: (executor: Executor) => Promise<T>) => Promise<T>
+
+function createAdapter(options: PostgresOptions, logical: CompiledSchema, physical: ReturnType<typeof compilePostgresSchema>, orm: import('./orm/index.js').MikroORM): DatabaseAdapter {
+  const schema = routeOwnedModels(logical, physical)
+  const db = databaseOf(orm.em)
+  const outbox = options.outbox && postgresOutbox(query => db.execute(query), options.outbox, options.deliverEvent)
+  const jobs = postgresJobs(query => db.execute(query), callback => db.transaction(transaction => callback(query => transaction.execute(query))))
+  const models = new Map(schema.models.map(entry => [entry.model.id, entry]))
+  const capabilities: DatabaseCapabilities = {
+    transactions: true,
+    documentIdentity: true,
+    localizedDocuments: schema.models.some(entry => entry.localized !== undefined),
+    singletonConstraints: true,
+  }
+  const localization = postgresLocalization(observeQueries(db, options.onQuery), models)
+  const documents = makeOperations(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const hierarchy = postgresHierarchy(observeQueries(db, options.onQuery), models, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery))))
+  const ordering = postgresOrderable(observeQueries(db, options.onQuery), models,
+    callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery), events => outbox
+      ? outbox.append(query => transaction.execute(query), events)
+      : Promise.resolve())), outbox?.source)
+  const redirectNamespace = logical.redirects && logical.owners?.some(entry => entry.owner === 'module:redirects')
+    ? migrationOwnerSchema('module:redirects') : 'public'
+  const redirects = postgresRedirects(observeQueries(db, options.onQuery), redirectNamespace)
+  return {
+    id: 'postgres',
+    capabilities,
+    accessControl: postgresAccessControl(db),
+    importExportArtifacts: postgresImportExportArtifacts(db, terminalExecution),
+    documents,
+    hierarchy,
+    ordering,
+    redirects,
+    localization,
+    ...(outbox ? { outbox: { process: outbox.process, prune: outbox.prune, status: outbox.status, failures: outbox.failures, retry: outbox.retry } } : {}),
+    jobs,
+    publicationSchedules: postgresPublicationSchedules(query => db.execute(query)),
+    contentReleases: postgresContentReleases(query => db.execute(query)),
+    operations: {
+      async ping() {
+        await safeOperation('check database availability', () => db.transaction(async tx => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          await tx.execute(sql`SELECT 1`)
+        }))
+      },
+      async migrationStatus() {
+        try {
+          return await db.transaction(async tx => {
+            await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+            const base = await readMigrationStatus(tx, options.migrations?.folder)
+            if (!options.migrations) return { state: 'unavailable' as const, detail: 'Configure the root migration directory for registered owners.' }
+            return registeredStatus(base, logical, { url: options.url, folder: options.migrations.folder }, tx, physical)
+          }, { isolationLevel: 'repeatable read', readOnly: true })
+        } catch { return { state: 'unavailable', detail: 'The migration history could not be read.' } }
+      },
+    },
+    queryPresets: {
+      async installation() {
+        const [row] = await db.execute(sql`SELECT id FROM aonida_content.query_playground_installation`)
+        if (typeof row?.id !== 'string') throw new Error('Query Playground installation is unavailable')
+        return row.id
+      },
+      async read(actor) {
+        const [row] = await db.execute(sql`SELECT library FROM aonida_content.query_playground_library WHERE actor = ${actor}`)
+        return row ? row.library as PresetLibrary : { presets: [], groups: [] }
+      },
+      update(actor, change) {
+        return db.transaction(async tx => {
+          await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+          await tx.execute(sql`INSERT INTO aonida_content.query_playground_library (actor) VALUES (${actor}) ON CONFLICT DO NOTHING`)
+          const [row] = await tx.execute(sql`SELECT library FROM aonida_content.query_playground_library WHERE actor = ${actor} FOR UPDATE`)
+          const next = change(row!.library as PresetLibrary)
+          await tx.execute(sql`UPDATE aonida_content.query_playground_library SET library = ${JSON.stringify(next)}::jsonb WHERE actor = ${actor}`)
+          return next
+        })
+      },
+    },
+    content: {
+      read: (context, execute) => db.transaction(async transaction => {
+        if (context.signal?.aborted || Date.now() >= context.deadline) {
+          throw new ContentError(504, 'DATABASE_TIMEOUT', 'The content query timed out.')
+        }
+        const tx = observeQueries(transaction, options.onQuery)
+        await tx.execute(sql`SET LOCAL statement_timeout = '2s'`)
+        await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`)
+        await tx.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '0.42'`)
+        const state = await postgresLocalization(tx, models).read()
+        if (!state.initialized) throw new ContentError(503, 'INTERNAL_ERROR', 'The application project has not been initialized.')
+        return execute(postgresContentSession(tx, schema, context, state))
+      }, { isolationLevel: 'repeatable read', readOnly: true }),
+    },
+    search: postgresSearch(schema, callback => db.transaction(transaction => callback(observeQueries(transaction, options.onQuery)),
+      { isolationLevel: 'repeatable read', readOnly: true })),
+    editorialFeed: input => safeOperation('read editorial feed', () => db.transaction(async transaction => {
+      input.signal?.throwIfAborted()
+      const executor = observeQueries(transaction, options.onQuery)
+      await executor.execute(sql`SET LOCAL statement_timeout = '2s'`)
+      const state = await postgresLocalization(executor, models).read()
+      if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before using the editorial feed.')
+      return readEditorialFeed(executor, schema.models, state.locales.map(locale => locale.code), state.defaultLocale, input)
+    }, { readOnly: true })),
+    async transaction<T>(callback: (transaction: DatabaseTransaction) => Promise<T>): Promise<T> {
+      try {
+        return await db.transaction(async transaction => {
+          const build = (tx: Database): DatabaseTransaction => {
+            const executor = observeQueries(tx, options.onQuery)
+            return {
+              ...makeOperations(executor, models, operation => operation(executor), events => outbox
+                ? outbox.append(query => executor.execute(query), events)
+                : Promise.resolve()),
+              accessControl: postgresAccessControl(tx),
+              redirects: postgresRedirects(executor, redirectNamespace),
+              ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
+              importExportArtifacts: postgresImportExportArtifacts(executor, terminalExecution),
+              publicationSchedules: postgresPublicationSchedules(query => executor.execute(query)),
+              contentReleases: postgresContentReleases(query => executor.execute(query)),
+              ...(outbox ? { outbox: {
+                source: outbox.source,
+                read: async deadline => {
+                  const setting = firstRow(await executor.execute(sql`SELECT current_setting('statement_timeout') AS value`))?.value
+                  if (typeof setting !== 'string') throw new OperationError('DATABASE_OPERATION_ERROR', 'PostgreSQL statement timeout configuration is unavailable.')
+                  const bounded: Executor = {
+                    async execute(query) {
+                      const remaining = Math.max(1, deadline - Date.now())
+                      await executor.execute(sql`SELECT set_config('statement_timeout', CASE
+                        WHEN ${setting} = '0' THEN ${remaining}::text || 'ms'
+                        ELSE LEAST(CEIL(EXTRACT(EPOCH FROM ${setting}::interval) * 1000)::integer, ${remaining})::text || 'ms'
+                      END, true)`)
+                      const result = await executor.execute(query)
+                      await executor.execute(sql`SELECT set_config('statement_timeout', ${setting}, true)`)
+                      return result
+                    },
+                  }
+                  const state = await postgresLocalization(bounded, models).read()
+                  if (!state.initialized) throw new OperationError('PROJECT_NOT_INITIALIZED', 'Initialize the project before reading public content.')
+                  return postgresContentSession(bounded, schema, { deadline }, state)
+                },
+                appendCustom: (event, handlers) => outbox.appendCustom(query => executor.execute(query), event, handlers),
+                append: events => outbox.append(query => executor.execute(query), events),
+              } } : {}),
+              savepoint: operation => tx.transaction(savepoint => operation(build(savepoint))),
+            }
+          }
+          return callback(build(transaction))
+        }, { isolationLevel: 'read committed' })
+      } catch (error) {
+        if (error instanceof Error && !('code' in error)) throw error
+        throw databaseError(error, 'transaction')
+      }
+    },
+    async close() {
+      try { await orm.close() }
+      catch (error) { throw databaseError(error, 'close connection') }
+    },
+  }
+}
+
+function observeQueries(executor: Executor, onQuery?: () => void): Executor {
+  if (!onQuery) return executor
+  return { execute(query) { onQuery(); return executor.execute(query) } }
+}
+
+function makeOperations(executor: Executor, models: ReadonlyMap<string, PostgresModelSchema>, atomic: RunAtomic,
+  appendOutbox: (events: readonly OutboxEvent[]) => Promise<void> = () => Promise.resolve()): DatabaseConnectionContext {
+  const localization = postgresLocalization(executor, models)
+  return {
+    ...postgresDocuments(executor, models, atomic, localization, {
+      localization: tx => postgresLocalization(tx, models),
+      media: (tx, readData) => postgresMedia(tx, models, readData),
+      lockAssignments, removeRankings, removeLocaleRanking, commentCounts, purgeComments,
+      validateAssignments: validateAssignmentsAfterMove,
+      validatePaths: validatePostgresPaths,
+    }),
+    hierarchy: postgresHierarchy(executor, models, atomic),
+    ordering: postgresOrderable(executor, models, callback => atomic(transaction => callback(transaction, appendOutbox))),
+    localization,
+    notifications: postgresNotifications(executor, activeUser),
+    comments: postgresComments(executor),
+  }
+}

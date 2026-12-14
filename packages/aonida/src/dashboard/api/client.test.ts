@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vite-plus/test'
+import { DashboardClient } from './client.js'
+
+describe('Dashboard Redirects management contract', () => {
+  it('updates a redirect without sending a scope reassignment field', async () => {
+    let requestBody: Record<string, unknown> | undefined
+    const redirect = {
+      id: 'redir_12345678901234567890123456', scopeId: 'scope-id', scopeKey: 'guide', scopeName: 'Guide',
+      sourcePath: '/old', destinationPath: '/new', statusCode: 301, enabled: true, origin: 'manual',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z',
+    }
+    const client = new DashboardClient('/api/admin', async (_url, init) => {
+      requestBody = JSON.parse(String(init.body)) as Record<string, unknown>
+      return Response.json({ contractVersion: 1, redirect })
+    })
+    await client.updateRedirect(redirect.id, {
+      sourcePath: '/old', destinationPath: '/new', statusCode: 301, enabled: true,
+      expectedUpdatedAt: redirect.updatedAt,
+    })
+    expect(requestBody).toEqual({ sourcePath: '/old', destinationPath: '/new', statusCode: 301, enabled: true, expectedUpdatedAt: redirect.updatedAt })
+    expect(requestBody).not.toHaveProperty('scopeKey')
+  })
+})
+
+describe('Dashboard diagnostics contract', () => {
+  it('reads structured checks through the authenticated Management endpoint', async () => {
+    let requested = ''
+    const client = new DashboardClient('/api/admin', async url => {
+      requested = url
+      return Response.json({ contractVersion: 1, components: { checks: [
+        { code: 'DATABASE_HEALTHY', severity: 'info', capability: 'database', status: 'healthy', message: 'Database probe succeeded.' },
+      ] } })
+    })
+    expect(await client.getDiagnostics()).toEqual({ checks: [
+      { code: 'DATABASE_HEALTHY', severity: 'info', capability: 'database', status: 'healthy', message: 'Database probe succeeded.' },
+    ] })
+    expect(requested).toContain('/api/admin/management/v1/diagnostics')
+  })
+
+  it('rejects malformed or unknown diagnostic statuses', async () => {
+    const client = new DashboardClient('/api/admin', async () => Response.json({ contractVersion: 1, components: { checks: [
+      { code: 'DATABASE_HEALTHY', severity: 'info', capability: 'database', status: 'fine', message: 'bad contract' },
+    ] } }))
+    await expect(client.getDiagnostics()).rejects.toThrow()
+  })
+})
+
+describe('Dashboard reference resolution contract', () => {
+  it('resolves selected reference labels in the requested locale and publication perspective', async () => {
+    let requested = ''
+    const client = new DashboardClient('/api/admin', async url => {
+      requested = url
+      return Response.json({ references: [
+        { model: 'authors', id: 'author-1', available: true, title: 'Ada', stage: 'published', locale: 'fr' },
+        { model: 'authors', id: 'private-author', available: false, stage: 'published', locale: 'fr' },
+      ] })
+    })
+    const result = await client.resolveSearchReferences({
+      ids: [{ model: 'authors', id: 'author-1' }, { model: 'authors', id: 'private-author' }],
+      locale: 'fr', stage: 'published',
+    })
+    const query = new URL(requested, 'http://localhost').searchParams
+    expect(JSON.parse(query.get('refs') ?? '')).toEqual([
+      { model: 'authors', id: 'author-1' }, { model: 'authors', id: 'private-author' },
+    ])
+    expect(query.get('locale')).toBe('fr')
+    expect(query.get('stage')).toBe('published')
+    expect(result.references[0]).toMatchObject({ available: true, title: 'Ada' })
+    expect(result.references[1]).toEqual({ model: 'authors', id: 'private-author', available: false, stage: 'published', locale: 'fr' })
+  })
+})
+
+it('rejects invalid Job history and treats mismatched mutation receipts as uncertain', async () => {
+  const job = { id: 'other', name: 'catalog.sync', status: 'queued', attempts: 0, scheduledAt: new Date().toISOString() }
+  const client = new DashboardClient('/api/admin', async () => Response.json({ jobs: [{ ...job, status: 'done' }], job, changed: true }))
+  await expect(client.listJobs()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  await expect(client.cancelJob('requested')).rejects.toMatchObject({ code: 'INVALID_RESPONSE', outcome: 'unknown' })
+})

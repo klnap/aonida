@@ -1,4 +1,4 @@
-import type { Runtime } from '@aonida/runtime'
+import type { AppServices } from 'aonida/internal'
 
 const illustrations = [
   ['architecture-lines', 'Architecture in lines'],
@@ -28,7 +28,7 @@ const illustrations = [
   ['woodland-map', 'Woodland map'],
 ] as const
 
-export async function seedMedia(runtime: Runtime): Promise<readonly { model: string; id: string }[]> {
+export async function seedMedia(runtime: AppServices): Promise<readonly { model: string; id: string }[]> {
   const fixtures = illustrations.map(([key, title]) => {
     const filename = key + '.png'
     return { filename, title, file: Bun.file(new URL('../fixtures/media/editorial/' + filename, import.meta.url)) }

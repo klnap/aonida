@@ -1,34 +1,24 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
 
-import { createServerMediaProcessor } from 'aonida/media/server-processing'
 import { sanityStorage, type SanityStorageClient } from 'aonida/storage/sanity'
-import { postgres } from '@aonida/runtime/postgres'
+import { postgres } from 'aonida/database/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
-const ffmpegPath = process.env.AONIDA_FFMPEG_PATH
-const ffprobePath = process.env.AONIDA_FFPROBE_PATH
-if (!ffmpegPath?.startsWith('/') || !ffprobePath?.startsWith('/')) {
-  throw new Error('Set AONIDA_FFMPEG_PATH and AONIDA_FFPROBE_PATH to administrator-provisioned absolute executable paths.')
-}
-
-await withIsolatedFixture(async ({ url, storageDirectory }) => {
+await withIsolatedFixture(async ({ url }) => {
   const provider = fakeSanityProvider()
   const cmsConfig = {
     ...config,
-    storage: [provider.storage], defaultStorage: provider.storage.id,
     database: postgres({ url }),
-    serverMediaProcessor: createServerMediaProcessor({ ffmpegPath, ffprobePath }),
+    providers: {
+      ...config.providers,
+      storage: { ...config.providers?.storage, media: provider.storage },
+    },
   }
-  const sourcePath = join(storageDirectory, 'sanity-source.png')
-  run(ffmpegPath!, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=8x8:rate=1', '-frames:v', '1', '-y', sourcePath])
-  const source = await readFile(sourcePath)
-  let cms = await createCMS(cmsConfig)
+  const source = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64')
+  let cms = await createAppServices(cmsConfig)
   let asset: { model: string; id: string }
   let renditionId: string
   let canonicalKey: string
@@ -39,11 +29,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert.notEqual(canonicalKey, asset.id)
     assert.deepEqual(Buffer.from(await new Response((await cms.media.get(asset))!.body).arrayBuffer()), source)
 
-    const rendition = await cms.media.createServerRendition({ ...asset,
-      recipe: { kind: 'image', resize: { width: 4, height: 4, fit: 'contain' }, output: { format: 'image/png' } } })
+    const rendition = await cms.media.createRendition({ ...asset,
+      recipe: { kind: 'image', output: { format: 'image/png' } }, body: new Blob([source]).stream() })
     renditionId = rendition.renditionId
-    assert.equal(rendition.file.width, 4)
-    assert.equal(rendition.file.height, 4)
+    assert.equal(rendition.file.width, 1)
+    assert.equal(rendition.file.height, 1)
     const ranged = await cms.media.get({ ...asset, renditionId, start: 0, end: 7 })
     assert(ranged)
     assert.deepEqual([...new Uint8Array(await new Response(ranged.body).arrayBuffer())], [...source.subarray(0, 8)])
@@ -51,7 +41,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     assert.equal(ranged.end, 7)
   } finally { await cms.close() }
 
-  cms = await createCMS(cmsConfig)
+  cms = await createAppServices(cmsConfig)
   try {
     const original = await cms.media.get(asset!)
     assert(original, 'CMS media journal should retain the canonical Sanity object identity across restart')
@@ -59,11 +49,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const rendition = await cms.media.get({ ...asset!, renditionId: renditionId! })
     assert(rendition, 'immutable rendition should survive CMS restart')
     assert.equal(rendition.contentType, 'image/png')
-    assert.equal(provider.liveObjects(), 2, 'original and rendition are persisted as provider assets')
+    assert.equal(provider.liveObjects(), 1, 'content-addressed storage may deduplicate the original and identical rendition')
     await cms.media.reconcile()
     await cms.media.delete({ ...asset! })
-    assert.equal(provider.liveObjects(), 2, 'deleting one aonida reference must preserve shared or externally owned Sanity objects')
-    console.log('Sanity storage integration passed: Native Upload, canonical provider identity, range delivery, server processing, immutable rendition persistence, PostgreSQL restart, and non-destructive deletion.')
+    assert.equal(provider.liveObjects(), 1, 'deleting one aonida reference must preserve shared or externally owned Sanity objects')
+    console.log('Sanity adapter integration passed: Native Upload, canonical provider identity, range delivery, immutable rendition persistence, PostgreSQL restart, and non-destructive deletion.')
   } finally { await cms.close() }
 })
 
@@ -126,9 +116,4 @@ function fakeSanityProvider() {
 
 function readUInt32(bytes: Uint8Array, offset: number): number {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset)
-}
-
-function run(command: string, args: string[]): void {
-  const result = spawnSync(command, args, { encoding: 'utf8' })
-  if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr || `${command} failed.`)
 }

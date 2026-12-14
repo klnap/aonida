@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream'
-import type { ContentAPIOptions } from '@aonida/runtime'
-import type { StorageAdapter, StorageObjectMetadata } from '@aonida/runtime/storage'
+import type { ContentAPIOptions } from 'aonida/internal'
+import type { StorageAdapter, StorageObjectMetadata } from 'aonida/storage'
 
 export interface SanityAssetDocument {
   readonly _id: string

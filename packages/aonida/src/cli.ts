@@ -1,18 +1,38 @@
 #!/usr/bin/env bun
 
+import { suggestion } from './declaration-checks.js'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { watch, writeFileSync, readFileSync } from 'node:fs'
+import { developmentStatus, recordDevelopment } from './application/development-status.js'
+import { describeParser, fieldCatalog, installedVersion } from './application/cli-discovery.js'
+import { ConfigurationError } from './errors.js'
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { updateAgentRules } from './agent-rules.js'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { ReferenceProjectionError } from './database/postgres/reference-pairs.js'
+import { createRegisteredMigrations, migrateRegisteredOwners, registeredOwners } from './database/postgres/registered-owners.js'
+import { randomUUID } from 'node:crypto'
+import { updateAgentRules } from './application/agent-rules.js'
+import * as p from '@clack/prompts'
+import { collectDiagnostics, diagnosticCheck, diagnosticFromError } from './execution/health.js'
 
 const commands = [
   'dev [--built]       Run the development Dashboard and API.',
   'build               Build the Dashboard and server configuration.',
   'start               Start the built application behind an HTTPS reverse proxy.',
+  'config:validate    Validate app.config.ts without connecting to PostgreSQL.',
+  'auth:reset-password <email>  Recover a credential locally using password input on stdin.',
+  'app:info            Inspect configured models, modules, and provider capabilities.',
   'migration:create    Generate a migration against the configured database.',
   'migrate             Apply pending migrations.',
   'migration:status    Report migration history and pending changes.',
+  'migration:rollback <owner> <name>  Reverse the latest reviewed owner migration.',
+  'migration:recover <name>  Apply one reviewed out-of-order migration by exact immutable name.',
+  'references:reindex <model>  Verify live targets and rebuild the dependency index atomically.',
+  'doctor              Check configured application and runtime readiness (--json supported).',
   'outbox:process      Process one delivery batch from the configured Outbox.',
+  'outbox:worker       Run a persistent PostgreSQL-backed Outbox worker.',
   'jobs:process [limit] Process one bounded batch of due schedules and jobs.',
   'jobs:worker         Run a persistent PostgreSQL-backed job worker.',
   'types:generate      Generate Content API types (optionally provide an output file).',
@@ -20,13 +40,28 @@ const commands = [
 ]
 
 const root = process.cwd()
-const source = resolve(root, 'aonida.config.ts')
+const source = resolve(root, 'app.config.ts')
 const state = resolve(root, '.aonida')
 const built = resolve(state, 'build')
 const argv = process.argv.slice(2)
+const resultFile = process.env.AONIDA_CLI_RESULT
+delete process.env.AONIDA_CLI_RESULT
+let phase: 'configuration' | 'startup' | 'dashboard' = 'configuration'
 const watchWorker = argv[0] === '__dev-worker'
-const args = watchWorker ? ['dev', ...argv.slice(1)] : argv
+const commandNames = commands.map(line => line.split(' ')[0]!)
+const suggestedCommand = argv[0] && !commandNames.includes(argv[0]) ? suggestion(argv[0], commandNames) : undefined
+const jsonCommands = new Set(['config:validate', 'app:info', 'references:reindex', 'doctor', 'migrate', 'migration:status', 'migration:rollback', 'migration:recover', 'outbox:process', 'jobs:process'])
+const jsonOutput = !watchWorker && argv[0] !== 'management' && (suggestedCommand || jsonCommands.has(argv[0] ?? '')) && argv.includes('--json')
+const args = watchWorker ? ['dev', ...argv.slice(1)] : jsonOutput ? argv.filter(argument => argument !== '--json') : argv
 const [command, argument, ...extra] = args
+
+// Only messages authored here can be shown verbatim. Keep imported errors on the diagnostic path.
+const commandFailures = new WeakSet<Error>()
+function commandFailure(message: string) {
+  const error = new Error(message)
+  commandFailures.add(error)
+  return error
+}
 
 async function isFile(path: string): Promise<boolean> {
   const info = await stat(path).catch(error => {
@@ -40,69 +75,209 @@ async function run(): Promise<number> {
     console.log(`aonida.\n\nUsage: aonida <command>\n\n${commands.join('\n')}\n\nUse aonida management --help for Management API and MCP commands.`)
     return 0
   }
+  if (suggestedCommand) throw commandFailure(`Unknown command. Did you mean "${suggestedCommand}"?`)
+  if (jsonOutput && argv.filter(value => value === '--json').length > 1) throw commandFailure('Specify --json only once.')
   if (command === 'agents:update') {
-    if (argument || extra.length) throw new Error('agents:update takes no arguments. Run it from the consumer project root.')
+    if (argument || extra.length) throw commandFailure('agents:update takes no arguments. Run it from the consumer project root.')
     await updateAgentRules(root)
-    console.log('Updated the aonida managed section in AGENTS.md.')
+    p.log.success('Updated the managed aonida section in AGENTS.md.')
     return 0
   }
-  if (command === 'management') return (await import('@aonida/cli')).runManagementCLI(args.slice(1))
-  if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(args)
+  if (command === 'management') return (await import('@aonida/cli')).runManagementCLI(argv.slice(1))
+  if (!commands.some(line => line.startsWith(`${command} `))) return (await import('@aonida/cli')).runManagementCLI(argv)
 
   const localPreview = command === 'dev' && argument === '--built'
-  const acceptsArgument = command === 'migration:create' || command === 'types:generate' || command === 'jobs:process' || localPreview
-  if (extra.length || argument && !acceptsArgument) throw new Error(`Invalid arguments for ${command}. Run aonida --help.`)
-  if (command === 'dev' && process.env.NODE_ENV === 'production') throw new Error('aonida dev requires a development environment.')
-  const { defineConfig, migrationOptions } = await import('./managed/config.js')
-  const [{ compileApplicationSchema }, { generateContentTypes }, { compilePostgresSchema, createMigration, migrate, postgres }] = await Promise.all([
-    import('@aonida/runtime'),
-    import('@aonida/runtime/sdk/typegen'),
-    import('@aonida/runtime/postgres'),
+  const acceptsArgument = command === 'auth:reset-password' || command === 'references:reindex' || command === 'migration:create' || command === 'migration:recover' || command === 'types:generate' || command === 'jobs:process' || localPreview
+  if (command === 'migration:rollback' ? (!argument || extra.length !== 1) : (extra.length || argument && !acceptsArgument)) throw commandFailure(`Invalid arguments for ${command}. Run aonida --help.`)
+  if (command === 'dev' && process.env.NODE_ENV === 'production') throw commandFailure('aonida dev requires a development environment.')
+  if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
+  if (watchWorker) await recordDevelopment({ phase })
+  const { defineConfig, migrationOptions, requireProductionLogin } = await import('./application/config.js')
+  const [{ compileAppSchema }, { generateContentTypes }, { migrate, postgres }] = await Promise.all([
+    import('aonida/internal'),
+    import('./typegen/typegen.js'),
+    import('aonida/database/postgres'),
   ])
   const useBuild = command === 'start' || localPreview
-  const filename = useBuild ? resolve(built, 'aonida.config.js') : source
+  const filename = useBuild ? resolve(built, 'app.config.js') : source
   if (!await isFile(filename)) {
-    throw new Error(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing aonida.config.ts.')
+    throw new ConfigurationError(useBuild ? 'Run aonida build before starting the application.' : 'Run this command from the project directory containing app.config.ts.')
   }
-  if (command === 'dev' && !localPreview && !watchWorker) return watchDevelopment()
-  const exported = await import(pathToFileURL(filename).href) as { default: Parameters<typeof defineConfig>[0] }
+  const exported = await import(pathToFileURL(filename).href) as { default: import('./application/config.js').AppConfig }
+  if (!exported.default || typeof exported.default !== 'object') throw new ConfigurationError('app.config.ts requires a default configuration export.')
   const config = defineConfig(exported.default)
+  if (process.env.NODE_ENV === 'production' && (command === 'config:validate' || command === 'doctor' || command === 'auth:reset-password')) {
+    requireProductionLogin(config)
+  }
+  phase = 'startup'
+
+  if (command === 'auth:reset-password') {
+    if (!argument || process.stdin.isTTY || !(config.authentication?.secret ?? process.env.BETTER_AUTH_SECRET)) {
+      throw commandFailure('Operator recovery requires an account email, the configured server secret and password input on stdin.')
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of process.stdin) {
+      size += chunk.length
+      if (size > 512) throw commandFailure('Password input exceeds the supported size.')
+      chunks.push(chunk)
+    }
+    const password = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))
+    const { createAppResources } = await import('./application/lifecycle.js')
+    const resources = await createAppResources(config, { root, startOutboxWorker: false })
+    try {
+      if (!await resources.ready()) throw commandFailure('Recovery requires a ready application.')
+      await resources.authentication.operatorResetPassword(argument, password)
+      p.log.success('Password replaced and sessions revoked.')
+      return 0
+    } finally { await resources.close() }
+  }
+  if (command === 'config:validate') {
+    const schema = compileAppSchema(config)
+    present({ development: await developmentStatus(), checks: [diagnosticCheck('configuration', 'healthy', `Configuration is valid; ${schema.models.length} models and ${config.modules?.length ?? 0} custom modules compiled.`)] }, 'Configuration')
+    return 0
+  }
+
+  if (command === 'app:info') {
+    const schema = compileAppSchema(config)
+    const email = config.providers?.email
+    const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
+    const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
+    present({
+      version: await installedVersion(),
+      commands: commandNames,
+      development: await developmentStatus(),
+      models: schema.models.map(model => model.id).sort(),
+      schema: schema.models.map(model => ({ id: model.id, singleton: model.singleton, localization: model.localization, fields: fieldCatalog(model.fields) })),
+      nativeOwners: (await import('./database/postgres/native-owners.js')).nativeOwnerIds,
+      dependencies: (config.modules ?? []).map(module => ({ name: module.name, required: module.modules?.required ?? [], optional: module.modules?.optional ?? [] })),
+      owners: schema.owners?.map(entry => entry.owner) ?? [],
+      modules: (config.modules ?? []).map(module => module.name).sort(),
+      eventSchemas: (config.modules ?? []).flatMap(module => (module.events ?? []).map(event => ({
+        module: module.name, name: event.name, durable: event.durable === true, payload: describeParser(event.schema, 'input'),
+      }))),
+      jobSchemas: (config.modules ?? []).flatMap(module => (module.jobs ?? []).map(job => ({
+        module: module.name, name: job.name, input: describeParser(job.input, 'input'), result: describeParser(job.result, 'output'),
+      }))),
+      events: (config.modules ?? []).flatMap(module => (module.events ?? []).map(event => event.name)).sort(),
+      jobs: (config.modules ?? []).flatMap(module => (module.jobs ?? []).map(job => job.name)).sort(),
+      operations: (config.modules ?? []).flatMap(module => (module.operations ?? []).map(operation => ({ module: module.name, name: operation.name,
+          input: describeParser(operation.input, 'input'), output: describeParser(operation.output, 'output') })))
+        .sort((left, right) => left.name.localeCompare(right.name) || left.module.localeCompare(right.module)),
+      providers: {
+        database: 'postgres',
+        storage: storagePurposes,
+        email: emailAdapter ? (emailAdapter.delivers ? 'configured' : 'non-delivering') : 'console (non-delivering)',
+        translation: config.providers?.translation ? 'configured' : 'disabled',
+        uploadTransport: config.providers?.upload ? 'configured' : 'disabled',
+        serverMediaProcessing: config.media?.serverProcessor ? 'configured' : 'disabled',
+        queue: 'PostgreSQL application job store',
+        outbox: config.delivery?.outbox ? 'configured' : 'disabled',
+      },
+    }, 'Application')
+    return 0
+  }
+
+  if (command === 'references:reindex') {
+    if (!argument || !compileAppSchema(config).models.some(model => model.id === argument))
+      throw commandFailure('Specify one registered model for reference verification.')
+    const { createAppHost } = await import('./application/instance.js')
+    const host = await createAppHost(config, { root, startOutboxWorker: false })
+    try {
+      const result = await host.services.api.reindexReferences({
+        model: argument, context: { actor: { type: 'system', id: 'references:reindex' } },
+      })
+      present(result, 'Verified references')
+      return 0
+    } finally { await host.close() }
+  }
+  if (command === 'doctor') {
+    const schema = compileAppSchema(config)
+    const migration = migrationOptions(config, root)
+    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder },
+      ...(config.delivery?.outbox ? { outbox: { ...config.delivery.outbox, logger: () => undefined } } : {}) }).initialize(schema)
+    try {
+      const email = config.providers?.email
+      const emailAdapter = email ? ('send' in email ? email : email.adapter) : undefined
+      const storagePurposes = [...new Set(['default', 'media', ...Object.keys(config.providers?.storage ?? {})])].sort()
+      const diagnostics = await collectDiagnostics({
+        database,
+        storageConfigured: true,
+        storagePurposes,
+        translationConfigured: config.providers?.translation !== undefined,
+        emailDeliveryAvailable: emailAdapter?.delivers ?? false,
+        mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
+        uploadTransportConfigured: config.providers?.upload !== undefined,
+        registeredModules: config.modules?.length ?? 0,
+        importExportConfigured: config.modules?.some(module => module.initializeImportExport !== undefined) ?? false,
+        backgroundImportExportConfigured: Boolean(config.modules?.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
+      })
+      const development = await developmentStatus()
+      const pending = development.status === 'failed' || development.status === 'starting'
+      if (jsonOutput) present({ ...diagnostics, development }, 'Diagnostics')
+      else {
+        if (pending) p.log.warn(`Development ${development.status}: ${development.phase}`)
+        p.note(diagnostics.checks.map(item => `${item.status.padEnd(14)} ${item.severity.toUpperCase().padEnd(7)} ${item.code} ${item.capability}: ${item.message}${item.location ? `\n  At: ${item.location.file}:${item.location.line}:${item.location.column}` : ''}${item.remediation ? `\n  Next: ${item.remediation}` : ''}${item.correlationId ? `\n  Correlation: ${item.correlationId}` : ''}`).join('\n'), 'Application diagnostics')
+      }
+      return pending || diagnostics.checks.some(item => item.severity === 'error' || item.status === 'degraded') ? 1 : 0
+    } finally { await database.close() }
+  }
 
   if (command === 'migrate') {
-    console.log(JSON.stringify(await migrate(migrationOptions(config, root))))
+    const options = migrationOptions(config, root)
+    const schema = compileAppSchema(config)
+    const result = await migrate({ ...options, hierarchy: schema.models.some(model => model.hierarchy) })
+    const owners = await migrateRegisteredOwners(schema, options)
+    present({ ...result, ...(owners.length && { owners }) }, 'Migration result')
+    return 0
+  }
+  if (command === 'migration:rollback') {
+    const owner = registeredOwners(compileAppSchema(config), migrationOptions(config, root)).find(item => item.owner === argument)
+    if (!owner || !extra[0]) throw commandFailure('Specify a registered owner and its exact latest reversible migration.')
+    const { rollbackOwnerMigration } = await import('aonida/database/postgres')
+    present(await rollbackOwnerMigration({ ...owner, migration: extra[0] }), 'Owner rollback')
+    return 0
+  }
+  if (command === 'migration:recover') {
+    if (!argument) throw commandFailure('Provide the exact immutable migration name to recover. Review its SQL on an isolated database first.')
+    present(await migrate({ ...migrationOptions(config, root), recoverOutOfOrder: [argument] }), 'Migration recovery')
     return 0
   }
   if (command === 'migration:status' || command === 'migration:create') {
     const migration = migrationOptions(config, root)
-    const schema = compileApplicationSchema(config)
-    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(schema)
+    const schema = compileAppSchema(config)
+    const database = await postgres({ url: migration.url, migrations: { folder: migration.folder } }).initialize(command === 'migration:create' ? { ...schema, owners: [] } : schema)
     let status
     try { status = await database.operations!.migrationStatus() }
     finally { await database.close() }
     if (command === 'migration:status') {
-      console.log(JSON.stringify(status))
+      present(status, 'Migration status')
       return status.state === 'incompatible' || status.state === 'unavailable' ? 1 : 0
     }
     if (status.state === 'incompatible' || status.state === 'unavailable' || status.state === 'pending' && (status.applied !== 0 || status.pending !== 1)) {
-      throw new Error('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
+      throw commandFailure('Apply or resolve existing migrations before generating a new one. Run aonida migration:status.')
     }
-    const file = await createMigration({ ...migration, schema: compilePostgresSchema(schema), publicEntrypoint: true, ...(argument ? { name: argument } : {}) })
-    console.log(file ? `Created ${file}. Review it before running aonida migrate.` : 'The compiled schema matches the database. Nothing to generate.')
+    const files = await createRegisteredMigrations(schema, { ...migration, ...(argument ? { name: argument } : {}) })
+    for (const file of files) p.log.success(`Created ${file}. Review it before running aonida migrate.`)
+    if (!files.length) p.log.info('The compiled schema matches the database. Nothing to generate.')
     return 0
   }
-  if (command === 'outbox:process') {
-    if (!config.delivery?.outbox) throw new Error('Configure delivery.outbox before processing queued deliveries.')
-    const { createApplicationRuntime } = await import('./managed/runtime.js')
+  if (command === 'outbox:process' || command === 'outbox:worker') {
+    if (!config.delivery?.outbox) throw commandFailure('Configure delivery.outbox before processing queued deliveries.')
+    const { createAppHost } = await import('./application/instance.js')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     try {
-      const runtime = await createApplicationRuntime(config, { root })
+      const runtime = await createAppHost(config, { root, startOutboxWorker: false })
       try {
-        const batch = await runtime.execution.run({ context: { source: 'system', actor: { type: 'system' } } },
-          () => runtime.database!.outbox!.process({ signal: controller.signal }))
-        console.log(JSON.stringify(batch))
+        do {
+          const batch = await runtime.app.processOutbox({ signal: controller.signal })
+          if (command === 'outbox:process') present(batch, 'Outbox batch')
+          if (command === 'outbox:process' || controller.signal.aborted) break
+          if (Object.values(batch).every(count => count === 0)) await new Promise(done => setTimeout(done, 1000))
+        } while (!controller.signal.aborted)
       }
       finally { await runtime.close() }
     } finally {
@@ -113,22 +288,45 @@ async function run(): Promise<number> {
   }
   if (command === 'jobs:process' || command === 'jobs:worker') {
     const limit = argument === undefined ? 10 : Number(argument)
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Job batch limit must be between 1 and 100.')
-    const { createApplication } = await import('./managed/application-instance.js')
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw commandFailure('Job batch limit must be between 1 and 100.')
+    const { createAppHost } = await import('./application/instance.js')
     const controller = new AbortController()
     const stop = () => controller.abort()
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     try {
-      const application = await createApplication(config, { root })
+      const host = await createAppHost(config, { root })
+      const application = host.app
+      let heartbeat: ReturnType<typeof setInterval> | undefined
+      let heartbeatWork: Promise<void> | undefined
+      const workerId = randomUUID()
+      let workerRegistered = false
       try {
+        const jobs = host.services.database?.jobs
+        if (!jobs) throw commandFailure('The configured database does not provide persistent Jobs storage.')
+        if (command === 'jobs:worker') {
+          await jobs.registerWorker({ id: workerId, leaseMs: 30_000 })
+          workerRegistered = true
+          heartbeat = setInterval(() => {
+            if (heartbeatWork || controller.signal.aborted) return
+            heartbeatWork = jobs.registerWorker({ id: workerId, leaseMs: 30_000 }).catch(() => {
+              host.services.logger({ level: 'error', component: 'jobs', event: 'worker.heartbeat_failed' })
+            }).finally(() => { heartbeatWork = undefined })
+          }, 10_000)
+          heartbeat.unref?.()
+        }
         do {
           const batch = await application.processJobs({ limit, signal: controller.signal })
-          if (command === 'jobs:process') { console.log(JSON.stringify(batch)); break }
+          if (command === 'jobs:process') { present(batch, 'Job batch'); break }
           if (controller.signal.aborted) break
           if (batch.claimed === 0 && batch.schedules === 0) await new Promise(done => setTimeout(done, 1000))
         } while (!controller.signal.aborted)
-      } finally { await application.close() }
+      } finally {
+        if (heartbeat) clearInterval(heartbeat)
+        await heartbeatWork
+        if (workerRegistered) await host.services.database?.jobs?.unregisterWorker(workerId).catch(() => undefined)
+        await application.close()
+      }
     } finally {
       process.off('SIGINT', stop)
       process.off('SIGTERM', stop)
@@ -136,19 +334,23 @@ async function run(): Promise<number> {
     return 0
   }
   if (command === 'types:generate') {
-    const types = generateContentTypes(compileApplicationSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
-    if (argument) await writeFile(resolve(root, argument), types)
+    const types = generateContentTypes(compileAppSchema(config), { cursorAvailable: Boolean(config.contentAPI?.cursorSecret) })
+    if (argument) {
+      const output = resolve(root, argument)
+      await mkdir(dirname(output), { recursive: true })
+      await writeFile(output, types)
+    }
     else process.stdout.write(types)
     return 0
   }
   if (command === 'build') {
-    compileApplicationSchema(config)
-    const { buildDashboard } = await import('./dashboard-build.js')
+    compileAppSchema(config)
+    const { buildDashboard } = await import('./application/dashboard-build.js')
     await mkdir(state, { recursive: true })
     const staging = await mkdtemp(join(state, 'build-'))
     try {
       const result = await Bun.build({ entrypoints: [source], outdir: staging, target: 'node', packages: 'external' })
-      if (!result.success) throw new Error('Could not compile aonida.config.ts and its server modules.')
+      if (!result.success) throw commandFailure('Could not compile app.config.ts and its server modules.')
       await buildDashboard(config, root, join(staging, 'dashboard'))
       const previous = `${staging}-previous`
       const hadBuild = await rename(built, previous).then(() => true, error => {
@@ -162,24 +364,26 @@ async function run(): Promise<number> {
       }
       if (hadBuild) await rm(previous, { recursive: true, force: true })
     } finally { await rm(staging, { recursive: true, force: true }) }
-    console.log('Built .aonida/build.')
+    p.log.success('Built .aonida/build.')
     return 0
   }
 
   const port = Number(process.env.PORT ?? 4173)
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port.')
-  const { startApplication } = await import('./application.js')
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw commandFailure('PORT must be a valid TCP port.')
+  const { startApp } = await import('./application/index.js')
   const production = command === 'start'
   const assets = resolve(built, 'dashboard')
-  if (useBuild && !await isFile(resolve(assets, 'index.html'))) throw new Error('Dashboard assets are missing. Run aonida build.')
-  const application = await startApplication(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
+  if (useBuild && !await isFile(resolve(assets, 'index.html'))) throw commandFailure('Dashboard assets are missing. Run aonida build.')
+  const application = await startApp(config, { root, port, production, ...(useBuild ? { assets } : { developmentProxy: true }) })
   let dashboard: { close(): Promise<void> } | undefined
   try {
     if (!useBuild) {
-      const { developDashboard } = await import('./dashboard-build.js')
+      phase = 'dashboard'
+      const { developDashboard } = await import('./application/dashboard-build.js')
       dashboard = await developDashboard(config, root, port, application.url)
     }
-    console.log(`aonida. listening on http://127.0.0.1:${port}/dashboard`)
+    if (watchWorker) await recordDevelopment({ phase: 'ready' })
+    p.log.info(`aonida. listening on http://127.0.0.1:${port}/dashboard`)
     await new Promise<void>(done => {
       process.once('SIGINT', done)
       process.once('SIGTERM', done)
@@ -188,31 +392,95 @@ async function run(): Promise<number> {
   return 0
 }
 
+function present(value: unknown, title: string): void {
+  if (jsonOutput && resultFile) writeFileSync(resultFile, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+  else if (jsonOutput) console.log(JSON.stringify(value))
+  else p.note(JSON.stringify(value, null, 2), title)
+}
+
+function diagnostic(error: unknown): ReturnType<typeof diagnosticFromError> {
+  const check = diagnosticFromError(error, root)
+  if (error instanceof ReferenceProjectionError) return {
+    ...check, code: 'COMMAND_FAILED', message: 'Migration generation stopped because a reference projection changed or is incomplete.',
+    remediation: 'Compare the model and its backing records, views and pair tables on an isolated copy. Review a forward migration before proceeding. Never edit applied migrations.',
+  }
+  return error instanceof Error && commandFailures.has(error)
+    ? { ...check, code: 'COMMAND_FAILED', message: error.message, remediation: 'Check the command prerequisites and aonida --help.' }
+    : check
+}
+
 async function watchDevelopment(): Promise<number> {
-  const worker = Bun.spawn([process.execPath, '--watch', import.meta.path, '__dev-worker'], {
-    cwd: root,
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
-  const stop = () => { worker.kill('SIGTERM') }
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
-  try { return await worker.exited }
-  finally {
-    process.off('SIGINT', stop)
-    process.off('SIGTERM', stop)
+  let worker: ReturnType<typeof Bun.spawn> | undefined
+  const stop = new AbortController()
+  const shutdown = () => { stop.abort(); worker?.kill('SIGTERM') }
+  process.once('SIGINT', shutdown)
+  process.once('SIGTERM', shutdown)
+  try {
+    while (!stop.signal.aborted) {
+      worker = Bun.spawn([process.execPath, '--watch', import.meta.path, '__dev-worker'], {
+        cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
+        env: { ...process.env, AONIDA_DEV_SUPERVISOR: String(process.pid) },
+      })
+      const exit = await worker.exited
+      worker = undefined
+      if (stop.signal.aborted) return 0
+      if (exit !== 75) return exit
+      // An unsuccessful import may never enter Bun's module graph. Wait for a project edit
+      // before relaunching, rather than continuously retrying invalid code or startup.
+      await new Promise<void>((done, reject) => {
+        const watcher = watch(root, { recursive: true, signal: stop.signal }, (_, file) => {
+          if (!file || /(^|[/\\])(node_modules|\.git|\.aonida)([/\\]|$)/.test(file)) return
+          if (/\.([cm]?[jt]sx?|json)$|(^|[/\\])\.env(\.|$)/.test(file)) watcher.close()
+        })
+        watcher.once('close', done)
+        watcher.once('error', reject)
+      })
+    }
+    return 0
+  } finally {
+    process.off('SIGINT', shutdown)
+    process.off('SIGTERM', shutdown)
   }
 }
 
+// Keep consumer import side effects and runtime logs off machine stdout, including native writes.
+async function isolatedInspection() {
+  const directory = await mkdtemp(join(tmpdir(), 'aonida-inspect-'))
+  const file = join(directory, 'result.json')
+  try {
+    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv], {
+      env: { ...process.env, AONIDA_CLI_RESULT: file }, stdio: 'ignore', timeout: 45_000, killSignal: 'SIGKILL',
+    })
+    if (child.status !== 0 && child.status !== 1) throw commandFailure('Inspection failed.')
+    const result = JSON.parse(readFileSync(file, 'utf8'))
+    console.log(JSON.stringify(result))
+    return child.status
+  } finally { await rm(directory, { recursive: true, force: true }) }
+}
+
 try {
-  const exitCode = await run()
+  const exitCode = jsonOutput && !resultFile && ['config:validate', 'app:info', 'doctor'].includes(command ?? '') ? await isolatedInspection() : await run()
   // Bun's watch loop remains active after the application has closed its resources.
   if (watchWorker) process.exit(exitCode)
   process.exitCode = exitCode
 } catch (error) {
-  const message = error instanceof Error ? error.message : 'The command failed.'
-  console.error(message.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[database URL]').replace(/\b(password|secret|token)=\S+/gi, '$1=[redacted]'))
-  if (watchWorker) process.exit(1)
+  const result = diagnostic(error)
+  if (watchWorker) await recordDevelopment({ phase, code: result.code })
+  if (jsonOutput) present({ diagnostic: result, phase, development: await developmentStatus() }, 'Diagnostics')
+  else {
+    p.log.error(`${result.code}: ${result.message}`)
+    if (result.subject) p.log.message(`Declaration: ${result.subject}`)
+    if (result.suggestion) p.log.message(`Did you mean "${result.suggestion}"?`)
+    if (result.causeCode) p.log.message(`Cause: ${result.causeCode}`)
+    if (result.location) {
+      const { file, line, column } = result.location
+      p.log.message(`${file}:${line}:${column}`)
+      // A position-only frame preserves the compiler offset without printing project secrets.
+      if (result.code === 'SOURCE_SYNTAX_ERROR' && column <= 120) p.log.message(`${line} | ${' '.repeat(column - 1)}^`)
+    }
+    for (const frame of result.frames?.slice(1) ?? []) p.log.message(`  at ${frame.file}:${frame.line}:${frame.column}`)
+    p.log.message(`Recovery: ${result.remediation}`)
+  }
+  if (watchWorker) process.exit(75)
   process.exitCode = 1
 }

@@ -12,12 +12,12 @@
     }
   },
   "dependencies": {
-    "@aonida/runtime": "workspace:*"
+    "aonida": "workspace:*"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "bun test src"
+    "test": "vp test --maxWorkers=2 src"
   },
   "private": true
 }

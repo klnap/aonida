@@ -1,6 +1,6 @@
-import { createRuntime } from '@aonida/runtime/internal'
-import { compilePostgresSchema, createMigration, postgres } from '@aonida/runtime/postgres'
-import { config } from '../aonida.config.js'
+import { createAppServices } from 'aonida/internal'
+import { compilePostgresSchema, createMigration, postgres } from 'aonida/database/postgres'
+import { config } from '../app.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /**
@@ -10,7 +10,7 @@ import { withIsolatedFixture } from './isolated-fixture.js'
  */
 const folder = new URL('../migrations', import.meta.url).pathname
 await withIsolatedFixture(async ({ url }) => {
-  const runtime = await createRuntime({ ...config, database: postgres({ url, maxConnections: 2 }) })
+  const runtime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
   try {
     const file = await createMigration({ url, schema: compilePostgresSchema(runtime.schema), folder, ...(process.argv[2] ? { name: process.argv[2] } : {}) })
     console.log(file ? `Created ${file}. Review it, then apply it with bun run db:migrate.` : 'The compiled schema matches the migration history. Nothing to generate.')

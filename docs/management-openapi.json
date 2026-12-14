@@ -3,7 +3,7 @@
   "info": {
     "title": "aonida. Management API",
     "version": "1",
-    "description": "Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own principal with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
+    "description": "Management transport of an aonida application. Callers are signed-in administrators (cookie issued by Better Auth at /api/auth/sign-in/email) or machine credentials (header x-api-key). A credential is its own actor with explicit permissions, models and locales; it never becomes its issuer and cannot create human sessions. Remote MCP clients act through an OAuth grant (separate, documented by the OAuth metadata and the MCP endpoint, not by this API) and are bound by the same permissions, models and locales. Operations marked human-only refuse credentials and OAuth applications. The server verifies the configured application Host. Mutations require the matching Origin and application/json except for uploads, and respect the installation’s read-only setting. Sending both a session cookie and a key is rejected as ambiguous. Every result and body is versioned by contractVersion 1. Mutations are never retried by clients: an unknown outcome must be inspected before retrying."
   },
   "servers": [
     {
@@ -1926,7 +1926,7 @@
     "/api/admin/management/v1/identity-directory/users": {
       "get": {
         "operationId": "lookupActiveIdentities",
-        "summary": "Search active native identities for a specific model field. Human principals need model create or update and field write grants. Returns only stable IDs and display names.",
+        "summary": "Search active native identities for a specific model field. Human actors need model create or update and field write grants. Returns only stable IDs and display names.",
         "description": "Requires a signed-in user and the applicable current resource grants. Machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -2704,7 +2704,7 @@
     "/api/admin/management/v1/access/team-users": {
       "get": {
         "operationId": "listAccessTeamCandidates",
-        "summary": "Search CMS users for team membership assignment.",
+        "summary": "Search application users for team membership assignment.",
         "description": "Credential or grant permission: teams:write.",
         "security": [
           {
@@ -3481,7 +3481,7 @@
     "/api/admin/management/v1/diagnostics": {
       "get": {
         "operationId": "getDiagnostics",
-        "summary": "Bounded, read-only operational evidence: database, schema, project, migrations, storage and translation wiring, Outbox queue. configured/unconfigured describe wiring only.",
+        "summary": "Bounded, read-only application diagnostics with normalized capability checks, current authentication provisioning state, and actionable remediation where known.",
         "description": "Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
@@ -6473,7 +6473,7 @@
       "post": {
         "operationId": "createCredential",
         "summary": "Issue a Publishable Key or scoped Secret Key.",
-        "description": "Human administrators only. Publishable Keys (pk_) require explicit public model, field, operation, query and locale grants. Secret Keys (sk_) require operation/model/locale scopes and explicit nested-field read/write grants. Draft reads require content:draft. The complete key value is returned once. A key is its own machine principal, never inherits issuer authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
+        "description": "Human administrators only. Publishable Keys (pk_) require explicit public model, field, operation, query and locale grants. Secret Keys (sk_) require operation/model/locale scopes and explicit nested-field read/write grants. Draft reads require content:draft. The complete key value is returned once. A key is its own machine actor, never inherits issuer authority and cannot create human sessions. Requires a signed-in administrator; machine credentials and delegated OAuth applications are refused.",
         "security": [
           {
             "sessionCookie": []
@@ -8774,7 +8774,7 @@
     },
     "/api/admin/management/v1/models/{model}/content-transfer/inspect": {
       "post": {
-        "operationId": "inspectContentTransfer",
+        "operationId": "inspectImport",
         "summary": "Inspect a bounded JSON, CSV or XLSX file without changing content.",
         "description": "Accepts one multipart file up to 16 MiB. XLSX worksheet selection is returned for the caller to choose. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
         "security": [
@@ -8826,7 +8826,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransferInspectionResponse"
+                  "$ref": "#/components/schemas/ImportExportInspectionResponse"
                 }
               }
             }
@@ -8867,7 +8867,7 @@
     },
     "/api/admin/management/v1/models/{model}/content-transfer/validate": {
       "post": {
-        "operationId": "validateContentTransfer",
+        "operationId": "validateImport",
         "summary": "Validate a content transfer configuration without writing documents.",
         "description": "The result reflects content and authorization state at validation time; execution revalidates native invariants. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
         "security": [
@@ -8905,7 +8905,7 @@
                     "format": "binary"
                   },
                   "config": {
-                    "$ref": "#/components/schemas/TransferImportInput"
+                    "$ref": "#/components/schemas/ImportContentInput"
                   }
                 },
                 "required": [
@@ -8923,7 +8923,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransferValidationResponse"
+                  "$ref": "#/components/schemas/ImportValidationResponse"
                 }
               }
             }
@@ -8964,7 +8964,7 @@
     },
     "/api/admin/management/v1/models/{model}/content-transfer/import": {
       "post": {
-        "operationId": "executeContentTransfer",
+        "operationId": "importContent",
         "summary": "Import documents through native document operations.",
         "description": "Bounded synchronous import; per document native transaction, no publication, no deletion. Partial failures are reported per input item. Credential or grant permission: transfer:import; the model must be included; the locale must be named and included.",
         "security": [
@@ -9002,7 +9002,7 @@
                     "format": "binary"
                   },
                   "config": {
-                    "$ref": "#/components/schemas/TransferImportInput"
+                    "$ref": "#/components/schemas/ImportContentInput"
                   }
                 },
                 "required": [
@@ -9020,7 +9020,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransferImportResponse"
+                  "$ref": "#/components/schemas/ImportResultResponse"
                 }
               }
             }
@@ -9061,7 +9061,7 @@
     },
     "/api/admin/management/v1/models/{model}/content-transfer/export": {
       "post": {
-        "operationId": "exportContentTransfer",
+        "operationId": "exportContent",
         "summary": "Export an authoritative server-side document selection.",
         "description": "Exports are bounded to 2,000 documents and 32 MiB. Requires both transfer:export and documents:read permissions. Credential or grant permission: transfer:export; the model must be included; the locale must be named and included.",
         "security": [
@@ -9092,7 +9092,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TransferExportInput"
+                "$ref": "#/components/schemas/ExportContentInput"
               }
             }
           }
@@ -9180,7 +9180,7 @@
                     "format": "binary"
                   },
                   "config": {
-                    "$ref": "#/components/schemas/TransferImportInput"
+                    "$ref": "#/components/schemas/ImportContentInput"
                   }
                 },
                 "required": [
@@ -9267,7 +9267,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TransferExportInput"
+                "$ref": "#/components/schemas/ExportContentInput"
               }
             }
           }
@@ -11673,7 +11673,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "tbd.session_token",
-        "description": "HttpOnly session cookie set by sign-in (with the __Secure- prefix over https)."
+        "description": "HttpOnly session cookie set by sign-in (with the __Host- prefix in production)."
       },
       "apiKey": {
         "type": "apiKey",
@@ -11712,6 +11712,29 @@
               },
               "validation": {
                 "type": "object"
+              },
+              "validationIssues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -12871,7 +12894,8 @@
                 "enum": [
                   "available",
                   "unavailable",
-                  "unconfigured"
+                  "unconfigured",
+                  "unknown"
                 ]
               },
               "schema": {
@@ -12973,9 +12997,103 @@
                 },
                 "additionalProperties": false
               },
+              "worker": {
+                "type": "object",
+                "description": "Persistent PostgreSQL Jobs worker heartbeat evidence. This does not verify serverless trigger configuration.",
+                "required": [
+                  "state"
+                ],
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "disabled",
+                      "active",
+                      "stale",
+                      "none",
+                      "unavailable",
+                      "unknown"
+                    ]
+                  },
+                  "active": {
+                    "type": "integer"
+                  },
+                  "stale": {
+                    "type": "integer"
+                  }
+                },
+                "additionalProperties": false
+              },
               "dispatcher": {
                 "const": "unknown",
-                "description": "A dispatcher is an external process and cannot be observed directly."
+                "description": "Webhook dispatcher availability is not probed."
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "enum": [
+                        "info",
+                        "warning",
+                        "error"
+                      ]
+                    },
+                    "capability": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "healthy",
+                        "disabled",
+                        "misconfigured",
+                        "unavailable",
+                        "degraded",
+                        "unknown"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "remediation": {
+                      "type": "string"
+                    },
+                    "correlationId": {
+                      "type": "string"
+                    },
+                    "location": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "integer"
+                        },
+                        "column": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "line",
+                        "column"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "severity",
+                    "capability",
+                    "status",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "authentication": {
                 "type": "object",
@@ -13015,7 +13133,9 @@
               "storage",
               "translation",
               "outbox",
+              "worker",
               "dispatcher",
+              "checks",
               "authentication"
             ],
             "additionalProperties": false
@@ -14072,7 +14192,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferInspectionResponse": {
+      "ImportExportInspectionResponse": {
         "type": "object",
         "properties": {
           "contractVersion": {
@@ -14116,7 +14236,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferIssue": {
+      "ImportExportIssue": {
         "type": "object",
         "properties": {
           "item": {
@@ -14146,7 +14266,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferValidationResponse": {
+      "ImportValidationResponse": {
         "type": "object",
         "properties": {
           "contractVersion": {
@@ -14173,7 +14293,7 @@
           "issues": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TransferIssue"
+              "$ref": "#/components/schemas/ImportExportIssue"
             }
           },
           "schemaFingerprint": {
@@ -14193,7 +14313,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferImportResponse": {
+      "ImportResultResponse": {
         "type": "object",
         "properties": {
           "contractVersion": {
@@ -14304,8 +14424,8 @@
           },
           "kind": {
             "enum": [
-              "collection",
-              "singleton"
+              "many",
+              "single"
             ]
           },
           "localization": {
@@ -16969,7 +17089,7 @@
               "type": "string",
               "minLength": 3,
               "maxLength": 256,
-              "pattern": "^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$"
+              "pattern": "^[a-z][a-zA-Z0-9._-]*:[a-z][a-zA-Z0-9-]*$"
             }
           },
           "models": {
@@ -17179,7 +17299,7 @@
               "type": "string",
               "minLength": 3,
               "maxLength": 256,
-              "pattern": "^[a-z][a-z0-9._-]*:[a-z][a-z0-9-]*$"
+              "pattern": "^[a-z][a-zA-Z0-9._-]*:[a-z][a-zA-Z0-9-]*$"
             }
           },
           "models": {
@@ -18160,6 +18280,15 @@
                 },
                 "includeShared": {
                   "type": "boolean"
+                },
+                "revisionIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^rev_[0-9a-hjkmnp-tv-z]{26}$"
+                  }
                 }
               },
               "required": [
@@ -18235,6 +18364,15 @@
                 },
                 "includeShared": {
                   "type": "boolean"
+                },
+                "revisionIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^rev_[0-9a-hjkmnp-tv-z]{26}$"
+                  }
                 }
               },
               "required": [
@@ -18329,7 +18467,7 @@
             "uniqueItems": true,
             "items": {
               "type": "string",
-              "maxLength": 64
+              "maxLength": 90
             }
           },
           "change": {
@@ -18476,7 +18614,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferImportInput": {
+      "ImportContentInput": {
         "type": "object",
         "properties": {
           "worksheet": {
@@ -18551,7 +18689,7 @@
         ],
         "additionalProperties": false
       },
-      "TransferExportInput": {
+      "ExportContentInput": {
         "type": "object",
         "properties": {
           "format": {
@@ -18666,7 +18804,7 @@
         }
       },
       "Error403": {
-        "description": "A valid principal lacking the required permission, model or locale (credentials), a session without an administrator grant, a non-loopback Host, a cross-origin request, mutations disabled, or production mode.",
+        "description": "A valid actor lacking the required permission, model or locale (credentials), a session without an administrator grant, a non-loopback Host, a cross-origin request, mutations disabled, or production mode.",
         "content": {
           "application/json": {
             "schema": {

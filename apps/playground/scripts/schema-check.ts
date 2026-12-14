@@ -1,6 +1,6 @@
-import { createRuntime } from '@aonida/runtime/internal'
-import { compilePostgresSchema, diffSchema, postgres } from '@aonida/runtime/postgres'
-import { config } from '../aonida.config.js'
+import { createAppServices } from 'aonida/internal'
+import { compilePostgresSchema, diffSchema, postgres } from 'aonida/database/postgres'
+import { config } from '../app.config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 /**
@@ -8,7 +8,7 @@ import { withIsolatedFixture } from './isolated-fixture.js'
  * need no change to its model-owned tables. Run with `bun run schema:check`.
  */
 await withIsolatedFixture(async ({ url }) => {
-  const runtime = await createRuntime({ ...config, database: postgres({ url, maxConnections: 2 }) })
+  const runtime = await createAppServices({ ...config, database: postgres({ url, maxConnections: 2 }) })
   try {
     const diff = await diffSchema({ url, schema: compilePostgresSchema(runtime.schema) })
     if (diff.length) {

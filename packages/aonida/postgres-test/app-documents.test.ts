@@ -1,0 +1,229 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { compileAppSchema } from '../src/application/app-services.js'
+import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
+import { defineModel, text } from '../src/models/declarations.js'
+import { fakeStorage } from '../src/testing/fakes.js'
+import { migrate } from '../src/database/postgres/migrations.js'
+import { compilePostgresSchema } from '../src/database/postgres/schema.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { aonidaRepositoryRoot, playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+test('App document calls share a verified session and roll back with their operation', async () => {
+  await withDatabase(async (url, sql) => {
+    await migrate({ url, folder: playgroundMigrations })
+    const models = [
+      defineModel({ name: 'productVariant', localization: 'none', fields: { title: text() } }),
+      defineModel({ name: 'bulletin', localization: 'field', publishing: true, fields: { title: text({ localized: true }) } }),
+      defineModel({ name: 'notice', localization: 'none', publishing: true, fields: { title: text() } }),
+      defineModel({ name: 'asset', localization: 'none', upload: true, fields: { title: text() } }),
+    ]
+    const schema = compilePostgresSchema(compileAppSchema({ models }))
+    const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
+    try { await orm.schema.create() } finally { await orm.close() }
+    const baseURL = 'http://127.0.0.1:4178'
+    const updated = defineEvent({ name: 'catalog.updated', durable: true, schema: z.object({ id: z.string() }) })
+    const delivered: string[] = []
+    const attempts: string[] = []
+    const external: string[] = []
+    const checkCatalog = defineOperation({
+      name: 'catalog.checkAccess', input: z.object({}), access: { permission: 'catalog:checkAccess' },
+      run: () => true,
+    })
+    const host = await createAppHost({
+      modules: [{ name: 'catalog', operations: [checkCatalog],
+        permissions: [{ id: 'catalog:checkAccess', resource: 'catalog', action: 'checkAccess', label: 'Check catalog', group: 'catalog' }],
+        events: [updated], subscriptions: [app => app.events.on(updated, ({ payload, eventId }) => {
+        expect(eventId).toBeTruthy()
+        attempts.push(eventId!)
+        if (attempts.length === 1) throw new Error('transient handler failure')
+        delivered.push(payload.id)
+      }, { id: 'catalog.audit' })] }],
+      delivery: { outbox: { source: 'https://example.test/', targets: ['website'], dispatcher: {
+        async dispatch({ events }) {
+          external.push(...events.map(event => event.id))
+          return { status: 'accepted', results: [{ target: 'website', status: 'accepted' }] }
+        },
+      } } },
+      providers: { storage: { default: fakeStorage().adapter } },
+      models, database: { url, migrations: playgroundMigrations },
+      authentication: { baseURL, secret: 'foundation-document-test-secret-32-characters' },
+    }, { root: aonidaRepositoryRoot, production: false })
+    try {
+      const credentials = { email: 'owner@example.test', password: 'a-secure-owner-password-2026' }
+      await host.authentication.provisionSuperAdmin({ name: 'Owner', ...credentials })
+      const response = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' }, body: JSON.stringify(credentials),
+      }), '127.0.0.1')
+      const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+      const identity = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie } }))
+      if (identity.status !== 'ok') throw new Error(identity.status)
+      const options = { actor: identity.actor }
+      const file = new File(['%PDF-1.4\n%%EOF'], 'example.pdf', { type: 'application/pdf' })
+      await expect(host.app.media.upload({ file })).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const uploaded = await host.app.media.upload({ file }, options)
+      expect(uploaded.document.id).toMatch(/^asset_/)
+      expect(uploaded.file).not.toHaveProperty('key')
+      const asset = { model: 'asset', id: uploaded.document.id }
+      await expect(host.app.media.stat(asset)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.stat(asset, options)).resolves.toMatchObject({ contentType: 'application/pdf' })
+      const model = 'productVariant'
+      const data = { title: 'Blue' }
+      const created = await host.app.api.create({ model, data }, options)
+      expect((await host.app.api.find({ model, where: {}, sort: [], select: { title: true } }, options)).docs).toEqual([data])
+      await expect(host.app.api.find({ model, select: { missing: true } }, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+      expect(created.id).toMatch(/^product_variant_/)
+      const rollback = defineOperation({
+        name: 'catalog.rollback', access: { permission: 'documents:read' }, input: z.object({}),
+        async run({ app }) {
+          const nested = await app.api.create({ model, data })
+          await app.events.emit(updated, { id: nested.id })
+          expect((await app.api.find({ model })).totalDocs).toBe(2)
+          throw new Error('rollback probe')
+        },
+      })
+      await expect(host.app.api.execute(rollback, {}, options)).rejects.toMatchObject({ code: 'OPERATION_FAILED', operation: 'catalog.rollback', cause: expect.objectContaining({ message: 'rollback probe' }) })
+      const commit = defineOperation({
+        name: 'catalog.commit', access: { permission: 'documents:read' }, input: z.object({}),
+        run: ({ app }) => app.events.emit(updated, { id: created.id }),
+      })
+      await host.app.api.execute(commit, {}, options)
+      expect(delivered).toEqual([])
+      expect(await host.app.processOutbox()).toMatchObject({ retrying: 1, accepted: 0 })
+      await sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at=now() WHERE target='@catalog.audit'`
+      expect(await host.app.processOutbox()).toMatchObject({ accepted: 1 })
+      expect(attempts).toEqual([attempts[0], attempts[0]])
+      expect(delivered).toEqual([created.id])
+      expect(external).toEqual([])
+      expect((await host.app.api.find({ model }, options)).docs.map(doc => doc.id)).toEqual([created.id])
+
+      const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: credentials.email, limit: 1 })
+      const role = await host.services.accessManagement.createRole({ name: 'Reader', actorId: owner!.id,
+        permissions: ['catalog:checkAccess', 'documents:read', 'model.productvariant:read', 'field.productvariant.title:read'] })
+      const email = 'reader@example.test'
+      const invitation = await host.services.accessManagement.createInvitation({ email, roleIds: [role.id], expiresInDays: 2, actorId: owner!.id })
+      const userId = await host.authentication.establishInvitedAccount({ email, firstName: 'Read', lastName: 'Only', password: credentials.password })
+      await host.services.accessManagement.acceptInvitation({ token: invitation.token, userId, firstName: 'Read', lastName: 'Only' })
+      const login = await host.authentication.handle(new Request(baseURL + '/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin: baseURL, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password: credentials.password }),
+      }), '127.0.0.1')
+      const session = login.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ')
+      const reader = await host.app.auth.authenticate(new Request(baseURL + '/', { headers: { cookie: session } }))
+      if (reader.status !== 'ok') throw new Error(reader.status)
+      const access = { actor: reader.actor }
+      await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
+      await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
+      await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.list({ models: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.reconcile({}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.media.upload({ file }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect((await host.app.api.find({ model }, access)).docs[0]?.title).toBe('Blue')
+      expect((await host.app.api.find({ model, select: { title: true } }, access)).docs).toEqual([data])
+      await expect(host.app.api.create({ model, data }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const notice = await host.app.api.create({ model: 'notice', data: { title: 'First' } }, options)
+      const target = { model: 'notice', id: notice.id }
+      const history = defineOperation({
+        name: 'catalog.history', access: { permission: 'documents:read' }, input: z.object({}),
+        run: ({ ctx }) => ctx.documents.findRevisions(target),
+      })
+      await expect(host.app.api.execute(history, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const bulletin = await host.services.api.create({ model: 'bulletin', locale: 'en', data: { title: 'News' } })
+      const translation = { model: 'bulletin', id: bulletin.id, locale: 'pl' }
+      const translate = defineOperation({
+        name: 'catalog.translateBulletin', access: { permission: 'documents:read' }, input: z.object({}),
+        run: async ({ ctx }) => {
+          const identity = { model: translation.model, id: translation.id }
+          const draft = await ctx.documents.findById({ ...identity, locale: 'en' })
+          const localized = await ctx.documents.createLocale({ ...translation, expectedVersion: draft!.version!, data: { title: 'Nowości' } })
+          const counts = await ctx.documents.getTranslationCounts({ model: identity.model, ids: [identity.id] })
+          const details = await ctx.documents.getTranslations(identity)
+          const workspace = await ctx.documents.getLocalization(identity)
+          const result = await ctx.documents.publishAll({ ...identity, expectedVersion: localized.version!, confirmShared: true })
+          const edit = await ctx.documents.update({ ...translation, scope: 'localized', expectedVersion: result.version, data: { title: 'Draft' } })
+          const reverted = await ctx.documents.discardDraft({ ...translation, expectedVersion: edit.version! })
+          const removed = await ctx.documents.unpublish({ ...translation, expectedVersion: reverted.version! })
+          const current = await ctx.documents.findById(translation)
+          const deleted = await ctx.documents.deleteLocale({ ...translation, expectedVersion: current!.version! })
+          return { count: counts[0]?.available, translations: details?.translations.length,
+            title: workspace?.locales.find(item => item.locale === 'pl')?.values?.title, published: result.publishedLocales,
+            reverted: reverted.title, removed, deleted }
+        },
+      })
+      await expect(host.app.api.execute(translate, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      const editor = await host.services.accessManagement.createRole({ name: 'Notice editor', actorId: owner!.id,
+        permissions: ['documents:read', 'documents:write', 'model.notice:read', 'model.notice:update', 'field.notice.title:read',
+          'field.notice.title:write', 'revisions:read', 'revisions:restore', 'model.notice:delete', 'trash:write',
+          'documents:delete', 'model.bulletin:read', 'model.bulletin:update', 'model.bulletin:delete',
+          'model.bulletin:publish', 'model.bulletin:unpublish', 'field.bulletin.title:read', 'field.bulletin.title:write',
+          'model.notice:publish', 'publication:publish', 'model.notice:unpublish', 'publication:unpublish'] })
+      await host.services.accessManagement.assignRoles({ userId, roleIds: [editor.id], actorId: owner!.id })
+      const translated = await host.app.api.execute(translate, {}, access)
+      expect(translated).toMatchObject({ count: 2, translations: 2, title: 'Nowości', reverted: 'Nowości', removed: true, deleted: true })
+      expect([...translated.published].sort()).toEqual(['en', 'pl'])
+      expect((await host.services.api.findById({ ...translation, locale: 'en', stage: 'published' }))?.title).toBe('News')
+      const revisions = await host.app.api.execute(history, {}, access)
+      const revisionId = revisions.docs[0]!.id
+      const restore = defineOperation({
+        name: 'catalog.restore', access: { permission: 'documents:read' }, input: z.object({}),
+        async run({ ctx }) {
+          const saved = await ctx.documents.update({ ...target, data: { title: 'Second' }, expectedVersion: notice.version! })
+          return ctx.documents.restoreRevision({ ...target, revisionId, expectedVersion: saved.version! })
+        },
+      })
+      const restored = await host.app.api.execute(restore, {}, access)
+      expect(restored.title).toBe('First')
+      const trash = defineOperation({
+        name: 'catalog.trash', access: { permission: 'documents:read' }, input: z.object({}),
+        run: ({ ctx }) => ctx.documents.delete({ ...target, expectedVersion: restored.version! }),
+      })
+      await expect(host.app.api.execute(trash, {}, access)).resolves.toBe(true)
+      const receipt = (await host.services.api.listTrash({ model: 'notice' })).entries[0]!
+      const recover = defineOperation({
+        name: 'catalog.recover', access: { permission: 'documents:read' }, input: z.object({}),
+        run: ({ ctx }) => ctx.documents.restoreTrash({ ...target, trashedAt: receipt.trashedAt, expectedVersion: receipt.version! }),
+      })
+      await expect(host.app.api.execute(recover, {}, access)).resolves.toBe(true)
+      expect((await host.app.api.find({ model: 'notice' }, access)).docs[0]?.title).toBe('First')
+      const inspect = defineOperation({
+        name: 'catalog.inspectNotice', access: { permission: 'documents:read' }, input: z.object({}),
+        run: async ({ ctx }) => ({
+          revision: await ctx.documents.findRevision({ ...target, revisionId }),
+          lifecycle: await ctx.documents.getLifecycleMetadata({ model: target.model, ids: [target.id] }),
+        }),
+      })
+      const inspected = await host.app.api.execute(inspect, {}, access)
+      expect(inspected.revision?.id).toBe(revisionId)
+      expect(inspected.lifecycle).toHaveLength(1)
+      const publishNotice = defineOperation({
+        name: 'catalog.publishNotice', access: { permission: 'documents:read' }, input: z.object({}),
+        run: async ({ ctx }) => {
+          const draft = await ctx.documents.findById(target)
+          return ctx.documents.publish({ ...target, expectedVersion: draft!.version! })
+        },
+      })
+      const published = await host.app.api.execute(publishNotice, {}, access)
+      expect(published.title).toBe('First')
+      expect((await host.services.api.findById({ ...target, stage: 'published' }))?.title).toBe('First')
+      const withdraw = defineOperation({
+        name: 'catalog.withdrawNotice', access: { permission: 'documents:read' }, input: z.object({}),
+        run: ({ ctx }) => ctx.documents.unpublish({ ...target, expectedVersion: published.version! }),
+      })
+      await expect(host.app.api.execute(withdraw, {}, access)).resolves.toBe(true)
+      await host.services.accessManagement.assignRoles({ userId, roleIds: [role.id], actorId: owner!.id })
+      await expect(host.app.api.execute(history, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.execute(publishNotice, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      expect(await host.services.api.findById({ ...target, stage: 'published' })).toBeNull()
+      const mediaReader = await host.services.accessManagement.createRole({ name: 'Media reader', actorId: owner!.id,
+        permissions: ['media:read', 'model.asset:read', 'field.asset.title:read'] })
+      await host.services.accessManagement.assignRoles({ userId, roleIds: [mediaReader.id], actorId: owner!.id })
+      await expect(host.app.media.stat(asset, access)).resolves.toMatchObject({ contentType: 'application/pdf' })
+      await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })
+      await expect(host.app.media.stat(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.execute(checkCatalog, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+      await expect(host.app.api.find({ model }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+    } finally { await host.close() }
+  })
+}, 30000)

@@ -1,6 +1,6 @@
-import type { Singleton } from 'aonida'
+import type { Model } from 'aonida'
 
-export const Settings: Singleton = {
+export const Settings: Model = {
   id: 'site-settings',
   content: { public: true },
   singleton: true,

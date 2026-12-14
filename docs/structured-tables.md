@@ -2,6 +2,8 @@
 
 `table()` is a native JSON-backed field for tabular document data. It supports a developer-owned fixed schema and an editor-owned schema through the same Dashboard editor.
 
+Register each declaration by key in the model’s `fields` object, for example `fields: { sizeChart, specifications }`.
+
 ## Fixed columns
 
 Provide `columns` to define a fixed schema. Column definitions use supported scalar field types, and the column `name` is its stable cell key. Editors can change row order and values but cannot change the columns.
@@ -9,8 +11,7 @@ Provide `columns` to define a fixed schema. Column definitions use supported sca
 ```ts
 import { table } from 'aonida'
 
-table({
-  name: 'sizeChart',
+const sizeChart = table({
   localized: true,
   columns: [
     { name: 'size', type: 'text', label: 'Size', required: true },
@@ -29,8 +30,7 @@ Treat each fixed column `name` as a stable identifier; changing its label or ord
 Omit `columns` to let editors manage the schema. Dynamic columns are part of the document value and are validated on every write.
 
 ```ts
-table({
-  name: 'specifications',
+const specifications = table({
   localized: true,
   maxRows: 100,
   maxColumns: 12,
@@ -67,4 +67,4 @@ Read-only React consumers can import the isolated renderer from `aonida/ui/table
 
 The renderer emits semantic HTML table markup and accepts ordinary table attributes for consumer styling.
 
-`table()` is exported by the Core CMS package and can be used in application or module-provided model fields. It does not depend on Attributes, collection ranking, or Rich Text table content.
+`table()` is exported by `aonida` and can be used in application or module-provided model fields. It does not depend on Attributes, collection ranking, or Rich Text table content.

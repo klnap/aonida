@@ -1,9 +1,9 @@
-import { describe, expect, test } from 'bun:test'
-import { SQL } from 'bun'
-import { createEmailService } from '@aonida/runtime'
+import { describe, expect, test } from 'vite-plus/test'
+import { Pool } from 'pg'
+import { createEmailService } from 'aonida/email'
 import { createAuthenticationEmailService } from './email.js'
 import { createAuthentication } from './authentication.js'
-import { migrate } from '../../runtime/src/postgres/migrations.js'
+import { migrate } from 'aonida/database/postgres'
 import { migrationFolder, withDatabase } from '../../../tooling/testing/postgres/support.js'
 import { smtpAdapter } from '../../providers/email/smtp/src/index.js'
 
@@ -35,12 +35,12 @@ describe('Better Auth delivery against Mailpit', () => {
           }), '127.0.0.1')
           expect(sent.status).toBe(200)
           const otpMessage = await waitForMessage(email, 'Your sign-in code')
-          const otp = /\b\d{6}\b/.exec(otpMessage.Text ?? '')?.[0]
+          const otp = /\b\d{8}\b/.exec(otpMessage.Text ?? '')?.[0]
           expect(otp).toBeTruthy()
           expect(otpMessage.HTML).toContain(otp!)
 
           const signedIn = await auth.handle(new Request(`${origin}/api/auth/sign-in/email-otp`, {
-            method: 'POST', headers, body: JSON.stringify({ email, otp }),
+            method: 'POST', headers: { ...headers, cookie: sent.headers.getSetCookie()[0]!.split(';')[0]! }, body: JSON.stringify({ email, otp }),
           }), '127.0.0.1')
           expect(signedIn.status).toBe(200)
           const resetRequested = await auth.handle(new Request(`${origin}/api/auth/request-password-reset`, {
@@ -50,7 +50,7 @@ describe('Better Auth delivery against Mailpit', () => {
           const recoveryMessage = await waitForMessage(email, 'Reset your password')
           const href = /href="([^\"]*\/dashboard\/reset-password[^\"]*)"/.exec(recoveryMessage.HTML ?? '')?.[1]?.replaceAll('&amp;', '&')
           expect(href).toBeTruthy()
-          const token = new URL(href!).searchParams.get('token')
+          const token = new URLSearchParams(new URL(href!).hash.slice(1)).get('token')
           expect(token).toBeTruthy()
 
           const reset = await auth.handle(new Request(`${origin}/api/auth/reset-password`, {
@@ -94,9 +94,9 @@ async function waitForMessage(to: string, subject: string): Promise<{ HTML?: str
 }
 
 async function withSessionCount(databaseUrl: string, email: string): Promise<number> {
-  const db = new SQL(databaseUrl, { max: 1 })
+  const db = new Pool({ connectionString: databaseUrl, max: 1 })
   try {
-    const [row] = await db`SELECT count(*)::int AS count FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE lower(u.email) = ${email}`
+    const { rows: [row] } = await db.query('SELECT count(*)::int AS count FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE lower(u.email) = $1', [email])
     return Number(row?.count ?? 0)
-  } finally { await db.close() }
+  } finally { await db.end() }
 }

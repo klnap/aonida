@@ -31,7 +31,7 @@ export async function getWebsiteLocales(ns: string, fallback: readonly string[],
   'use cache'
   cacheLife('cmsContent')
   cacheTag(cache.tags.modelLocale({ ns, model: 'site-settings', locale: 'shared' }))
-  const settings = await upstream(() => cms().singleton({ singleton: 'site-settings', select: { websiteLocales: true, defaultWebsiteLocale: true } }))
+  const settings = await upstream(() => cms().single({ model: 'site-settings', select: { websiteLocales: true, defaultWebsiteLocale: true } }))
   const locales = parseLocaleList(settings?.websiteLocales)
   if (!locales.length) return { locales: [...fallback], defaultLocale: fallbackDefault }
   let preferred: string | undefined
@@ -43,7 +43,7 @@ export async function getSiteSettings(ns: string) {
   'use cache'
   cacheLife('cmsContent')
   cacheTag(cache.tags.modelLocale({ ns, model: 'site-settings', locale: 'shared' }))
-  return upstream(() => cms().singleton({ singleton: 'site-settings', select: { siteName: true } }))
+  return upstream(() => cms().single({ model: 'site-settings', select: { siteName: true } }))
 }
 
 export async function listArticles(ns: string, locale: string, page: number) {
@@ -51,7 +51,7 @@ export async function listArticles(ns: string, locale: string, page: number) {
   cacheLife('cmsContent')
   cacheTag(cache.tags.modelLocale({ ns, model: 'articles', locale }))
   return upstream(() => cms().find({
-    collection: 'articles', locale, select: { id: true, title: true, slug: true, excerpt: true },
+    model: 'articles', locale, select: { id: true, title: true, slug: true, excerpt: true },
     sort: '-title', pagination: { mode: 'page', page, limit: 12 },
   }))
 }
@@ -61,8 +61,9 @@ export async function getArticleBySlug(ns: string, locale: string, slug: string)
   cacheLife('cmsContent')
   cacheTag(cache.tags.slug({ ns, model: 'articles', locale, slug }), cache.tags.model({ ns, model: 'categories' }), cache.tags.model({ ns, model: 'articles' }))
   const article = await upstream(() => cms().findOne({
-    collection: 'articles', locale, where: { slug: { equals: slug } },
-    select: { id: true, title: true, slug: true, excerpt: true, content: true, category: { name: true }, seo: { metaTitle: true } },
+    model: 'articles', locale, where: { slug: { equals: slug } },
+    select: { id: true, title: true, slug: true, excerpt: true, content: true, illustration: true,
+      category: { name: true, ancestors: { name: true } }, seo: { metaTitle: true } },
   }))
   // Tagged after the fetch: the identity is only known once the document is found.
   if (article) cacheTag(cache.tags.document({ ns, model: 'articles', id: article.id }))
@@ -74,6 +75,6 @@ export async function getArticleSlug(ns: string, locale: string, id: string) {
   'use cache'
   cacheLife('cmsContent')
   cacheTag(cache.tags.documentLocale({ ns, model: 'articles', id, locale }))
-  const article = await upstream(() => cms().findById({ collection: 'articles', id, locale, select: { slug: true } }))
+  const article = await upstream(() => cms().findById({ model: 'articles', id, locale, select: { slug: true } }))
   return article?.slug ?? null
 }

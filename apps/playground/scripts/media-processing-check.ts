@@ -1,10 +1,10 @@
-import { createCMS } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { localStorage } from 'aonida'
-import { postgres } from '@aonida/runtime/postgres'
+import { postgres } from 'aonida/database/postgres'
 import { config } from '../config.js'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
@@ -33,11 +33,10 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const videoBytes = await readFile(videoPath)
   const input = {
     ...config,
-    storage: [localStorage({ directory: mediaDirectory })],
     database: postgres({ url, maxConnections: 4, migrations: { folder: join(import.meta.dir, '../migrations') } }),
-    serverMediaProcessor: processor,
+    providers: { ...config.providers, storage: { ...config.providers?.storage, media: localStorage({ directory: mediaDirectory }) } }, media: { serverProcessor: processor },
   }
-  let cms = await createCMS(input)
+  let cms = await createAppServices(input)
   const results: { model: string; id: string; renditionId: string; original: Uint8Array; kind: 'image' | 'audio' | 'video' }[] = []
   try {
     const image = await cms.media.upload({ model: 'assets', filename: 'source.png', contentType: 'image/png', data: {}, body: new Blob([new Uint8Array(imageBytes)]).stream() })
@@ -150,7 +149,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   } finally { await cms.close() }
 
   // Reopen against the same disposable database and durable fixture storage.
-  cms = await createCMS(input)
+  cms = await createAppServices(input)
   try {
     for (const result of results) {
       const renditions = await cms.media.renditions({ model: result.model, id: result.id })

@@ -1,12 +1,16 @@
-import { Queue, Worker } from 'bullmq'
+import { createPostgresBackend, Queue, runMigrations, Worker } from 'bullmq'
+import type { ConnectionOptions, PostgresConnectionOptions, PostgresPoolConfig } from 'bullmq'
+import { Pool } from 'pg'
 import type { JobsAPI } from 'aonida'
 
 const wakeName = 'aonida.process-due-jobs'
 const schedulerId = 'aonida-native-jobs-poll'
 
 export interface BullMQRunnerOptions {
-  /** Redis connection options accepted by BullMQ. Redis is required only when this adapter is installed and started. */
-  readonly connection: ConstructorParameters<typeof Queue>[1] extends { connection?: infer C } ? C : never
+  /** Select a backend explicitly. PostgreSQL uses BullMQ's own `bullmq` schema. */
+  readonly backend?: 'redis' | 'postgres'
+  /** Backend-specific BullMQ connection options. */
+  readonly connection: ConnectionOptions | PostgresConnectionOptions
   /** The native PostgreSQL-backed Jobs API. It remains the only source of invocation state and handler execution. */
   readonly jobs: Pick<JobsAPI, 'processBatch'>
   readonly queueName?: string
@@ -32,26 +36,64 @@ export async function createBullMQRunner(options: BullMQRunnerOptions): Promise<
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 32) throw new RangeError('BullMQ worker concurrency must be between 1 and 32.')
 
   const queueName = options.queueName ?? 'aonida-native-jobs'
-  const queue = new Queue(queueName, { connection: options.connection })
-  const worker = new Worker(queueName, async job => {
+  const queue = options.backend === 'postgres'
+    ? new Queue(queueName, { connection: options.connection as PostgresConnectionOptions }, createPostgresBackend)
+    : new Queue(queueName, { connection: options.connection as ConnectionOptions })
+  const shutdown = new AbortController()
+  const processor = async (job: { name: string }) => {
     if (job.name !== wakeName) throw new Error(`Unknown BullMQ wakeup job "${job.name}".`)
-    await options.jobs.processBatch({ limit: batchSize })
-  }, { connection: options.connection, concurrency })
+    await options.jobs.processBatch({ limit: batchSize, signal: shutdown.signal })
+  }
+  let waitForWorker: () => Promise<unknown> = async () => undefined
+  let closeWorker: () => Promise<void> = async () => undefined
 
   try {
+    if (options.backend === 'postgres') {
+      const worker = new Worker(queueName, processor, { connection: options.connection as PostgresConnectionOptions, concurrency }, createPostgresBackend)
+      waitForWorker = () => worker.waitUntilReady()
+      closeWorker = () => worker.close()
+    } else {
+      const worker = new Worker(queueName, processor, { connection: options.connection as ConnectionOptions, concurrency })
+      waitForWorker = () => worker.waitUntilReady()
+      closeWorker = () => worker.close()
+    }
+    await Promise.all([queue.waitUntilReady(), waitForWorker()])
     await queue.upsertJobScheduler(schedulerId, { every: pollIntervalMs }, {
       name: wakeName,
       data: {},
       opts: { removeOnComplete: 100, removeOnFail: 1000 },
     })
   } catch (error) {
-    await Promise.allSettled([worker.close(), queue.close()])
+    shutdown.abort()
+    await closeResources([closeWorker, () => queue.close()])
     throw error
   }
 
-  return { async close() {
-    await worker.close()
-    await queue.removeJobScheduler(schedulerId)
-    await queue.close()
+  let closing: Promise<void> | undefined
+  return { close() {
+    return closing ??= (async () => {
+      // Scheduling is queue-scoped. Closing one worker must not disable its peers.
+      shutdown.abort()
+      await closeResources([closeWorker, () => queue.close()])
+    })()
   } }
+}
+
+async function closeResources(actions: readonly (() => Promise<unknown>)[]): Promise<void> {
+  let firstFailure: unknown
+  for (const action of actions) {
+    try { await action() }
+    catch (error) { firstFailure ??= error }
+  }
+  if (firstFailure !== undefined) throw firstFailure
+}
+
+/** Apply only BullMQ-owned migrations in a deployment step; runtime worker startup never migrates. */
+export async function migrateBullMQPostgres(connection: string | PostgresPoolConfig): Promise<number> {
+  const pool = new Pool(typeof connection === 'string' ? { connectionString: connection } : connection)
+  try {
+    const client = await pool.connect()
+    try { return await runMigrations(client, typeof connection === 'string' ? undefined : connection.schema) }
+    finally { client.release() }
+  } finally { await pool.end() }
 }

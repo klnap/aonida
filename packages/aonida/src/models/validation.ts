@@ -1,0 +1,44 @@
+import { ValidationError, validationIssuesFrom } from '../errors.js'
+import type { ValidationIssue } from '../errors.js'
+
+/** Applies a Zod rule and deliberately discards its parsed output so model data is never rewritten. */
+export function validateRules(rules: import('zod').ZodType | undefined, value: unknown, pathPrefix = '', allowMissing = false): void {
+  if (!rules) return
+  let result: ReturnType<typeof rules.safeParse>
+  try { result = rules.safeParse(value) }
+  catch (cause) { const error = validationError(cause, undefined, pathPrefix, allowMissing, value); if (error) throw error; return }
+  if (!result.success) {
+    const error = validationError(result.error, undefined, pathPrefix, allowMissing, value)
+    if (error) throw error
+    return
+  }
+}
+
+export function validationError(cause: unknown, issues = validationIssuesFrom(cause), pathPrefix = '', allowMissing = false, input?: unknown): ValidationError | undefined {
+  const formatted = issues.filter(issue => !(allowMissing && isMissingValueIssue(cause, issue, input)))
+    .map(issue => ({ ...issue, path: prefixPath(pathPrefix, issue.path) }))
+  if (!formatted.length) return allowMissing && issues.length > 0 ? undefined : new ValidationError('The supplied value does not satisfy its validation rules.', { cause })
+  const first = formatted[0]
+  return new ValidationError('The supplied value does not satisfy its validation rules.', {
+    ...(cause === undefined ? {} : { cause }),
+    validationIssues: formatted,
+    ...(first ? { validation: { path: first.path, reason: 'invalid', literalMessage: first.message } } : {}),
+  })
+}
+
+function prefixPath(prefix: string, path: string): string {
+  return prefix ? path ? `${prefix}.${path}` : prefix : path
+}
+
+function isMissingValueIssue(cause: unknown, issue: ValidationIssue, input: unknown): boolean {
+  if (!issue.path || typeof cause !== 'object' || cause === null || !('issues' in cause) || !Array.isArray(cause.issues)) return false
+  const source = cause.issues.find(item => typeof item === 'object' && item !== null && 'code' in item && item.code === issue.code &&
+    'message' in item && item.message === issue.message && 'path' in item && Array.isArray(item.path)) as { code?: unknown; path?: readonly (string | number)[] } | undefined
+  if (source?.code !== 'invalid_type' || !source.path?.length) return false
+  let current = input
+  for (const segment of source.path) {
+    if (typeof current !== 'object' || current === null || !Object.hasOwn(current, segment)) return true
+    current = (current as Record<string | number, unknown>)[segment]
+  }
+  return current === undefined
+}

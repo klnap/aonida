@@ -1,4 +1,4 @@
-import { createCMS, principalOperationContext } from '@aonida/runtime/internal'
+import { createAppServices, actorOperationContext } from 'aonida/internal'
 import type { LayoutPreference } from 'aonida/dashboard-contract'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -7,16 +7,17 @@ import { deflateSync } from 'node:zlib'
 import { serveStatic } from '@hono/bun'
 import { localStorage } from 'aonida'
 import { sanityStorage, type SanityStorageClient } from 'aonida/storage/sanity'
-import { postgres } from '@aonida/runtime/postgres'
+import { postgres } from 'aonida/database/postgres'
 import cloudflareUploadWorker from '@aonida/cloudflare-upload'
-import { config } from '../aonida.config.js'
-import { createAdminAPI } from '@aonida/api'
+import { config } from '../app.config.js'
+import { createAdminAPI } from 'aonida'
 import { withIsolatedFixture } from './isolated-fixture.js'
 
 const playwrightModule = process.env.AONIDA_DASHBOARD_PLAYWRIGHT_MODULE
 const executable = process.env.AONIDA_DASHBOARD_CHROMIUM
 if (!playwrightModule || !executable) throw new Error('Set AONIDA_DASHBOARD_PLAYWRIGHT_MODULE and AONIDA_DASHBOARD_CHROMIUM to the existing Playwright module and Chromium executable.')
 
+const editorial = process.argv.includes('--editorial')
 await withIsolatedFixture(async ({ url, storageDirectory }) => {
   const mediaProvider = process.env.AONIDA_DASHBOARD_MEDIA_PROVIDER ?? 'local'
   const uploadSecret = 'dashboard-media-fixture-secret-with-32-bytes-minimum'
@@ -28,12 +29,19 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
   } : undefined
   if (mediaProvider !== 'local' && mediaProvider !== 'sanity-native' && mediaProvider !== 'sanity-cloudflare') throw new Error('AONIDA_DASHBOARD_MEDIA_PROVIDER must be local, sanity-native, or sanity-cloudflare.')
   const workerServer = workerEnvironment ? Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => cloudflareUploadWorker.fetch(request, workerEnvironment) }) : undefined
-  const storage = sanity ? [sanity.adapter] : [localStorage({ directory: storageDirectory })]
+  const storage = sanity?.adapter ?? localStorage({ directory: storageDirectory })
   const originalFetch = globalThis.fetch
-  let cms: Awaited<ReturnType<typeof createCMS>> | undefined
+  let cms: Awaited<ReturnType<typeof createAppServices>> | undefined
   const fixtureConfig = {
     ...config,
-    models: config.models.map(model => model.id !== 'articles' ? model : {
+    models: config.models.map(model => editorial && model.id === 'site-settings' ? {
+      ...model,
+      fields: model.fields.map(field => field.name === 'siteName' && field.type === 'text' ? { ...field, minLength: 3 } : field),
+      admin: { ...model.admin, layout: [
+        { type: 'row', fields: ['siteName', 'websiteLocales'] },
+        { type: 'row', fields: ['defaultWebsiteLocale'], aside: true },
+      ] as const },
+    } : model.id !== 'articles' ? model : {
       ...model,
       fields: model.fields.map(field => field.name === 'title' && field.type === 'text'
         ? { ...field, minLength: 3, maxLength: 32 }
@@ -45,9 +53,11 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }),
   }
   try {
-    cms = await createCMS({ ...fixtureConfig, database: postgres({ url }), storage,
-      ...(sanity ? { defaultStorage: sanity.adapter.id } : {}),
-      ...(workerServer ? { uploadTransport: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: 'sanity', protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 } } : {}) })
+    cms = await createAppServices({ ...fixtureConfig, database: postgres({ url }), providers: {
+      ...fixtureConfig.providers,
+      storage: { ...fixtureConfig.providers?.storage, media: storage },
+      ...(workerServer ? { upload: { id: 'cloudflare', endpoint: workerServer.url.origin, storage: 'sanity', protocol: 'sanity-assets-v1', secret: uploadSecret, maxSizeBytes: 90_000_000 } } : {}),
+    } })
     const runtime = cms
     if (sanity) globalThis.fetch = sanity.fetch(originalFetch)
     const png = fixturePng()
@@ -78,6 +88,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     console.log('Media reference lifecycle passed: fail closed, reconcile, retained history, and unreferenced physical deletion.')
 
     const fixtureMedia = await upload('browser-fixture.png')
+    if (editorial) await runtime.api.update({ model: 'site-settings', data: { siteName: 'Editorial fixture' } })
     const category = await runtime.api.create({ model: 'categories', data: { identifier: 'browser' } })
     await runtime.api.update({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version!, data: { name: 'Browser category' } })
     const other = await runtime.api.create({ model: 'articles', locale: 'pl', data: { title: 'Other document' } })
@@ -87,14 +98,17 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const published = await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'pl', expectedVersion: english.version!, includeShared: true })
     await runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: published.version! })
 
-    // Isolated fixture database only: a fixed fixture principal stands in for a session. The server never uses this.
-    const fixturePrincipal = Object.freeze({ type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', superAdmin: true as const, permissions: Object.freeze([]) })
+    // Isolated fixture database only: a fixed fixture actor stands in for a session. The server never uses this.
+    const fixtureActor = Object.freeze({ type: 'user' as const, id: 'user:fixture', name: 'Fixture', email: 'fixture@example.test', superAdmin: true as const, permissions: Object.freeze([]) })
     const fixtureAuthentication = {
       recoveryEnabled: false, otpEnabled: false, minPasswordLength: 15,
-      principal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
-      humanPrincipal: async () => ({ status: 'ok' as const, setCookies: [], principal: fixturePrincipal }),
-      isTrustedPrincipal: (value: unknown): value is typeof fixturePrincipal => value === fixturePrincipal,
-      currentPrincipal: async (value: unknown) => value === fixturePrincipal ? fixturePrincipal : undefined,
+      actor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
+      humanActor: async () => ({ status: 'ok' as const, setCookies: [], actor: fixtureActor }),
+      isTrustedActor: (value: unknown): value is typeof fixtureActor => value === fixtureActor,
+      currentActor: async (value: unknown) => value === fixtureActor ? fixtureActor : undefined,
+      // The isolated browser actor needs a session identity for advisory editor presence.
+      // This remains a synthetic Super Admin fixture, not ordinary-user auth acceptance.
+      sessionId: () => 'dashboard-regression-session',
       listCredentials: async () => [], createCredential: async () => { throw new Error('Not available in the fixture.') },
       updateCredential: async () => false, rotateCredential: async () => undefined, revokeCredential: async () => false,
       remote: undefined,
@@ -118,7 +132,15 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     }
 
     const app = createAdminAPI(runtime, { allowLocalMutations: true, authentication: fixtureAuthentication,
-      runRequest: (principal, source, work) => runtime.execution.run({ principal, context: principalOperationContext(principal, source) }, () => work(principal)) })
+      ...(editorial ? { comments: () => ({
+        actor: { id: fixtureActor.id, name: fixtureActor.name },
+        allows: () => true,
+        mentionable: async () => [{ id: 'user:reader', name: 'Editorial Reader' }],
+      }) } : {}),
+      runRequest: (actor, source, work) => {
+        if (!actor) return Promise.reject(new Error('The Dashboard fixture requires an authenticated actor.'))
+        return runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+      } })
     const assets = join(import.meta.dir, '../.aonida/build/dashboard/')
     app.get('/dashboard/_assets/*', serveStatic({
       root: assets,
@@ -128,7 +150,7 @@ await withIsolatedFixture(async ({ url, storageDirectory }) => {
     const server = Bun.serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 })
     if (workerEnvironment) workerEnvironment.CMS_BASE_URL = server.url.origin
     try {
-      const job = Bun.spawn([process.execPath, join(import.meta.dir, 'dashboard-regression.mjs')], {
+      const job = Bun.spawn([process.execPath, join(import.meta.dir, editorial ? 'dashboard-editorial.mjs' : 'dashboard-regression.mjs')], {
         stdout: 'inherit', stderr: 'inherit',
         env: { ...process.env, AONIDA_DASHBOARD_FIXTURE_ORIGIN: server.url.origin, AONIDA_DASHBOARD_FIXTURE_IDS: JSON.stringify({ draft: draft.id, other: other.id, category: category.id, keyboardPublish: keyboardPublish.id, media: fixtureMedia.document.id }) },
       })

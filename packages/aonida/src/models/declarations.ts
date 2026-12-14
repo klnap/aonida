@@ -1,0 +1,214 @@
+import { checkKeys } from '../declaration-checks.js'
+import type * as Fields from './types.js'
+import { OperationError } from '../errors.js'
+import type { BaseModel, Field, FieldTypeDefinition, IntegerField, ModelAdminConfig, RelationshipField, RichTextField, TextField } from './types.js'
+
+type Exact<T, Shape> = T & Record<Exclude<keyof T, keyof Shape>, never>
+type Options<F extends Field> = Omit<F, 'name' | 'type' | 'admin' | 'inverse' | 'assignment' | 'filter'> & {
+  readonly dashboard?: F['admin']
+}
+
+function scalar<F extends Field>() {
+  return <const K extends F['type']>(type: K) =>
+    <const T extends Partial<Options<F>> = {}>(options?: Exact<T, Options<F>>) =>
+      ({ ...options, type } as T & { readonly type: K })
+}
+
+export const text = scalar<TextField>()('text')
+export const textarea = scalar<TextField>()('textarea')
+export const integer = scalar<IntegerField>()('integer')
+export const richText = scalar<RichTextField>()('richText')
+
+export const email = scalar<Fields.EmailField>()('email')
+export const telephone = scalar<Fields.TelephoneField>()('telephone')
+export const url = scalar<Fields.URLField>()('url')
+export const color = scalar<Fields.ColorField>()('color')
+export const icon = scalar<Fields.IconField>()('icon')
+export const code = scalar<Fields.CodeField>()('code')
+export const markdown = scalar<Fields.MarkdownField>()('markdown')
+export const number = scalar<Fields.NumberField>()('number')
+export const percentage = scalar<Fields.PercentageField>()('percentage')
+function configured<F extends Field>() {
+  return <const K extends F['type']>(type: K) =>
+    <const T extends Options<F>>(options: Exact<T, Options<F>>) => ({ ...options, type })
+}
+
+export const identifier = configured<Fields.IdentifierField>()('identifier')
+export const slider = configured<Fields.SliderField>()('slider')
+export const primitiveList = configured<Fields.PrimitiveListField>()('primitiveList')
+export const dictionary = configured<Fields.DictionaryField>()('dictionary')
+export const slug = configured<Fields.SlugField>()('slug')
+export const union = configured<Fields.UnionField>()('union')
+export const computed = configured<Fields.ComputedField>()('computed')
+export const generated = configured<Fields.ComputedField>()('generated')
+export const externalReference = scalar<Fields.ExternalReferenceField>()('externalReference')
+export const userReference = scalar<Omit<Fields.UserReferenceField, 'relationTo' | 'weak' | 'hasMany'>>()('userReference')
+export const rating = scalar<Fields.RatingField>()('rating')
+export const checkbox = scalar<Fields.CheckboxField>()('checkbox')
+export const select = scalar<Fields.SelectField>()('select')
+export const radioGroup = scalar<Fields.RadioGroupField>()('radioGroup')
+export const segmentedControl = scalar<Fields.SegmentedControlField>()('segmentedControl')
+export const buttonGroup = scalar<Fields.ButtonGroupField>()('buttonGroup')
+export const cardSelect = scalar<Fields.CardSelectField>()('cardSelect')
+export const multiSelect = scalar<Fields.MultiSelectField>()('multiSelect')
+export const checkboxGroup = scalar<Fields.MultiSelectField>()('checkboxGroup')
+export const alignment = scalar<Fields.AlignmentField>()('alignment')
+export const tags = scalar<Fields.TagsField>()('tags')
+export const country = scalar<Fields.CountryField>()('country')
+export const language = scalar<Fields.LanguageField>()('language')
+export const locale = scalar<Fields.LocaleField>()('locale')
+export const currency = scalar<Fields.CurrencyField>()('currency')
+export const timezone = scalar<Fields.TimezoneField>()('timezone')
+export const time = scalar<Fields.TimeField>()('time')
+export const duration = scalar<Fields.DurationField>()('duration')
+export const dateRange = scalar<Fields.DateRangeField>()('dateRange')
+export const dateTimeRange = scalar<Fields.DateTimeRangeField>()('dateTimeRange')
+export const timeRange = scalar<Fields.TimeRangeField>()('timeRange')
+export const geolocation = scalar<Fields.GeolocationField>()('geolocation')
+export const address = scalar<Fields.AddressField>()('address')
+export const bigInteger = scalar<Fields.BigIntegerField>()('bigInteger')
+export const decimal = scalar<Fields.DecimalField>()('decimal')
+export const money = scalar<Fields.MoneyField>()('money')
+export const numberRange = scalar<Fields.NumberRangeField>()('numberRange')
+export const decimalRange = scalar<Fields.DecimalRangeField>()('decimalRange')
+export const date = scalar<Fields.DateField>()('date')
+export const datetime = scalar<Fields.DateField>()('datetime')
+export const link = scalar<Fields.LinkField>()('link')
+export const json = scalar<Fields.JSONField>()('json')
+export const mediaFraming = scalar<Fields.MediaFramingField>()('mediaFraming')
+export const table = scalar<Fields.TableField>()('table')
+
+export type Reference = Omit<Options<RelationshipField>, 'relationTo' | 'hasMany' | 'weak'> & {
+  readonly to: string | readonly [string, ...string[]]
+  readonly many?: boolean
+} & Pick<RelationshipField, 'inverse' | 'assignment' | 'filter'>
+
+type ReferenceDefinition<T extends Reference> = Omit<T, 'to' | 'many'> &
+  (T['to'] extends string ? { readonly type: 'relationship'; readonly relationTo: T['to'] }
+    : { readonly type: 'polymorphicRelationship'; readonly targets: T['to'] }) &
+  (T extends { many: true } ? { readonly hasMany: true } : { readonly hasMany?: boolean })
+
+export function reference<const T extends Reference>(options: Exact<T, Reference>): ReferenceDefinition<T>
+export function reference(options: Reference) {
+  const { to, many, ...rest } = options
+  const targets = typeof to === 'string' ? [to] : to
+  if (['weak', 'strong', 'cascade', 'restrict', 'onDelete', 'relationTo', 'hasMany'].some(key => key in options) || !Array.isArray(targets) || !targets.length || targets.some(target => typeof target !== 'string' || !target.trim()) || new Set(targets).size !== targets.length)
+    throw new OperationError('INVALID_FIELD', 'Specify distinct non-empty reference targets and omit weak.')
+  if (typeof to !== 'string' && (rest.inverse || rest.assignment || rest.filter))
+    throw new OperationError('INVALID_FIELD', 'Inverse, assignment and filter require a single target model.')
+  return {
+    ...rest, ...(many ? { hasMany: true } : {}),
+    ...(typeof to === 'string' ? { type: 'relationship' as const, relationTo: to }
+      : { type: 'polymorphicRelationship' as const, targets: to }),
+  }
+}
+
+type FieldMap = Readonly<Record<string, Declaration>>
+type NamedField<F> = F extends Field ? F : F & Field
+type NamedFields<F extends FieldMap> = readonly {
+  [K in keyof F]: NamedField<Omit<F[K], 'dashboard' | 'name'> & { readonly name: K }>
+}[keyof F][]
+
+function normalizeFields<F extends FieldMap>(fields: F, owner: string): NamedFields<F> {
+  return Object.entries(fields).map(([key, field]) => {
+    if (!/^[a-z][a-zA-Z0-9]*$/.test(key) || !field || typeof field !== 'object' ||
+        ['name', 'admin', 'weak', 'strong', 'cascade', 'restrict', 'onDelete'].some(option => option in field))
+      throw new OperationError('INVALID_FIELD', `Invalid declaration for "${owner}.${key}". Use a camelCase field key and dashboard presentation.`)
+    const { dashboard, ...definition } = field
+    return { ...definition, name: key, ...(dashboard && { admin: dashboard }) }
+  }) as unknown as NamedFields<F>
+}
+
+function composite<K extends 'group' | 'array'>(type: K) {
+  type Shape = Omit<Options<K extends 'array' ? Fields.ArrayField : Fields.GroupField>, 'fields'> & { readonly fields: FieldMap }
+  return <const T extends Shape>(options: Exact<T, Shape>) => {
+    const { fields, ...rest } = options
+    return { ...rest, type, fields: normalizeFields(options.fields as T['fields'], type) }
+  }
+}
+
+export const group = composite('group')
+export const array = composite('array')
+
+type BlockInput = Omit<Fields.Block, 'fields'> & { readonly fields: FieldMap }
+type Blocks = Omit<Options<Fields.BlocksField>, 'blocks'> & { readonly blocks: readonly (BlockInput | string)[] }
+type NormalizedBlock<B> = B extends BlockInput ? Omit<B, 'fields'> & { readonly fields: NamedFields<B['fields']> } : B
+export function blocks<const T extends Blocks>(options: Exact<T, Blocks>): Omit<T, 'blocks'> & {
+  readonly type: 'blocks'
+  readonly blocks: readonly NormalizedBlock<T['blocks'][number]>[]
+}
+export function blocks(options: Blocks) {
+  const { blocks, ...rest } = options
+  return { ...rest, type: 'blocks' as const, blocks: blocks.map(block => typeof block === 'string'
+    ? block : { ...block, fields: normalizeFields(block.fields, block.id) }) }
+}
+
+type MediaOptions = Omit<Options<Fields.AssetUsageField>, 'relationTo'> & { readonly to?: string; readonly many?: boolean }
+type MediaUsage = { readonly type: 'assetUsage'; readonly relationTo: string }
+type MediaDefinition<T> = Omit<T, 'to' | 'many'> & (T extends { many: true }
+  ? { readonly type: 'array'; readonly fields: readonly [MediaUsage & { readonly name: 'asset'; readonly required: true }] }
+  : MediaUsage)
+export function media<const T extends MediaOptions = {}>(options?: Exact<T, MediaOptions>): MediaDefinition<T>
+export function media(options: MediaOptions = {}): MediaDefinition<{}> | MediaDefinition<{ many: true }> {
+  const { to, many, ...rest } = options
+  if (to !== undefined && !to.trim()) throw new OperationError('INVALID_FIELD', 'Specify a non-empty Media target.')
+  const usage = { type: 'assetUsage' as const, relationTo: to ?? '' }
+  return many
+    ? { ...rest, type: 'array' as const, fields: [{ ...usage, name: 'asset', required: true }] }
+    : { ...rest, ...usage }
+}
+
+type Declaration = {
+  readonly type: string
+  readonly dashboard?: Field['admin']
+  readonly name?: never
+  readonly admin?: never
+  readonly weak?: never
+  readonly strong?: never
+  readonly cascade?: never
+  readonly restrict?: never
+  readonly onDelete?: never
+}
+type Placement = string | readonly string[] | NonNullable<ModelAdminConfig['layout']>[number]
+export type ModelDashboardConfig = Omit<ModelAdminConfig, 'layout'> & {
+  readonly layout?: { readonly primary: readonly Placement[]; readonly aside?: readonly (string | readonly string[])[] }
+}
+
+function normalizeDashboard({ layout, ...rest }: ModelDashboardConfig): ModelAdminConfig {
+  if (!layout) return rest
+  if (!Array.isArray(layout.primary) || (layout.aside !== undefined && !Array.isArray(layout.aside)) ||
+      Object.keys(layout).some(key => key !== 'primary' && key !== 'aside'))
+    throw new OperationError('INVALID_MODEL', 'Use dashboard.layout.primary and optional aside arrays.')
+  return { ...rest, layout: [
+    ...layout.primary.map(item => typeof item === 'string' || Array.isArray(item)
+      ? { type: 'row' as const, fields: typeof item === 'string' ? [item] : item } : item),
+    ...(layout.aside ?? []).map(item => ({ type: 'row' as const, aside: true as const, fields: typeof item === 'string' ? [item] : item })),
+  ] }
+}
+
+type ModelOptions = Omit<BaseModel, 'id' | 'fields' | 'admin'> & {
+  readonly name: string
+  readonly single?: boolean
+  readonly upload?: boolean | Fields.UploadOptions
+  readonly dashboard?: ModelDashboardConfig
+  readonly fields: Readonly<Record<string, Declaration>>
+}
+
+export function defineModel<const T extends ModelOptions>(options: Exact<T, ModelOptions>) {
+  const { name, fields, single, dashboard, ...rest } = options
+  if (typeof name !== 'string' || !/^[a-z][a-zA-Z0-9]*$/.test(name))
+    throw new OperationError('INVALID_MODEL', 'Use a camelCase model name.')
+  if (['id', 'admin', 'singleton'].some(key => key in options))
+    throw new OperationError('INVALID_MODEL', 'Use name, dashboard and single in model declarations.')
+  checkKeys<ModelOptions>(options, 'model.' + name, { name: true, single: true, upload: true, dashboard: true, fields: true, migrations: true, idPrefix: true, access: true, search: true, rules: true, localization: true, hierarchy: true, orderable: true, path: true, publishing: true, publicationCompleteness: true, label: true, labels: true, description: true, content: true })
+  return {
+    ...rest, name: options.name as T['name'], id: options.name as T['name'],
+    singleton: (single ?? false) as T extends { single: infer S } ? S : false,
+    ...(dashboard && { admin: normalizeDashboard(dashboard) }),
+    fields: normalizeFields<T['fields']>(fields, name),
+  }
+}
+
+export function defineField<const T extends FieldTypeDefinition>(definition: Exact<T, FieldTypeDefinition>): T {
+  return definition
+}

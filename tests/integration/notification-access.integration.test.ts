@@ -1,11 +1,10 @@
-import { expect, test } from 'bun:test'
-import { defineNotification } from '../../packages/runtime/src/index.js'
-import { createRuntime } from '../../packages/runtime/src/internal-runtime.js'
-import type { NotificationPage, NotificationResource } from '../../packages/runtime/src/index.js'
-import { createAdminAPI } from '../../packages/api/src/admin-api.js'
+import { expect, test } from 'vite-plus/test'
+import { defineNotification } from 'aonida'
+import { createAppServices, actorOperationContext } from 'aonida/internal'
+import type { NotificationPage, NotificationResource } from 'aonida'
+import { createAdminAPI } from '../../packages/aonida/src/api/admin-api.js'
 import type { AdminAuthentication } from '../../packages/modules/auth/authentication.js'
-import { postgres } from '../../packages/runtime/src/postgres/index.js'
-import { migrate } from '../../packages/runtime/src/postgres/migrations.js'
+import { postgres, migrate } from 'aonida/database/postgres'
 import { playgroundMigrations, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('notification routes apply current document, locale, comment and team grants before reading or mutating', async () => {
@@ -13,30 +12,36 @@ test('notification routes apply current document, locale, comment and team grant
     await migrate({ url, folder: playgroundMigrations })
     for (const id of ['inbox-owner', 'inbox-user', 'inbox-peer']) {
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES (${id}, ${id}, ${`${id}@example.test`}, true)`
-      await sql`INSERT INTO cms_users (user_id) VALUES (${id})`
+      await sql`INSERT INTO auth.cms_users (user_id) VALUES (${id})`
     }
-    await sql`INSERT INTO cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
-    const runtime = await createRuntime({
+    await sql`INSERT INTO auth.cms_administrators (user_id, origin) VALUES ('inbox-owner', 'first-administrator')`
+    const requestFailures: unknown[] = []
+    const runtime = await createAppServices({
       models: [{ id: 'categories', publishing: true, localization: 'field', fields: [
         { name: 'identifier', type: 'text', localized: false }, { name: 'name', type: 'text', localized: true },
       ], access: { read: ({ locale }) => locale === 'en' && { identifier: { eq: 'shown' } } } }],
-      modules: [{ id: 'fixture', notifications: [defineNotification({
+      logger: entry => { if (entry.level === 'error') requestFailures.push(entry) },
+      modules: [{ name: 'fixture', notifications: [defineNotification({
         name: 'fixture.notice', category: 'fixture.notice', channels: ['inApp'], messageKey: 'fixture.notice',
         validate: (value): value is Record<string, never> => Boolean(value && typeof value === 'object' && !Object.keys(value).length),
       })] }],
       database: postgres({ url, maxConnections: 2 }),
     })
     const authentication = {
-      principal: async (request: Request) => request.headers.get('x-fixture-user') === 'inbox-owner'
-        ? { status: 'ok', principal: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', superAdmin: true, permissions: [] }, setCookies: [] }
+      actor: async (request: Request) => request.headers.get('x-fixture-user') === 'inbox-owner'
+        ? { status: 'ok', actor: { type: 'user', id: 'user:inbox-owner', name: 'Owner', email: 'inbox-owner@example.test', superAdmin: true, permissions: [] }, setCookies: [] }
         : { status: 'forbidden' },
       sessionIdentity: async (request: Request) => {
         const id = request.headers.get('x-fixture-user') ?? 'inbox-user'
         return { status: 'ok', user: { id, name: id, email: `${id}@example.test` }, setCookies: [] }
       },
     } as AdminAuthentication
-    const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true, comments: (_request, principal) => ({
-      actor: { id: principal.id, name: principal.name }, allows: () => true,
+    const app = createAdminAPI(runtime, { authentication, allowLocalMutations: true,
+      runRequest: (actor, source, work) => actor
+        ? runtime.execution.run({ actor, context: actorOperationContext(actor, source) }, () => work(actor))
+        : Promise.reject(new Error('Fixture request has no authenticated actor.')),
+      comments: (_request, actor) => ({
+      actor: { id: actor.id, name: actor.name }, allows: () => true,
       mentionable: async () => (await runtime.accessManagement.lookupActiveUsers()).map(user => ({ id: `user:${user.id}`, name: user.name })),
     }) })
     const request = (path = '', body?: object, user = 'inbox-user') => app.request(`http://localhost/api/admin/notifications${path}`, {
@@ -80,7 +85,7 @@ test('notification routes apply current document, locale, comment and team grant
       await send('locale', { ...doc, locale: 'pl' })
       await send('missing-comment', { ...comment, commentId: crypto.randomUUID() })
       await send('unlinked')
-      await sql`UPDATE cms_notifications SET created_at = CASE WHEN resource IS NULL
+      await sql`UPDATE aonida_notifications.cms_notifications SET created_at = CASE WHEN resource IS NULL
         THEN '2026-12-09 19:00:00.000500+00'::timestamptz ELSE '2026-12-09 19:00:00.000400+00'::timestamptz END`
       const one = await page('?limit=1&category=fixture.notice')
       expect(one).toMatchObject({ unreadCount: 3, items: [{ resource: null }] })
@@ -92,7 +97,7 @@ test('notification routes apply current document, locale, comment and team grant
       const accessible = current.items.find(item => item.resource?.kind === 'document.comment')!
       expect((await request(`/${accessible.id}`)).status).toBe(200)
       expect((await request(`/${accessible.id}`, undefined, 'inbox-peer')).status).toBe(404)
-      const unavailable = await sql`SELECT id FROM cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
+      const unavailable = await sql`SELECT id FROM aonida_notifications.cms_notifications WHERE recipient_id = 'inbox-user' AND idempotency_key = 'hidden'`
       expect(await (await request('/read-state', { action: 'read', ids: [unavailable[0]!.id] })).json()).toEqual({ changed: 0 })
 
       const reduced = await runtime.accessManagement.updateRole({ id: role.id, name: role.name, expectedVersion: role.version,
@@ -122,8 +127,16 @@ test('notification routes apply current document, locale, comment and team grant
       expect(mention).toMatchObject({ unreadCount: 1, items: [{ resource: { threadId: posted.threadId, commentId: posted.commentId, kind: 'document.comment', locale: 'en' } }] })
       const discussion = await app.request(`${commentUrl}&view=thread&thread=${posted.threadId}`, { headers: { host: 'localhost' } })
       expect(discussion.status).toBe(200)
+      const deleteRequest = (user: string) => app.request(commentUrl, {
+        method: 'POST', headers: { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json', 'x-fixture-user': user },
+        body: JSON.stringify({ action: 'delete', threadId: posted.threadId, commentId: posted.commentId, version: 1 }),
+      })
+      expect((await deleteRequest('inbox-user')).status).toBe(403)
+      const deletedComment = await deleteRequest('inbox-owner')
+      expect([deletedComment.status, await deletedComment.text(), requestFailures]).toEqual([200, '{"ok":true}', []])
+      expect((await app.request(`${commentUrl}&view=thread&thread=${posted.threadId}`, { headers: { host: 'localhost' } })).status).toBe(404)
 
-      await sql`UPDATE cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
+      await sql`UPDATE auth.cms_users SET status = 'inactive' WHERE user_id = 'inbox-user'`
       expect((await request()).status).toBe(403)
     } finally { await runtime.close() }
   })

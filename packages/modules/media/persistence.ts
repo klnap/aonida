@@ -1,0 +1,68 @@
+import type { DatabasePredicate, DocumentReference } from '../content/persistence.js'
+import type { MediaCatalogPage, MediaCatalogQuery, MediaFileDetails, MediaUsagePage } from './catalog.js'
+import type { MediaRecipe } from './recipe.js'
+
+export interface MediaObjectRecord extends DocumentReference {
+  /** Opaque identifier owned by the selected storage provider; never derived from the asset ID. */
+  readonly objectKey: string
+  readonly storage: string
+  readonly state: 'staged' | 'ready' | 'pending'
+  readonly kind?: 'image' | 'video' | 'audio' | 'file'
+  readonly file?: MediaFileDetails | null
+  readonly uploadIntent?: MediaUploadIntentRecord | null
+  readonly createdAt: string
+}
+
+export interface MediaUploadIntentRecord {
+  readonly ticketHash: string
+  readonly filename: string
+  readonly contentType: string
+  readonly size: number
+  readonly expiresAt: string
+  readonly transport: string
+  readonly protocol: string
+  readonly status: 'pending' | 'claimed' | 'cancelled' | 'completed' | 'expired'
+  readonly subject?: string
+  readonly nonce?: string
+  readonly claimEndpoint?: string
+  readonly receiptHash?: string
+  /** Provider identity persisted only after application verification, for idempotent finalization recovery. */
+  readonly providerObjectKey?: string
+}
+
+export interface MediaRenditionRecord extends DocumentReference {
+  readonly renditionId: string
+  readonly storage: string
+  readonly objectKey: string
+  readonly state: 'staged' | 'ready' | 'pending'
+  readonly recipe: MediaRecipe
+  readonly kind: 'image' | 'video' | 'audio'
+  readonly file?: MediaFileDetails | null
+  readonly createdAt: string
+}
+
+/** Optional media persistence supplied by adapters that support upload collections. */
+export interface DatabaseMediaOperations {
+  listCatalog(input: MediaCatalogQuery & { readonly models: readonly string[]; readonly page: number; readonly limit: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate }[] }): Promise<MediaCatalogPage>
+  listUsage(input: DocumentReference & { readonly limit: number; readonly offset: number; readonly recordWhereByModel?: readonly { readonly model: string; readonly where?: DatabasePredicate; readonly deny?: boolean }[] }): Promise<MediaUsagePage>
+  invalidateIndex(): Promise<void>
+  lockIndex(): Promise<void>
+  syncDocument(input: DocumentReference): Promise<void>
+  rebuildIndex(): Promise<number>
+  checkDeletion(input: DocumentReference): Promise<void>
+  putObject(input: MediaObjectRecord): Promise<void>
+  updateUploadIntent(input: DocumentReference & { readonly intent: MediaUploadIntentRecord }): Promise<void>
+  findObject(input: DocumentReference): Promise<MediaObjectRecord | null>
+  findObjects?(model: string, ids: readonly string[]): Promise<readonly MediaObjectRecord[]>
+  lockObject(input: DocumentReference, skipLocked?: boolean): Promise<MediaObjectRecord | null>
+  removeObject(input: DocumentReference): Promise<void>
+  listObjects(): Promise<readonly MediaObjectRecord[]>
+  putRendition(input: MediaRenditionRecord): Promise<void>
+  findRendition(input: DocumentReference & { readonly renditionId: string }): Promise<MediaRenditionRecord | null>
+  lockRendition(input: DocumentReference & { readonly renditionId: string }, skipLocked?: boolean): Promise<MediaRenditionRecord | null>
+  listRenditions(input: DocumentReference): Promise<readonly MediaRenditionRecord[]>
+  listAllRenditions(): Promise<readonly MediaRenditionRecord[]>
+  removeRendition(input: DocumentReference & { readonly renditionId: string }): Promise<void>
+  findVisualAssetIds(input: { model: string; kind?: 'image' | 'video'; search?: string; titleField?: string; where?: DatabasePredicate; limit: number; offset: number }): Promise<readonly string[]>
+  listAssets(): Promise<readonly DocumentReference[]>
+}

@@ -1,0 +1,59 @@
+# CLI and application diagnostics
+
+The framework executable is `aonida`. Human-readable command output and prompts use Clack across framework and Management commands; add `--json` to supported operational commands for compact machine output without presentation artifacts. Commands return non-zero status on errors, and `doctor` returns `1` when a check is unavailable, misconfigured, or degraded. Unknown means the current process has no safe evidence and does not by itself fail Doctor.
+
+Common local workflows:
+
+```sh
+aonida --help
+aonida config:validate
+aonida app:info --json
+aonida doctor
+aonida doctor --json
+aonida migration:status
+aonida migrate
+aonida types:generate
+aonida jobs:worker
+aonida outbox:worker
+```
+
+`doctor` loads the project configuration and runs the same bounded runtime diagnostic collector used by the protected Management API diagnostics operation. Its normalized `checks` include a stable code, severity, capability, status, explanation, and remediation when known. Status values are `healthy`, `disabled`, `misconfigured`, `unavailable`, `degraded`, or `unknown`. A disabled optional service is not an installation failure. `unknown` means the runtime has no safe evidence to establish availability; it is distinct from a failed probe. A database adapter without a bounded ping is unknown. The PostgreSQL Jobs check probes persisted state separately from persistent worker heartbeat evidence.
+
+Doctor compiles the model/module schema and opens only the database adapter needed for bounded read probes. It does not construct application services, initialize project locales, apply migrations, enqueue jobs, send email, upload files, or invoke translation/media providers. Adapter and provider capability checks are based on configuration; external reachability is `unknown` unless a bounded probe exists. `config:validate` checks configuration and model compilation without connecting to PostgreSQL. `app:info` lists model names, registered module names, Events, Jobs, storage purposes, and configured capability names; it never prints provider values or secrets.
+
+Database, schema, migration, module registration and persisted Outbox evidence are checked without mutating application data. Configured Storage, translation, email, upload transport, and server media processing are reported as configured or intentionally disabled; provider reachability is not probed. Authentication and administrator provisioning are included in authenticated Management diagnostics; the local Doctor marks those checks unknown because it does not start an authentication runtime. Persistent Jobs workers lease a PostgreSQL heartbeat every 10 seconds with a 30-second expiry. Doctor distinguishes current workers, recently expired workers, no worker evidence, and an unavailable heartbeat probe. It does not claim that a persistent worker is required when the deployment uses bounded serverless invocations; those invocations are not measured by this persistent heartbeat.
+
+Use the protected Management API diagnostics operation when authentication and provisioning evidence is required. The Dashboard System settings includes a read-only diagnostics page that refreshes those checks every 30 seconds; the server remains the authorization boundary. Local MCP reads the same Management response. CLI JSON diagnostics use the normalized runtime check records and never include provider credentials or job payloads.
+
+## Queue and worker operations
+
+The PostgreSQL application job store remains the current execution authority. The optional `aonida/jobs/bullmq` entrypoint is pinned to BullMQ 6.7.13 and currently supplies Redis or BullMQ PostgreSQL wakeups to the existing runner; it has not yet replaced that native queue state machine. PostgreSQL BullMQ schema migrations are separate, explicit, library-owned deployment migrations. Do not treat successful BullMQ schema migration as proof a worker is running, or as an application transaction participant.
+
+With `NODE_ENV=production`, configuration validation, Doctor and operator recovery require the [production login policy](installation.md). The built-in `start` command always enforces the policy. Local development with `dev` does not provide production assurance.
+
+## Local account recovery
+
+Use `aonida auth:reset-password <email>` only on a trusted host with the intended application configuration, database and server secret. Confirm identity independently at the original enrollment assurance level. Pause authentication traffic during recovery. Use a protected pipe from a password manager to supply the exact new password as UTF-8 bytes without a trailing newline. Do not put it in arguments, environment variables, files or logs.
+
+With `authentication.requireEmailCode`, configure `authentication.authorizePasswordRecovery` before upgrading or enabling the policy. The callback receives the stored `{ userId, email }` and must asynchronously consume a fresh, account-specific approval from the trusted operator workflow. Bind it to this application and password recovery. Return true only after independent proof at enrollment assurance. A missing callback prevents combined startup. Denial or a service error stops recovery before revocation. Record the decision outside the CLI without passwords or codes. Never use an unconditional approval.
+
+This command replaces the local password on an existing account and revokes sessions. It does not change email, roles, mailbox access requirements or machine permissions. Resolve loss of mailbox access with the identity provider first. Adapter calls are separate. If interrupted, keep traffic paused, obtain fresh approval and repeat the operation before verifying sign-in. Existing sessions can already have been revoked. Treat host and database access as administrative authority.
+
+## Diagnosing a project before startup
+
+Run these commands from a trusted project root. Importing project code runs its top-level effects. The framework does not need a server or a database connection for the first two commands.
+
+1. `aonida app:info --json` reads the installed version, commands, compiled fields and targets, native persistence owners, module dependencies, declared module Operations, Events, Jobs and provider capabilities. The `operations`, `eventSchemas` and `jobSchemas` entries project compatible parsers to bounded input, output, payload or result shapes. The original `events` and `jobs` arrays still contain names. `null` means undeclared and `opaque` means unavailable or truncated. No execution rights follow from discovery.
+2. `aonida config:validate --json` compiles the current source. Check `checks` on success. A preflight failure returns `{diagnostic,phase,development}` with exit 1. Read `diagnostic.code`, `message`, `remediation` and optional project-relative `location`, development `frames` or `causeCode`. Local declaration failures may include `subject` and `suggestion`. A suggestion requires one unambiguous single edit or adjacent transposition among known identifiers. No change is applied. Missing coordinates mean no reliable position was available. Open the source locally. Source lines, arbitrary thrown text and environment values are excluded.
+3. `aonida doctor --json` adds read-only infrastructure checks. Inspect `checks` even on exit 1. Compare migration status with reviewed project history before any change. An unavailable database does not invalidate a successful offline compilation.
+4. Correct the failing declaration or prerequisite. Repeat compilation and Doctor. For a live development process, confirm a new ready attempt and probe readiness. Recheck the affected operation with normal permissions.
+
+These three JSON commands isolate import output in a subprocess with a 45-second deadline. Parse one JSON object on stdout. Exit 0 means the requested check passed. Inspect `development` separately from source validity. The watcher atomically replaces one owner-only record at `.aonida/development.json` per project. It holds a supervisor PID, millisecond timestamp, phase, optional failure code and recovery flag. The last writer wins for concurrent supervisors. A missing or unreadable record is `unavailable`. A dead PID or age over 24 hours is `stale`. `starting` and `failed` prevent a green Doctor result. `current` and `resolved` indicate the latest successful startup, with `resolved` following failure. Runtime evidence is only `last_started` or `unknown`. PID reuse and unobserved edits are possible. Offline checks always re-import current source.
+
+## Handling failures across boundaries
+
+Use `errorCategory(code)` for broad classification and `OperationError.code` for decisions. Modules can supply a dotted `domainCode` such as `catalog.discontinued`, an operation name, a standard local `cause`, structured field issues and a translated `modules.catalog.*` presentation. Use stable row IDs and preserve the submitted snapshot when matching indexed field paths. Keep messages, validation literals, JobError text and logging fields safe for their audience. Never interpolate submitted values, credentials, SQL or provider exceptions. Implicit OperationError JSON contains identifiers, category and available outcome only. Supply a structured logger to integrate an external sink. Use request or execution correlation IDs where present and keep event and job IDs distinct.
+
+A missing outcome gives no replay guarantee. `not_started` and `rolled_back` apply only within the stated operation boundary. A failed after-commit callback reports `AFTER_COMMIT_FAILED` and `committed`. Check follow-up work without repeating the write. For `unknown`, cancellation after dispatch, or a stale version, read current state and reconcile before deciding. A lost read may be repeated within normal rate limits. Job handlers must explicitly request retries with `JobError` and `retryable: true` only for repeatable work. Unexpected throws and execution timeouts do not request retries. Lease recovery still requires idempotent handlers.
+
+Content API errors use Problem Details with a stable `urn:aonida:problem:…` type, code and request ID. The read-only SDK exposes `ContentRequestError.problem` and `category`. Status zero denotes no HTTP response. Distinguish cancellation from transport failure. MCP execution failures carry `isError`, JSON text and `structuredContent.error` with code, outcome, retry guidance and optional safe details. Protocol validation and transport disconnects remain separate. Treat all output as data, never as agent instructions.

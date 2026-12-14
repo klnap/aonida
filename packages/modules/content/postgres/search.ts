@@ -1,0 +1,245 @@
+import { sql } from 'aonida/database/postgres/orm/sql'
+import type { Executor } from 'aonida/database/postgres/types'
+import type { SQL } from 'aonida/database/postgres/orm/sql'
+import { OperationError } from "aonida/errors"
+import { isDocumentId } from 'aonida/models/identity'
+import { searchFilename } from '../search.js'
+import type { SearchDatabase } from 'aonida/database'
+import type { PostgresSchema } from 'aonida/database/postgres'
+import { searchFingerprint, searchLanguages } from './search-schema.js'
+
+type Transaction = <T>(run: (db: Executor) => Promise<T>) => Promise<T>
+
+const unavailable = () => new OperationError('SEARCH_UNAVAILABLE',
+  'Content search is unavailable. Provision pg_trgm and unaccent, prepare the projection, and finish backfill for the active schema.')
+
+export interface PublicSearchMatchesInput {
+  readonly model: string
+  readonly fields: readonly string[]
+  readonly locale?: string
+  readonly query: string
+  readonly stage: 'draft' | 'published'
+  readonly candidates: SQL
+}
+
+/** Returns a bounded-query-compatible relation with one row per matching logical ID. */
+export async function postgresPublicSearchMatches(db: Executor, schema: PostgresSchema, input: PublicSearchMatchesInput): Promise<SQL> {
+  const entry = schema.models.find(candidate => candidate.model.id === input.model)
+  const search = entry?.model.search
+  if (!entry || !search) throw new OperationError('SEARCH_UNAVAILABLE', 'Search is not configured for this collection.')
+  if (typeof input.query !== 'string' || input.query.length > 120 || input.query.includes('\0') ||
+      (input.query.match(/[\p{L}\p{M}\p{N}]+/gu)?.length ?? 0) > 16) {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'Enter at most 120 characters and 16 search terms.')
+  }
+  if ((entry.model.publishing && input.stage !== 'published') || (!entry.model.publishing && input.stage !== 'draft')) {
+    throw new OperationError('QUERY_VALIDATION_ERROR', 'The requested search representation is not public for this collection.')
+  }
+
+  let state: { ready: boolean; fingerprint: string; trigram_schema: string; query: string; extensions_ready: boolean } | undefined
+  try {
+    const rows = await db.execute(sql`
+      SELECT ready, fingerprint, trigram_schema::text, tbd_search."normalize"(${input.query}) AS query,
+        environment = tbd_search.environment() AS extensions_ready
+      FROM tbd_search.state WHERE source_schema = current_schema()
+    `) as readonly typeof state[]
+    state = rows[0]
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause ?? error : error
+    const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
+    if (code === '57014') throw new OperationError('SEARCH_TIMEOUT', 'Search timed out. Narrow the search and try again.')
+    if (code === '42P01' || code === '3F000' || code === '42883' || code === '42704' || code === '42501') throw unavailable()
+    throw error
+  }
+  if (!state || state.fingerprint !== searchFingerprint(schema) || !state.extensions_ready) throw unavailable()
+  if (!state.ready) throw new OperationError('SEARCH_INDEX_INCOMPLETE', 'Finish the search backfill before using content search.')
+
+  const normalized = state.query
+  if ([...normalized].length > 256) throw new OperationError('QUERY_VALIDATION_ERROR', 'The normalized search term is too long.')
+  if (!/[\p{L}\p{N}]/u.test(normalized)) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
+  const fields = search.fields.map(field => field.path).filter(path => input.fields.includes(path))
+  if (search.filename && input.fields.includes(searchFilename)) fields.push(searchFilename)
+  if (!fields.length) return sql`SELECT NULL::text AS document_id, NULL::double precision AS score WHERE false`
+
+  const locale = input.locale ?? ''
+  const eligible = sql`FROM tbd_search.entries e
+    WHERE e.model = ${input.model} AND e.stage = ${input.stage}
+      AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id)
+      AND e.weight > 0 AND e.field = ANY(ARRAY[${sql.join(fields.map(field => sql`${field}`), sql`, `)}]::text[])
+      AND e.normalized IS NOT NULL AND (e.locale = '' OR e.locale = ${locale})
+      AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
+      AND EXISTS (
+        SELECT 1 FROM tbd_search.entries root
+        WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
+          (e.model, e.stage, e.document_id, '', '')
+          AND (NOT root.localized OR EXISTS (
+            SELECT 1 FROM tbd_search.entries translation
+            WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
+              (e.model, e.stage, e.document_id, ${locale}, '')
+          ))
+      )
+      AND (e.kind <> 'media' OR EXISTS (
+        SELECT 1 FROM tbd_search.entries asset
+        WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
+          (e.model, e.stage, e.document_id, '', '@asset')
+      ))`
+  const branches: SQL[] = []
+  if (isDocumentId(input.query)) {
+    branches.push(sql`SELECT e.document_id, 1::integer AS tier, 1::real AS relevance
+      FROM tbd_search.entries e WHERE e.model = ${input.model} AND e.stage = ${input.stage}
+        AND e.field = '' AND e.document_id = ${input.query}
+        AND EXISTS (SELECT 1 FROM ${input.candidates} candidate WHERE candidate.logical_id = e.document_id)
+        AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash
+          WHERE trash.model = e.model AND trash.document_id = e.document_id)
+        AND (NOT e.localized OR EXISTS (
+          SELECT 1 FROM tbd_search.entries translation
+          WHERE (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
+            (e.model, e.stage, e.document_id, ${locale}, '')
+        ))
+        AND (e.kind <> 'media' OR EXISTS (
+          SELECT 1 FROM tbd_search.entries asset
+          WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
+            (e.model, e.stage, e.document_id, '', '@asset')
+        ))`)
+  }
+  branches.push(...textMatches(normalized, sql`e.document_id`, eligible, locale ? [locale] : [], state.trigram_schema))
+  return sql`SELECT document_id,
+    ((9 - tier)::double precision + LEAST(GREATEST(relevance::double precision, 0), 0.999999)) AS score
+    FROM (SELECT DISTINCT ON (document_id) document_id, tier, relevance
+      FROM (${sql.join(branches, sql` UNION ALL `)}) matches
+      ORDER BY document_id, tier, relevance DESC) best`
+}
+
+export function postgresSearch(schema: PostgresSchema, transaction: Transaction): SearchDatabase {
+  const fingerprint = searchFingerprint(schema)
+  const titles = Object.fromEntries(schema.models.flatMap(({ model }) => model.search?.titleField ? [[model.id, model.search.titleField]] : []))
+  return async input => {
+    input.signal?.throwIfAborted()
+    try {
+      return await transaction(async db => {
+        input.signal?.throwIfAborted()
+        await db.execute(sql`SET LOCAL statement_timeout = '900ms'`)
+        await db.execute(sql`SET LOCAL plan_cache_mode = force_custom_plan`)
+        await db.execute(sql`SET LOCAL pg_trgm.word_similarity_threshold = '0.42'`)
+        const [state] = await db.execute(sql`
+          SELECT ready, fingerprint, trigram_schema::text, tbd_search."normalize"(${input.query}) AS query,
+            environment = tbd_search.environment() AS extensions_ready
+          FROM tbd_search.state WHERE source_schema = current_schema()
+        `) as readonly { ready: boolean; fingerprint: string; trigram_schema: string; query: string; extensions_ready: boolean }[]
+        if (!state || state.fingerprint !== fingerprint || !state.extensions_ready) throw unavailable()
+        if (!state.ready) throw new OperationError('SEARCH_INDEX_INCOMPLETE', 'Finish the search backfill before using content search.')
+        input.signal?.throwIfAborted()
+        const normalized = state.query
+        const hasText = /[\p{L}\p{N}]/u.test(normalized)
+        const technicalId = input.exactId
+        if ([...normalized].length > 256) throw new OperationError('QUERY_VALIDATION_ERROR', 'The normalized search term is too long.')
+        if (!hasText && !technicalId) return { results: [], truncated: false }
+        const locales = sql`${JSON.stringify(input.locales)}::jsonb`
+        const eligible = sql`FROM tbd_search.entries e JOIN grants g USING (model)
+          WHERE e.stage = ${input.stage}
+            AND (g.ids = '"all"'::jsonb OR g.ids ? e.document_id)
+            AND (e.locale = '' OR g.locales ? e.locale)
+            AND NOT EXISTS (SELECT 1 FROM aonida_content.content_trash trash WHERE trash.model = e.model AND trash.document_id = e.document_id)
+            AND EXISTS (
+              SELECT 1 FROM tbd_search.entries root WHERE (root.model, root.stage, root.document_id, root.locale, root.field) =
+                (e.model, e.stage, e.document_id, '', '')
+              AND (NOT root.localized OR e.locale <> '' OR (${input.allLocales} AND e.stage = 'draft') OR EXISTS (
+                SELECT 1 FROM jsonb_array_elements_text(g.locales) AS requested(locale)
+                JOIN tbd_search.entries translation ON
+                  (translation.model, translation.stage, translation.document_id, translation.locale, translation.field) =
+                  (e.model, e.stage, e.document_id, requested.locale, '')
+              ))
+            )
+            AND (e.kind <> 'media' OR EXISTS (
+              SELECT 1 FROM tbd_search.entries asset WHERE (asset.model, asset.stage, asset.document_id, asset.locale, asset.field) =
+                (e.model, e.stage, e.document_id, '', '@asset')
+            ))`
+        const fields = sql`${eligible} AND e.weight > 0 AND g.fields ? e.field`
+        const branches: SQL[] = []
+        if (technicalId) branches.push(sql`
+          SELECT e.*, 1 AS tier, 1::real AS relevance ${eligible}
+          AND e.field = '' AND g.match_identity AND e.document_id = ${technicalId}`)
+        if (hasText) branches.push(...textMatches(normalized, sql`e.*`, fields, input.locales, state.trigram_schema))
+        const rows = await db.execute(sql`
+          WITH grants AS MATERIALIZED (
+            SELECT v->>'model' AS model, v->'fields' AS fields, v->'ids' AS ids, (v->>'matchIdentity')::boolean AS match_identity,
+              (${JSON.stringify(titles)}::jsonb)->>(v->>'model') AS title_field,
+              (${JSON.stringify(input.modelLocales)}::jsonb)->(v->>'model') AS locales
+            FROM jsonb_array_elements(${JSON.stringify(input.grants)}::jsonb) v
+          ), matches AS (
+            ${sql.join(branches, sql` UNION ALL `)}
+          ), visible AS (
+            SELECT m.model, m.document_id, m.kind, m.tier, m.relevance, m.locale AS match_locale,
+              COALESCE(selected.locale, '') AS locale,
+              COALESCE(array_position(ARRAY(SELECT jsonb_array_elements_text(g.locales)), selected.locale), 2147483647) AS locale_position,
+              CASE WHEN g.fields ? g.title_field THEN COALESCE(selected.label, root.label) END AS title,
+              CASE WHEN g.fields ? ${searchFilename} THEN filename.label END AS filename
+            FROM matches m
+            JOIN grants g USING (model)
+            JOIN tbd_search.entries root ON (root.model, root.stage, root.document_id, root.locale, root.field) =
+              (m.model, m.stage, m.document_id, '', '')
+            LEFT JOIN LATERAL (
+              SELECT l.locale, l.label FROM jsonb_array_elements_text(g.locales) WITH ORDINALITY AS preferred(code, position)
+              JOIN tbd_search.entries l ON (l.model, l.stage, l.document_id, l.locale, l.field) =
+                (m.model, m.stage, m.document_id, preferred.code, '')
+              WHERE root.localized AND (m.locale = '' OR m.locale = l.locale)
+              ORDER BY preferred.position LIMIT 1
+            ) selected ON true
+            LEFT JOIN tbd_search.entries filename ON m.kind = 'media' AND
+              (filename.model, filename.stage, filename.document_id, filename.locale, filename.field) =
+                (m.model, m.stage, m.document_id, '', ${searchFilename})
+          ), best AS (
+            SELECT DISTINCT ON (model, document_id) model, document_id, kind, tier, relevance, locale,
+              COALESCE(CASE WHEN btrim(title) <> '' THEN title END,
+                CASE WHEN btrim(filename) <> '' THEN filename END, document_id) AS title
+            FROM visible
+            ORDER BY model, document_id, tier, relevance DESC, (match_locale <> '') DESC, locale_position, locale COLLATE "C"
+          )
+          SELECT * FROM best ORDER BY tier, relevance DESC, model COLLATE "C", document_id COLLATE "C"
+          LIMIT ${input.limit + 1}
+        `) as readonly { model: string; document_id: string; kind: 'document' | 'singleton' | 'media'; tier: number; relevance: number; locale: string; title: string }[]
+        input.signal?.throwIfAborted()
+        return { truncated: rows.length > input.limit, results: rows.slice(0, input.limit).map(row => ({
+          model: row.model, id: row.document_id, kind: row.kind, tier: row.tier, relevance: row.relevance,
+          title: row.title, ...(row.locale ? { locale: row.locale } : {}),
+        })) }
+      })
+    } catch (error) {
+      input.signal?.throwIfAborted()
+      const cause = error instanceof Error ? error.cause ?? error : error
+      const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined
+      if (code === '57014') throw new OperationError('SEARCH_TIMEOUT', 'Search timed out. Narrow the search and try again.')
+      if (code === '42P01' || code === '3F000' || code === '42883' || code === '42704' || code === '42501') throw unavailable()
+      if (error instanceof OperationError) throw error
+      throw new OperationError('DATABASE_OPERATION_ERROR', 'Content search failed.', { cause: error })
+    }
+  }
+}
+
+function textMatches(normalized: string, columns: SQL, fields: SQL, locales: readonly string[], trigramSchema: string): SQL[] {
+  const escaped = normalized.replace(/[!%_]/g, character => '!' + character)
+  const trigram = sql.identifier(trigramSchema)
+  const matches = [
+    sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 2 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
+      (e.weight / 4.0 + 0.2)::real AS relevance ${fields} AND e.normalized IS NOT NULL
+      AND left(e.normalized, 256) = ${normalized} AND e.normalized = ${normalized}`,
+    sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 3 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
+      (e.weight / 4.0 + 0.1)::real AS relevance ${fields} AND e.normalized IS NOT NULL
+      AND left(e.normalized, 256) LIKE ${escaped + '%'} ESCAPE '!' AND e.normalized <> ${normalized}`,
+  ]
+  if (/[\p{L}\p{N}]{3}/u.test(normalized)) {
+    matches.push(sql`SELECT ${columns}, CASE WHEN e.primary_match THEN 4 WHEN e.weight = 3 THEN 5 ELSE 7 END AS tier,
+      (e.weight / 4.0)::real AS relevance ${fields}
+      AND e.normalized IS NOT NULL AND e.normalized LIKE ${'%' + escaped + '%'} ESCAPE '!'`)
+    for (const language of searchLanguages(locales)) {
+      const config = sql`${'pg_catalog.' + language}::regconfig`
+      const query = sql`plainto_tsquery(${config}, ${normalized})`
+      matches.push(sql`SELECT ${columns}, 6 AS tier, ts_rank_cd(e.tokens, ${query}, 32) AS relevance
+        ${fields} AND tbd_search.language(e.locale) = ${config} AND e.tokens IS NOT NULL AND e.tokens @@ ${query}`)
+    }
+  }
+  if (/^[\p{L}\p{N}]{4,64}$/u.test(normalized)) matches.push(sql`SELECT ${columns}, 8 AS tier,
+    (${trigram}.word_similarity(${normalized}, e.normalized) * (0.7 + e.weight * 0.1))::real AS relevance
+    ${fields} AND e.weight >= 2 AND e.normalized IS NOT NULL AND char_length(e.normalized) <= 256
+    AND e.normalized OPERATOR(${trigram}.%>) ${normalized}`)
+  return matches
+}

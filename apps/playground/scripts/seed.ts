@@ -1,16 +1,16 @@
-import { createRuntime } from '@aonida/runtime/internal'
+import { createAppServices } from 'aonida/internal'
 import { createHash } from 'node:crypto'
 import { SQL } from 'bun'
 
-import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, Runtime } from '@aonida/runtime'
-import { postgres } from '@aonida/runtime/postgres'
+import type { CommentEntry, JsonValue, LocalDocument, LocalTransactionAPI, AppServices } from 'aonida/internal'
+import { postgres } from 'aonida/database/postgres'
 import { config } from '../config.js'
 import { seedMedia } from './seed-media.js'
 import { seedHierarchy } from './seed-hierarchy.js'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 
 async function main(databaseUrl: string) {
-  const runtime = await createRuntime({ ...config, database: postgres({ url: databaseUrl, maxConnections: 2 }) })
+  const runtime = await createAppServices({ ...config, database: postgres({ url: databaseUrl, maxConnections: 2 }) })
   try {
     if (process.argv.includes('--hierarchy')) {
       await seedHierarchy(runtime)
@@ -41,7 +41,7 @@ async function main(databaseUrl: string) {
   }
 }
 
-async function prepareLocales(runtime: Runtime) {
+async function prepareLocales(runtime: AppServices) {
   const project = await runtime.project.get()
   if (!project.initialized) throw new Error('Initialize the local Playground project before running the editorial seed.')
   for (const locale of [{ code: 'pl', label: 'Polski', flag: 'PL' }, { code: 'en', label: 'English', flag: 'GB' }, { code: 'fr', label: 'Français', flag: 'FR' }]) {
@@ -91,20 +91,20 @@ async function seedFrenchArticles(api: LocalTransactionAPI, articles: readonly S
 }
 
 // Presets are private. Seed only the explicitly selected demonstration account.
-async function seedSavedQueries(runtime: Runtime, actor: string) {
+async function seedSavedQueries(runtime: AppServices, actor: string) {
   const store = runtime.database?.queryPresets
   if (!store) throw new Error('The Playground database does not support saved queries.')
   const examples = [
-    { collection: 'articles', name: 'Editorial demo · Article titles', select: { id: true, title: true } },
-    { collection: 'categories', name: 'Editorial demo · Topic catalogue', select: { id: true, name: true } },
+    { model: 'articles', name: 'Editorial demo · Article titles', select: { id: true, title: true } },
+    { model: 'categories', name: 'Editorial demo · Topic catalogue', select: { id: true, name: true } },
   ]
   await store.update(actor, library => {
     const presets = [...library.presets]
-    for (const { collection, name, select } of examples) {
-      const id = stableUuid(`editorial-demo-query:${collection}`)
+    for (const { model, name, select } of examples) {
+      const id = stableUuid(`editorial-demo-query:${model}`)
       if (presets.some(item => item.id === id || item.name === name)) continue
       const now = new Date().toISOString()
-      presets.push({ id, name, source: JSON.stringify({ collection, select }, null, 2),
+      presets.push({ id, name, source: JSON.stringify({ model, select }, null, 2),
         variables: '{}', groupId: null, isFavorite: false, version: 1, createdAt: now, updatedAt: now })
     }
     return { ...library, presets }
@@ -273,7 +273,7 @@ async function seedCategoryStates(api: LocalTransactionAPI, categories: readonly
   }
 }
 
-async function seedComments(runtime: Runtime, articles: readonly SeedArticle[]) {
+async function seedComments(runtime: AppServices, articles: readonly SeedArticle[]) {
   if (!runtime.database?.documents.comments) throw new Error('The active demo database does not provide the comment storage required by the editorial seed.')
   const author = { id: 'playground-editorial-team', name: 'Playground editorial team' }
   const reviewer = { id: 'playground-reviewer', name: 'Marta Zielińska' }

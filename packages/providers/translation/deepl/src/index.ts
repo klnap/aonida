@@ -1,4 +1,4 @@
-import type { TranslationProvider, TranslationRequest, TranslationResult } from '@aonida/runtime'
+import type { TranslationProvider, TranslationRequest, TranslationResult } from 'aonida/internal'
 
 export interface DeepLTranslationOptions {
   /** Read from server-only environment/configuration. It is never returned by status or diagnostic APIs. */

@@ -13,7 +13,7 @@ module.exports = {
       comment: 'Everything reachable from the browser entries must avoid Node built-ins.',
       severity: 'error',
       scope: 'module',
-      from: { path: '^packages/runtime/src/(browser\\.ts|dashboard-contract/index\\.ts)$' },
+      from: { path: '^packages/(?:aonida/src/(?:(?:browser|ui|icons)\\.ts|contracts/dashboard/index\\.ts|dashboard/index\\.ts)|modules/[^/]+/dashboard/index\\.tsx)$' },
       to: { path: '^(node:|fs$|path$|crypto$|stream$|os$|child_process$|http$|net$|zlib$|worker_threads$)', reachable: true },
     },
   ],

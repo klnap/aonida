@@ -8,9 +8,14 @@ This documentation ships with the installed `aonida` version at `node_modules/ao
 - [Models, modules, and providers](models-modules-providers.md)
 - [Application execution and Context](application.md)
 - [Authorization and publication](authorization-publication.md)
+- [Offline password screening](password-screening.md)
 - [Migrations and PostgreSQL](migrations.md)
 - [Dashboard extensions](dashboard.md)
+- [Dashboard design system](dashboard-design.md)
+- [Developer and agent interfaces](agent-experience.md)
 - [SDK, CLI, and MCP](interfaces.md)
+- [CLI and application diagnostics](cli-and-diagnostics.md)
 - [Project Configuration](project-configuration.md)
+- [Application testing](testing.md)
 
 These installed guides intentionally cover supported public behavior only.

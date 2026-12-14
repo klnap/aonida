@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'bun:test'
-import { PermissionRegistry } from '@aonida/runtime'
+import { describe, expect, it } from 'vite-plus/test'
+import { PermissionRegistry } from '../auth/permissions.js'
 import { redirectsModule } from './module.js'
 
 describe('optional permission registration', () => {

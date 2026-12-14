@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { IconDownload as ArrowDownTray, IconBook2 as BookOpen, IconSettings as CogSixTooth, IconFileText as DocumentText, IconLibraryPhoto as Images, IconNews as Newspaper, IconLibraryPlus as SquaresPlus, IconTag as Tag, IconPackage as Package } from '@tabler/icons-react'
+import { ArrowDownTray, BookOpen, CogSixTooth, DocumentText, Photo as Images, Newspaper, SquaresPlus, Tag, CubeSolid as Package } from 'aonida/icons'
 import type { DashboardConfig, DashboardExtension, DashboardNavigation, DashboardPage } from 'aonida/dashboard'
 import { redirectsDashboardExtension } from 'aonida/dashboard'
 
@@ -26,6 +26,7 @@ const pages = [
 
 const extensions = [redirectsDashboardExtension, {
   id: 'example',
+  module: 'example',
   routes: [{ id: 'reference', label: 'modules.example.navigation.reference', component: ModuleReference }],
 }] satisfies readonly DashboardExtension[]
 
@@ -69,7 +70,7 @@ const custom = layout !== 'automatic'
 const navigation = layout === 'sections' ? sectionSidebar : custom ? singleSidebar : undefined
 const home = env.PUBLIC_DASHBOARD_HOME === 'example' ? ExampleHome : undefined
 
-export default {
+const config: DashboardConfig = {
   uiPlayground: true,
   modelIcons,
   pages,
@@ -77,4 +78,6 @@ export default {
   ...(navigation ? { navigation } : {}),
   ...(home ? { home } : {}),
   richTextFeatureLoader: () => import('@aonida/example-module/rich-text').then(module => [module.CalloutFeature]),
-} satisfies DashboardConfig
+}
+
+export default config

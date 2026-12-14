@@ -1,11 +1,19 @@
 {
   "name": "create-aonida",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "bin": {
     "create-aonida": "./create.js"
   },
-  "files": ["create.js", "dist/starter"],
+  "files": [
+    "LICENSE",
+    "create.js",
+    "dist/starter"
+  ],
+  "dependencies": {
+    "@clack/prompts": "1.9.0"
+  },
   "scripts": {
     "build": "bun stage-starter.js"
   }

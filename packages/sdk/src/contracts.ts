@@ -83,7 +83,7 @@ export interface PublicQuerySchema {
   locales: readonly string[]
   defaultLocale?: string
   cursor: boolean
-  models: readonly { id: string; singleton: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; orderable?: true; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
+  models: readonly { id: string; single: boolean; publishing: boolean; localization: string; search: boolean; searchFields: readonly string[]; orderable?: true; hierarchy?: true; path?: { readonly mode: 'slug' | 'path' }; fields: readonly PublicQueryField[] }[]
 }
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }

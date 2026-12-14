@@ -1,62 +1,68 @@
 {
   "name": "aonida",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "files": [
+    "LICENSE",
     "dist"
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "types": "./dist/packages/aonida/src/index.d.ts",
+      "import": "./dist/packages/aonida/src/index.js"
+    },
+    "./testing": {
+      "types": "./dist/packages/aonida/src/testing/index.d.ts",
+      "import": "./dist/packages/aonida/src/testing/index.js"
     },
     "./database": {
-      "types": "./dist/implementation/runtime/runtime/src/database/index.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/database/index.js"
+      "types": "./dist/packages/aonida/src/database/index.d.ts",
+      "import": "./dist/packages/aonida/src/database/index.js"
     },
     "./notifications": {
-      "types": "./dist/implementation/runtime/modules/native/notifications/index.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/notifications/index.js"
+      "types": "./dist/packages/modules/notifications/index.d.ts",
+      "import": "./dist/packages/modules/notifications/index.js"
     },
     "./dashboard-contract": {
-      "types": "./dist/implementation/runtime/runtime/src/dashboard-contract/index.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/dashboard-contract/index.js"
+      "types": "./dist/packages/aonida/src/contracts/dashboard/index.d.ts",
+      "import": "./dist/packages/aonida/src/contracts/dashboard/index.js"
     },
     "./rich-text": {
-      "types": "./dist/implementation/runtime/modules/native/content/rich-text/index.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/content/rich-text/index.js"
+      "types": "./dist/packages/modules/content/rich-text/index.d.ts",
+      "import": "./dist/packages/modules/content/rich-text/index.js"
     },
     "./rich-text/react": {
-      "types": "./dist/implementation/runtime/modules/native/content/rich-text/react.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/content/rich-text/react.js"
+      "types": "./dist/packages/modules/content/rich-text/react.d.ts",
+      "import": "./dist/packages/modules/content/rich-text/react.js"
     },
     "./rich-text/toc": {
-      "types": "./dist/implementation/runtime/modules/native/content/rich-text/toc.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/content/rich-text/toc.js"
+      "types": "./dist/packages/modules/content/rich-text/toc.d.ts",
+      "import": "./dist/packages/modules/content/rich-text/toc.js"
     },
     "./media": {
-      "types": "./dist/implementation/runtime/modules/native/media/index.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/media/index.js"
+      "types": "./dist/packages/modules/media/index.d.ts",
+      "import": "./dist/packages/modules/media/index.js"
     },
     "./media/upload-protocol": {
-      "types": "./dist/implementation/runtime/modules/native/media/protocol/sanity-upload.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/media/protocol/sanity-upload.js"
+      "types": "./dist/packages/modules/media/protocol/sanity-upload.d.ts",
+      "import": "./dist/packages/modules/media/protocol/sanity-upload.js"
     },
     "./media/react": {
-      "types": "./dist/implementation/runtime/modules/native/media/react.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/media/react.js"
+      "types": "./dist/packages/modules/media/ui/index.d.ts",
+      "import": "./dist/packages/modules/media/ui/index.js"
     },
     "./sdk": {
-      "types": "./dist/implementation/runtime/runtime/src/sdk/index.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/sdk/index.js"
+      "types": "./dist/implementation/sdk/index.d.ts",
+      "import": "./dist/implementation/sdk/index.js"
     },
     "./sdk/typegen": {
-      "types": "./dist/implementation/runtime/runtime/src/sdk/typegen.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/sdk/typegen.js"
+      "types": "./dist/packages/aonida/src/typegen/typegen.d.ts",
+      "import": "./dist/packages/aonida/src/typegen/typegen.js"
     },
     "./storage": {
-      "types": "./dist/implementation/runtime/runtime/src/storage/index.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/storage/index.js"
+      "types": "./dist/packages/aonida/src/providers/storage/index.d.ts",
+      "import": "./dist/packages/aonida/src/providers/storage/index.js"
     },
     "./storage/local": {
       "types": "./dist/implementation/storage-local/index.d.ts",
@@ -67,59 +73,216 @@
       "import": "./dist/implementation/storage-sanity/index.js"
     },
     "./ui": {
-      "types": "./dist/implementation/runtime/runtime/src/ui/index.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/ui/index.js"
+      "types": "./dist/packages/aonida/src/ui.d.ts",
+      "import": "./dist/packages/aonida/src/ui.js"
     },
     "./ui/table": {
-      "types": "./dist/implementation/runtime/runtime/src/ui/table.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/ui/table.js"
+      "types": "./dist/packages/modules/content/ui/public-table.d.ts",
+      "import": "./dist/packages/modules/content/ui/public-table.js"
     },
     "./ui/react": {
-      "types": "./dist/implementation/runtime/runtime/src/ui/react.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/ui/react.js"
+      "types": "./dist/packages/aonida/src/ui.d.ts",
+      "import": "./dist/packages/aonida/src/ui.js"
     },
     "./management-contracts": {
-      "types": "./dist/implementation/runtime/runtime/src/management-contracts.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/management-contracts.js"
+      "types": "./dist/packages/aonida/src/contracts/management/index.d.ts",
+      "import": "./dist/packages/aonida/src/contracts/management/index.js"
     },
     "./browser": {
-      "types": "./dist/implementation/runtime/runtime/src/browser.d.ts",
-      "import": "./dist/implementation/runtime/runtime/src/browser.js"
+      "types": "./dist/packages/aonida/src/browser.d.ts",
+      "import": "./dist/packages/aonida/src/browser.js"
     },
     "./media/image-processing": {
-      "types": "./dist/implementation/runtime/modules/native/media/image-processing.d.ts",
-      "import": "./dist/implementation/runtime/modules/native/media/image-processing.js"
+      "types": "./dist/packages/modules/media/image-processing.d.ts",
+      "import": "./dist/packages/modules/media/image-processing.js"
     },
     "./media/server-processing": {
-      "types": "./dist/providers/media-processing.d.ts",
-      "import": "./dist/providers/media-processing.js"
+      "types": "./dist/packages/aonida/src/providers/media-processing/index.d.ts",
+      "import": "./dist/packages/aonida/src/providers/media-processing/index.js"
     },
     "./dashboard": {
-      "types": "./dist/implementation/dashboard/index.d.ts",
-      "import": "./dist/implementation/dashboard/index.js"
+      "types": "./dist/packages/aonida/src/dashboard/index.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/index.js"
     },
     "./mcp": {
       "types": "./dist/implementation/mcp/index.d.ts",
       "import": "./dist/implementation/mcp/index.js"
     },
     "./migrations": {
-      "types": "./dist/migrations.d.ts",
-      "import": "./dist/migrations.js"
+      "types": "./dist/packages/aonida/src/database/migrations.d.ts",
+      "import": "./dist/packages/aonida/src/database/migrations.js"
     },
-    "./dashboard.css": "./dist/implementation/dashboard/styles.css",
+    "./dashboard.css": "./dist/packages/aonida/src/dashboard/styles.css",
     "./email/smtp": {
       "types": "./dist/implementation/email-smtp/index.d.ts",
       "import": "./dist/implementation/email-smtp/index.js"
+    },
+    "./jobs/bullmq": {
+      "types": "./dist/implementation/jobs-bullmq/index.d.ts",
+      "import": "./dist/implementation/jobs-bullmq/index.js"
+    },
+    "./internal": {
+      "types": "./dist/packages/aonida/src/execution/internal.d.ts",
+      "import": "./dist/packages/aonida/src/execution/internal.js"
+    },
+    "./errors": {
+      "types": "./dist/packages/aonida/src/errors.d.ts",
+      "import": "./dist/packages/aonida/src/errors.js"
+    },
+    "./logging": {
+      "types": "./dist/packages/aonida/src/logging.d.ts",
+      "import": "./dist/packages/aonida/src/logging.js"
+    },
+    "./models": {
+      "types": "./dist/packages/aonida/src/models/index.d.ts",
+      "import": "./dist/packages/aonida/src/models/index.js"
+    },
+    "./models/*": {
+      "types": "./dist/packages/aonida/src/models/*.d.ts",
+      "import": "./dist/packages/aonida/src/models/*.js"
+    },
+    "./database/postgres": {
+      "types": "./dist/packages/aonida/src/database/postgres/index.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/index.js"
+    },
+    "./execution/*": {
+      "types": "./dist/packages/aonida/src/execution/*.d.ts",
+      "import": "./dist/packages/aonida/src/execution/*.js"
+    },
+    "./email": {
+      "types": "./dist/packages/aonida/src/providers/email/index.d.ts",
+      "import": "./dist/packages/aonida/src/providers/email/index.js"
+    },
+    "./contracts/dashboard": {
+      "types": "./dist/packages/aonida/src/contracts/dashboard/index.d.ts",
+      "import": "./dist/packages/aonida/src/contracts/dashboard/index.js"
+    },
+    "./contracts/management": {
+      "types": "./dist/packages/aonida/src/contracts/management/index.d.ts",
+      "import": "./dist/packages/aonida/src/contracts/management/index.js"
+    },
+    "./contracts/actor": {
+      "types": "./dist/packages/aonida/src/contracts/actor.d.ts",
+      "import": "./dist/packages/aonida/src/contracts/actor.js"
+    },
+    "./dashboard/modules/content": {
+      "types": "./dist/packages/modules/content/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/content/dashboard/index.js"
+    },
+    "./dashboard/modules/auth": {
+      "types": "./dist/packages/modules/auth/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/auth/dashboard/index.js"
+    },
+    "./dashboard/modules/taxonomy": {
+      "types": "./dist/packages/modules/taxonomy/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/taxonomy/dashboard/index.js"
+    },
+    "./dashboard/modules/media": {
+      "types": "./dist/packages/modules/media/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/media/dashboard/index.js"
+    },
+    "./dashboard/modules/localization": {
+      "types": "./dist/packages/modules/localization/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/localization/dashboard/index.js"
+    },
+    "./dashboard/modules/jobs": {
+      "types": "./dist/packages/modules/jobs/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/jobs/dashboard/index.js"
+    },
+    "./dashboard/modules/notifications": {
+      "types": "./dist/packages/modules/notifications/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/notifications/dashboard/index.js"
+    },
+    "./database/postgres/filter-condition": {
+      "types": "./dist/packages/aonida/src/database/postgres/filter-condition.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/filter-condition.js"
+    },
+    "./database/postgres/types": {
+      "types": "./dist/packages/aonida/src/database/postgres/types.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/types.js"
+    },
+    "./database/postgres/orm/sql": {
+      "types": "./dist/packages/aonida/src/database/postgres/orm/sql.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/orm/sql.js"
+    },
+    "./database/postgres/result": {
+      "types": "./dist/packages/aonida/src/database/postgres/result.d.ts",
+      "import": "./dist/packages/aonida/src/database/postgres/result.js"
+    },
+    "./dashboard/modules/comments": {
+      "types": "./dist/packages/modules/comments/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/comments/dashboard/index.js"
+    },
+    "./dashboard/modules/content-transfer": {
+      "types": "./dist/packages/modules/content-transfer/dashboard/index.d.ts",
+      "import": "./dist/packages/modules/content-transfer/dashboard/index.js"
+    },
+    "./dashboard/i18n": {
+      "types": "./dist/packages/aonida/src/dashboard/i18n/index.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/i18n/index.js"
+    },
+    "./dashboard/api/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/api/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/api/*.js"
+    },
+    "./dashboard/extensions/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/extensions/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/extensions/*.js"
+    },
+    "./dashboard/navigation/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/navigation/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/navigation/*.js"
+    },
+    "./dashboard/layouts/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/layouts/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/layouts/*.js"
+    },
+    "./dashboard/workspace/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/workspace/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/workspace/*.js"
+    },
+    "./dashboard/components/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/components/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/components/*.js"
+    },
+    "./dashboard/hooks/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/hooks/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/hooks/*.js"
+    },
+    "./dashboard/i18n/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/i18n/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/i18n/*.js"
+    },
+    "./dashboard/models/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/models/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/models/*.js"
+    },
+    "./dashboard/playground/*.js": {
+      "types": "./dist/packages/aonida/src/dashboard/playground/*.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/playground/*.js"
+    },
+    "./dashboard/favicon.svg": "./dist/packages/aonida/src/dashboard/favicon.svg",
+    "./dashboard/wordmark/light.svg": "./dist/packages/aonida/src/dashboard/aonida-wordmark-light.svg",
+    "./dashboard/wordmark/dark.svg": "./dist/packages/aonida/src/dashboard/aonida-wordmark-dark.svg",
+    "./dashboard/CHILLAX-ATTRIBUTION.txt": "./dist/packages/aonida/src/dashboard/CHILLAX-ATTRIBUTION.txt",
+    "./icons": {
+      "types": "./dist/packages/aonida/src/icons.d.ts",
+      "import": "./dist/packages/aonida/src/icons.js"
+    },
+    "./dashboard/assets/content-icons.js": {
+      "types": "./dist/packages/aonida/src/dashboard/assets/content-icons.d.ts",
+      "import": "./dist/packages/aonida/src/dashboard/assets/content-icons.js"
     }
   },
   "bin": {
-    "aonida": "./dist/cli.js"
+    "aonida": "./dist/packages/aonida/src/cli.js"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
     "@better-auth/api-key": "1.7.29",
     "@better-auth/mcp": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
+    "@clack/prompts": "1.9.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-javascript": "^6.2.5",
@@ -135,12 +298,14 @@
     "@jimp/plugin-crop": "2.2.2",
     "@jimp/plugin-resize": "2.2.2",
     "@lezer/highlight": "^1.2.5",
+    "@medusajs/icons": "2.23.2",
+    "@medusajs/ui-preset": "2.23.2",
     "@mikro-orm/core": "7.2.13",
     "@mikro-orm/migrations": "7.2.13",
     "@mikro-orm/postgresql": "7.2.13",
     "@modelcontextprotocol/server": "2.4.0",
-    "@tabler/icons-react": "3.55.0",
     "@tailwindcss/vite": "4.3.5",
+    "@tanstack/history": "1.162.5",
     "@tanstack/react-hotkeys": "0.30.1",
     "@tanstack/react-query": "5.108.4",
     "@tanstack/react-router": "1.170.46",
@@ -156,16 +321,12 @@
     "@tiptap/starter-kit": "3.35.1",
     "@tiptap/static-renderer": "3.35.1",
     "@tiptap/suggestion": "3.35.1",
-    "@ui-sdk/core": "0.1.0-beta.24",
-    "@ui-sdk/react": "0.1.0-beta.24",
     "@visulima/vite-overlay": "2.0.42",
     "@vitejs/plugin-react": "6.3.1",
     "acorn": "^8.19.0",
     "better-auth": "1.7.29",
     "buffer": "6.0.3",
-    "class-variance-authority": "0.7.1",
     "cmdk": "1.1.1",
-    "cn": "0.5.2",
     "codemirror": "^6.0.2",
     "country-flag-icons": "1.6.20",
     "cron-parser": "5.10.7",
@@ -179,31 +340,42 @@
     "openjsxl": "1.1.0",
     "pg": "8.23.1",
     "react": "19.3.1",
-    "react-aria-components": "^1.23.0",
+    "react-aria-components": "1.23.0",
     "react-dom": "19.3.1",
     "react-email": "6.11.19",
     "react-hook-form": "7.92.0",
     "react-i18next": "17.1.13",
     "react-markdown": "^10.1.0",
     "sonner": "2.0.8",
+    "tailwind-variants": "4.1.0",
     "tailwindcss": "4.3.5",
-    "typeid-js": "^1.2.0",
-    "vite": "8.4.1"
+    "uuid": "14.0.3",
+    "vite": "8.4.1",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@aonida/api": "workspace:*",
     "@aonida/cli": "workspace:*",
-    "@aonida/dashboard": "workspace:*",
     "@aonida/mcp": "workspace:*",
     "@aonida/modules": "workspace:*",
-    "@aonida/runtime": "workspace:*",
+    "@aonida/sdk": "workspace:*",
     "@aonida/storage-local": "workspace:*",
     "@aonida/storage-sanity": "workspace:*",
     "@aonida/translation-deepl": "workspace:*",
-    "@types/bun": "^1.4.5"
+    "@fontsource-variable/archivo": "5.3.1",
+    "@types/bun": "^1.4.5",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "shadcn": "4.24.1",
+    "vite-plus": "1.10.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && bun ../../scripts/stage-framework.ts"
+    "build": "tsc -p tsconfig.json && bun run build:dashboard-styles && bun ../../scripts/stage-framework.ts",
+    "test:postgres": "vp test --maxWorkers=1 --testTimeout=30000 postgres-test",
+    "build:contracts": "rm -rf dist && tsc -p tsconfig.json --noCheck",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vp test --maxWorkers=2 src",
+    "build:dashboard-styles": "bun scripts/dashboard/build-styles.ts"
   },
   "description": "The modern headless CMS for editors, developers, and agents.",
   "peerDependencies": {
@@ -213,5 +385,9 @@
     "sharp": {
       "optional": true
     }
+  },
+  "optionalDependencies": {
+    "bullmq": "6.7.13",
+    "ioredis": "6.1.1"
   }
 }

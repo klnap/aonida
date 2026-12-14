@@ -1,0 +1,608 @@
+import { selectDocuments, type DocumentMethods } from './document-api.js'
+import { isDeepStrictEqual } from 'node:util'
+import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
+import type { TrustedActor } from '../contracts/actor.js'
+import type { JobEnqueueOptions, JobExecution, JobScheduleInput, JobsAPI } from '../../../modules/jobs/jobs.js'
+import type { LocalTransactionAPI, OperationContext } from '../../../modules/content/types.js'
+import type { ActorResult } from '../../../modules/auth/authentication.js'
+import type { AppConfig } from './config.js'
+import { createAppResources } from './lifecycle.js'
+import type { AppResources } from './lifecycle.js'
+import type { AppServices } from './app-services.js'
+import type { Logger } from '../logging.js'
+import type { NotificationAPI } from '../../../modules/notifications/registry.js'
+import type { ProjectAPI } from '../../../modules/localization/localization.js'
+import type { TranslationAPI } from '../../../modules/localization/translation.js'
+import type { StorageAdapter, StorageAPI, StorageInstances } from '../providers/storage/types.js'
+import type { EmailService } from '../providers/email/index.js'
+import type { Authentication } from '../../../modules/auth/authentication.js'
+import type { OperationAccess } from '../../../modules/auth/authorization.js'
+import { authorizeAccess } from '../../../modules/auth/authorization.js'
+import { importExportAuthorization } from '@aonida/modules/content-transfer'
+import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
+import { initializeModules } from './module-lifecycle.js'
+import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
+import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
+import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
+import { actorOperationContext } from '../../../modules/auth/operation-context.js'
+
+type ContextInput<T> = T extends object ? Omit<T, 'context'> : T
+type BoundService<T> = {
+  readonly [K in keyof T]: T[K] extends (input: infer I) => infer O ? (input: ContextInput<I>) => O : never
+}
+
+export interface AppContext {
+  readonly correlationId?: string
+  /** The application instance for this execution. Its identity is framework-owned, never caller supplied. */
+  readonly app: App
+  readonly user?: Readonly<{ id: string; name: string; email: string }>
+  readonly actor: TrustedActor
+  readonly locale?: string
+  readonly documents: BoundService<Omit<LocalTransactionAPI, 'participate' | 'hasRecordAccess'>>
+}
+
+export type InputParser<Input = unknown> = import('zod').ZodType<Input>
+export interface AppEvent<Input> { readonly durable?: boolean; readonly name: string; readonly schema: InputParser<Input> }
+export interface AppEventContext<Input> { readonly correlationId?: string; readonly eventId?: string; readonly signal?: AbortSignal; readonly payload: Input; readonly app: App; readonly actor?: TrustedActor }
+
+export function defineEvent<const Name extends string, Parser extends InputParser<unknown>>(event: { readonly name: Name; readonly durable?: boolean; readonly schema: Parser }): AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name } {
+  if (typeof event.schema?.parse !== 'function' || 'input' in event) throw new TypeError('Declare an event with a Zod schema.')
+  if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(event.name)) throw new TypeError('Event names must be stable dotted identifiers.')
+  return Object.freeze({ name: event.name, schema: event.schema, ...(event.durable && { durable: true }) }) as AppEvent<ReturnType<Parser['parse']>> & { readonly name: Name }
+}
+
+export interface Operation<Input, Output> {
+  readonly name: string
+  readonly input: InputParser<Input>
+  /** Optional runtime contract for the value returned by the handler. Invalid output fails the operation transaction. */
+  readonly output?: InputParser<Output>
+  readonly access: OperationAccess
+  run(args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> | Output
+}
+
+export function defineOperation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
+  readonly name: Name
+  readonly input: Parser
+  readonly output?: InputParser<Output>
+  readonly access: OperationAccess
+  readonly run: (args: { readonly input: ReturnType<Parser['parse']>; readonly app: App; readonly ctx: AppContext }) => Promise<Output> | Output
+}): Operation<ReturnType<Parser['parse']>, Output> & { readonly name: Name } {
+  if (!/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/.test(operation.name)) throw new TypeError('Operation names must be stable dotted identifiers.')
+  const access = Object.freeze({ ...operation.access,
+    ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
+  })
+  return Object.freeze({ ...operation, access }) as Operation<ReturnType<Parser['parse']>, Output> & { readonly name: Name }
+}
+
+/** Execute and validate an operation result without exposing potentially sensitive output values in validation errors. */
+export async function invokeOperation<Input, Output>(operation: Operation<Input, Output>, args: { readonly input: Input; readonly app: App; readonly ctx: AppContext }): Promise<Output> {
+  let result: Output
+  try { result = await operation.run(args) }
+  catch (cause) {
+    if (isOperationError(cause)) throw cause
+    const cancelled = cause instanceof Error && cause.name === 'AbortError'
+    throw new OperationError(cancelled ? 'CANCELLED' : 'OPERATION_FAILED',
+      cancelled ? 'Operation cancelled.' : 'The operation handler failed.',
+      { cause, operation: operation.name, outcome: 'unknown' })
+  }
+  if (!operation.output) return result
+  try { return await operation.output.parseAsync(result) }
+  catch (cause) { throw new OperationError('INVALID_OPERATION_OUTPUT', `Operation "${operation.name}" returned a value that does not match its output schema.`, { cause, operation: operation.name }) }
+}
+
+type DocumentOptions = { readonly actor?: unknown }
+type DocumentInput<K extends 'find' | 'create'> = Omit<Parameters<AppContext['documents'][K]>[0], 'id'>
+export interface AppAPI {
+  find(input: DocumentInput<'find'> & { readonly select?: Readonly<Record<string, true>> }, options?: DocumentOptions): ReturnType<LocalTransactionAPI['find']>
+  create(input: DocumentInput<'create'>, options?: DocumentOptions): ReturnType<LocalTransactionAPI['create']>
+  execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
+  /** Named operations are resolved from validated module contributions; dynamic results are intentionally unknown. */
+  execute(operationName: string, input: unknown, options?: { readonly actor?: unknown; readonly locale?: string }): Promise<unknown>
+}
+
+export interface AppAuth {
+  authenticate(request: Request): Promise<ActorResult>
+  status(): ReturnType<Authentication['status']>
+}
+export type AppLocale = ProjectAPI & TranslationAPI
+export type AppImportExport = Pick<ImportExportAPI, 'inspect'> & {
+  validate(input: Omit<Parameters<ImportExportAPI['validate']>[0], 'authorization'>): ReturnType<ImportExportAPI['validate']>
+  importFile(input: Omit<Parameters<ImportExportAPI['importFile']>[0], 'authorization' | 'context'>): ReturnType<ImportExportAPI['importFile']>
+  exportFile(input: Omit<Parameters<ImportExportAPI['exportFile']>[0], 'authorization'>): ReturnType<ImportExportAPI['exportFile']>
+}
+
+export interface MediaUploadInput {
+  readonly file: File
+  readonly model?: string
+  readonly data?: import('../../../modules/media/api.js').MediaUploadInput['data']
+}
+
+type NativeMedia = import('../../../modules/media/api.js').MediaAPI
+type MediaInput<K extends keyof NativeMedia> = Omit<NonNullable<Parameters<NativeMedia[K]>[0]>, 'context'>
+type MediaMethod<K extends keyof NativeMedia> = (input: MediaInput<K>, options?: DocumentOptions) => ReturnType<NativeMedia[K]>
+export type Media = {
+  [K in Exclude<keyof NativeMedia, 'upload' | 'deleteMany' | 'list' | 'reconcile'>]: MediaMethod<K>
+} & {
+  upload(input: MediaUploadInput, options?: DocumentOptions): ReturnType<NativeMedia['upload']>
+  deleteMany(input: Parameters<NativeMedia['deleteMany']>[0], options?: DocumentOptions): ReturnType<NativeMedia['deleteMany']>
+  list(input?: MediaInput<'list'>, options?: DocumentOptions): ReturnType<NativeMedia['list']>
+  reconcile(input?: MediaInput<'reconcile'>, options?: DocumentOptions): ReturnType<NativeMedia['reconcile']>
+}
+
+export interface App {
+  readonly api: AppAPI
+  readonly auth: AppAuth
+  readonly notifications: NotificationAPI
+  readonly email: EmailService
+  readonly media: Media
+  /** Available only when the optional import/export module is registered. */
+  readonly importExport?: AppImportExport
+  /** Raw application objects, isolated from managed Media and private artifacts. */
+  readonly storage: StorageAPI
+  readonly locale: AppLocale
+  readonly events: {
+    /** In-process handlers complete before this promise resolves. Durable domain delivery remains transactionally owned by the Outbox. */
+    emit<Input>(event: AppEvent<Input>, payload: NoInfer<Input>): Promise<void>
+    on<Input>(event: AppEvent<Input>, handler: (context: AppEventContext<Input>) => void | Promise<void>, options?: { readonly id: string }): () => void
+  }
+  /** Durable jobs and recurring schedules. Queue execution remains optional and uses the configured database capability. */
+  readonly jobs: JobsAPI
+  ready(): Promise<boolean>
+  /** Process a bounded native job batch for a trusted worker or wakeup provider. */
+  readonly processJobs: JobsAPI['processBatch']
+  /** Process a bounded Outbox delivery batch for a trusted worker or wakeup provider. */
+  readonly processOutbox: NonNullable<import('../database/types.js').DatabaseAdapter['outbox']>['process']
+  readonly logger: Logger
+  close(): Promise<void>
+}
+
+/** Private hooks used only by the `aonida/testing` composition entrypoint. */
+export interface TestApplicationHooks {
+  readonly queue?: JobsAPI
+  readonly notify?: (real: NotificationAPI) => NotificationAPI
+  readonly event?: <Input>(event: AppEvent<Input>, input: Input) => void
+}
+
+interface AppHost extends Omit<AppResources, 'startDelivery' | 'stopDelivery'> {
+  readonly app: App
+  readonly origin: string
+  dispatch<T>(work: () => T | Promise<T>): Promise<T>
+  runRequest<T>(actor: unknown, source: 'studio' | 'local-api', work: (actor: TrustedActor | undefined) => T | Promise<T>, correlationId?: string): Promise<T>
+}
+
+type StoreNames<C> = C extends { providers: { storage: infer S } } ? Extract<keyof S, string> | 'default' | 'media' : 'default' | 'media'
+type ModuleJob<M> = M extends { readonly jobs: readonly (infer J)[] } ? J : never
+type JobCall<J> = J extends { readonly name: infer N extends string; readonly input: { parse(value: unknown): infer I } }
+  ? { readonly name: N; readonly input: I } : never
+type RegisteredCall<C> = C extends { readonly modules: readonly (infer M)[] } ? JobCall<ModuleJob<M>> : never
+type JobArgs<J, Tail extends unknown[]> = J extends { name: infer N; input: infer I } ? [name: N, input: I, ...Tail] : never
+// Widened configurations retain the dynamic runtime contract.
+type ConfiguredJobs<J extends { name: string; input: unknown }> = [J] extends [never] ? JobsAPI
+  : string extends J['name'] ? JobsAPI
+  : Omit<JobsAPI, 'enqueue' | 'schedule' | 'batch' | 'chain' | 'createSchedule'> & {
+    enqueue(...args: JobArgs<J, [options?: JobEnqueueOptions]>): Promise<JobExecution>
+    schedule(...args: JobArgs<J, [runAt: Date, options?: Omit<JobEnqueueOptions, 'runAt'>]>): Promise<JobExecution>
+    batch(items: readonly J[]): ReturnType<JobsAPI['batch']>
+    chain(items: readonly J[]): ReturnType<JobsAPI['chain']>
+    createSchedule(input: J & Omit<JobScheduleInput, 'name' | 'input'>): ReturnType<JobsAPI['createSchedule']>
+  }
+type ModuleOperation<M> = M extends { readonly operations: readonly (infer O)[] } ? O : never
+type RegisteredOperation<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleOperation<M> : never
+type NamedExecution<O> = O extends Operation<infer Input, infer Output>
+  ? { name: O['name']; input: Input; output: Output } : never
+type ConfiguredExecution<C, Call extends { name: string; input: unknown; output: unknown } = NamedExecution<RegisteredOperation<C>>> =
+  [Call] extends [never] ? Pick<AppAPI, 'execute'> : string extends Call['name'] ? Pick<AppAPI, 'execute'> : {
+    execute<Input, Output>(operation: Operation<Input, Output>, input: NoInfer<Input>, options?: DocumentOptions & { locale?: string }): Promise<Output>
+    execute<const N extends string>(name: N & (string extends N ? unknown : Call['name']),
+      input: string extends N ? unknown : Extract<Call, { name: NoInfer<N> }>['input'],
+      options?: DocumentOptions & { locale?: string }): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>
+  }
+type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs'> & {
+  readonly jobs: ConfiguredJobs<RegisteredCall<C>>
+  readonly storage: StorageAPI<StoreNames<C>>
+  readonly api: ConfiguredExecution<C> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
+}
+/** Compose a non-HTTP App. Authorized operations receive a transaction-bound context. */
+export function createApp<const C extends AppConfig>(config: C, options?: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean }): Promise<ConfiguredApp<C>>
+export async function createApp(config: AppConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean } = {}): Promise<App> {
+  return (await createAppHost(config, options)).app
+}
+
+/** Internal server and worker entrypoints retain access to composed services without exposing them on public App. */
+export async function createAppHost(config: AppConfig, options: { readonly root?: string; readonly production?: boolean; readonly developmentPort?: number; readonly startOutboxWorker?: boolean } = {}, testHooks?: TestApplicationHooks): Promise<AppHost> {
+  let application!: App
+  const durable = new Map<string, { name: string; run: (event: import('../../../modules/content/public/outbox.js').CustomDelivery, signal: AbortSignal) => Promise<void> }>()
+  const resources = await createAppResources(config, { ...options, getApp: () => application,
+    async deliverEvent(id, event, signal) {
+      const listener = durable.get(id)
+      if (!listener || listener.name !== event.name) throw new OperationError('INVALID_CONFIG', 'The durable event handler is unavailable.')
+      await listener.run(event, signal)
+    },
+  })
+  const { services, authentication } = resources
+  let lifecycle: 'active' | 'closing' | 'closed' = 'active'
+  const executions = new Set<Promise<unknown>>()
+  const jobShutdown = new AbortController()
+  const moduleShutdown = new AbortController()
+  let closing: Promise<void> | undefined
+  let closeModules: (() => Promise<void>) | undefined
+  const track = <T>(work: () => T | Promise<T>): Promise<T> => {
+    if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
+    const pending = Promise.resolve().then(work)
+    executions.add(pending)
+    void pending.finally(() => executions.delete(pending)).catch(() => undefined)
+    return pending
+  }
+  const inActorScope = async <T>(actorInput: unknown, source: 'local-api' | 'studio', work: (actor: TrustedActor, context: OperationContext) => T | Promise<T>, correlationId?: string): Promise<T> => {
+    const actor = await authentication.currentActor(actorInput)
+    if (!actor) throw new OperationError('RECORD_ACCESS_DENIED', 'A current trusted actor is required for application execution.')
+    const identity = actorOperationContext(actor, source,
+      actor.type === 'user' ? undefined : allSecretFieldPermissions(services.schema.models, actor))
+    const context = Object.freeze({ ...identity, correlationId: correlationId ?? services.execution.current()?.context.correlationId ?? crypto.randomUUID() })
+    return services.execution.run({ actor, context }, () => work(actor, context))
+  }
+
+  const runRequest: AppHost['runRequest'] = (actor, source, work, correlationId) => {
+    if (actor === undefined) {
+      if (source !== 'local-api') return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required for this request.'))
+      return services.execution.run({ context: { source: 'local-api', correlationId: correlationId ?? crypto.randomUUID() } }, () => work(undefined))
+    }
+    return inActorScope(actor, source, current => work(current), correlationId)
+  }
+
+  function execute<Input, Output>(operation: Operation<Input, Output>, rawInput: unknown, execution?: { readonly actor?: unknown; readonly locale?: string }): Promise<Output>
+  function execute(operationName: string, rawInput: unknown, execution?: { readonly actor?: unknown; readonly locale?: string }): Promise<unknown>
+  function execute(operationOrName: Operation<any, any> | string, rawInput: unknown, execution: { readonly actor?: unknown; readonly locale?: string } = {}): Promise<any> {
+    const active = services.execution.current()
+    const actorInput = execution.actor ?? active?.actor
+    if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
+    const operation = typeof operationOrName === 'string' ? services.modules.getOperation(operationOrName) : operationOrName
+    if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : 'unknown'}" is not registered.`))
+    let input: unknown
+    try { input = operation.input.parse(rawInput) }
+    catch (error) {
+      const issues = validationIssuesFrom(error)
+      const first = issues[0]
+      return Promise.reject(new ValidationError(`Input for operation "${operation.name}" is invalid.`, {
+        cause: error, validationIssues: issues, operation: operation.name, outcome: 'not_started',
+        ...(first ? { validation: { path: first.path, reason: 'invalid', literalMessage: first.message } } : {}),
+      }))
+    }
+    return runAuthorized(execution, ctx => {
+      const decision = authorizeAccess(ctx.actor, operation.access, operationAccessContext(input, execution.locale))
+      if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
+      return invokeOperation(operation, { input, app: application, ctx })
+    })
+  }
+
+  function runAuthorized<T>(execution: DocumentOptions & { readonly locale?: string }, work: (ctx: AppContext) => Promise<T>): Promise<T> {
+    const active = services.execution.current()
+    const actorInput = execution.actor ?? active?.actor
+    if (!actorInput || (active && !active.actor)) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required.'))
+    if (active && execution.actor !== undefined && execution.actor !== active.actor)
+      return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'Nested operations cannot switch actors.'))
+    if (active?.transaction && active.actor) {
+      const ctx = makeContext(active.transaction, active.context, active.actor, execution.locale, active.isActive ?? (() => false))
+      return active.transaction.participate(() => work(ctx))
+    }
+    const source = active?.context.source === 'studio' ? 'studio' : 'local-api'
+    return track(() => inActorScope(actorInput, source, async (actor, context) => {
+      let contextActive = true
+      try {
+        return await services.api.transaction(async (transaction, database) => {
+          const ctx = makeContext(transaction, context, actor, execution.locale, () => contextActive)
+          return services.execution.run({ actor, context, transaction, ...(database.outbox && { outbox: database.outbox }), isActive: () => contextActive }, () =>
+            transaction.participate(() => work(ctx)))
+        })
+      } finally { contextActive = false }
+    }))
+  }
+
+  function makeContext(transaction: LocalTransactionAPI, operationContext: OperationContext, actor: TrustedActor, locale: string | undefined, isActive: () => boolean): AppContext {
+    const { participate, hasRecordAccess: _hasRecordAccess, ...transactionServices } = transaction
+    const documents = Object.freeze(Object.fromEntries(Object.entries(transactionServices).map(([name, method]) => [
+      name, (input: unknown) => {
+        if (!isActive()) return Promise.reject(new OperationError('INVALID_OPERATION', 'This execution context is no longer active.'))
+        return participate(async () => {
+          if (!input || typeof input !== 'object' || Array.isArray(input)) throw new OperationError('INVALID_OPERATION', 'A document service input must be an object.')
+          const bound = { ...input, ...(locale ? { locale: (input as { locale?: string }).locale ?? locale } : {}), context: operationContext }
+          const project = authorizeApplicationDocument(name as keyof typeof transactionServices, bound, actor, services.schema.models)
+          const result = await Reflect.apply(method, transaction, [bound])
+          return project ? project(result) : result
+        })
+      },
+    ]))) as AppContext['documents']
+    let ctx!: AppContext
+    const user = actor.type === 'user' ? Object.freeze({ id: actor.id, name: actor.name, email: actor.email }) : undefined
+    ctx = Object.freeze({
+      app: application,
+      ...(operationContext.correlationId ? { correlationId: operationContext.correlationId } : {}),
+      ...(user ? { user } : {}), actor,
+      ...(locale ? { locale } : {}),
+      documents,
+    })
+    return ctx
+  }
+
+  const close = (): Promise<void> => closing ??= (async () => {
+    lifecycle = 'closing'
+    jobShutdown.abort(new Error('The application is shutting down.'))
+    moduleShutdown.abort(new Error('The application is shutting down.'))
+    const failures: unknown[] = []
+    try { await resources.stopDelivery() } catch (error) { failures.push(error) }
+    while (executions.size) await Promise.allSettled([...executions])
+    lifecycle = 'closed'
+    eventHandlers.clear()
+    durable.clear()
+    try { await closeModules?.() } catch (error) { failures.push(error) }
+    try { await resources.close() } catch (error) { failures.push(error) }
+    if (failures.length) throw new AggregateError(failures, 'Application resources failed to close.')
+  })()
+  const ready = async () => lifecycle === 'active' && await resources.ready() && lifecycle === 'active'
+  const processJobs: App['processJobs'] = (input?) => track(() => services.jobs.processBatch({
+    ...input, signal: input?.signal ? AbortSignal.any([jobShutdown.signal, input.signal]) : jobShutdown.signal,
+  }))
+  const queue: JobsAPI = Object.freeze({
+    enqueue: (...args: Parameters<JobsAPI['enqueue']>) => track(() => services.jobs.enqueue(...args)),
+    batch: (...args: Parameters<JobsAPI['batch']>) => track(() => services.jobs.batch(...args)),
+    chain: (...args: Parameters<JobsAPI['chain']>) => track(() => services.jobs.chain(...args)),
+    getBatch: (...args: Parameters<JobsAPI['getBatch']>) => track(() => services.jobs.getBatch(...args)),
+    getChain: (...args: Parameters<JobsAPI['getChain']>) => track(() => services.jobs.getChain(...args)),
+    schedule: (...args: Parameters<JobsAPI['schedule']>) => track(() => services.jobs.schedule(...args)),
+    get: (...args: Parameters<JobsAPI['get']>) => track(() => services.jobs.get(...args)),
+    list: (...args: Parameters<JobsAPI['list']>) => track(() => services.jobs.list(...args)),
+    cancel: (...args: Parameters<JobsAPI['cancel']>) => track(() => services.jobs.cancel(...args)),
+    retry: (...args: Parameters<JobsAPI['retry']>) => track(() => services.jobs.retry(...args)),
+    createSchedule: (...args: Parameters<JobsAPI['createSchedule']>) => track(() => services.jobs.createSchedule(...args)),
+    setScheduleActive: (...args: Parameters<JobsAPI['setScheduleActive']>) => track(() => services.jobs.setScheduleActive(...args)),
+    updateSchedule: (...args: Parameters<JobsAPI['updateSchedule']>) => track(() => services.jobs.updateSchedule(...args)),
+    cancelSchedule: (...args: Parameters<JobsAPI['cancelSchedule']>) => track(() => services.jobs.cancelSchedule(...args)),
+    listSchedules: (...args: Parameters<JobsAPI['listSchedules']>) => track(() => services.jobs.listSchedules(...args)),
+    processBatch: processJobs,
+    drain: (...args: Parameters<JobsAPI['drain']>) => track(() => services.jobs.drain(...args)),
+  })
+  const processOutbox: App['processOutbox'] = (input?) => track(() => {
+      const outbox = services.database?.outbox
+      if (!outbox) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'The Transactional Outbox is not configured for this application.')
+      return services.execution.run({ context: { source: 'system', actor: { type: 'system' } } }, () => outbox.process({
+        ...input, signal: input?.signal ? AbortSignal.any([jobShutdown.signal, input.signal]) : jobShutdown.signal,
+      }))
+  })
+  const declarations = new Set(services.modules.ordered.flatMap(module => module.events ?? []))
+  function requireEvent(event: AppEvent<unknown>) {
+    if (!declarations.has(event)) throw new OperationError('INVALID_CONFIG', 'Register the event contract in exactly one module.')
+  }
+  const eventHandlers = new Map<string, Set<(context: AppEventContext<unknown>) => void | Promise<void>>>()
+  function mediaCall<T>(options: DocumentOptions | undefined, operation: string, ids: readonly (string | undefined)[],
+    work: (context: OperationContext) => Promise<T>): Promise<T> {
+    return track(async () => {
+      const scope = services.execution.current()
+      const actor = options?.actor ?? scope?.actor
+      if (!actor || (scope && (scope.actor !== actor || scope.isActive?.() === false)))
+        throw new OperationError('RECORD_ACCESS_DENIED', 'A current authenticated Media actor is required.')
+      return inActorScope(actor, 'local-api', async (current, context) => {
+        if (current.type !== 'user') throw new OperationError('RECORD_ACCESS_DENIED', 'Media requires a signed-in user.')
+        if (!current.superAdmin) {
+          if (operation === 'maintenance' || !ids.length || ids.some(id => !id))
+            throw new OperationError('RECORD_ACCESS_DENIED', 'A role-authorized Media operation requires explicit upload models.')
+          const models = services.schema.models
+          const targets = ids as readonly string[]
+          // A catalog decision already covers the entire requested model set.
+          for (const id of operation === 'listMedia' ? targets.slice(0, 1) : new Set(targets)) {
+            const decision = authorizeMediaAccess(models, current, operation, id, targets)
+            if (!decision.allowed) throw new OperationError('RECORD_ACCESS_DENIED', decision.reason)
+          }
+        }
+        return work(context)
+      })
+    })
+  }
+  const publicApp = Object.freeze<App>({
+    api: Object.freeze<AppAPI>({
+      execute,
+      find: ({ select, ...input }, options = {}) => runAuthorized(options, async ctx =>
+        selectDocuments(await ctx.documents.find(input), select, services.schema.models.find(model => model.id === input.model))),
+      create: (input, options = {}) => runAuthorized(options, ctx => {
+        if (Object.hasOwn(input, 'id')) throw new OperationError('INVALID_DOCUMENT_ID', 'Document IDs are assigned by the model.')
+        return ctx.documents.create(input)
+      }),
+    }),
+    auth: Object.freeze({ authenticate: (request: Request) => track(async () => {
+      const result = await authentication.actor(request)
+      return result.status === 'forbidden' && !request.headers.has('x-api-key') ? authentication.roleActor(request) : result
+    }), status: () => track(() => authentication.status()) }),
+    notifications: testHooks?.notify?.(services.notifications) ?? services.notifications,
+    email: services.email,
+    media: Object.freeze<Media>({
+      upload: ({ file, model, data = {} }, options) => {
+        const uploads = services.schema.models.filter(candidate => candidate.upload)
+        const target = model === undefined && uploads.length === 1 ? uploads[0] : uploads.find(item => item.id === model)
+        return mediaCall(options, 'uploadMediaFile', [target?.id], context => {
+          if (!target) throw new OperationError('INVALID_MODEL', 'Select one registered upload model.')
+          return services.media.upload({ model: target.id, data, context, filename: file.name, contentType: file.type, body: file.stream() })
+        })
+      },
+      list: (input = {}, options) => mediaCall(options, 'listMedia', input.models ?? [], context => services.media.list({ ...input, context })),
+      listVisual: (input, options) => mediaCall(options, 'listMedia', [input.model], context => services.media.listVisual({ ...input, context })),
+      get: (input, options) => mediaCall(options, 'downloadMediaFile', [input.model], context => services.media.get({ ...input, context })),
+      stat: (input, options) => mediaCall(options, 'getMediaMetadata', [input.model], context => services.media.stat({ ...input, context })),
+      usage: (input, options) => mediaCall(options, 'getMediaUsage', [input.model], context => services.media.usage({ ...input, context })),
+      renditions: (input, options) => mediaCall(options, 'listMediaRenditions', [input.model], context => services.media.renditions({ ...input, context })),
+      createRendition: (input, options) => mediaCall(options, 'createMediaRendition', [input.model], context => services.media.createRendition({ ...input, context })),
+      delete: (input, options) => mediaCall(options, 'deleteMedia', [input.model], context => services.media.delete({ ...input, context })),
+      deleteMany: (input, options) => mediaCall(options, 'deleteMedia', input.map(item => item.model), context => services.media.deleteMany(input, context)),
+      // Native maintenance and transport methods have no record-scoped context.
+      reconcile: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.reconcile(input)),
+      createServerRendition: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createServerRendition(input)),
+      createUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.createUploadTransfer(input)),
+      claimUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.claimUploadTransfer(input)),
+      completeUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.completeUploadTransfer(input)),
+      cancelUploadTransfer: (input, options) => mediaCall(options, 'maintenance', [], () => services.media.cancelUploadTransfer(input)),
+    }),
+    ...(services.importExport ? { importExport: bindImportExport(services, track) } : {}),
+    storage: createStorageAPI(services.config.providers?.storage ?? {}, track),
+    locale: Object.freeze(Object.assign({}, services.project, services.translation)),
+    events: Object.freeze({
+      async emit<Input>(event: AppEvent<Input>, raw: unknown): Promise<void> {
+        await track(async () => {
+          requireEvent(event)
+          const parsed = event.schema.safeParse(raw)
+          if (!parsed.success) throw new ValidationError('Invalid event payload.', {
+            cause: parsed.error, validationIssues: validationIssuesFrom(parsed.error), operation: event.name, outcome: 'not_started',
+          })
+          const payload = parsed.data
+          if (event.durable) {
+            const active = services.execution.current()
+            const handlers = [...durable].filter(([, listener]) => listener.name === event.name).map(([id]) => id)
+            if (!handlers.length) throw new OperationError('INVALID_CONFIG', 'No durable event handlers registered.')
+            const json = JSON.stringify(payload)
+            if (!json || Buffer.byteLength(json) > 262144 || !isDeepStrictEqual(payload, JSON.parse(json)) ||
+                !isDeepStrictEqual(payload, event.schema.parse(JSON.parse(json))))
+              throw new OperationError('INVALID_OPERATION', 'Durable events require a stable JSON payload of at most 256 KiB.')
+            const delivery = { id: crypto.randomUUID(), time: new Date().toISOString(), name: event.name, payload: JSON.parse(json) }
+            const append = (outbox?: import('../../../modules/content/public/outbox.js').TransactionalOutbox) => {
+              if (!outbox?.appendCustom) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Configure the Transactional Outbox for durable events.')
+              return outbox.appendCustom(delivery, handlers)
+            }
+            if (active?.transaction) {
+              if (!active.isActive?.()) throw new OperationError('INVALID_OPERATION', 'The event transaction is no longer active.')
+              await active.transaction.participate(() => append(active.outbox))
+            } else await services.api.transaction((_tx, database) => append(database.outbox))
+            return
+          }
+          if (services.execution.current()?.transaction) {
+            throw new OperationError('INVALID_OPERATION', 'In-process events cannot be emitted inside a database transaction. Use a durable Outbox event or emit after the operation commits.')
+          }
+          testHooks?.event?.(event, payload)
+          const handlers = eventHandlers.get(event.name)
+          const scope = services.execution.current()
+          if (handlers) for (const handler of handlers) await handler({ payload, app: application, ...(scope?.context.correlationId ? { correlationId: scope.context.correlationId } : {}), ...(scope?.actor ? { actor: scope.actor } : {}) })
+        })
+      },
+      on<Input>(event: AppEvent<Input>, handler: (context: AppEventContext<Input>) => void | Promise<void>, options?: { readonly id: string }) {
+        if (lifecycle !== 'active') throw new OperationError('INVALID_OPERATION', 'The application is closing or closed.')
+        requireEvent(event)
+        if (event.durable) {
+          const id = options?.id
+          if (!services.database?.outbox || !id || !/^[a-z][a-zA-Z0-9._-]{0,78}$/.test(id) || durable.has(id))
+            throw new OperationError('INVALID_CONFIG', 'Durable events require a configured Outbox and unique stable handler ID.')
+          const listener = { name: event.name, async run(delivery: import('../../../modules/content/public/outbox.js').CustomDelivery, signal: AbortSignal) {
+            await handler({ payload: event.schema.parse(delivery.payload), app: application, eventId: delivery.id, signal })
+          } }
+          durable.set(id, listener)
+          return () => { if (durable.get(id) === listener) durable.delete(id) }
+        }
+        let handlers = eventHandlers.get(event.name)
+        if (!handlers) eventHandlers.set(event.name, handlers = new Set())
+        const listener = handler as (context: AppEventContext<unknown>) => void | Promise<void>
+        handlers.add(listener)
+        return () => { handlers?.delete(listener); if (handlers?.size === 0) eventHandlers.delete(event.name) }
+      },
+    }),
+    jobs: testHooks?.queue ?? queue,
+    ready,
+    close,
+    processJobs,
+    processOutbox,
+    logger: services.logger,
+  })
+  application = publicApp
+  try {
+    closeModules = await initializeModules(services.modules.ordered, publicApp, moduleShutdown.signal)
+    resources.startDelivery()
+  } catch (error) {
+    try { await publicApp.close() }
+    catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Application startup failed and resource cleanup also reported an error.') }
+    throw error
+  }
+  return { app: publicApp, services, authentication, origin: resources.origin, ready, close, dispatch: track, runRequest }
+}
+
+function bindImportExport(services: AppServices, track: <T>(work: () => T | Promise<T>) => Promise<T>): AppImportExport {
+  const capability = services.importExport!
+  const trustedScope = () => {
+    const scope = services.execution.current()
+    if (!scope?.actor) throw new OperationError('TRANSFER_ACCESS_DENIED', 'Import/export requires a trusted authenticated execution actor.')
+    return scope
+  }
+  const authorize = (scope: NonNullable<ReturnType<typeof trustedScope>>, model: string, locale: string | undefined,
+    stage: 'draft' | 'published', mode: 'import' | 'export') => importExportAuthorization(
+    { schema: services.schema, permissions: services.permissions, api: services.api }, scope.context, scope.actor!, model, locale, stage, mode)
+  const authorizeInput = (model: string, locale: string | undefined, stage: 'draft' | 'published', mode: 'import' | 'export') => {
+    const scope = trustedScope()
+    return { scope, authorization: authorize(scope, model, locale, stage, mode) }
+  }
+  return Object.freeze({
+    inspect: (input: Parameters<ImportExportAPI['inspect']>[0]) => track(() => capability.inspect(input)),
+    validate: (input: Omit<Parameters<ImportExportAPI['validate']>[0], 'authorization'>) => track(() => capability.validate({
+      ...input, authorization: authorizeInput(input.model, input.locale, 'draft', 'import').authorization,
+    })),
+    importFile: (input: Omit<Parameters<ImportExportAPI['importFile']>[0], 'authorization' | 'context'>) => track(() => {
+      const { scope, authorization } = authorizeInput(input.model, input.locale, 'draft', 'import')
+      return capability.importFile({ ...input, context: scope.context, authorization })
+    }),
+    exportFile: (input: Omit<Parameters<ImportExportAPI['exportFile']>[0], 'authorization'>) => track(() => capability.exportFile({
+      ...input, authorization: authorizeInput(input.model, input.locale, input.stage ?? 'draft', 'export').authorization,
+    })),
+  })
+}
+
+function createStorageAPI(providers: StorageInstances, track: <T>(work: () => T | Promise<T>) => Promise<T>, selected = 'default'): StorageAPI {
+  const resolve = (): StorageAdapter => {
+    const adapter = selected === 'default'
+      ? providers.default
+      : providers[selected]
+    if (!adapter) throw new OperationError('INVALID_CONFIG', `Storage provider "${selected}" is not configured.`)
+    if (!adapter.raw || adapter.raw === adapter) throw new OperationError('UNSUPPORTED_STORAGE_CAPABILITY', `Storage provider "${selected}" has no isolated raw namespace.`)
+    return adapter.raw
+  }
+  const api: StorageAPI = {
+    put(key, data, options = {}) {
+      return track(async () => {
+        const adapter = resolve()
+        const bytes = data instanceof Uint8Array ? data : undefined
+        const body: ReadableStream<Uint8Array> = bytes ? new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } }) : data as ReadableStream<Uint8Array>
+        const maxBytes = bytes?.byteLength ?? 90_000_000
+        return adapter.put({ key, body, contentType: options.contentType ?? 'application/octet-stream', filename: options.filename ?? key.split('/').pop() ?? 'object', maxBytes })
+      })
+    },
+    get(key, options = {}) {
+      return track(() => resolve().get({ ...options, key }))
+    },
+    exists(key) { return track(async () => (await resolve().stat(key)) !== null) },
+    stat(key) { return track(() => resolve().stat(key)) },
+    delete(key) { return track(() => resolve().delete(key)) },
+    async *list({ limit = 100, after } = {}) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || (after !== undefined && typeof after !== 'string'))
+        throw new OperationError('INVALID_OPERATION', 'Storage listing requires a limit of 1–1000 and an optional previous key.')
+      const adapter = await track(resolve)
+      if (!adapter.listKeys) throw new OperationError('UNSUPPORTED_STORAGE_CAPABILITY', `Storage provider "${selected}" does not support listing.`)
+      const iterator = adapter.listKeys()[Symbol.asyncIterator]()
+      try {
+        let started = after === undefined
+        let remaining = limit
+        while (remaining > 0) {
+          const next = await track(() => iterator.next())
+          if (next.done) return
+          if (!started) { started = next.value === after; continue }
+          remaining--
+          yield next.value
+        }
+      } finally { await iterator.return?.() }
+    },
+    use(name) {
+      if (name !== 'default' && !Object.hasOwn(providers, name)) throw new OperationError('INVALID_CONFIG', `Storage provider "${name}" is not configured.`)
+      return createStorageAPI(providers, track, name)
+    },
+  }
+  return Object.freeze(api)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
+function operationAccessContext(input: unknown, locale?: string) {
+  return {
+    ...(isRecord(input) && typeof input.model === 'string' ? { model: input.model } : {}),
+    ...(isRecord(input) && typeof input.locale === 'string' ? { locale: input.locale } : locale ? { locale } : {}),
+    ...(isRecord(input) && typeof input.stage === 'string' ? { stage: input.stage } : {}),
+  }
+}

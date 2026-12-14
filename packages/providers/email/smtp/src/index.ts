@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 import type { Address } from 'nodemailer/lib/mailer/index.js'
-import type { EmailAdapter, EmailMessage } from '@aonida/runtime'
+import type { EmailAdapter, EmailMessage } from 'aonida/internal'
 
 export interface SmtpAdapterOptions {
   readonly host: string
@@ -37,6 +37,7 @@ export function smtpAdapter(options: SmtpAdapterOptions): EmailAdapter {
     name: 'smtp',
     delivers: true,
     ...(options.from ? { defaultFrom: options.from } : {}),
+    close() { transport.close() },
     async send(message: EmailMessage) {
       const info = await transport.sendMail({
         ...(message.from ? { from: addressValue(message.from) as string | Address } : {}),

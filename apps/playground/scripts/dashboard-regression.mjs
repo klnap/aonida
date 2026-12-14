@@ -24,6 +24,8 @@ const route = `/dashboard/articles/${ids.draft}`
 const mediaRoute = `/dashboard/media/assets~${ids.media}`
 const title = page.locator('[id^="field-translations.l"][id$=".title"]')
 const button = name => page.getByRole('button', { name, exact: true })
+const publishedPerspective = () => page.getByRole('radio', { name: 'Published', exact: true })
+const draftPerspective = () => page.getByRole('radio', { name: 'All content', exact: true })
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
 const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body }) => {
   const response = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
@@ -49,12 +51,21 @@ const screenshot = async name => {
 const errors = []
 const consoleErrors = []
 const failedResponses = []
+const forbiddenResponses = []
+let controlledSaveFailure = false
+let controlledConflict = false
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
-  if (message.type() === 'error') consoleErrors.push(message.text())
+  if (message.type() === 'error' && !(controlledSaveFailure && message.text().includes('503')) && !(controlledConflict && message.text().includes('409'))) consoleErrors.push(message.text())
   if (message.type() === 'warning' && message.text().includes('Media preview extraction failed')) console.error(message.text())
 })
-page.on('response', response => { if (response.status() >= 500) failedResponses.push(`${response.status()} ${new URL(response.url()).pathname}`) })
+page.on('response', async response => {
+  if (response.status() === 403) forbiddenResponses.push(`${response.request().method()} ${new URL(response.url()).pathname} ${(await response.text().catch(() => '')).slice(0, 240)}`)
+  if (response.status() >= 500) {
+    const body = await response.text().catch(() => '')
+    if (!body.includes('"code":"CHECK_FAILURE"')) failedResponses.push(`${response.status()} ${new URL(response.url()).pathname} ${body}`)
+  }
+})
 const match = url => url.pathname === endpoint
 function latch() {
   let resolve
@@ -75,11 +86,12 @@ async function holdUpdate() {
   return { arrived: arrived.promise, release: gate.release }
 }
 async function failUpdates(status = 503) {
+  controlledSaveFailure = true
   const handler = route => route.request().method() === 'PATCH'
     ? route.fulfill({ status, json: { error: { code: 'CHECK_FAILURE', message: 'Controlled save failure' } } })
     : route.fallback()
   await page.route(match, handler)
-  return () => page.unroute(match, handler)
+  return () => { controlledSaveFailure = false; return page.unroute(match, handler) }
 }
 const timed = promise => Promise.race([promise, new Promise((_, reject) => {
   const timer = setTimeout(() => reject(new Error('A controlled request did not arrive')), 7500)
@@ -267,8 +279,9 @@ try {
   await page.goto(`${origin}/dashboard/media/assets~${audioId}`)
   await button('Edit audio').click()
   const audioTimeline = page.getByRole('group', { name: 'Seek through media' })
-  await audioTimeline.locator('span[class*="bg-foreground"]').nth(15).waitFor({ timeout: 15000 })
-  assert(await audioTimeline.locator('span[class*="bg-foreground"]').count() >= 16, 'The audio editor should show a decoded waveform.')
+  const waveformBars = audioTimeline.locator('div.absolute.inset-1 span')
+  await waveformBars.nth(15).waitFor({ timeout: 15000 })
+  assert(await waveformBars.count() >= 16, 'The audio editor should show a decoded waveform.')
   const savedAudioRendition = page.waitForResponse(response => response.url().includes(`/media/assets/${audioId}/renditions`) && response.request().method() === 'POST', { timeout: 45000 })
   await button('Export selected range').click()
   const audioRenditionResponse = await savedAudioRendition
@@ -346,12 +359,20 @@ try {
     })
     await titleField.getByText('Above the maximum length.').waitFor()
     assert.match(await titleField.textContent(), /34 of 32 characters/)
+    // A fast local read can finish before the refresh indicator is painted.
+    const refreshed = page.waitForResponse(response =>
+      match(new URL(response.url())) && response.request().method() === 'GET' && response.ok())
     const restoreTitle = patchResponse(true)
     await localizedTitle.fill('Utility recovery')
     await restoreTitle
     await saved()
-    await page.getByRole('tab', { name: 'General', exact: true }).click()
-    await localizedTitle.fill('Original Polish')
+    await page.getByRole('tab', { name: 'Story', exact: true }).click()
+    const refreshedDocument = page.getByText(/Refreshing the saved document/)
+    await refreshed
+    await refreshedDocument.waitFor({ state: 'hidden' })
+    await localizedTitle.evaluate(element => element.focus())
+    await page.keyboard.press('Control+A')
+    await page.keyboard.type('Original Polish')
     await saved()
 
     await outline.getByRole('button', { name: 'Body', exact: true }).waitFor()
@@ -400,9 +421,11 @@ try {
     await page.getByRole('tab', { name: 'General', exact: true }).click()
     await page.getByRole('tab', { name: 'General', exact: true }).waitFor({ state: 'visible' })
     assert.equal(await page.getByRole('tab', { name: 'General', exact: true }).getAttribute('aria-selected'), 'true')
+    await page.getByRole('tab', { name: 'Story', exact: true }).click()
     await localizedTitle.fill('Original Polish')
     await excerpt.fill('Fixture excerpt')
     await saved()
+    await page.getByRole('tab', { name: 'Details', exact: true }).click()
     const sharedExternalId = page.locator('[data-editorial-form-path="shared.externalId"]')
     await sharedExternalId.getByRole('textbox').waitFor()
     assert.match(await sharedExternalId.textContent(), /11 of 24 characters/)
@@ -457,8 +480,8 @@ try {
   const rejected = page.waitForResponse(response => response.request().method() === 'PATCH' && response.status() === 503)
   await title.fill('Unsaved after failure')
   await rejected
-  await page.getByRole('status').filter({ hasText: /couldn’t save changes/i }).waitFor()
-  await button('Published').click()
+  await page.getByRole('alert').filter({ hasText: /result couldn’t be confirmed/i }).waitFor()
+  await publishedPerspective().click()
   const keepEditing = button('Keep editing')
   await keepEditing.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('stage'), 'draft')
@@ -467,7 +490,10 @@ try {
   await keepEditing.click()
   await stopFailure()
   const retried = page.waitForResponse(response => response.request().method() === 'PATCH' && response.ok())
-  await button('Try again').click()
+  await button('Resolve conflict').click()
+  await page.locator('[aria-label^="Resolution for"]').first().click()
+  await page.getByRole('option', { name: 'Keep my value' }).click()
+  await button('Apply resolution').click()
   await retried
   await saved()
   assert.equal((await read()).title, 'Unsaved after failure')
@@ -494,7 +520,7 @@ try {
   const stagePayload = await timed(stageSave.arrived)
   assert.equal(stagePayload.locale, 'en')
   assert(Number.isSafeInteger(stagePayload.expectedVersion))
-  await button('Published').click()
+  await publishedPerspective().click()
   stageSave.release()
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original English')
@@ -520,9 +546,9 @@ try {
     } finally { staleDone.release() }
   }
   await page.route(staleMatch, holdRead)
-  await button('Draft').click()
+  await draftPerspective().click()
   await timed(staleArrived.promise)
-  await button('Published').click()
+  await publishedPerspective().click()
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original English')
   sendStale.release()
@@ -530,7 +556,7 @@ try {
   await page.unroute(staleMatch, holdRead)
   assert.equal(await title.inputValue(), 'Original English')
 
-  await button('Draft').click()
+  await draftPerspective().click()
   await waitForTitle('English working')
   const documentSave = await holdUpdate()
   await title.fill('Before changing document')
@@ -548,12 +574,14 @@ try {
   const baseline = await read()
   const concurrent = await request(endpoint, 'PATCH', { locale: 'pl', data: { title: 'Concurrent writer' }, expectedVersion: baseline.version })
   assert.equal(concurrent.status, 200)
+  controlledConflict = true
   const conflict = page.waitForResponse(response => response.request().method() === 'PATCH' && response.status() === 409)
   await title.fill('Keep local conflicting text')
   await conflict
   await page.getByRole('status').filter({ hasText: /version conflict/i }).waitFor()
+  controlledConflict = false
   await screenshot('conflict-light')
-  await button('Published').click()
+  await publishedPerspective().click()
   assert.equal(await title.inputValue(), 'Keep local conflicting text')
   assert.equal((await read()).title, 'Concurrent writer')
 
@@ -580,15 +608,25 @@ try {
   await block.fill('A nested block')
   await page.locator('.tiptap[contenteditable=true]').first().fill('Rich text regression')
   await page.getByRole('tab', { name: 'Details', exact: true }).click()
-  await page.getByRole('radio', { name: 'Browser category', exact: true }).click()
+  await page.getByRole('button', { name: 'categories', exact: true }).click()
+  const categoryPicker = page.getByRole('dialog', { name: /categories/i })
+  const categoryNode = categoryPicker.getByRole('row', { name: /Browser category/ })
+  await categoryNode.click()
+  await categoryNode.focus()
+  await page.keyboard.press('Space')
+  await page.waitForFunction(() => document.querySelector('[role="dialog"] [role="row"][aria-selected="true"]') !== null)
+  await categoryPicker.getByRole('button', { name: 'Confirm', exact: true }).click()
   await page.getByRole('checkbox', { name: 'Other document', exact: true }).click()
-  await button('Remove asset').click()
-  await button('Choose asset').click()
+  await button('Remove media').click()
+  await button('Choose media').click()
   const mediaDialog = page.getByRole('dialog', { name: 'Select media' })
   await mediaDialog.getByRole('checkbox', { name: 'Select browser-fixture.png' }).focus()
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab')
-    assert(await mediaDialog.evaluate(element => element.contains(document.activeElement)), 'Focus escaped the media picker.')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const activeInsidePicker = await mediaDialog.evaluate(element => element.contains(document.activeElement))
+    if (!activeInsidePicker) console.log('Media picker focus escaped at tab', i + 1, JSON.stringify(await page.evaluate(() => ({ tag: document.activeElement?.tagName, label: document.activeElement?.getAttribute('aria-label'), text: document.activeElement?.textContent?.slice(0, 100) }))))
+    assert(activeInsidePicker, 'Focus escaped the media picker.')
   }
   await mediaDialog.getByRole('checkbox', { name: 'Select browser-fixture.png' }).click()
   await mediaDialog.getByRole('button', { name: 'Select', exact: true }).click()
@@ -621,7 +659,7 @@ try {
   await history.getByRole('button', { name: 'Revisions', exact: true }).click()
   await history.getByRole('button', { name: 'View revision', exact: true }).last().click()
   await history.getByRole('button', { name: 'Restore as draft', exact: true }).last().click()
-  await page.getByRole('dialog', { name: 'Restore revision as draft?' }).getByRole('button', { name: 'Restore revision', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Restore revision as draft?' }).getByRole('button', { name: 'Restore revision', exact: true }).click()
   await history.waitFor({ state: 'hidden' })
   const restored = await read()
   assert.equal(restored.title, 'Original Polish')
@@ -633,12 +671,12 @@ try {
   const absent = await request(endpoint.replace(ids.draft, ids.other) + '?locale=en&stage=draft')
   assert.equal(absent.data.document, null)
 
-  await button('Published').click()
+  await publishedPerspective().click()
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original Polish')
   assert(await title.isDisabled())
   assert.equal(await button('Add item').count(), 0)
-  assert.equal(await button('Remove asset').count(), 0)
+  assert.equal(await button('Remove media').count(), 0)
   await page.getByRole('button', { name: /Fixture/ }).click()
   const themeSubmenu = page.getByRole('menuitem', { name: 'Theme', exact: true })
   await themeSubmenu.focus()
@@ -649,7 +687,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await screenshot('published-dark-narrow')
   const darkContrast = await contrast(page.getByRole('heading', { name: 'Original Polish', level: 1 }))
-  const perspectiveContrast = await contrast(button('Published'))
+  const perspectiveContrast = await contrast(publishedPerspective())
   assert(darkContrast >= 4.5 && perspectiveContrast >= 4.5)
   const outlineTrigger = button('Outline')
   await outlineTrigger.focus()
@@ -664,8 +702,10 @@ try {
   await page.goto(origin + '/dashboard/ui-playground')
   await page.getByRole('tab', { name: 'Patterns' }).click()
   const demo = page.getByRole('heading', { name: 'Global header', exact: true }).locator('..')
-  await demo.getByRole('button', { name: 'Published', exact: true }).click()
-  assert.equal(await demo.getByRole('button', { name: 'Published', exact: true }).getAttribute('aria-pressed'), 'true')
+  const demoPublished = demo.getByRole('radio', { name: 'Published', exact: true })
+  await demoPublished.focus()
+  await page.keyboard.press('Space')
+  assert.equal(await demoPublished.getAttribute('aria-checked'), 'true')
   const localeTrigger = demo.getByRole('combobox', { name: /Content locale:/ })
   await localeTrigger.focus()
   await page.keyboard.press('Enter')
@@ -675,14 +715,32 @@ try {
   await page.keyboard.press('Escape')
   await languageMenu.waitFor({ state: 'hidden' })
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Content locale:'))
-  assert.equal(await demo.getByRole('button', { name: 'Published', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await demoPublished.getAttribute('aria-checked'), 'true')
+
+  const nativeRoutes = [
+    '/dashboard/inbox', '/dashboard/content-calendar', '/dashboard/releases',
+    '/dashboard/extensions/redirects/rules', '/dashboard/settings', '/dashboard/settings/jobs',
+    '/dashboard/settings/schedules', '/dashboard/settings/scheduling', '/dashboard/settings/publication-schedules',
+    '/dashboard/settings/access/teams', '/dashboard/settings/access/api-keys', '/dashboard/access-management',
+  ]
+  for (const path of nativeRoutes) {
+    const response = await page.goto(origin + path)
+    assert.equal(response?.status(), 200, `Native Dashboard route failed to mount: ${path}`)
+    const heading = page.locator('h1, h2').first()
+    await heading.waitFor({ state: 'visible' })
+    const headingText = (await heading.textContent())?.trim()
+    assert(headingText && !/not found|unavailable/i.test(headingText), `Native Dashboard route did not resolve: ${path} (${headingText})`)
+  }
 
   assert.deepEqual(errors, [])
+  assert.deepEqual(consoleErrors, [])
+  assert.deepEqual(failedResponses, [])
   console.log('Browser regression passed: save queue, rejected saves, context switches, version conflict, localization, missing translation, nested form persistence, relationships, stable IDs and revision restore.')
 } catch (error) {
   console.error(page.url())
   console.error('Page errors:', errors)
   console.error('Console errors:', consoleErrors)
+  console.error('Forbidden responses:', forbiddenResponses)
   console.error('Server failures:', failedResponses)
   try {
     console.error('Alerts:', await page.getByRole('alert').allTextContents())

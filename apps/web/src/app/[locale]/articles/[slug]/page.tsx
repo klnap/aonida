@@ -44,8 +44,15 @@ async function Article(props: Props) {
   const { article } = found
   return (
     <article>
+      {article.illustration?.url ? <figure>
+        <img src={article.illustration.url} alt={article.illustration.alt ?? ''} width={article.illustration.width ?? undefined}
+          height={article.illustration.height ?? undefined} />
+        {article.illustration.caption ? <figcaption>{article.illustration.caption}</figcaption> : null}
+      </figure> : null}
       <h1>{article.title}</h1>
-      {article.category?.name ? <p>{article.category.name}</p> : null}
+      {article.category ? <nav aria-label="Breadcrumb"><ol>
+        {[...(article.category.ancestors ?? []), article.category].map((category, index) => <li key={`${category.name}-${index}`}>{category.name}</li>)}
+      </ol></nav> : null}
       {article.excerpt ? <p><strong>{article.excerpt}</strong></p> : null}
       {article.content ? <p>{article.content}</p> : null}
     </article>

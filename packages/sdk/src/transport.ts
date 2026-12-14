@@ -20,15 +20,30 @@ export interface ContentProblem {
 export class ContentRequestError extends Error {
   readonly problem: ContentProblem
 
-  constructor(problem: ContentProblem) {
-    super(problem.detail ?? problem.title ?? `Content request failed (${problem.status})`)
+  get category() {
+    const { status, code } = this.problem
+    if (code === 'CANCELLED') return 'cancelled'
+    if (code === 'INVALID_RESPONSE') return 'invalid_response'
+    if (status === 0) return 'transport'
+    if (status === 401) return 'authentication'
+    if (status === 403) return 'authorization'
+    if (status === 404) return 'not_found'
+    if (status === 409) return 'conflict'
+    if (status === 429) return 'rate_limit'
+    if (status >= 500) return 'server'
+    if (status === 422 || code === 'VALIDATION_FAILED' || code?.startsWith('INVALID_') && code !== 'INVALID_JSON' && code !== 'INVALID_REQUEST') return 'validation'
+    return 'invalid_request'
+  }
+
+  constructor(problem: ContentProblem, options?: ErrorOptions) {
+    super(problem.detail ?? problem.title ?? `Content request failed (${problem.status})`, options)
     this.name = 'ContentRequestError'
     this.problem = problem
   }
 }
 
 export interface ContentTransportOptions {
-  /** Origin or base URL of the CMS installation. */
+  /** Origin or base URL of the aonida Content API. */
   readonly url: string
   readonly fetch?: typeof globalThis.fetch
   readonly headers?: HeadersInit
@@ -58,23 +73,11 @@ export function createContentTransport(options: ContentTransportOptions) {
     headers.set('Accept', 'application/json, application/problem+json')
     if (method === 'GET') url.searchParams.set('query', serialized)
     else headers.set('Content-Type', 'application/json')
-    const response = await send(url, {
+    const result = await readContent(send, url, {
       method, headers, redirect: 'error', ...(request.signal ? { signal: request.signal } : {}),
       ...(method === 'POST' ? { body: serialized } : {}),
-    })
-    if (response.ok) return response.json()
-    let body: unknown
-    try { body = await response.json() } catch { request.signal?.throwIfAborted() }
-    const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
-    const string = (key: string) => typeof value[key] === 'string' ? value[key] as string : undefined
-    const type = string('type'), title = string('title'), code = string('code'), detail = string('detail')
-    const requestId = string('requestId') ?? response.headers.get('X-Request-Id') ?? undefined
-    const path = string('path'), queryKey = string('queryKey')
-    throw new ContentRequestError({ status: response.status,
-      ...(type ? { type } : {}), ...(title ? { title } : {}), ...(code ? { code } : {}),
-      ...(detail ? { detail } : {}), ...(requestId ? { requestId } : {}), ...(path ? { path } : {}),
-      ...(queryKey ? { queryKey } : {}), ...(typeof value.limit === 'number' && Number.isFinite(value.limit) ? { limit: value.limit } : {}),
-    })
+    }, value => validResult(query, value))
+    return result
   }
 }
 
@@ -94,26 +97,85 @@ export function createRedirectTransport(options: ContentTransportOptions) {
     const headers = new Headers(defaults)
     new Headers(request.headers).forEach((value, key) => headers.set(key, value))
     headers.set('Accept', 'application/json, application/problem+json')
-    const response = await send(url, { method: 'GET', headers, redirect: 'error', ...(request.signal ? { signal: request.signal } : {}) })
-    if (response.ok) {
-      const value: unknown = await response.json()
-      if (value === null) return null
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const result = value as Record<string, unknown>
-        if (typeof result.destinationPath === 'string' && (result.statusCode === 301 || result.statusCode === 302)) {
-          return { destinationPath: result.destinationPath, statusCode: result.statusCode }
-        }
-      }
-      throw new TypeError('The Content API returned an invalid redirect response.')
+    const value = await readContent(send, url, { method: 'GET', headers, redirect: 'error', ...(request.signal ? { signal: request.signal } : {}) })
+    if (value === null) return null
+    if (value && typeof value === 'object' && 'destinationPath' in value && 'statusCode' in value &&
+      typeof value.destinationPath === 'string' && (value.statusCode === 301 || value.statusCode === 302)) {
+      return { destinationPath: value.destinationPath, statusCode: value.statusCode }
     }
-    let body: unknown
-    try { body = await response.json() } catch { request.signal?.throwIfAborted() }
-    const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
-    const title = typeof value.title === 'string' ? value.title : undefined
-    const code = typeof value.code === 'string' ? value.code : undefined
-    const detail = typeof value.detail === 'string' ? value.detail : undefined
-    const requestId = typeof value.requestId === 'string' ? value.requestId : undefined
-    throw new ContentRequestError({ status: response.status, ...(title ? { title } : {}), ...(code ? { code } : {}),
-      ...(detail ? { detail } : {}), ...(requestId ? { requestId } : {}) })
+    throw new ContentRequestError({ status: 200, code: 'INVALID_RESPONSE', title: 'Invalid redirect response.' })
   }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function natural(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+// Generated field types are erased. Validate the observable envelope, including every composite member.
+function validResult(query: unknown, value: unknown): boolean {
+  if (!record(query)) return false
+  if (record(query.queries)) {
+    const entries = Object.entries(query.queries)
+    return record(value) && Object.keys(value).length === entries.length && entries.every(([key, member]) =>
+      Object.hasOwn(value, key) && validMember(member, value[key]))
+  }
+  return validMember(query, value)
+}
+
+function validMember(query: unknown, value: unknown): boolean {
+  if (!record(query)) return false
+  if (query.operation === 'count') return natural(value)
+  const select = query.select
+  const document = (item: unknown) => record(item) && (record(select)
+    ? Object.keys(select).every(key => Object.hasOwn(item, key)) : typeof item.id === 'string')
+  if (query.operation !== undefined && query.operation !== 'find') return value === null || document(value)
+  if (!record(value) || !Array.isArray(value.items) || !value.items.every(document)) return false
+  const info = value.pageInfo
+  if (!record(info) || !natural(info.limit) || info.limit === 0 || typeof info.hasNextPage !== 'boolean') return false
+  const pagination = record(query.pagination) ? query.pagination : undefined
+  if (pagination?.mode === 'cursor') return info.mode === 'cursor' &&
+    (info.hasNextPage ? typeof info.nextCursor === 'string' && info.nextCursor.length > 0 : info.nextCursor === null)
+  return info.mode === 'page' && natural(info.page) && info.page > 0 && typeof info.hasPreviousPage === 'boolean' &&
+    (pagination?.includeTotal !== true || natural(info.total) && natural(info.totalPages))
+}
+
+async function readContent(send: typeof fetch, url: URL, init: RequestInit, validate?: (value: unknown) => boolean): Promise<unknown> {
+  let response: Response | undefined
+  let body: unknown
+  try {
+    init.signal?.throwIfAborted()
+    response = await send(url, init)
+    body = await response.json()
+    if (response.ok) {
+      if (validate && !validate(body)) throw new TypeError('Unexpected Content API result shape.')
+      return body
+    }
+  } catch (cause) {
+    if (init.signal?.aborted || cause instanceof Error && cause.name === 'AbortError') {
+      throw new ContentRequestError({ status: 0, code: 'CANCELLED', title: 'Content request cancelled.' }, { cause })
+    }
+    if (!response) throw new ContentRequestError({ status: 0, code: 'TRANSPORT_ERROR', title: 'Content request failed.' }, { cause })
+    if (response.ok) {
+      const requestId = response.headers.get('x-request-id')
+      throw new ContentRequestError({ status: response.status, code: 'INVALID_RESPONSE', title: 'Invalid Content API response.',
+        ...(requestId && /^[\w.:-]{1,128}$/.test(requestId) ? { requestId } : {}) }, { cause })
+    }
+  }
+  const value = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
+  const text = (key: string) => typeof value[key] === 'string' ? value[key].slice(0, 512) : undefined
+  const type = text('type'), title = text('title'), code = text('code'), detail = text('detail')
+  const requestId = response.headers.get('X-Request-Id') ?? text('requestId')
+  const path = text('path'), queryKey = text('queryKey')
+  throw new ContentRequestError({
+    status: response.status, ...(type ? { type } : {}), ...(code && /^[A-Z][A-Z0-9_]{0,79}$/.test(code) ? { code } : {}),
+    ...(requestId && /^[\w.:-]{1,128}$/.test(requestId) ? { requestId } : {}),
+    ...(response.status < 500 ? {
+      ...(title ? { title } : {}), ...(detail ? { detail } : {}), ...(path ? { path } : {}),
+      ...(queryKey ? { queryKey } : {}), ...(typeof value.limit === 'number' && Number.isFinite(value.limit) ? { limit: value.limit } : {}),
+    } : {}),
+  })
 }

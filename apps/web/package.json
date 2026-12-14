@@ -6,7 +6,7 @@
     "dev": "next dev --hostname 127.0.0.1 --port 3100",
     "start": "next start --hostname 127.0.0.1 --port 3100",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "content:typegen": "bun --cwd ../playground run aonida types:generate ../web/src/cms/schema.generated.ts",
+    "content:typegen": "DASHBOARD_PUBLIC_MEDIA_IDS=doc_00000000000000000000000000 bun run --cwd ../playground aonida types:generate ../web/src/cms/schema.generated.ts",
     "typecheck:source": "tsc -p tsconfig.check.json --noEmit"
   },
   "dependencies": {

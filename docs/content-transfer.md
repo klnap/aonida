@@ -1,6 +1,6 @@
-# Native content transfer
+# Native import and export
 
-Content Transfer is an optional native module. Register the module with ID `content-transfer` to expose `runtime.transfer`, Management API operations, and collection toolbar actions. It uses the Local API and Operations Engine for writes and authorized document listing for exports; it never writes storage rows directly.
+Import/export is an optional native module. Register `importExportModule` (stable module ID `content-transfer`) to expose `app.importExport`, Management API operations, and collection toolbar actions. The public application capability derives its authorization from the current trusted execution actor; callers cannot pass an authorization implementation. It uses the Local API and Operations Engine for writes and authorized document listing for exports; it never writes storage rows directly.
 
 ## Formats and limits
 
@@ -10,7 +10,7 @@ Content Transfer is an optional native module. Register the module with ID `cont
 
 Uploads are limited to 16 MiB, 2,000 documents, 32 levels of nested JSON, and 1 MiB per string value. XLSX expanded content and exported output are bounded. Exports are capped at 2,000 logical documents / 10,000 localized rows and 32 MiB. Export pagination is deterministic but is not snapshot-consistent while content changes. Binary asset data is never included.
 
-The Management API admits at most two transfer requests concurrently per API process; additional requests receive `429 TRANSFER_BUSY`. Direct trusted calls to `runtime.transfer` are caller-managed and should use equivalent admission control.
+The Management API admits at most two import/export requests concurrently per API process; additional requests receive `429 TRANSFER_BUSY`. Direct trusted calls to `app.importExport` are caller-managed and should use equivalent admission control.
 
 ## Native field representation matrix
 
@@ -50,13 +50,13 @@ Validation is a preview against the state it observed. Execution revalidates thr
 
 Editable fields represented by native JSON serialization are eligible, including nested groups, arrays, blocks, unions, Rich Text, JSON, relationships, and asset references when their schema shape is supported by the active adapter. Custom fields use the registered native field validator. Generated, computed, read-only, and system-managed fields cannot be imported; generated values are recomputed by native operations. Tabular formats encode complex values as JSON cells rather than flattening them. A field family without an authoritative native representation is rejected instead of claimed as round-trip safe.
 
-Export requires `transfer:export` and native document read access. Import requires `transfer:import` and native create or update access. Management passes the trusted principal into native record queries. Field-restricted exports require grants for the selected fields, their nested values, and filter and sort paths. Import checks submitted values against nested write grants. Localized execution checks each requested locale and uses the ordinary document lifecycle for reference integrity.
+Export requires `transfer:export` and native document read access. Import requires `transfer:import` and native create or update access. Management passes the trusted actor into native record queries. Field-restricted exports require grants for the selected fields, their nested values, and filter and sort paths. Import checks submitted values against nested write grants. Localized execution checks each requested locale and uses the ordinary document lifecycle for reference integrity.
 
 Filtered exports use the current collection conditions, including grouped predicates selected by a Perspective. Selected exports use the resolved ID snapshot. The server pages matching records independently of the visible browser page.
 
 ## Background execution and artifacts
 
-The synchronous inspection, validation, import and export routes retain their request limits. Register the Content Transfer module and configure a storage adapter with `durable: true` and `publiclyReadable: false` to enable background execution. A LocalStorage directory must be shared between the application and its workers. The Playground has a dedicated private transfer directory. Run the existing `bun run aonida jobs:worker` command from the project to process queued work.
+The synchronous inspection, validation, import and export routes retain their request limits. Register `importExportModule` and configure `providers.storage.private` with `durable: true` and `publiclyReadable: false` to enable background execution. A LocalStorage directory must be shared between the application and its workers. The Playground has a dedicated private artifact directory. Run the existing `bun run aonida jobs:worker` command from the project to process queued work.
 
 Background input files and generated exports use private storage keys with ownership and retention recorded in PostgreSQL. Jobs re-resolve the initiating editor and check the current scopes before processing. Import cancellation is cooperative between document transactions. Imports with uncertain committed outcomes require reconciliation before a new import and cannot be replayed through Jobs retry. The native Inbox receives completion and failure notifications.
 

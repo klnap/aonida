@@ -1,4 +1,4 @@
-import { createEmailService } from '@aonida/runtime'
+import { createEmailService } from 'aonida/internal'
 import { smtpAdapter } from './index.js'
 
 const host = process.env.MAILPIT_SMTP_HOST

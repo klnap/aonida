@@ -1,5 +1,5 @@
-import { createRuntime } from '@aonida/runtime/internal'
-import { backfillPostgresSearch, preparePostgresSearch } from '@aonida/runtime/postgres'
+import { createAppServices } from 'aonida/internal'
+import { backfillPostgresSearch, preparePostgresSearch } from 'aonida/database/postgres'
 import { config } from '../config.js'
 import { playgroundDatabaseUrl } from '../local-postgres.js'
 
@@ -11,7 +11,7 @@ if (extra.length || command === 'prepare' && argument !== undefined && argument 
     command !== 'prepare' && command !== 'backfill') {
   throw new Error('Use search:index prepare [--rebuild] or search:index backfill [batch-size].')
 }
-const runtime = await createRuntime(config)
+const runtime = await createAppServices(config)
 try {
   const options = { url, schema: runtime.schema }
   if (command === 'prepare') {

@@ -3,86 +3,11 @@
   "compilerOptions": {
     "jsx": "react-jsx",
     "paths": {
-      "aonida": [
-        "./packages/aonida/src/index.ts"
-      ],
-      "@aonida/modules/redirects": [
-        "./packages/modules/redirects/module.ts"
-      ],
-      "@aonida/modules/auth": [
-        "./packages/modules/auth/authentication.ts"
-      ],
-      "@aonida/modules/import-export": [
-        "./packages/modules/import-export/module.ts"
-      ],
       "@aonida/translation-deepl": [
         "./packages/providers/translation/deepl/src/index.ts"
       ],
-      "aonida/database": [
-        "./packages/runtime/src/database/index.ts"
-      ],
-      "aonida/dashboard-contract": [
-        "./packages/runtime/src/dashboard-contract/index.ts"
-      ],
-      "aonida/rich-text": [
-        "./packages/modules/native/content/rich-text/index.ts"
-      ],
-      "aonida/rich-text/react": [
-        "./packages/modules/native/content/rich-text/react.tsx"
-      ],
-      "aonida/rich-text/toc": [
-        "./packages/modules/native/content/rich-text/toc.tsx"
-      ],
-      "aonida/media": [
-        "./packages/modules/native/media/index.ts"
-      ],
-      "aonida/media/react": [
-        "./packages/modules/native/media/react.ts"
-      ],
-      "aonida/sdk": [
-        "./packages/runtime/src/sdk/index.ts"
-      ],
-      "aonida/sdk/typegen": [
-        "./packages/runtime/src/sdk/typegen.ts"
-      ],
-      "aonida/storage": [
-        "./packages/runtime/src/storage/index.ts"
-      ],
-      "aonida/storage/local": [
-        "./packages/aonida/src/storage/local.ts"
-      ],
-      "aonida/ui": [
-        "./packages/runtime/src/ui/index.ts"
-      ],
-      "aonida/ui/table": [
-        "./packages/runtime/src/ui/table.ts"
-      ],
-      "aonida/ui/react": [
-        "./packages/runtime/src/ui/react.ts"
-      ],
-      "aonida/management-contracts": [
-        "./packages/runtime/src/management-contracts.ts"
-      ],
-      "aonida/browser": [
-        "./packages/runtime/src/browser.ts"
-      ],
-      "aonida/media/image-processing": [
-        "./packages/modules/native/media/image-processing.ts"
-      ],
-      "@aonida/dashboard": [
-        "./packages/dashboard/src/index.ts"
-      ],
-      "@aonida/dashboard/i18n": [
-        "./packages/dashboard/src/i18n/index.ts"
-      ],
       "@/*": [
         "./apps/web/src/*"
-      ],
-      "@aonida/example-module": [
-        "./modules/example/index.ts"
-      ],
-      "@aonida/example-module/rich-text": [
-        "./modules/example/rich-text.ts"
       ],
       "@aonida/sdk": [
         "./packages/sdk/src/index.ts"
@@ -102,23 +27,17 @@
       "@aonida/cli": [
         "./packages/cli/src/index.ts"
       ],
-      "@aonida/api": [
-        "./packages/api/src/index.ts"
+      "aonida": [
+        "./packages/aonida/src/index.ts"
       ],
-      "@aonida/runtime": [
-        "./packages/runtime/src/public.ts"
+      "aonida/postgres": [
+        "./packages/aonida/src/database/postgres/index.ts"
       ],
-      "@aonida/runtime/postgres": [
-        "./packages/runtime/src/postgres/index.ts"
+      "aonida/internal": [
+        "./packages/aonida/src/execution/internal.ts"
       ],
-      "@aonida/runtime/internal": [
-        "./packages/runtime/src/internal-runtime.ts"
-      ],
-      "@aonida/runtime/errors": [
-        "./packages/runtime/src/errors.ts"
-      ],
-      "@aonida/runtime/storage": [
-        "./packages/runtime/src/storage/index.ts"
+      "aonida/storage": [
+        "./packages/aonida/src/providers/storage/index.ts"
       ],
       "@aonida/storage-local": [
         "./packages/providers/storage/local/src/index.ts"
@@ -126,80 +45,294 @@
       "@aonida/storage-sanity": [
         "./packages/providers/storage/sanity/src/index.ts"
       ],
-      "@aonida/runtime/notifications": [
-        "./packages/modules/native/notifications/index.ts"
+      "aonida/database": [
+        "./packages/aonida/src/database/index.ts"
       ],
-      "@aonida/runtime/database": [
-        "./packages/runtime/src/database/index.ts"
+      "aonida/database/types": [
+        "./packages/aonida/src/database/types.ts"
       ],
-      "@aonida/runtime/dashboard-contract": [
-        "./packages/runtime/src/dashboard-contract/index.ts"
-      ],
-      "@aonida/runtime/rich-text": [
-        "./packages/modules/native/content/rich-text/index.ts"
-      ],
-      "@aonida/runtime/rich-text/react": [
-        "./packages/modules/native/content/rich-text/react.tsx"
-      ],
-      "@aonida/runtime/rich-text/toc": [
-        "./packages/modules/native/content/rich-text/toc.tsx"
-      ],
-      "@aonida/runtime/media": [
-        "./packages/modules/native/media/index.ts"
-      ],
-      "@aonida/runtime/media/react": [
-        "./packages/modules/native/media/react.ts"
-      ],
-      "@aonida/runtime/media/upload-protocol": [
-        "./packages/modules/native/media/protocol/sanity-upload.ts"
-      ],
-      "@aonida/runtime/sdk": [
-        "./packages/runtime/src/sdk/index.ts"
-      ],
-      "@aonida/runtime/sdk/typegen": [
-        "./packages/runtime/src/sdk/typegen.ts"
-      ],
-      "@aonida/runtime/ui": [
-        "./packages/runtime/src/ui/index.ts"
-      ],
-      "@aonida/runtime/ui/table": [
-        "./packages/runtime/src/ui/table.ts"
-      ],
-      "@aonida/runtime/ui/react": [
-        "./packages/runtime/src/ui/react.ts"
-      ],
-      "@aonida/runtime/management-contracts": [
-        "./packages/runtime/src/management-contracts.ts"
-      ],
-      "@aonida/runtime/browser": [
-        "./packages/runtime/src/browser.ts"
-      ],
-      "@aonida/runtime/media/image-processing": [
-        "./packages/modules/native/media/image-processing.ts"
-      ],
-      "@aonida/jobs-bullmq": [
+      "aonida/jobs/bullmq": [
         "./packages/providers/jobs/bullmq/src/index.ts"
       ],
       "aonida/dashboard": [
-        "./packages/aonida/src/dashboard.ts"
+        "./packages/aonida/src/dashboard/index.ts"
       ],
       "aonida/mcp": [
         "./packages/aonida/src/mcp.ts"
       ],
       "aonida/migrations": [
-        "./packages/aonida/src/migrations.ts"
+        "./packages/aonida/src/database/migrations.ts"
       ],
       "aonida/email/smtp": [
         "./packages/providers/email/smtp/src/index.ts"
       ],
+      "sharp": [
+        "./packages/aonida/node_modules/sharp"
+      ],
       "aonida/media/server-processing": [
-        "./packages/aonida/src/providers/media-processing.ts"
+        "./packages/aonida/src/providers/media-processing/index.ts"
+      ],
+      "aonida/dashboard-contract": [
+        "./packages/aonida/src/contracts/dashboard/index.ts"
+      ],
+      "aonida/rich-text": [
+        "./packages/modules/content/rich-text/index.ts"
+      ],
+      "aonida/rich-text/react": [
+        "./packages/modules/content/rich-text/react.tsx"
+      ],
+      "aonida/rich-text/toc": [
+        "./packages/modules/content/rich-text/toc.tsx"
+      ],
+      "aonida/media": [
+        "./packages/modules/media/index.ts"
+      ],
+      "aonida/media/react": [
+        "./packages/modules/media/react.ts"
+      ],
+      "aonida/sdk": [
+        "./packages/sdk/src/index.ts"
+      ],
+      "aonida/sdk/typegen": [
+        "./packages/aonida/src/typegen/typegen.ts"
+      ],
+      "aonida/storage/local": [
+        "./packages/providers/storage/local/src/index.ts"
+      ],
+      "aonida/icons": ["./packages/aonida/src/icons.ts"],
+      "aonida/ui": [
+        "./packages/aonida/src/ui.ts"
+      ],
+      "aonida/ui/table": [
+        "./packages/modules/content/ui/public-table.tsx"
+      ],
+      "aonida/ui/react": [
+        "./packages/modules/content/ui/index.ts"
+      ],
+      "aonida/management-contracts": [
+        "./packages/aonida/src/contracts/management/index.ts"
+      ],
+      "aonida/browser": [
+        "./packages/aonida/src/browser.ts"
+      ],
+      "aonida/media/image-processing": [
+        "./packages/modules/media/image-processing.ts"
       ],
       "aonida/notifications": [
-        "./packages/modules/native/notifications/index.ts"
+        "./packages/modules/notifications/index.ts"
       ],
       "aonida/media/upload-protocol": [
-        "./packages/modules/native/media/protocol/sanity-upload.ts"
+        "./packages/modules/media/protocol/sanity-upload.ts"
+      ],
+      "@aonida/example-module": [
+        "./apps/playground/modules/example/index.ts"
+      ],
+      "@aonida/example-module/rich-text": [
+        "./apps/playground/modules/example/rich-text.ts"
+      ],
+      "aonida/definitions": [
+        "./packages/aonida/src/models/index.ts"
+      ],
+      "aonida/definitions/schema": [
+        "./packages/aonida/src/models/schema.ts"
+      ],
+      "aonida/errors": [
+        "./packages/aonida/src/errors.ts"
+      ],
+      "aonida/contracts/dashboard": [
+        "./packages/aonida/src/contracts/dashboard/index.ts"
+      ],
+      "aonida/contracts/management": [
+        "./packages/aonida/src/contracts/management/index.ts"
+      ],
+      "@aonida/modules/auth": [
+        "./packages/modules/auth/index.ts"
+      ],
+      "@aonida/modules/auth/email": [
+        "./packages/modules/auth/email.ts"
+      ],
+      "@aonida/modules/comments": [
+        "./packages/modules/comments/index.ts"
+      ],
+      "@aonida/modules/content": [
+        "./packages/modules/content/index.ts"
+      ],
+      "@aonida/modules/content/ui": [
+        "./packages/modules/content/ui/index.ts"
+      ],
+      "@aonida/modules/content-transfer": [
+        "./packages/modules/content-transfer/module.ts"
+      ],
+      "@aonida/modules/jobs": [
+        "./packages/modules/jobs/index.ts"
+      ],
+      "@aonida/modules/localization": [
+        "./packages/modules/localization/index.ts"
+      ],
+      "@aonida/modules/media": [
+        "./packages/modules/media/index.ts"
+      ],
+      "@aonida/modules/media/ui": [
+        "./packages/modules/media/ui/index.ts"
+      ],
+      "@aonida/modules/notifications": [
+        "./packages/modules/notifications/index.ts"
+      ],
+      "@aonida/modules/ordering": [
+        "./packages/modules/ordering/index.ts"
+      ],
+      "@aonida/modules/redirects": [
+        "./packages/modules/redirects/module.ts"
+      ],
+      "@aonida/modules/taxonomy": [
+        "./packages/modules/taxonomy/index.ts"
+      ],
+      "@aonida/modules/browser": [
+        "./packages/modules/browser.ts"
+      ],
+      "@aonida/modules/content/rich-text": [
+        "./packages/modules/content/rich-text/index.ts"
+      ],
+      "@aonida/modules/media/image-processing": [
+        "./packages/modules/media/image-processing.ts"
+      ],
+      "@aonida/modules/media/protocol/sanity-upload": [
+        "./packages/modules/media/protocol/sanity-upload.ts"
+      ],
+      "@aonida/modules/content/rich-text/react": [
+        "./packages/modules/content/rich-text/react.tsx"
+      ],
+      "aonida/storage/sanity": [
+        "./packages/providers/storage/sanity/src/index.ts"
+      ],
+      "aonida/contracts/actor": [
+        "./packages/aonida/src/contracts/actor.ts"
+      ],
+      "aonida/contracts/filter-expression": [
+        "./packages/aonida/src/contracts/filter-expression.ts"
+      ],
+      "aonida/models/types": [
+        "./packages/aonida/src/models/types.ts"
+      ],
+      "aonida/models/identity": [
+        "./packages/aonida/src/models/identity.ts"
+      ],
+      "aonida/models/i18n": [
+        "./packages/aonida/src/models/i18n.ts"
+      ],
+      "aonida/models/exact-number": [
+        "./packages/aonida/src/models/exact-number.ts"
+      ],
+      "aonida/models/kebab-case": [
+        "./packages/aonida/src/models/kebab-case.ts"
+      ],
+      "aonida/database/postgres/orm/sql": [
+        "./packages/aonida/src/database/postgres/orm/sql.ts"
+      ],
+      "aonida/database/postgres/types": [
+        "./packages/aonida/src/database/postgres/types.ts"
+      ],
+      "aonida/database/postgres/result": [
+        "./packages/aonida/src/database/postgres/result.ts"
+      ],
+      "aonida/database/postgres/filter-condition": [
+        "./packages/aonida/src/database/postgres/filter-condition.ts"
+      ],
+      "aonida/dashboard/modules/content": [
+        "./packages/modules/content/dashboard/index"
+      ],
+      "aonida/dashboard/modules/auth": [
+        "./packages/modules/auth/dashboard/index"
+      ],
+      "aonida/dashboard/modules/taxonomy": [
+        "./packages/modules/taxonomy/dashboard/index"
+      ],
+      "aonida/dashboard/modules/media": [
+        "./packages/modules/media/dashboard/index"
+      ],
+      "aonida/dashboard/modules/localization": [
+        "./packages/modules/localization/dashboard/index"
+      ],
+      "aonida/dashboard/modules/jobs": [
+        "./packages/modules/jobs/dashboard/index"
+      ],
+      "aonida/dashboard/modules/notifications": [
+        "./packages/modules/notifications/dashboard/index"
+      ],
+      "aonida/dashboard/modules/comments": [
+        "./packages/modules/comments/dashboard/index"
+      ],
+      "aonida/dashboard/modules/content-transfer": [
+        "./packages/modules/content-transfer/dashboard/index"
+      ],
+      "aonida/dashboard/i18n": [
+        "./packages/aonida/src/dashboard/i18n/index"
+      ],
+      "aonida/dashboard/api/*.js": [
+        "./packages/aonida/src/dashboard/api/*"
+      ],
+      "aonida/dashboard/extensions/*.js": [
+        "./packages/aonida/src/dashboard/extensions/*"
+      ],
+      "aonida/dashboard/navigation/*.js": [
+        "./packages/aonida/src/dashboard/navigation/*"
+      ],
+      "aonida/dashboard/layouts/*.js": [
+        "./packages/aonida/src/dashboard/layouts/*"
+      ],
+      "aonida/dashboard/workspace/*.js": [
+        "./packages/aonida/src/dashboard/workspace/*"
+      ],
+      "aonida/dashboard/components/*.js": [
+        "./packages/aonida/src/dashboard/components/*"
+      ],
+      "aonida/dashboard/hooks/*.js": [
+        "./packages/aonida/src/dashboard/hooks/*"
+      ],
+      "aonida/dashboard/i18n/*.js": [
+        "./packages/aonida/src/dashboard/i18n/*"
+      ],
+      "aonida/dashboard/models/*.js": [
+        "./packages/aonida/src/dashboard/models/*"
+      ],
+      "aonida/dashboard/assets/content-icons.js": [
+        "./packages/aonida/src/dashboard/assets/content-icons.ts"
+      ],
+      "aonida/dashboard/playground/*.js": [
+        "./packages/aonida/src/dashboard/playground/*"
+      ],
+      "@aonida/modules/auth/dashboard/*.js": [
+        "./packages/modules/auth/dashboard/*"
+      ],
+      "@aonida/modules/comments/dashboard/*.js": [
+        "./packages/modules/comments/dashboard/*"
+      ],
+      "@aonida/modules/content/dashboard/*.js": [
+        "./packages/modules/content/dashboard/*"
+      ],
+      "@aonida/modules/content-transfer/dashboard/*.js": [
+        "./packages/modules/content-transfer/dashboard/*"
+      ],
+      "@aonida/modules/jobs/dashboard/*.js": [
+        "./packages/modules/jobs/dashboard/*"
+      ],
+      "@aonida/modules/localization/dashboard/*.js": [
+        "./packages/modules/localization/dashboard/*"
+      ],
+      "@aonida/modules/media/dashboard/*.js": [
+        "./packages/modules/media/dashboard/*"
+      ],
+      "@aonida/modules/notifications/dashboard/*.js": [
+        "./packages/modules/notifications/dashboard/*"
+      ],
+      "@aonida/modules/ordering/dashboard/*.js": [
+        "./packages/modules/ordering/dashboard/*"
+      ],
+      "@aonida/modules/redirects/dashboard/*.js": [
+        "./packages/modules/redirects/dashboard/*"
+      ],
+      "@aonida/modules/taxonomy/dashboard/*.js": [
+        "./packages/modules/taxonomy/dashboard/*"
       ]
     }
   }

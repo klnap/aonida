@@ -1,0 +1,203 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { createAppServices } from 'aonida/internal'
+import { createDocumentId } from '../src/models/identity.js'
+import { compileAppSchema } from '../src/application/app-services.js'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { postgres } from '../src/database/postgres/index.js'
+import { migrate } from '../src/database/postgres/migrations.js'
+import { compilePostgresSchema } from '../src/database/postgres/schema.js'
+import { describe, expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { playgroundMigrations, withDatabase } from '../../../tooling/testing/postgres/support.js'
+
+describe('PostgreSQL Content lifecycle', () => {
+  test('applies Zod field and cross-field rules to drafts without conflating publication completeness', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const runtime = await createAppServices({ models: [{
+        id: 'articles', publishing: true, localization: 'field',
+        fields: [
+          { name: 'title', type: 'text', localized: true, required: true, rules: z.string().min(3) },
+          { name: 'slug', type: 'text', localized: true },
+        ],
+        rules: z.object({ title: z.string().optional(), slug: z.string().optional() }).superRefine((value, context) => {
+          if (value.title !== undefined && value.slug === value.title) {
+            context.addIssue({ code: 'custom', path: ['slug'], message: 'Slug must differ from the title.' })
+          }
+        }),
+      }], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        await expect(runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'No' } }))
+          .rejects.toMatchObject({ code: 'VALIDATION_FAILED', validationIssues: [{ path: 'document.title', code: 'too_small' }] })
+        await expect(runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Range', slug: 'Range' } }))
+          .rejects.toMatchObject({ code: 'VALIDATION_FAILED', validationIssues: [{ path: 'document.slug', code: 'custom', message: 'Slug must differ from the title.' }] })
+
+        const draft = await runtime.api.create({ model: 'articles', locale: 'en', data: {} })
+        const lifecycle = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [draft.id] }))[0]!
+        await expect(runtime.api.publish({ model: 'articles', id: draft.id, locale: 'en', expectedVersion: lifecycle.version }))
+          .rejects.toMatchObject({ code: 'PUBLICATION_VALIDATION_ERROR' })
+      } finally { await runtime.close() }
+    })
+  })
+
+  test('keeps localized drafts and publication isolated, validates references, and restores a selected revision', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const runtime = await createAppServices({ models: [
+        { id: 'categories', publishing: true, localization: 'field', fields: [
+          { name: 'name', type: 'text', localized: true, required: true },
+          { name: 'identifier', type: 'text', localized: false },
+        ] },
+        { id: 'articles', publishing: true, localization: 'field', fields: [
+          { name: 'title', type: 'text', localized: true, required: true },
+          { name: 'slug', type: 'text', localized: true },
+          { name: 'category', type: 'relationship', relationTo: 'categories', localized: false },
+        ] },
+      ], database: postgres({ url, maxConnections: 4 }) })
+      try {
+        const category = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Tools', identifier: 'tools' } })
+        expect(await runtime.api.findById({ model: 'categories', id: category.id, locale: 'pl' })).toBeNull()
+        await runtime.api.createLocale({ model: 'categories', id: category.id, locale: 'pl', expectedVersion: category.version, data: { name: 'Narzędzia' } })
+
+        expect((await runtime.api.findById({ model: 'categories', id: category.id, locale: 'pl' }))?.name).toBe('Narzędzia')
+        const categoryLifecycle = await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [category.id] }).then(([value]) => value!)
+        await runtime.api.publish({ model: 'categories', id: category.id, locale: 'en', expectedVersion: categoryLifecycle.version })
+
+        const articleId = createDocumentId()
+        await expect(runtime.api.create({ model: 'articles', id: articleId, locale: 'en', data: { title: 'Invalid reference', category: createDocumentId() } }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+
+        const article = await runtime.api.create({ model: 'articles', id: articleId, locale: 'en', data: { title: 'Hand tools', slug: 'hand-tools', category: category.id } })
+        await runtime.api.createLocale({ model: 'articles', id: article.id, locale: 'pl', expectedVersion: article.version, data: { title: 'Narzędzia ręczne', slug: 'narzedzia-reczne' } })
+        const firstLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
+        await runtime.api.publish({ model: 'articles', id: article.id, locale: 'en', expectedVersion: firstLifecycle.version })
+
+        const published = await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' })
+        expect(published).toMatchObject({ title: 'Hand tools', category: category.id })
+        expect(await runtime.api.findById({ model: 'articles', id: article.id, locale: 'pl', stage: 'published' })).toBeNull()
+
+        const currentLifecycle = await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }).then(([value]) => value!)
+        const edited = await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: currentLifecycle.version, data: { title: 'Workshop tools' } })
+        expect(edited.title).toBe('Workshop tools')
+        expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
+
+        const revisions = await runtime.api.findRevisions({ model: 'articles', id: article.id, locale: 'en', scope: 'locale', includeSummaries: true })
+        const original = revisions.docs.find(revision => revision.operation === 'create')
+        const originalDetail = original && await runtime.api.findRevision({ model: 'articles', id: article.id, revisionId: original.id })
+        expect(originalDetail?.snapshot).toMatchObject({ title: 'Hand tools', slug: 'hand-tools' })
+        const restored = await runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', revisionId: original!.id, expectedVersion: edited.version })
+        expect(restored.title).toBe('Hand tools')
+        expect((await runtime.api.findById({ model: 'articles', id: article.id, locale: 'en', stage: 'published' }))?.title).toBe('Hand tools')
+
+        const [storedRelation] = await sql`SELECT category FROM articles WHERE id = ${article.id}`
+        expect(storedRelation?.category).toBe(category.id)
+      } finally {
+        await runtime.close()
+      }
+    })
+  })
+
+  test('restores formatted Rich Text as a draft without replacing the later publication', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const runtime = await createAppServices({ models: [{
+        id: 'articles', publishing: true, localization: 'field',
+        fields: [{ name: 'richContent', type: 'richText', localized: true }],
+      }], database: postgres({ url }) })
+      try {
+        const richContent = { type: 'doc', content: [
+          { type: 'heading', attrs: { level: 2, anchor: 'visiting' }, content: [{ type: 'text', text: 'Visiting' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'Map', marks: [
+            { type: 'bold' }, { type: 'link', attrs: { href: 'https://example.test/map' } },
+          ] }] },
+        ] }
+        const draft = await runtime.api.create({ model: 'articles', locale: 'en', data: { richContent } })
+        const target = { model: 'articles', locale: 'en', id: draft.id }
+        const first = await runtime.api.publish({ ...target, expectedVersion: draft.version })
+        const revisions = await runtime.api.findRevisions({ ...target, scope: 'locale', includeSummaries: true })
+        const revisionId = revisions.docs.find(item => item.operation === 'publish')!.id
+        const revision = await runtime.api.findRevision({ ...target, revisionId })
+        expect(revision?.snapshot.richContent).toEqual(draft.richContent)
+        const edited = structuredClone(draft.richContent) as typeof richContent
+        expect(edited.content[0]?.attrs).toMatchObject({ anchor: 'visiting', id: expect.any(String) })
+        edited.content[1]!.content[0]!.text = 'New map'
+        const saved = await runtime.api.update({ ...target, expectedVersion: first.version, data: { richContent: edited } })
+        expect((await runtime.api.findById({ ...target, stage: 'published' }))?.richContent).toEqual(draft.richContent)
+        const second = await runtime.api.publish({ ...target, expectedVersion: saved.version })
+        const restored = await runtime.api.restoreRevision({ ...target, revisionId, expectedVersion: second.version })
+        expect(restored.richContent).toEqual(draft.richContent)
+        expect((await runtime.api.findById({ ...target, stage: 'published' }))?.richContent).toEqual(edited)
+      } finally { await runtime.close() }
+    })
+  })
+
+  test('localized uniqueness is enforced per locale under concurrent inserts', async () => {
+    await withDatabase(async url => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [{ id: 'localized_unique_records', localization: 'field' as const, fields: [
+        { name: 'slug', type: 'text' as const, localized: true, unique: true },
+      ] }]
+      const schema = compilePostgresSchema(compileAppSchema({ models }))
+      const orm = await MikroORM.init({ clientUrl: url, entities: buildEntitySchemas(schema), pool: { min: 0, max: 2 } })
+      try { await orm.schema.create() } finally { await orm.close() }
+      const runtime = await createAppServices({ models, database: postgres({ url, maxConnections: 8 }) })
+      try {
+        await runtime.api.create({ model: 'localized_unique_records', locale: 'en', data: { slug: 'shared-slug' } })
+        await expect(runtime.api.create({ model: 'localized_unique_records', locale: 'pl', data: { slug: 'shared-slug' } }))
+          .resolves.toBeTruthy()
+
+        const competing = await Promise.allSettled([
+          runtime.api.create({ model: 'localized_unique_records', locale: 'en', data: { slug: 'concurrent-slug' } }),
+          runtime.api.create({ model: 'localized_unique_records', locale: 'en', data: { slug: 'concurrent-slug' } }),
+        ])
+        expect(competing.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+        expect(competing.filter(result => result.status === 'rejected')).toHaveLength(1)
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+
+  test('permanent deletion preserves identity history and blocks restoring a revision with a missing strong target', async () => {
+    await withDatabase(async (url, sql) => {
+      await migrate({ url, folder: playgroundMigrations })
+      const models = [
+        { id: 'categories', publishing: true, localization: 'field' as const, fields: [
+          { name: 'name', type: 'text' as const, localized: true, required: true },
+          { name: 'identifier', type: 'text' as const, localized: false },
+        ] },
+        { id: 'articles', publishing: true, localization: 'field' as const, fields: [
+          { name: 'title', type: 'text' as const, localized: true, required: true },
+          { name: 'slug', type: 'text' as const, localized: true },
+          { name: 'category', type: 'relationship' as const, relationTo: 'categories', localized: false },
+        ] },
+      ]
+      const runtime = await createAppServices({ models, database: postgres({ url, maxConnections: 8 }) })
+      try {
+        const keep = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Keep', identifier: 'keep' } })
+        const retire = await runtime.api.create({ model: 'categories', locale: 'en', data: { name: 'Retire', identifier: 'retire' } })
+        const article = await runtime.api.create({ model: 'articles', locale: 'en', data: { title: 'Restore check', slug: 'restore-check', category: retire.id } })
+        const history = await runtime.api.findRevisions({ model: 'articles', id: article.id, scope: 'shared' })
+        const creation = history.docs.find(revision => revision.operation === 'create')!
+        const articleVersion = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }))[0]!.version
+        await runtime.api.update({ model: 'articles', id: article.id, locale: 'en', expectedVersion: articleVersion, data: { category: keep.id } })
+
+        const retireVersion = (await runtime.api.getLifecycleMetadata({ model: 'categories', ids: [retire.id] }))[0]!.version
+        expect(await runtime.api.delete({ model: 'categories', id: retire.id, expectedVersion: retireVersion })).toBe(true)
+        const trash = await runtime.api.listTrash({ model: 'categories', query: retire.id })
+        const entry = trash.entries.find(item => item.id === retire.id)!
+        const impact = await runtime.api.previewImpact({ model: 'categories', id: retire.id, operation: 'purge' })
+        expect(impact.status).toBe('warnings')
+        await runtime.api.purgeTrash({ model: 'categories', id: retire.id, trashedAt: entry.trashedAt,
+          expectedVersion: entry.version, impactToken: impact.token })
+        expect(await sql.unsafe('SELECT id FROM categories WHERE id=$1', [retire.id])).toEqual([])
+
+        const currentVersion = (await runtime.api.getLifecycleMetadata({ model: 'articles', ids: [article.id] }))[0]!.version
+        await expect(runtime.api.restoreRevision({ model: 'articles', id: article.id, locale: 'en', includeShared: true, revisionId: creation.id, expectedVersion: currentVersion }))
+          .rejects.toMatchObject({ code: 'RELATIONSHIP_CONFLICT' })
+        await expect(runtime.api.findById({ model: 'articles', id: article.id, locale: 'en' })).resolves.toMatchObject({ category: keep.id })
+        expect(await sql.unsafe(`SELECT id FROM aonida_content.operation_logs WHERE resource_type='document' AND resource_model=$1
+          AND resource_id=$2 AND action='content.purge'`, ['categories', retire.id]))
+          .toHaveLength(1)
+      } finally { await runtime.close() }
+    })
+  }, 60_000)
+})

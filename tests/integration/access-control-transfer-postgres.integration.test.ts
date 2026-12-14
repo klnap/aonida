@@ -1,7 +1,7 @@
-import { createRuntime } from '@aonida/runtime/internal'
-import { expect, test } from 'bun:test'
-import { contentTransferModule } from '../../packages/modules/import-export/module.js'
-import { migrate, postgres } from '@aonida/runtime/postgres'
+import { createAppServices } from 'aonida/internal'
+import { expect, test } from 'vite-plus/test'
+import { importExportModule } from "../../packages/modules/content-transfer/module.js"
+import { migrate, postgres } from 'aonida/database/postgres'
 import { migrationFolder, withDatabase } from '../../tooling/testing/postgres/support.js'
 
 test('native user references resolve active identities and preserve historical values after deactivation', async () => {
@@ -16,30 +16,30 @@ test('native user references resolve active identities and preserve historical v
       await sql`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES
         ('identity-active', 'Active Editor', 'identity-active@example.test', false),
         ('identity-inactive', 'Inactive Editor', 'identity-inactive@example.test', false)`
-      await sql`INSERT INTO public.cms_users (user_id, first_name, last_name) VALUES
+      await sql`INSERT INTO auth.cms_users (user_id, first_name, last_name) VALUES
         ('identity-active', 'Active', 'Editor'), ('identity-inactive', 'Inactive', 'Editor')`
-      await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'identity-inactive'`
-      const runtime = await createRuntime({ models: [
+      await sql`UPDATE auth.cms_users SET status = 'inactive' WHERE user_id = 'identity-inactive'`
+      const runtime = await createAppServices({ models: [
         { id: 'members', localization: 'none', fields: [{ name: 'name', type: 'text' }] },
         { id: 'legacy-notes', localization: 'none', fields: [{ name: 'reviewers', type: 'userReference', relationTo: 'members', hasMany: true }] },
         { id: 'notes', localization: 'none', content: { public: true }, fields: [
         { name: 'title', type: 'text', content: { public: true } },
         { name: 'reviewer', type: 'userReference', content: { public: true } },
       ] },
-      ], modules: [contentTransferModule], database: postgres({ url, maxConnections: 4 }) })
+      ], modules: [importExportModule], database: postgres({ url, maxConnections: 4 }) })
       try {
         expect(runtime.schema.models.find(model => model.id === 'legacy-notes')?.fields[0]).toMatchObject({
           type: 'relationship', dataType: 'relationship', relationTo: 'members', hasMany: true,
         })
         expect((await runtime.accessManagement.lookupActiveUsers()).map(user => user.id)).toEqual(['identity-active'])
         const created = await runtime.api.create({ model: 'notes', data: { title: 'Identity lookup', reviewer: 'identity-active' } })
-        await expect(runtime.content.query({ operation: 'findById', collection: 'notes', id: created.id, select: { reviewer: true } }))
+        await expect(runtime.content.query({ operation: 'findById', model: 'notes', id: created.id, select: { reviewer: true } }))
           .resolves.toMatchObject({ reviewer: 'identity-active' })
         const authorization = { assertModel() {}, assertDocument() {}, assertFields() {} }
-        const exported = await runtime.transfer!.exportFile({ model: 'notes', format: 'json', ids: [created.id], fields: ['reviewer'], authorization })
+        const exported = await runtime.importExport!.exportFile({ model: 'notes', format: 'json', ids: [created.id], fields: ['reviewer'], authorization })
         const file = JSON.parse(new TextDecoder().decode(exported.bytes)) as { documents: Array<{ id?: string }> }
         delete file.documents[0]!.id
-        const imported = await runtime.transfer!.importFile({
+        const imported = await runtime.importExport!.importFile({
           bytes: new TextEncoder().encode(JSON.stringify(file)), filename: 'identity-reference.json',
           model: 'notes', mode: 'create', authorization,
         })
@@ -49,7 +49,7 @@ test('native user references resolve active identities and preserve historical v
         await expect(runtime.api.create({ model: 'notes', data: { title: 'Missing', reviewer: 'identity-missing' } })).rejects.toThrow('active user')
         const [column] = await sql`SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'notes' AND column_name = 'reviewer'`
         expect(column?.data_type).toBe('text')
-        await sql`UPDATE public.cms_users SET status = 'inactive' WHERE user_id = 'identity-active'`
+        await sql`UPDATE auth.cms_users SET status = 'inactive' WHERE user_id = 'identity-active'`
         expect(await runtime.accessManagement.lookupActiveUsers()).toEqual([])
         await expect(runtime.api.update({ model: 'notes', id: created.id, data: { title: 'Preserved' } })).resolves.toMatchObject({ reviewer: 'identity-active' })
         await expect(runtime.api.update({ model: 'notes', id: created.id, data: { reviewer: 'identity-inactive' } })).rejects.toThrow('active user')

@@ -1,0 +1,222 @@
+import { OperationError } from "aonida/errors"
+import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
+import { sql } from 'aonida/database/postgres/orm/sql'
+import type { Executor } from 'aonida/database/postgres/types'
+import type { SQL } from 'aonida/database/postgres/orm/sql'
+import { filterGroups, mediaFilterComparison } from 'aonida/database'
+import type { DatabaseMediaOperations, DatabasePredicate, DatabasePredicateCondition, MediaCatalogEntry, MediaReferenceEntry } from 'aonida/database'
+import type { PhysicalTable, PostgresModelSchema } from 'aonida/database/postgres'
+
+type CatalogInput = Parameters<DatabaseMediaOperations['listCatalog']>[0]
+type UsageInput = Parameters<DatabaseMediaOperations['listUsage']>[0]
+type Row = Record<string, unknown>
+
+export function postgresMediaCatalog(db: Executor, models: ReadonlyMap<string, PostgresModelSchema>, fingerprint: string) {
+  return {
+    async listCatalog(input: CatalogInput) {
+      const { page, limit } = input
+      if (input.models.length === 0) return { page, limit, total: 0, docs: [] }
+      const sources = input.models.map(id => {
+        const entry = models.get(id)!
+        const recordWhere = input.recordWhereByModel?.find(item => item.model === id)?.where
+        const recordConstraint = recordWhere ? sql`AND ${recordPredicateSql(recordWhere, entry)}` : sql``
+        const title = titleColumn(entry, entry.document)
+        const framing = presentation(entry, 'framing')
+        const target = entry.model.fields.find(field => field.name === 'poster' && field.type === 'relationship' &&
+          field.trackChanges !== false && !field.hasMany)?.relationTo ?? null
+        const posterId = presentation(entry, 'poster')
+        const posterEntry = target && input.models.includes(target) ? models.get(target) : undefined
+        const posterWhere = input.recordWhereByModel?.find(item => item.model === target)?.where
+        const posterDocumentJoin = posterEntry
+          ? sql`LEFT JOIN ${sql.identifier(posterEntry.document.name)} poster_asset ON poster_asset.id = ${posterId} ${posterWhere ? sql`AND ${recordPredicateSql(posterWhere, posterEntry, 'poster_asset')}` : sql``}`
+          : sql``
+        const posterFraming = presentation(entry, 'posterFraming')
+        return sql`
+          SELECT ${id}::text AS model, asset.id, asset.created_at,
+            COALESCE(object.file->>'filename', ${title}, asset.id) AS filename,
+            ${title} AS title, object.kind, object.file,
+            ${framing} AS framing,
+            ${target}::text AS poster_model, ${posterId} AS poster_id, poster.file AS poster_file, ${posterFraming} AS poster_framing
+          FROM ${sql.identifier(entry.document.name)} asset
+          LEFT JOIN aonida_media.media object ON object.model = ${id} AND object.id = asset.id AND object.state = 'ready'
+          ${posterDocumentJoin}
+          LEFT JOIN aonida_media.media poster ON poster.model = ${target} AND poster.id = ${posterId}
+            AND poster.state = 'ready' AND poster.kind = 'image' ${posterEntry ? sql`` : sql`AND FALSE`}
+          WHERE asset.id IS NOT NULL ${recordConstraint}
+        `
+      })
+      const conditions: SQL[] = []
+      if (input.kinds?.length) {
+        conditions.push(sql`file IS NOT NULL AND kind IN (${sql.join(input.kinds.map(kind => sql`${kind}`), sql`, `)})`)
+      }
+      if (input.search) conditions.push(sql`strpos(lower(concat_ws(' ', filename, file->>'contentType', title)), lower(${input.search})) > 0`)
+      if (input.from) conditions.push(sql`created_at >= ${input.from}::timestamptz`)
+      if (input.to) conditions.push(sql`created_at < ${input.to}::timestamptz`)
+      if (input.minBytes !== undefined) conditions.push(sql`(file->>'size')::bigint >= ${input.minBytes}`)
+      if (input.maxBytes !== undefined) conditions.push(sql`(file->>'size')::bigint <= ${input.maxBytes}`)
+      if (input.filterExpression?.length) {
+        const columns: Record<string, SQL> = {
+          collection: sql`model`, kind: sql`kind`,
+          createdAt: sql`(created_at AT TIME ZONE 'UTC')::date`, size: sql`(file->>'size')::bigint`,
+        }
+        const groups = filterGroups(input.filterExpression).map(group => {
+          const parts = group.flatMap(condition => {
+            const comparison = mediaFilterComparison(condition)
+            if (!comparison) throw new OperationError('QUERY_VALIDATION_ERROR', 'Invalid media filter condition.')
+            const clauses = Object.entries(comparison) as [DatabasePredicateCondition['operator'], DatabasePredicateCondition['value']][]
+            return clauses.map(([operator, value]) => filterConditionSql(columns[condition.field]!, operator, value))
+          })
+          return sql`(${sql.join(parts, sql` AND `)})`
+        })
+        conditions.push(sql`(${sql.join(groups, sql` OR `)})`)
+      }
+      const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``
+      const sort = input.sort ?? '-createdAt'
+      const direction = sort.startsWith('-') ? sql`DESC` : sql`ASC`
+      const column = sort.endsWith('filename') ? sql`lower(filename)` :
+        sort.endsWith('size') ? sql`(file->>'size')::bigint` : sql`created_at`
+      const order = sql`${column} ${direction} NULLS LAST, model ASC, id ASC`
+      const result = rows(await db.execute(sql`
+        WITH source AS (${sql.join(sources, sql` UNION ALL `)}),
+          matches AS (SELECT * FROM source ${where}),
+          current_page AS (
+            SELECT *, row_number() OVER (ORDER BY ${order}) AS position FROM matches
+            ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}
+          )
+        SELECT (SELECT count(*) FROM matches) AS total,
+          COALESCE((SELECT jsonb_agg(to_jsonb(current_page) ORDER BY position) FROM current_page), '[]'::jsonb) AS docs
+      `))[0]!
+      return { page, limit, total: Number(result.total), docs: (result.docs as Row[]).map(catalogEntry) }
+    },
+    async listUsage(input: UsageInput) {
+      const uploadModels = [...models.values()].filter(entry => entry.model.upload).map(entry => sql`${entry.model.id}`)
+      const assetPoster = uploadModels.length
+        ? sql`(path = 'poster' AND owner_model IN (${sql.join(uploadModels, sql`, `)}))`
+        : sql`false`
+      const ownerAccess: SQL[] = []
+      for (const access of input.recordWhereByModel ?? []) {
+        if (access.deny) {
+          ownerAccess.push(sql`owner_model <> ${access.model}`)
+          continue
+        }
+        if (!access.where) continue
+        const entry = models.get(access.model)
+        if (!entry) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization model "${access.model}".`)
+        const workingPredicate = recordPredicateSql(access.where, entry, 'owner')
+        const working = sql`(scope = 'working' AND EXISTS (
+          SELECT 1 FROM ${sql.identifier(entry.document.name)} owner
+          WHERE owner.id = media_reference.owner_id AND ${workingPredicate}))`
+        const published = entry.publishedDocument
+          ? sql`(scope = 'published' AND EXISTS (
+              SELECT 1 FROM ${sql.identifier(entry.publishedDocument.name)} owner
+              WHERE owner.id = media_reference.owner_id AND ${recordPredicateSql(access.where, entry, 'owner')}))`
+          : sql`false`
+        ownerAccess.push(sql`(owner_model <> ${access.model} OR ${working} OR ${published})`)
+      }
+      const titleBranches: SQL[] = []
+      for (const [model, entry] of models) {
+        for (const scope of ['working', 'published', 'revision'] as const) {
+          const root = scope === 'published' ? entry.publishedDocument : entry.document
+          const locale = scope === 'published' ? entry.publishedLocalized : entry.localized
+          if (!root || (scope === 'revision' && !entry.revisionTable)) continue
+          const localizedTitle = locale ? titleColumn(entry, locale, 'translation') : sql`NULL::text`
+          const localized = locale && hasTitle(entry, locale)
+            ? sql`LEFT JOIN ${sql.identifier(locale.name)} translation
+                ON translation.parent_id = ref.owner_id AND translation.locale = ref.locale`
+            : sql``
+          titleBranches.push(sql`SELECT ref.page_ordinal, COALESCE(${localizedTitle}, ${titleColumn(entry, root)}) AS title
+            FROM page ref JOIN ${sql.identifier(root.name)} asset ON asset.id = ref.owner_id ${localized}
+            WHERE ref.owner_model = ${model} AND ref.scope = ${scope}`)
+        }
+      }
+      const titles = titleBranches.length ? sql.join(titleBranches, sql` UNION ALL `) : sql`SELECT NULL::bigint AS page_ordinal, NULL::text AS title WHERE false`
+      const result = rows(await db.execute(sql`
+        WITH refs AS (
+          SELECT *, (path LIKE '%.poster' OR ${assetPoster}) AS poster
+          FROM aonida_media.media_reference WHERE asset_model = ${input.model} AND asset_id = ${input.id}
+            ${ownerAccess.length ? sql`AND ${sql.join(ownerAccess, sql` AND `)}` : sql``}
+        ), page AS (
+          SELECT *, row_number() OVER (ORDER BY scope, owner_model, owner_id, locale, record_id, path) AS page_ordinal
+          FROM refs ORDER BY scope, owner_model, owner_id, locale, record_id, path
+          LIMIT ${input.limit} OFFSET ${input.offset}
+        ), titles AS (${titles})
+        SELECT EXISTS (SELECT 1 FROM aonida_media.media_index_state WHERE id = 'references' AND schema = ${fingerprint}) AS ready,
+          count(*) AS total,
+          count(DISTINCT (owner_model, owner_id)) AS documents,
+          count(*) FILTER (WHERE scope = 'working') AS working,
+          count(*) FILTER (WHERE scope = 'published') AS published,
+          count(*) FILTER (WHERE scope = 'revision') AS historical,
+          count(*) FILTER (WHERE poster) AS posters,
+          COALESCE((SELECT jsonb_agg(to_jsonb(page) || jsonb_build_object('title', titles.title) ORDER BY page.page_ordinal)
+            FROM page LEFT JOIN titles USING (page_ordinal)), '[]'::jsonb) AS docs
+        FROM refs
+      `))[0]!
+      return {
+        ready: result.ready === true, total: Number(result.total), documents: Number(result.documents),
+        working: Number(result.working), published: Number(result.published),
+        historical: Number(result.historical), posters: Number(result.posters),
+        docs: (result.docs as Row[]).map(referenceEntry),
+      }
+    },
+  }
+}
+
+function recordPredicateSql(predicate: DatabasePredicate, model: PostgresModelSchema, alias = 'asset'): SQL {
+  if ('predicates' in predicate) {
+    if (!predicate.predicates.length) throw new OperationError('DATABASE_OPERATION_ERROR', 'Empty record authorization predicate.')
+    return sql`(${sql.join(predicate.predicates.map(child => recordPredicateSql(child, model, alias)), sql.raw(predicate.kind === 'and' ? ' AND ' : ' OR '))})`
+  }
+  if (predicate.localized) throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY', 'Localized record conditions are unsupported in the Media catalog.')
+  const fieldPath = predicate.path.join('.')
+  const column = predicate.path.length === 1 && predicate.path[0] === 'id'
+    ? 'id'
+    : predicate.path.length === 1 && predicate.path[0] === 'createdAt'
+      ? 'created_at'
+      : predicate.path.length === 1 && predicate.path[0] === 'updatedAt'
+        ? 'updated_at'
+        : model.document.columns.find(candidate => candidate.fieldPath?.join('.') === fieldPath)?.name
+  if (!column) throw new OperationError('QUERY_VALIDATION_ERROR', `Unknown record authorization field "${fieldPath}".`)
+  return filterConditionSql(sql`${sql.identifier(alias)}.${sql.identifier(column)}`, predicate.operator, predicate.value)
+}
+
+function titleField(entry: PostgresModelSchema) {
+  const fields = entry.model.fields.filter(field => field.dataType === 'string' && field.trackChanges !== false)
+  return fields.find(field => ['title', 'name', 'label'].includes(field.name)) ?? fields[0]
+}
+function hasTitle(entry: PostgresModelSchema, table: PhysicalTable) {
+  const field = titleField(entry)
+  return field && table.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === field.name)
+}
+function titleColumn(entry: PostgresModelSchema, table: PhysicalTable, alias = 'asset') {
+  const column = hasTitle(entry, table)
+  return column ? sql`${sql.identifier(alias)}.${sql.identifier(column.name)}` : sql`NULL::text`
+}
+function presentation(entry: PostgresModelSchema, name: string) {
+  const type = name === 'poster' ? 'relationship' : 'mediaFraming'
+  const field = entry.model.fields.find(field => field.name === name && field.type === type &&
+    field.trackChanges !== false && (name !== 'poster' || !field.hasMany))
+  const column = field && entry.document.columns.find(column => column.fieldPath?.length === 1 && column.fieldPath[0] === name)
+  return column ? sql`asset.${sql.identifier(column.name)}` : sql`NULL`
+}
+function rows(value: unknown): Row[] { return value as Row[] }
+
+function catalogEntry(row: Row): MediaCatalogEntry {
+  return {
+    model: String(row.model), id: String(row.id), filename: String(row.filename),
+    createdAt: new Date(String(row.created_at)).toISOString(), kind: row.kind as MediaCatalogEntry['kind'],
+    file: row.file as MediaCatalogEntry['file'],
+    ...(row.framing ? { framing: row.framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
+    ...(row.poster_id && row.poster_file ? { poster: {
+      model: String(row.poster_model), id: String(row.poster_id), file: row.poster_file as NonNullable<MediaCatalogEntry['file']>,
+      ...(row.poster_framing ? { framing: row.poster_framing as NonNullable<MediaCatalogEntry['framing']> } : {}),
+    } } : {}),
+  }
+}
+
+function referenceEntry(row: Row): MediaReferenceEntry {
+  return {
+    model: String(row.owner_model), id: String(row.owner_id), recordId: String(row.record_id),
+    locale: row.locale ? String(row.locale) : null, scope: row.scope as MediaReferenceEntry['scope'],
+    path: String(row.path), title: typeof row.title === 'string' ? row.title : null, poster: Boolean(row.poster),
+  }
+}

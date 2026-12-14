@@ -1,0 +1,79 @@
+import { defineModule } from './types.js'
+import { describe, expect, test } from 'vite-plus/test'
+import { z } from 'zod'
+import { compileAppSchema } from '../application/app-services.js'
+import { ValidationError } from '../errors.js'
+import { defineJob, parseJobInput } from '../../../modules/jobs/jobs.js'
+import { validateRules } from './validation.js'
+
+describe('Zod-backed model rules', () => {
+  test('uses the same structured validation contract for inferred Zod job input', () => {
+    const job = defineJob({
+      name: 'validation.check',
+      input: z.object({ count: z.number().int().positive() }),
+      run: async ({ input }) => ({ count: input.count }),
+    })
+    const registered = defineModule({ name: 'validation', jobs: [job] })
+    expect(registered.jobs[0].input.parse({ count: 2 }).count).toBe(2)
+    expect(parseJobInput(job, { count: 2 })).toEqual({ count: 2 })
+    try { parseJobInput(job, { count: 0 }); throw new Error('Expected invalid job input.') }
+    catch (error) {
+      expect(error).toMatchObject({
+        code: 'VALIDATION_FAILED',
+        validation: { path: 'count', reason: 'invalid' },
+        validationIssues: [{ path: 'count', code: 'too_small' }],
+      })
+    }
+  })
+
+  test('keeps requiredness separate from model cross-field refinements', () => {
+    const rules = z.object({ startsAt: z.number().optional(), endsAt: z.number().optional() })
+      .superRefine((value, context) => {
+        if (value.startsAt !== undefined && value.endsAt !== undefined && value.endsAt < value.startsAt) {
+          context.addIssue({ code: 'custom', path: ['endsAt'], message: 'End must be after start.' })
+        }
+      })
+
+    expect(() => validateRules(rules, {}, 'document', true)).not.toThrow()
+    try { validateRules(rules, { startsAt: 8, endsAt: 3 }, 'document', true); throw new Error('Expected model rule failure.') }
+    catch (error) {
+      expect(error).toBeInstanceOf(ValidationError)
+      expect((error as ValidationError).validation).toMatchObject({ path: 'document.endsAt', literalMessage: 'End must be after start.' })
+      expect((error as ValidationError).validationIssues).toEqual([{ path: 'document.endsAt', code: 'custom', message: 'End must be after start.' }])
+    }
+  })
+
+  test('does not apply Zod object presence requirements to incomplete drafts', () => {
+    const rules = z.object({ title: z.string() })
+    expect(() => validateRules(rules, {}, 'document', true)).not.toThrow()
+    expect(() => validateRules(rules, {}, 'document')).toThrow(ValidationError)
+    expect(() => validateRules(rules, { title: 3 }, 'document', true)).toThrow(ValidationError)
+  })
+
+  test('preserves nested array coordinates without exposing rejected input values', () => {
+    try {
+      validateRules(z.object({ rows: z.array(z.object({ value: z.string().min(20) })) }), { rows: [{ value: 'sensitiveInput_89' }] }, 'document')
+      throw new Error('Expected nested validation failure.')
+    } catch (error) {
+      const validation = error as ValidationError
+      expect(validation.validationIssues).toEqual([{ path: 'document.rows[0].value', code: 'too_small', message: expect.any(String) }])
+      expect(JSON.stringify(validation.validationIssues)).not.toContain('sensitiveInput_89')
+    }
+  })
+
+  test('discards parsed output so transforms never rewrite stored values', () => {
+    expect(() => validateRules(z.string().trim(), '  title  ', 'document.title')).not.toThrow()
+  })
+
+  test('keeps field and model Zod schemas server-only in compiled metadata', () => {
+    const schema = compileAppSchema({ models: [{ id: 'articles', localization: 'none',
+      rules: z.object({ title: z.string().optional() }),
+      fields: [{ name: 'title', type: 'text', rules: z.string().min(2) }],
+    }] })
+    const model = schema.models[0]!
+    expect(model.rules).toBeDefined()
+    expect(model.fields[0]?.rules).toBeDefined()
+    expect(JSON.stringify(model)).not.toContain('rules')
+    expect(Object.keys(model.fields[0]!).includes('rules')).toBe(false)
+  })
+})

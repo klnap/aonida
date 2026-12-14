@@ -1,6 +1,6 @@
 /** Architecture gate. Workspace packages resolve to source through tsconfig.architecture.json, so no build is needed. */
-const packages = ['packages/create-aonida', 'packages/aonida', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/api', 'packages/runtime', 'packages/dashboard', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/translation/deepl', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'modules/example']
-const { readFileSync } = require('node:fs')
+const packages = ['packages/create-aonida', 'packages/aonida', 'packages/modules', 'packages/sdk', 'packages/mcp', 'packages/cli', 'packages/providers/email/smtp', 'packages/providers/jobs/bullmq', 'packages/providers/storage/local', 'packages/providers/storage/sanity', 'packages/providers/translation/deepl', 'packages/providers/upload/cloudflare', 'apps/playground', 'apps/web', 'apps/playground/modules/example']
+const { readFileSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 const manifests = new Map(packages.map(directory => {
   const pkg = JSON.parse(readFileSync(join(__dirname, directory, 'package.json'), 'utf8'))
@@ -34,8 +34,8 @@ module.exports = {
     {
       name: 'dashboard-no-server-environment',
       severity: 'error',
-      from: { path: '^(packages/dashboard/src/|(?:apps/|starters/)[^/]+/(?:src/)?dashboard/)' },
-      to: { path: '(?:^|/)(?:[^/]+\\.server\\.[cm]?[jt]sx?|aonida\\.config\\.[cm]?[jt]s)$' },
+      from: { path: '^(packages/(?:aonida/src/dashboard/|modules/[^/]+/dashboard/)|(?:apps/|starters/|examples/)[^/]+/(?:src/)?dashboard/)' },
+      to: { path: '(?:^|/)(?:[^/]+\\.server\\.[cm]?[jt]sx?|(?:app|aonida)\\.config\\.[cm]?[jt]s)$' },
     },
     {
       name: 'sdk-independent',
@@ -53,87 +53,111 @@ module.exports = {
     {
       name: 'playground-consumes-framework-exports',
       severity: 'error',
-      from: { path: '^apps/playground/(?:aonida\\.config\\.ts|config\\.ts|dashboard/|models/)' },
-      to: { path: '^packages/(?!aonida/|sdk/|dashboard/src/index\.ts|providers/email/smtp/src/index\.ts|runtime/src/ui/table\.ts|modules/native/content/rich-text/index\.ts|modules/native/media/(?:index|react|image-processing)\.[tj]sx?)' },
+      from: { path: '^apps/playground/(?:(?:app|aonida)\\.config\\.ts|config\\.ts|dashboard/|models/)' },
+      to: { path: '^packages/(?!aonida/|sdk/|providers/email/smtp/src/index\.ts|modules/content/ui/public-table\.ts|modules/content/rich-text/index\.ts|modules/media/(?:index|react|image-processing)\.[tj]sx?)' },
     },
     {
       name: 'backend-not-dashboard',
       comment: 'The backend, adapters and SDK never import the Dashboard application.',
       severity: 'error',
-      from: { path: '^packages/runtime/src' },
-      to: { path: '^packages/dashboard/' },
+      from: { path: '^packages/(?:aonida/src/(?!dashboard/|ui\\.ts$)|modules/[^/]+/(?!dashboard/)|providers/|sdk/|mcp/|cli/)' },
+      to: { path: '^packages/(?:aonida/src/dashboard/|modules/[^/]+/dashboard/)' },
     },
     {
       name: 'dashboard-not-backend',
-      comment: 'The Dashboard reaches the backend only through declared browser-safe @aonida/runtime entries.',
+      comment: 'The Dashboard reaches the backend only through declared browser-safe aonida entries.',
       severity: 'error',
-      from: { path: '^packages/dashboard/src' },
-      to: { path: '^(apps/|packages/runtime/src/(?!browser\\.ts$|dashboard-contract/))|^packages/modules/(?!native/(?:media/(?:index|react|image-processing)\\.|content/rich-text/(?:index|react)\\.))' },
+      from: { path: '^packages/aonida/src/dashboard' },
+      to: { path: '^apps/|^packages/aonida/src/(?!dashboard/|contracts/dashboard/|icons\\.ts$|models/(?:i18n|identity|types)\\.ts$|errors\\.ts$)|^packages/modules/(?![^/]+/dashboard/|browser\\.ts$|media/(?:index\\.ts$|ui/))' },
     },
     {
       name: 'dashboard-one-primitive-foundation',
-      comment: 'Dashboard and example extensions use Base UI and Tabler for first-party controls.',
+      comment: 'Dashboard surfaces use owned Base UI components and selective React Aria interactions.',
       severity: 'error',
-      from: { path: '^(packages/dashboard/src/|apps/playground/dashboard/)' },
-      to: { path: '(?:^|node_modules/)(?:@medusajs/(?:ui|icons|ui-preset)(?:/|$)|@radix-ui/|radix-ui(?:/|$))' },
+      from: { path: '^(packages/(?:aonida/src/(?:dashboard/|ui\\.ts$)|modules/[^/]+/dashboard/)|apps/playground/(?:dashboard/|modules/))' },
+      to: { path: '(?:^|node_modules/)(?:@medusajs/(?:ui|dashboard)(?:/|$)|@radix-ui/|radix-ui(?:/|$)|@tabler/icons-react|lucide-react|class-variance-authority)' },
+    },
+    {
+      name: 'dashboard-icons-through-framework',
+      severity: 'error',
+      from: { path: '^(packages/(?:aonida/src/(?:dashboard/|ui\\.ts$)|modules/[^/]+/dashboard/)|apps/playground/(?:dashboard/|modules/))' },
+      to: { path: '(?:^|node_modules/)@medusajs/icons(?:/|$)' },
     },
     {
       name: 'dashboard-layers',
-      comment: 'Dashboard layering: app composes modules; modules use core, layouts and components; core and components never import modules or app.',
+      comment: 'Dashboard infrastructure and module views may share primitives without depending on the app or its barrel.',
       severity: 'error',
-      from: { path: '^packages/dashboard/src/(core|components|layouts)/' },
-      to: { path: '^packages/dashboard/src/(modules|app)/' },
+      from: { path: '^packages/(?:aonida/src/dashboard/(?:api|components|extensions|hooks|layouts|navigation|workspace)/|modules/[^/]+/dashboard/)' },
+      to: { path: '^packages/aonida/src/dashboard/(?:app/|index\\.ts$)' },
     },
     {
       name: 'modules-not-app',
       severity: 'error',
-      from: { path: '^packages/dashboard/src/modules/' },
-      to: { path: '^packages/dashboard/src/app/' },
+      from: { path: '^packages/aonida/src/dashboard/models/' },
+      to: { path: '^packages/aonida/src/dashboard/app/' },
     },
     {
       name: 'dashboard-no-server-packages',
       comment: 'No database or authentication implementation in browser code.',
       severity: 'error',
-      from: { path: '^(packages/dashboard/src|packages/runtime/src/browser\\.ts|packages/runtime/src/dashboard-contract)' },
+      from: { path: '^packages/(?:aonida/src/(?:dashboard|models|contracts)/|modules/[^/]+/dashboard/)' },
       to: { dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'core'], path: '^(node:|fs$|path$|crypto$|stream$|better-auth|@better-auth|@mikro-orm|kysely|postgres$|pg$|hono|@modelcontextprotocol)|node_modules/(better-auth|@better-auth|@mikro-orm|kysely|postgres|pg|hono|@modelcontextprotocol)/' },
     },
     {
-      name: 'core-not-adapters-or-apps',
+      name: 'runtime-not-adapters-or-apps',
       severity: 'error',
-      from: { path: '^packages/runtime/src' },
-      to: { path: '^(apps/|modules/)' },
+      from: { path: '^packages/aonida/src/(?:database/(?:types|postgres/orm/|postgres/migrations)|execution/(?:scope|transaction|health)\.ts|models/)' },
+      to: { path: '^apps/' },
     },
     {
       name: 'product-not-apps',
-      comment: 'Reusable product code never imports an application.',
+      comment: 'Reusable product code never imports an application or consumer example.',
       severity: 'error',
-      from: { path: '^(packages/runtime/src|packages/dashboard/src|packages/(aonida|modules|api|mcp|cli)/|modules/)' },
-      to: { path: '^apps/' },
+      from: { path: '^(packages/(aonida|modules|mcp|cli|providers)/|modules/)' },
+      to: { path: '^(apps|examples)/' },
+    },
+    {
+      name: 'providers-independent-of-dashboard-and-domain-storage',
+      severity: 'error',
+      from: { path: '^packages/providers/' },
+      to: { path: '^packages/(?:aonida/src/dashboard/|modules/[^/]+/(?:dashboard|postgres)/)' },
     },
     {
       name: 'execution-is-independent-of-native-capabilities',
       severity: 'error',
-      from: { path: '^packages/runtime/src/execution/' },
-      to: { path: '^packages/(modules|aonida|api|dashboard)/|^packages/runtime/src/(index\\.ts|postgres/)' },
+      from: { path: '^packages/aonida/src/execution/(?:scope|transaction|health)\\.ts$' },
+      to: { path: '^packages/modules/' },
     },
     {
       name: 'native-capabilities-do-not-import-composition',
       severity: 'error',
-      from: { path: '^packages/modules/native/' },
-      to: { path: '^packages/(aonida|api|dashboard)/|^packages/runtime/src/(index\\.ts|public\\.ts|internal-runtime\\.ts|postgres/index\\.ts)' },
+      from: { path: '^packages/modules/[^/]+/(?!dashboard/)' },
+      to: { path: '^packages/aonida/src/(api/|execution/runtime\\.ts|public\\.ts|internal-runtime\\.ts|database/postgres/index\\.ts|dashboard/)' },
     },
     {
       name: 'native-capability-relative-imports-stay-in-server-program',
       severity: 'error',
-      from: { path: '^packages/modules/native/' },
-      to: { pathNot: '^packages/(runtime/src/|modules/native/)', dependencyTypes: ['local'], dependencyTypesNot: ['aliased'] },
+      from: { path: '^packages/modules/(?!.*\\.(?:test|integration)\\.)' },
+      to: { pathNot: '^packages/(runtime/src/|modules/|aonida/src/(?:errors\\.ts|models/(?:types|schema|i18n)\\.ts|database/(?:types|index)\\.ts|database/postgres/(?:index|types|filter-condition|orm/sql)\\.ts))', dependencyTypes: ['local'], dependencyTypesNot: ['aliased'] },
     },
+    ...readdirSync(join(__dirname, 'packages/modules'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && /^[a-z][a-z-]*$/.test(entry.name))
+      .map(({ name }) => ({
+        name: `private-postgres-${name}`,
+        severity: 'error',
+        from: { path: `^packages/modules/(?!${name}/)` },
+        to: { path: `^packages/modules/${name}(?=/).*/postgres/` },
+      })),
     ...packages.map(directory => ({
       name: `no-private-imports-from-${directory.replace(/\W+/g, '-')}`,
       comment: 'Cross compilation boundaries through declared package entries.',
-      from: { path: directory === 'packages/modules' ? '^packages/modules/(?!native/|.*\\.integration\\.test\\.ts$)' : `^${directory}/` },
+      from: { path: directory === 'packages/modules' ? '^packages/modules/(?!.*\\.(?:test|integration)\\.)' : `^${directory}/` },
       to: {
-        pathNot: directory === 'packages/runtime' ? '^packages/(runtime/|modules/native/)' : `^${directory}/`,
+        pathNot: directory === 'packages/aonida'
+          ? '^packages/(aonida/|modules/|providers/media/processing/)'
+          : directory === 'packages/modules'
+            ? '^packages/(modules/|aonida/src/(?:errors\\.ts|models/(?:types|schema|i18n)\\.ts|database/(?:types|index)\\.ts|database/postgres/(?:index|types|filter-condition|orm/sql)\\.ts))'
+            : `^${directory}/`,
         dependencyTypes: ['local'],
         dependencyTypesNot: ['aliased'],
       },

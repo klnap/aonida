@@ -1,4 +1,4 @@
-import { chmod, cp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -6,10 +6,7 @@ import ts from 'typescript'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const dist = resolve(root, 'packages/aonida/dist')
 const implementations = [
-  'runtime',
   'modules',
-  'api',
-  'dashboard',
   'sdk',
   'cli',
   'mcp',
@@ -25,21 +22,30 @@ for (const directory of implementations) {
     name: string
     exports: Record<string, string | { import: string; types?: string }>
   } = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8'))
-  const target = join(dist, 'implementation', manifest.name.split('/')[1]!)
+  const packageName = manifest.name.split('/')[1]!
+  const target = join(dist, 'implementation', packageName)
   for (const [subpath, entry] of Object.entries(manifest.exports)) {
     const key = subpath === '.' ? manifest.name : manifest.name + subpath.slice(1)
     const paths = typeof entry === 'string' ? { import: entry } : entry
     const toArtifact = (file: string) => {
       if (!file.startsWith('./dist/'))
         throw new Error(`Invalid framework build target ${key}: ${file}`)
-      return join(target, file.slice('./dist/'.length))
+      const output = file.slice('./dist/'.length)
+      if (packageName === 'modules') return join(dist, output)
+      return join(target, output)
     }
     internal.set(key, {
       import: toArtifact(paths.import),
       ...(paths.types ? { types: toArtifact(paths.types) } : {}),
     })
   }
-  await cp(join(workspace, 'dist'), target, { recursive: true })
+  if (packageName === 'modules') {
+    await cp(join(workspace, 'dist/packages/modules'), join(dist, 'packages/modules'), {
+      recursive: true,
+    })
+  } else {
+    await cp(join(workspace, 'dist'), target, { recursive: true })
+  }
 }
 
 function isModuleSpecifier(node: ts.StringLiteral): boolean {
@@ -66,7 +72,17 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
   const edits: { start: number; end: number; value: string }[] = []
   function visit(node: ts.Node) {
     if (ts.isStringLiteral(node) && isModuleSpecifier(node)) {
-      const match = internal.get(node.text)
+      const match =
+        internal.get(node.text) ??
+        [...internal].flatMap(([key, target]) => {
+          const [prefix, suffix] = key.split('*')
+          if (suffix === undefined || !node.text.startsWith(prefix!) || !node.text.endsWith(suffix))
+            return []
+          const value = node.text.slice(prefix!.length, node.text.length - suffix.length)
+          return [
+            { import: target.import.replace('*', value), types: target.types?.replace('*', value) },
+          ]
+        })[0]
       if (match) {
         const to =
           path.endsWith('.d.ts') && match.types
@@ -90,6 +106,27 @@ for (const entry of await readdir(dist, { recursive: true, withFileTypes: true }
 }
 await Promise.all([
   cp(join(root, 'docs/aonida'), join(dist, 'docs'), { recursive: true }),
-  cp(join(root, 'packages/aonida/src/dashboard.html'), join(dist, 'dashboard.html')),
-  chmod(join(dist, 'cli.js'), 0o755),
+  cp(
+    join(root, 'packages/aonida/src/application/dashboard.html'),
+    join(dist, 'packages/aonida/src/application/dashboard.html'),
+  ),
+  cp(
+    join(root, 'packages/aonida/src/database/postgres/framework-schema.sql'),
+    join(dist, 'packages/aonida/src/database/postgres/framework-schema.sql'),
+  ),
+  chmod(join(dist, 'packages/aonida/src/cli.js'), 0o755),
 ])
+
+// Keep the bare-install baseline identical to the starter without importing
+// TypeScript files at runtime under Node.
+const baseline = join(root, 'packages/create-aonida/starter/migrations/orm')
+const target = join(dist, 'packages/aonida/src/database/postgres/starter')
+await mkdir(target, { recursive: true })
+for (const name of await readdir(baseline)) {
+  if (!name.endsWith('.ts')) continue
+  const source = await readFile(join(baseline, name), 'utf8')
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  })
+  await writeFile(join(target, name.replace(/\.ts$/, '.js')), outputText)
+}
