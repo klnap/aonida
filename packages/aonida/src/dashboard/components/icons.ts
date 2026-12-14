@@ -200,6 +200,7 @@ export const icons = {
     sidebar: SidebarLeft,
     drag: DotsSix,
     selected: Check,
+    indeterminate: Minus,
     listView: ListBullet,
     justifiedView: GridList,
     sort: ArrowUpDown,

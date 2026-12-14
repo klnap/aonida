@@ -70,10 +70,12 @@ export function createDataTableColumnHelper<T extends RowData>(): DataTableColum
     accessor: helper.accessor,
     display: helper.display,
     select: () => helper.display({ id: 'select', size: 48, minSize: 48, maxSize: 48,
-      header: ({ table }) => <SelectionBox page
-        checked={table.getIsAllPageRowsSelected()} mixed={table.getIsSomePageRowsSelected()}
-        disabled={table.getRowModel().rows.every(row => !row.getCanSelect())}
-        onChange={value => table.toggleAllPageRowsSelected(value)} />,
+      header: ({ table }) => {
+        const rows = table.getRowModel().rows.filter(row => row.getCanSelect())
+        const selected = rows.filter(row => row.getIsSelected()).length
+        return <SelectionBox page disabled={!rows.length} checked={selected > 0 && selected === rows.length}
+          mixed={selected > 0 && selected < rows.length} onChange={value => table.toggleAllPageRowsSelected(value)} />
+      },
       cell: ({ row }) => <SelectionBox checked={row.getIsSelected()} disabled={!row.getCanSelect()} onChange={value => row.toggleSelected(value)} />,
     }),
   }
@@ -499,7 +501,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
     if (!selection || !selectable.length || event.defaultPrevented || event.altKey || !(target instanceof HTMLElement)
       || !target.matches('tr[data-table-row-id], [data-table-selection]') || target.closest('table') !== event.currentTarget) return
     const modified = event.ctrlKey || event.metaKey
-    if (modified && event.key.toLowerCase() === 'a') {
+    if (modified && !event.shiftKey && event.key.toLowerCase() === 'a') {
       event.preventDefault()
       anchor.current = null
       table.toggleAllPageRowsSelected(true)
@@ -518,7 +520,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
       }
       return
     }
-    if (modified || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+    if ((modified && !event.shiftKey) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
     event.preventDefault()
     const next = selectable[index + (event.key === 'ArrowDown' ? 1 : -1)]
     if (!next) return
@@ -528,7 +530,19 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
     if (event.shiftKey) selectRange(id, next.id)
     else anchor.current = null
   }
-  return <SemanticTable onKeyDown={selectionKeys} onClickCapture={event => {
+  const rowControl = 'button, a, input, select, textarea, [contenteditable], [role="checkbox"], [data-table-row-control]'
+  const preventTextSelection: ComponentProps<'table'>['onMouseDownCapture'] = event => {
+    if (!selection || event.button !== 0 || !(event.shiftKey || event.ctrlKey || event.metaKey)) return
+    const target = event.target
+    if (!(target instanceof Element) || target.closest('table') !== event.currentTarget) return
+    const box = target.closest<HTMLElement>('[data-table-selection]')
+    const row = target.closest<HTMLTableRowElement>('tr[data-table-row-id]')
+    if (!box && (!row || !options.onRowClick || target.closest(rowControl))) return
+    // Shift extends the browser text selection on mousedown, before the row click.
+    event.preventDefault()
+    if (row && selectable.some(item => item.id === row.dataset.tableRowId)) (box ?? row).focus({ preventScroll: true })
+  }
+  return <SemanticTable onKeyDown={selectionKeys} onMouseDownCapture={preventTextSelection} onClickCapture={event => {
     if (!selection || !(event.target instanceof Element)) return
     const box = event.target.closest('[data-table-selection]')
     if (!box || box.closest('table') !== event.currentTarget) return
@@ -585,7 +599,7 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
       } : undefined}
       onClick={options.onRowClick ? event => {
         if (event.defaultPrevented || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
-        if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"], [data-table-row-control]')) return
+        if (event.target instanceof Element && event.target.closest(rowControl)) return
         if (selection && (event.shiftKey || event.ctrlKey || event.metaKey)) {
           if (!row.getCanSelect()) return
           if (event.shiftKey) selectRange(row.id, row.id)
