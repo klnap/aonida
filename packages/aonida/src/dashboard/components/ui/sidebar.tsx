@@ -25,7 +25,7 @@ import {
 } from "./tooltip.js"
 import { icons } from '../icons.js'
 
-const SIDEBAR_WIDTH = "15.5rem"
+const SIDEBAR_WIDTH = "16.5rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"

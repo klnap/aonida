@@ -19,7 +19,7 @@ export function Shell({ sidebar, rail, sidebarOpen, onSidebarOpenChange, breadcr
 }>) {
   return <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange}
     className="h-dvh min-h-0 overflow-hidden"
-    style={rail ? { '--sidebar-width': '18.75rem' } as CSSProperties : undefined}>
+    style={rail ? { '--sidebar-width': '19.75rem' } as CSSProperties : undefined}>
     <ShellFrame sidebar={sidebar} rail={rail} breadcrumbs={breadcrumbs} published={published}>{children}</ShellFrame>
   </SidebarProvider>
 }
