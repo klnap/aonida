@@ -1,5 +1,11 @@
 # Feature Completion Ledger
 
+## Authentication policy unit regressions · 2026-12-14
+
+All 39 tests in six authentication unit suites passed, including five new cases in packages/modules/auth/authentication-policy.test.ts. Focused strict TypeScript and lint checks passed. The tests exercise createAuthentication and authorizeAccess in memory with synthetic provider verdicts and database results. They cover Remote MCP configuration, exact single-resource matching at consent, malformed API key rejection before provider lookup, current administrator authority, actor provenance, scoped reads and denial of unclassified or human-only operations to machine and delegated actors. Positive controls include a matching consent resource, an authorized session actor and permitted scoped reads.
+
+The consent resource check does not verify a signed token’s audience. Wrong-audience tokens, malformed bearer credentials and cross-credential rejection over HTTP remain unverified. No listener or database was used. No production code changed. Remote MCP remains development-only.
+
 ## Development baseline consolidation · 2026-12-14
 
 The integration snapshot descends from private upstream main at 6bb0307. Keep the two divergent localization and notification branches and the unfinished ordering and media timeline work separate. The implementation manifest SHA-256 is `5444061927b98b1ec4064b7b662cd2f0a716d051628a1a59602a045b20878dbb` using the previous ledger-excluded convention, including the two local Serena inputs solely for comparison. Neither belongs in Git. Removed placeholder package metadata from the private workspace, including a nonexistent entry point. Playground type generation now invokes the compiled workspace CLI directly when the first frozen install predates its executable link.

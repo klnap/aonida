@@ -1,0 +1,114 @@
+import { beforeEach, expect, test, vi } from 'vite-plus/test'
+import { createAuthentication } from './authentication.js'
+import { authorizeAccess } from './authorization.js'
+import type { DelegatedActor, HumanActor } from 'aonida/contracts/actor'
+
+// Only the provider verdicts and persistence are synthetic. No listener or database is started.
+const query = vi.fn()
+const getSession = vi.fn()
+const verifyApiKey = vi.fn()
+vi.mock('pg', () => ({ Pool: class {
+  query = query
+  on() {}
+  async end() {}
+} }))
+vi.mock('better-auth', () => ({ betterAuth: () => ({ api: { getSession, verifyApiKey } }) }))
+vi.mock('@better-auth/oauth-provider', () => ({ verifyOAuthQueryParams: async () => true }))
+
+const baseURL = 'https://editor.example.test'
+const resource = baseURL + '/mcp'
+const options = {
+  baseURL, databaseUrl: 'unused', trustedOrigins: [baseURL], production: false,
+  logger: () => {}, remote: { resource, permissions: ['schema:read'] },
+} as const
+const administrator: HumanActor = {
+  type: 'user', id: 'user:editor', name: 'Editor', email: 'editor@example.test', superAdmin: true, permissions: [],
+}
+
+beforeEach(() => {
+  query.mockReset()
+  verifyApiKey.mockReset()
+  getSession.mockReset()
+})
+
+test('Remote MCP requires a same-origin resource and explicit valid permission bounds', () => {
+  expect(() => createAuthentication({ ...options, remote: { resource: 'https://other.example.test/mcp' } })).toThrow('same origin')
+  expect(() => createAuthentication({ ...options, remote: { resource, permissions: [] } })).toThrow('non-empty')
+  expect(() => createAuthentication({ ...options, remote: { resource, accessTokenSeconds: 0 } })).toThrow('60 to 3600')
+})
+
+test('consent requires exactly one resource equal to the configured audience', async () => {
+  const auth = createAuthentication(options)
+  try {
+    const remote = auth.remote!
+    query.mockResolvedValue({ rows: [{ name: 'Reader', redirectUris: [] }] })
+    const request = 'client_id=reader&scope=schema%3Aread'
+    const target = '&resource=' + encodeURIComponent(resource)
+    expect(await remote.describeAuthorization(request + target)).toMatchObject({
+      resourceMatches: true, requested: ['schema:read'], available: ['schema:read'],
+    })
+    for (const suffix of ['', target + '-other', target + target]) {
+      const oauthQuery = request + suffix
+      expect(await remote.describeAuthorization(oauthQuery)).toMatchObject({ resourceMatches: false })
+      await expect(remote.decideAuthorization(new Headers(), administrator, {
+        oauthQuery, accept: true, permissions: ['schema:read'], models: '*', locales: '*', offlineAccess: false,
+      })).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
+  } finally { await auth.close() }
+})
+
+test('malformed machine input stops before verification, session resolution or storage', async () => {
+  const auth = createAuthentication(options)
+  try {
+    for (const value of ['', 'short', 'invalid whitespace', 'x'.repeat(257)]) {
+      const request = new Request(baseURL, { headers: { 'x-api-key': value } })
+      expect(await auth.actor(request)).toEqual({ status: 'unauthenticated' })
+    }
+    expect(verifyApiKey).not.toHaveBeenCalled()
+    expect(getSession).not.toHaveBeenCalled()
+    expect(query).not.toHaveBeenCalled()
+  } finally { await auth.close() }
+})
+
+test('a provider verdict requires current administrator authority before establishing a session actor', async () => {
+  const auth = createAuthentication(options)
+  try {
+    getSession.mockResolvedValue({ headers: new Headers(), response: {
+      session: { id: 'session' }, user: { id: 'editor', name: administrator.name, email: administrator.email },
+    } })
+    query.mockResolvedValueOnce({ rowCount: 0 }).mockResolvedValueOnce({ rowCount: 1 })
+    expect(await auth.actor(new Request(baseURL))).toEqual({ status: 'forbidden' })
+    const result = await auth.actor(new Request(baseURL))
+    if (result.status !== 'ok') throw new Error('Expected a verified session')
+    expect(auth.sessionId(result.actor)).toBe('session')
+    expect(authorizeAccess(result.actor, { permission: 'human' }, {})).toEqual({ allowed: true })
+    expect(auth.isTrustedActor({ ...result.actor })).toBe(false)
+  } finally { await auth.close() }
+})
+
+test('machine and delegated grants allow scoped reads but never inherit human authority', async () => {
+  const auth = createAuthentication(options)
+  try {
+    verifyApiKey.mockResolvedValue({ valid: true, key: {
+      id: 'reader', referenceId: 'editor', permissions: { documents: ['read'] }, metadata: { models: ['articles'], locales: ['en'] },
+    } })
+    query.mockResolvedValue({ rowCount: 1 })
+    const result = await auth.actor(new Request(baseURL, { headers: { 'x-api-key': crypto.randomUUID() } }))
+    if (result.status !== 'ok' || result.actor.type !== 'machine') throw new Error('Expected a verified machine')
+    const delegated: DelegatedActor = {
+      type: 'delegated', id: 'grant:reader:editor', name: 'Reader', clientId: 'reader', grantedBy: administrator.id,
+      access: { permissions: ['documents:read'], models: ['articles'], locales: ['en'] },
+    }
+    const read = { permission: 'documents:read', model: true, locale: 'query' } as const
+    for (const actor of [result.actor, delegated]) {
+      expect(auth.sessionId(actor)).toBeUndefined()
+      expect(authorizeAccess(actor, read, { model: 'articles', locale: 'en' })).toEqual({ allowed: true })
+      expect(authorizeAccess(actor, read, { model: 'articles' }).allowed).toBe(false)
+      expect(authorizeAccess(actor, read, { model: 'other', locale: 'en' }).allowed).toBe(false)
+      expect(authorizeAccess(actor, undefined, {}).allowed).toBe(false)
+      expect(authorizeAccess(actor, { permission: 'human' }, {}).allowed).toBe(false)
+      expect(authorizeAccess(actor, { permission: 'documents:read', humanOnly: true }, {}).allowed).toBe(false)
+      expect(authorizeAccess(actor, { permission: 'documents:write' }, {}).allowed).toBe(false)
+    }
+  } finally { await auth.close() }
+})
