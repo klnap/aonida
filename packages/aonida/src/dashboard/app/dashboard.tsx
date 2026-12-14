@@ -831,10 +831,10 @@ function RootRoute(): UI {
       <InjectionZone name="application.header" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
       <DashboardView name="NotificationBell" />
       <InjectionZone name="application.utilities" context={{ stage: scope.stage, model: scope.model?.id, locale: selection }} />
-      {!inSettings && <PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
+      {!inSettings && <div hidden data-dashboard-perspective><PerspectiveSwitcher scope={scope} onPick={!scope.model && (routeId === contentHealthRoute.id || routeId === homeRoute.id) ? stage => {
           if (routeId === contentHealthRoute.id) void navigate({ to: dashboardRoutes.health, search: { ...rawSearch, stage, page: 1 } })
           else void navigate({ to: dashboardRoutes.home, search: { stage, locale: selection } })
-        } : undefined} />}
+        } : undefined} /></div>}
       <LocaleSwitcher bootstrap={data} selection={selection} document={currentDocument} onPick={pickLocale} />
     </Shell>
     </DashboardHomeContext.Provider>

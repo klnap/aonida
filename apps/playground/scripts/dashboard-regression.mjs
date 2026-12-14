@@ -25,7 +25,17 @@ const mediaRoute = `/dashboard/media/assets~${ids.media}`
 const title = page.locator('[id^="field-translations.l"][id$=".title"]')
 const button = name => page.getByRole('button', { name, exact: true })
 const publishedPerspective = () => page.getByRole('radio', { name: 'Published', exact: true })
-const draftPerspective = () => page.getByRole('radio', { name: 'All content', exact: true })
+// Keep exercising stage transitions while the Dashboard switcher is hidden.
+const pickPerspective = async name => {
+  const wrapper = page.locator('[data-dashboard-perspective]')
+  assert(await wrapper.evaluate(element => element.hidden))
+  await wrapper.evaluate(element => { element.hidden = false })
+  try {
+    await wrapper.getByRole('radio', { name, exact: true }).click()
+  } finally {
+    await wrapper.evaluate(element => { element.hidden = true })
+  }
+}
 const saved = () => page.getByRole('status').filter({ hasText: /^Saved$/ }).waitFor()
 const request = (path, method = 'GET', body) => page.evaluate(async ({ path, method, body }) => {
   const response = await fetch(path, { method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) })
@@ -481,7 +491,7 @@ try {
   await title.fill('Unsaved after failure')
   await rejected
   await page.getByRole('alert').filter({ hasText: /result couldn’t be confirmed/i }).waitFor()
-  await publishedPerspective().click()
+  await pickPerspective('Published')
   const keepEditing = button('Keep editing')
   await keepEditing.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('stage'), 'draft')
@@ -520,7 +530,7 @@ try {
   const stagePayload = await timed(stageSave.arrived)
   assert.equal(stagePayload.locale, 'en')
   assert(Number.isSafeInteger(stagePayload.expectedVersion))
-  await publishedPerspective().click()
+  await pickPerspective('Published')
   stageSave.release()
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original English')
@@ -546,9 +556,9 @@ try {
     } finally { staleDone.release() }
   }
   await page.route(staleMatch, holdRead)
-  await draftPerspective().click()
+  await pickPerspective('All content')
   await timed(staleArrived.promise)
-  await publishedPerspective().click()
+  await pickPerspective('Published')
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original English')
   sendStale.release()
@@ -556,7 +566,7 @@ try {
   await page.unroute(staleMatch, holdRead)
   assert.equal(await title.inputValue(), 'Original English')
 
-  await draftPerspective().click()
+  await pickPerspective('All content')
   await waitForTitle('English working')
   const documentSave = await holdUpdate()
   await title.fill('Before changing document')
@@ -581,7 +591,7 @@ try {
   await page.getByRole('status').filter({ hasText: /version conflict/i }).waitFor()
   controlledConflict = false
   await screenshot('conflict-light')
-  await publishedPerspective().click()
+  await pickPerspective('Published')
   assert.equal(await title.inputValue(), 'Keep local conflicting text')
   assert.equal((await read()).title, 'Concurrent writer')
 
@@ -671,7 +681,7 @@ try {
   const absent = await request(endpoint.replace(ids.draft, ids.other) + '?locale=en&stage=draft')
   assert.equal(absent.data.document, null)
 
-  await publishedPerspective().click()
+  await pickPerspective('Published')
   await page.waitForURL(/stage=published/)
   await waitForTitle('Original Polish')
   assert(await title.isDisabled())
@@ -687,8 +697,8 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await screenshot('published-dark-narrow')
   const darkContrast = await contrast(page.getByRole('heading', { name: 'Original Polish', level: 1 }))
-  const perspectiveContrast = await contrast(publishedPerspective())
-  assert(darkContrast >= 4.5 && perspectiveContrast >= 4.5)
+  assert.equal(await publishedPerspective().count(), 0)
+  assert(darkContrast >= 4.5)
   const outlineTrigger = button('Outline')
   await outlineTrigger.focus()
   await page.keyboard.press('Enter')
@@ -697,7 +707,7 @@ try {
   await page.keyboard.press('Escape')
   await outlineDialog.waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Outline')
-  console.log('Representative contrast ratios', { lightContrast, darkContrast, perspectiveContrast })
+  console.log('Representative contrast ratios', { lightContrast, darkContrast })
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.goto(origin + '/dashboard/ui-playground')
   await page.getByRole('tab', { name: 'Patterns' }).click()
@@ -706,6 +716,7 @@ try {
   await demoPublished.focus()
   await page.keyboard.press('Space')
   assert.equal(await demoPublished.getAttribute('aria-checked'), 'true')
+  assert(await contrast(demoPublished) >= 4.5)
   const localeTrigger = demo.getByRole('combobox', { name: /Content locale:/ })
   await localeTrigger.focus()
   await page.keyboard.press('Enter')

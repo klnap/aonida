@@ -78,7 +78,7 @@ function ConditionSelect({ label, value, options, disabled, focusOnMount, connec
 }) {
   return <Select value={value || undefined} disabled={disabled ?? false} onValueChange={onChange}>
     <Select.Trigger autoFocus={focusOnMount ?? false} aria-label={label}
-      className={connector ? "w-fit text-xs" : "w-full min-w-0"}><Select.Value placeholder={label} /></Select.Trigger>
+      className={connector ? "w-fit text-xs" : "w-full min-w-0"}><Select.Value placeholder={label}>{options.find(option => option.value === value)?.label}</Select.Value></Select.Trigger>
     <Select.Content>
       {options.map(option => <Select.Item key={option.value} value={option.value} disabled={option.disabled ?? false}>{option.label}</Select.Item>)}
     </Select.Content>
