@@ -67,6 +67,7 @@ Install `aonida` for the integrated framework, Dashboard, SDK entry points, and 
 
 ## Testing
 
+- Run `bun install --frozen-lockfile --ignore-scripts`, `bun run check:dependencies` and `bun run check:ci` for the offline quality gates. The [gate matrix](docs/quality-gates.md) documents focused commands and infrastructure boundaries. Reserve `test:integration` and `test:migrations` for disposable infrastructure.
 - Place each test with the narrowest implementation owner. Keep unit and local integration tests near their implementation; functional modules own domain tests and providers own implementation-specific tests.
 - Put meaningful local fixtures and helpers in a nearby `testing/` directory. Put only infrastructure genuinely shared by multiple owners in private `tooling/testing/`; never publish it or make production depend on it.
 - Keep system-wide tests in root `tests/`. Use PostgreSQL for PostgreSQL behavior and isolate databases or processes according to the behavior under test; never use the working application database for destructive verification.

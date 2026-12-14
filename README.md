@@ -254,6 +254,8 @@ The framework owns these entrypoints in one installable package; the SDK remains
 
 ## Maintainer workspace
 
+Run the [maintainer quality gates](docs/quality-gates.md) before delivery. The same offline build, type, architecture and test commands run in GitHub Actions.
+
 The Bun workspace contains framework packages in `packages/`, the reference consumer in `apps/playground/`, the website in `apps/web/`, and the example module in `modules/example/`. The default starter is owned by `packages/create-aonida/starter/`. Main distributed packages are `aonida`, `@aonida/sdk` and the creator `create-aonida`; `aonida` ships the app foundation, API, CLI, MCP, Dashboard, native modules and providers. See [Architecture foundation](docs/architecture/foundation.md), [Notifications and Inbox](docs/notifications.md) and [AGENTS.md](AGENTS.md) for maintainer boundaries and verification guidance.
 
 The frozen Medusa reference and the [historical Playground guide](docs/archive/playground-reference.md) preserve earlier implementation evidence. Graphify runs locally for framework maintainers.

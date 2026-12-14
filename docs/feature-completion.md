@@ -2,6 +2,15 @@
 
 
 
+
+## Automated quality gates · 2026-12-14
+
+Added the read-only `Quality gates` workflow on pushes and pull requests targeting `main`. There was no hosted workflow. The former aggregate included infrastructure suites and built the framework within integration before rebuilding it within the workspace typecheck. The new `check:ci` builds once and runs unit tests once with coverage. The separate integration and migration commands are preserved. A fresh checkout exposed architecture checks that depended on built package exports. The aggregate now builds before checking the graph and packed public targets.
+
+**VERIFIED locally** on a frozen source copy. Installation took 0.53 s with a warm package cache. The full offline gate took 181.64 s, including all 14 build tasks and 391 tests in 21.55 s. TypeScript, public declarations, both architecture graphs, localization, tooling, three package manifests and seven coverage gates passed. Bun checked 846 packages for high and critical vulnerabilities in 0.37 s. One advisory was below the blocking severity. Workflow syntax passed `actionlint`. The pinned Gitleaks archive passed its checksum verification.
+
+Disposable negative controls failed as expected for a changed frozen lockfile, missing exact and wildcard pack targets, 54 missed authorization branches against a budget of 25, whitespace, and one redacted synthetic credential. The [quality gate matrix](quality-gates.md) documents commands, triggers, thresholds and limitations. Hosted run status is recorded by GitHub at the checked commit. Raw local logs are under `~/aonida-quality-gates/`. Historical integration evidence, protections and release status remain in force.
+
 ## Static code quality and dependency hygiene · 2026-12-14
 
 Removed unused internal imports, locals and wrappers, plus three unreferenced DDL modules for editor presence, the reference index and publication schedules. Starter and Playground migration history is intact. The Popover close handler now derives its interaction type without `any`. Root TypeScript checks include native modules and consumer declarations against rebuilt exports. Framework and module projects enforce `noUnusedLocals`. The runtime architecture graph starts from the public browser, UI, icons and Dashboard contract entries. A synthetic browser import of `node:fs` was rejected by the existing rule.

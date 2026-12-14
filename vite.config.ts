@@ -19,6 +19,12 @@ export default defineConfig({
         '**/*.{test,spec,type-test,config,d}.{ts,tsx,js,mjs,cjs}',
       ],
       thresholds: {
+        // These budgets come from the offline baseline. Negative values cap missed branches.
+        'packages/modules/auth/authorization.ts': { branches: -25 },
+        'packages/modules/content/query.ts': { branches: -132 },
+        'packages/aonida/src/models/exact-number.ts': { branches: -34 },
+        'packages/aonida/src/contracts/filter-expression.ts': { branches: -29 },
+        'packages/modules/content/rich-text/heading-anchors.ts': { branches: -30 },
         'packages/aonida/src/application/dashboard-redirect.ts': {
           statements: 100,
           branches: 100,
@@ -80,7 +86,7 @@ export default defineConfig({
       'build:workspace': build('packages/create-aonida', ['build:playground', 'build:bullmq']),
       'check:build-tooling': {
         command:
-          'vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts',
+          'vp check vite.config.ts packages/sdk/vite.config.ts scripts/stage-framework.ts scripts/stage-bullmq.ts scripts/check-package-exports.ts',
         cache: {
           input: [
             { auto: true },
@@ -89,6 +95,7 @@ export default defineConfig({
             'packages/sdk/vite.config.ts',
             'scripts/stage-framework.ts',
             'scripts/stage-bullmq.ts',
+            'scripts/check-package-exports.ts',
             'tsconfig.json',
           ],
           output: [],

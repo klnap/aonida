@@ -24,7 +24,7 @@ Both regressions failed before the production edits and passed afterwards. Compi
 
 Vitest V8 5.1.2 was provisioned as optional tooling outside the checkout. The configured include scans JavaScript and TypeScript under packages, apps, examples and scripts, including source files absent from the test import graph. The inventory labels declarations, fixtures, configuration and the standalone Playground `.mts` example separately. Generated distributions, bundled dev output and test inputs are outside the runtime coverage denominator. Some workspace imports resolve through built package exports, so coverage reported for their original sources can be incomplete. A measured zero is retained in the totals.
 
-Run coverage with the matching provider available to the local runner.
+The maintainer workspace now pins the matching coverage provider. See the [automated gates](quality-gates.md) for the current thresholds and CI commands.
 
 ```bash
 bun run test --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportsDirectory=/tmp/aonida-coverage
