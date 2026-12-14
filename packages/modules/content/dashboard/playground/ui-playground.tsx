@@ -132,9 +132,9 @@ function FoundationPanel() {
   const [icons, setIcons] = useState<Record<string, DashboardActionIcon>>()
   const [iconsError, setIconsError] = useState(false)
   const [shown, setShown] = useState(96)
-  const [fonts, setFonts] = useState<{ archivo: boolean; mono: boolean }>()
+  const [fonts, setFonts] = useState<{ inter: boolean; mono: boolean }>()
   const fontStatus = fonts ? [
-    t('developer.uiPlayground.fontState', { font: 'Archivo', weights: '400/500', state: t(fonts.archivo ? 'developer.uiPlayground.fontLoaded' : 'developer.uiPlayground.fontMissing') }),
+    t('developer.uiPlayground.fontState', { font: 'Inter', weights: '400/500', state: t(fonts.inter ? 'developer.uiPlayground.fontLoaded' : 'developer.uiPlayground.fontMissing') }),
     t('developer.uiPlayground.fontState', { font: 'Roboto Mono', weights: '400/500', state: t(fonts.mono ? 'developer.uiPlayground.fontLoaded' : 'developer.uiPlayground.fontMissing') }),
   ].join(' · ') : t('developer.uiPlayground.fontChecking')
 
@@ -149,10 +149,10 @@ function FoundationPanel() {
   useEffect(() => {
     if (view !== 'typography') return
     let alive = true
-    const faces = ['400 14px "Archivo Variable"', '500 14px "Archivo Variable"', '400 12px "Roboto Mono"', '500 12px "Roboto Mono"']
+    const faces = ['400 14px "Inter"', '500 14px "Inter"', '400 12px "Roboto Mono"', '500 12px "Roboto Mono"']
     void Promise.all(faces.map(face => document.fonts.load(face))).then(() => {
-      if (alive) setFonts({ archivo: faces.slice(0, 2).every(face => document.fonts.check(face)), mono: faces.slice(2).every(face => document.fonts.check(face)) })
-    }).catch(() => { if (alive) setFonts({ archivo: false, mono: false }) })
+      if (alive) setFonts({ inter: faces.slice(0, 2).every(face => document.fonts.check(face)), mono: faces.slice(2).every(face => document.fonts.check(face)) })
+    }).catch(() => { if (alive) setFonts({ inter: false, mono: false }) })
     return () => { alive = false }
   }, [view])
 

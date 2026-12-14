@@ -20,8 +20,9 @@ await Promise.all([
   ['LOCALE-CATALOGUE-LICENSE.txt', 'LOCALE-CATALOGUE-LICENSE.txt'],
 ].map(([source, destination]) => copyFile(resolve(sourceDirectory, `assets/${source}`), resolve(outputDirectory, destination))))
 await cp(resolve(sourceDirectory, 'assets/locale-flags'), resolve(outputDirectory, 'assets/locale-flags'), { recursive: true })
-const archivoLicense = new URL('./LICENSE', import.meta.resolve('@fontsource-variable/archivo'))
-await copyFile(archivoLicense, resolve(fontOutputDirectory, 'Archivo-OFL.txt'))
+for (const file of ['Inter-OFL.txt', 'Roboto-Mono-OFL.txt', 'NOTICE.txt']) {
+  await copyFile(resolve(sourceDirectory, 'assets/fonts', file), resolve(fontOutputDirectory, file))
+}
 await build({
   configFile: false,
   root: sourceDirectory,

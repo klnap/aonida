@@ -7,7 +7,7 @@ import { Button, Input, StatusBadge } from 'aonida/ui'
 import { Plus } from 'aonida/icons'
 ```
 
-The existing framework includes both entry points and the compiled stylesheet. For an extension stylesheet, import `aonida/dashboard.css` and include the extension sources in Tailwind. Use Medusa preset utilities such as `text-ui-fg-subtle`, `bg-ui-bg-base`, `border-ui-border-base`, and `shadow-elevation-card-rest`. The preset supplies the light and dark values. The Dashboard uses Archivo Variable and retains the aonida brand assets.
+The existing framework includes both entry points and the compiled stylesheet. For an extension stylesheet, import `aonida/dashboard.css` and include the extension sources in Tailwind. Use Medusa preset utilities such as `text-ui-fg-subtle`, `bg-ui-bg-base`, `border-ui-border-base`, and `shadow-elevation-card-rest`. The preset supplies the light and dark values. The Dashboard uses Inter and retains the aonida brand assets.
 
 The owned components follow the shadcn implementation model, with native HTML for simple markup and Base UI 1.9.0 for standard interactions. Use the same Button, field controls, overlays, Typography, Table, and DataTable across features. React Aria Components 1.23.0 supports the virtualized taxonomy tree with keyboard and drag-and-drop interactions. Keep TanStack Table and the existing editing, validation, and persistence behavior for structured content.
 

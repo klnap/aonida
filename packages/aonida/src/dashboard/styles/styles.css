@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @import "@medusajs/ui-preset/theme.css";
-@import "@fontsource-variable/archivo";
 @import "./toast.css";
 
 @source "../";
@@ -8,8 +7,32 @@
 @source "../../../../modules/media/player.tsx";
 @source "../../application/dashboard.html";
 
-@theme inline {
-  --font-sans: "Archivo Variable", Archivo, ui-sans-serif, system-ui, sans-serif;
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Roboto Mono";
+  src: url("../assets/fonts/RobotoMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Roboto Mono";
+  src: url("../assets/fonts/RobotoMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
 }
 
 @layer base {
