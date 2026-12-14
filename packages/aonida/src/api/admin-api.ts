@@ -111,7 +111,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     activeTransfers++
     try { await next() } finally { activeTransfers-- }
   })
-  const setupToken = process.env.AONIDA_SETUP_TOKEN ?? process.env.DASHBOARD_SETUP_TOKEN
+  const setupDisabled = production || process.env.NODE_ENV === 'production'
+  const setupToken = setupDisabled ? undefined : process.env.AONIDA_SETUP_TOKEN ?? process.env.DASHBOARD_SETUP_TOKEN
+  const localSetup = !setupDisabled && options.production === false && options.allowLocalMutations === true &&
+    process.env.AONIDA_PLAYGROUND_SETUP === '1' && setupToken === undefined &&
+    originPolicy?.protocol === 'http:' && originPolicy.hostname === '127.0.0.1'
+  const setupPeer = (context: { env: unknown; req: { raw: Request } }) => (context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined)?.requestIP?.(context.req.raw)?.address
   if (setupToken !== undefined && !/^[A-Za-z0-9_-]{43,}$/.test(setupToken)) {
     throw new Error('AONIDA_SETUP_TOKEN must be an operator-provisioned base64url credential containing at least 32 random bytes.')
   }
@@ -251,7 +256,9 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     if (context.req.method !== 'GET' && context.req.method !== 'HEAD') {
       const path = new URL(context.req.url).pathname
       const setupRequest = path === '/api/admin/setup' || path === '/api/admin/setup/administrator'
-      const authorizedSetup = setupRequest && setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)
+      if (setupRequest && setupDisabled) return context.notFound()
+      const authorizedSetup = setupRequest && ((localSetup && setupPeer(context) === '127.0.0.1') ||
+        (setupToken !== undefined && hasSetupCredential(context.req.raw, setupToken)))
       if (setupRequest && !authorizedSetup) return errorResponse(context, 403, 'SETUP_AUTHORITY_REQUIRED', 'Project initialization requires the operator-provisioned setup credential.')
       const readOnlyPlanning = path === '/api/admin/management/v1/configuration/plan'
       const jobAdministration = /^\/api\/admin\/management\/v1\/(?:jobs\/[^/]+\/(?:cancel|retry)|content-transfer\/jobs\/[^/]+\/cancel|schedules(?:\/[^/]+(?:\/active)?)?)$/.test(path)
@@ -284,7 +291,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   // Authorization gate. Everything under /api/admin requires an authenticated administrator, except the bootstrap
-  // (which answers only with what a signed-out browser needs) and the token-protected setup routes. A missing session is
+  // (which answers only with what a signed-out browser needs) and the development setup routes. A missing session is
   // 401, a valid session without an administrator grant is 403. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above
   // only restrict further; none of them grants identity.
   const publicAdminPaths = new Set(['/api/admin/bootstrap', '/api/admin/setup', '/api/admin/setup/administrator'])
@@ -292,7 +299,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     async id => (await runtime.publicationSchedules.get(requireJobId(id)))?.model)
   // Authorization gate. Everything under /api/admin requires a trusted actor: a signed-in administrator, or a machine
   // credential with explicit permissions. Only the bootstrap (a signed-out browser receives just the sign-in state) and the
-  // token-protected setup routes are open. Status mapping: 401 no valid credential (or an ambiguous session-plus-key),
+  // development setup routes are open. Status mapping: 401 no valid credential (or an ambiguous session-plus-key),
   // 403 valid but not permitted, 429 key rate limit. Loopback, Origin and DASHBOARD_LOCAL_MUTATIONS above only restrict
   // further; none of them grants identity or authority.
   app.use('/api/admin/*', async (context, next) => {
@@ -446,15 +453,18 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
         }
       }
     }
+    const unprovisioned = status.superAdmin === 'unprovisioned'
+    const localProvisioning = unprovisioned && (localSetup && setupPeer(context) === '127.0.0.1')
     const authenticationState = {
-      status: status.schema !== 'available' ? 'unavailable' : status.superAdmin === 'unprovisioned' ? 'setup-required'
+      ...(localProvisioning ? { localProvisioning: true } : {}),
+      status: status.schema !== 'available' || (unprovisioned && setupDisabled) ? 'unavailable' : unprovisioned ? 'setup-required'
         : actor ? 'authenticated' : resolved.status === 'unauthenticated' ? 'signed-out' : resolved.status,
       recovery: authentication.recoveryEnabled, emailOtp: authentication.otpEnabled, ...(authentication.requireEmailCode ? { requireEmailCode: true } : {}), minPasswordLength: authentication.minPasswordLength,
       ...(actor ? { account: { name: actor.name, email: actor.email } } : {}),
     }
     if (!actor) {
       // Signed-out browsers learn only what the sign-in and setup screens need.
-      return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: setupToken !== undefined && status.superAdmin === 'unprovisioned', dashboardI18n })
+      return context.json({ authentication: authenticationState, projectInitialized: project.initialized, setupAvailable: localProvisioning || (setupToken !== undefined && unprovisioned), dashboardI18n })
     }
     const administrator = actor.superAdmin
     const queryPlaygroundScope = administrator ? await installation : undefined
@@ -2213,7 +2223,7 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
     })
   }
 
-  // First-run provisioning. Authority is the operator-provisioned setup credential, and only until the first
+  // First-run provisioning. Setup is available in development only until the first
   // administrator exists: from then on both routes answer 409, so an old token is never ongoing access.
   const allowSetupAttempt = attemptLimiter(10, 60_000)
   const setupAdministrator = (value: unknown) => {
@@ -2227,13 +2237,12 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
       : error.code === 'UNAVAILABLE' ? errorResponse(context, 503, 'AUTHENTICATION_UNAVAILABLE', error.message)
       : errorResponse(context, 409, error.code === 'ALREADY_PROVISIONED' ? 'ADMINISTRATOR_EXISTS' : 'SETUP_BUSY', error.message)
   }
-  const setupAttemptKey = (context: { env: unknown; req: { raw: Request } }) => (context.env as { requestIP?: (request: Request) => { address: string } | null } | undefined)?.requestIP?.(context.req.raw)?.address ?? 'local'
 
   // Fresh installation: project, first locale and first administrator.
-  app.post('/api/admin/setup', async context => {
+  if (!setupDisabled) app.post('/api/admin/setup', async context => {
     context.header('Cache-Control', 'no-store')
     try {
-      if (!allowSetupAttempt(setupAttemptKey(context))) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
+      if (!allowSetupAttempt(setupPeer(context) ?? 'local')) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['projectName', 'locale', 'administrator'])
       if (!isRecord(body.locale)) throw new OperationError('INVALID_LOCALIZATION', 'Choose the initial content locale.')
@@ -2254,10 +2263,10 @@ export function createAdminAPI(runtime: AppServices, options: { readonly origin?
   })
 
   // Existing initialized project that has no administrator yet: provisions the account without touching project, locales or content.
-  app.post('/api/admin/setup/administrator', async context => {
+  if (!setupDisabled) app.post('/api/admin/setup/administrator', async context => {
     context.header('Cache-Control', 'no-store')
     try {
-      if (!allowSetupAttempt(setupAttemptKey(context))) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
+      if (!allowSetupAttempt(setupPeer(context) ?? 'local')) return errorResponse(context, 429, 'RATE_LIMITED', 'Too many setup attempts. Wait a minute.')
       const body = await readObjectBody(context.req.raw)
       assertKeys(body, ['administrator'])
       const administrator = setupAdministrator(body.administrator)

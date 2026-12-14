@@ -14,9 +14,9 @@ import { suggestLocaleFlag, validLocaleCode } from '@aonida/modules/localization
 /**
  * Protected first-run setup. A fresh installation creates the project, its first content locale and the first
  * administrator. An existing initialized project without an administrator only provisions the account and leaves
- * its locales and content untouched. The operator setup credential authorizes it until the administrator exists.
+ * its locales and content untouched. The server decides whether the operator credential is required.
  */
-export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLength }: { administratorOnly: boolean; setupAvailable: boolean; minPasswordLength: number }) {
+export function ProjectSetup({ requireCredential, administratorOnly, setupAvailable, minPasswordLength }: { requireCredential: boolean; administratorOnly: boolean; setupAvailable: boolean; minPasswordLength: number }) {
   const { t } = useTranslation('dashboard')
   const client = useDashboardClient()
   const queryClient = useQueryClient()
@@ -75,12 +75,12 @@ export function ProjectSetup({ administratorOnly, setupAvailable, minPasswordLen
       </Field>
       <PasswordField label={t('auth.password')} value={password} onChange={setPassword} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} help={t('auth.passwordHelp', { count: minPasswordLength })} />
       <PasswordField label={t('auth.confirmPassword')} value={confirmation} onChange={setConfirmation} autoComplete="new-password" disabled={busy} minLength={minPasswordLength} />
-      <Field><FieldLabel htmlFor="setup-token">{t('setup.credential')}</FieldLabel>
+      {requireCredential && <Field><FieldLabel htmlFor="setup-token">{t('setup.credential')}</FieldLabel>
         <Input id="setup-token" type="password" required autoComplete="off" value={token} disabled={busy} onChange={event => setToken(event.target.value)} />
         <p className="text-xs text-ui-fg-subtle">{t('setup.credentialHelp')}</p>
-      </Field>
+      </Field>}
       {error !== undefined && <p role="alert" className="text-sm text-ui-fg-error">{messageText(t, error)}</p>}
-      <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || !token || (!administratorOnly && (!projectName.trim() || !localeCode))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
+      <AuthSubmit busy={busy} disabled={busy || !name.trim() || !email || !password || !confirmation || (requireCredential && !token) || (!administratorOnly && (!projectName.trim() || !localeCode))}>{t(administratorOnly ? 'setup.createAdministrator' : 'setup.initialize')}</AuthSubmit>
     </FieldGroup></form>}
   </AuthLayout>
 }

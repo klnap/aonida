@@ -625,14 +625,14 @@ export class DashboardClient {
     return this.#mutation('/oauth/consent', 'POST', decision, (value): value is { redirectUrl: string } => isRecord(value) && isString(value.redirectUrl))
   }
 
-  /** Fresh installation: project, first locale and first administrator, authorized by the setup credential. */
+  /** Fresh installation: project, first locale and first administrator under the server setup policy. */
   setupInstallation(input: { readonly projectName: string; readonly locale: ContentLocaleInput; readonly administrator: AdministratorInput }, token: string): Promise<unknown> {
-    return this.#mutation('/setup', 'POST', input, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, { authorization: `Bearer ${token}` })
+    return this.#mutation('/setup', 'POST', input, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, token ? { authorization: `Bearer ${token}` } : {})
   }
 
   /** Existing initialized project without an administrator. */
   provisionAdministrator(administrator: AdministratorInput, token: string): Promise<unknown> {
-    return this.#mutation('/setup/administrator', 'POST', { administrator }, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, { authorization: `Bearer ${token}` })
+    return this.#mutation('/setup/administrator', 'POST', { administrator }, (value): value is { provisioned: true } => isRecord(value) && value.provisioned === true, token ? { authorization: `Bearer ${token}` } : {})
   }
 
   getProjectLocalization(signal?: AbortSignal): Promise<ProjectLocalizationState> {

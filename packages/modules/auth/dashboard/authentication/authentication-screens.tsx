@@ -24,7 +24,7 @@ export function AuthenticationFlow({ required }: { required: DashboardAuthRequir
     if (resetToken !== null) window.history.replaceState(window.history.state, '', window.location.pathname)
   }, [resetToken])
   const invitationToken = new URLSearchParams(window.location.hash.slice(1)).get('invitation')
-  if (state.status === 'setup-required') return <ProjectSetup administratorOnly={required.projectInitialized} setupAvailable={required.setupAvailable} minPasswordLength={state.minPasswordLength} />
+  if (state.status === 'setup-required') return <ProjectSetup requireCredential={!state.localProvisioning} administratorOnly={required.projectInitialized} setupAvailable={required.setupAvailable} minPasswordLength={state.minPasswordLength} />
   if (state.status === 'unavailable') return <AuthLayout title={t('auth.unavailableTitle')}><Alert variant="destructive">{t('auth.unavailable')}</Alert></AuthLayout>
   if (state.status === 'forbidden') return <Forbidden />
   if (invitationToken !== null) return <AcceptInvitation token={invitationToken} minPasswordLength={state.minPasswordLength} />

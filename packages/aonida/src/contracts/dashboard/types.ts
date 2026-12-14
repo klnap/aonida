@@ -437,6 +437,7 @@ export interface DashboardErrorBody {
 
 /** What a browser needs to know about authentication before any privileged data is available. */
 export interface AuthenticationState {
+  readonly localProvisioning?: boolean
   readonly status: 'authenticated' | 'signed-out' | 'setup-required' | 'forbidden' | 'unavailable'
   /** Password recovery by email is configured. Without it no recovery controls are shown. */
   readonly recovery: boolean

@@ -5,7 +5,8 @@ This document records the security boundaries implemented by aonida 0.1.0. It is
 ## Identity and authorization
 
 - Better Auth is the authentication implementation for the native Auth module. PostgreSQL sessions, credential records, revocation, invitation state, user status, and administrator grants are authoritative.
-- The initial Super Admin is created only through the protected setup flow using the operator-provisioned setup token. General public signup remains disabled.
+- Provision the first Super Admin in a trusted development environment before production startup. Production exposes neither the setup form nor its API routes, even with a configured setup token. General public signup remains disabled.
+- Development setup requires an operator token by default. The writable repository Playground opts into token-free setup on HTTP 127.0.0.1 with a loopback peer when no token is configured. Anyone with local access could claim an uninitialized Playground. Use only on a trusted single-user machine and never proxy or forward this port.
 - Application APIs accept Actors established by authentication or framework-owned system execution. Caller-supplied identity, permission arrays, role names, audit fields, or missing identity never imply administrator authority.
 - Management operations declare access rules and are checked at execution time. Machine keys and delegated OAuth clients retain explicit, scoped grants. Revocation and current grants are rechecked at the server boundary.
 - The public Content API exposes only its published projection and configured credential grants. The Dashboard uses the authenticated Admin API. Internal application operations are not automatically exposed as HTTP routes, CLI commands, or MCP tools.

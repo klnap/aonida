@@ -37,7 +37,7 @@
     "search:index": "bun scripts/search-index.ts",
     "db:seed": "bun run scripts/seed.ts",
     "build:dashboard": "aonida build",
-    "dashboard": "aonida dev",
+    "dashboard": "AONIDA_PLAYGROUND_SETUP=1 aonida dev",
     "dashboard:serve": "aonida dev --built",
     "auth:reset-password": "bun scripts/reset-administrator-password.ts",
     "persistence:check": "bun run scripts/persistence-check.ts",

@@ -175,7 +175,7 @@ bun run db:migrate
 bun run dashboard
 ```
 
-Open [Dashboard](http://127.0.0.1:4178/dashboard/). On an initialized project, `bun run db:seed` adds editorial examples to the same database using local media fixtures and preserves existing records and administrator credentials.
+Open [Dashboard](http://127.0.0.1:4178/dashboard/). On a trusted single-user machine, the local Playground lets you create the first administrator directly when no setup token is configured. Keep port 4178 private. Production startup disables first-run setup. On an initialized project, `bun run db:seed` adds editorial examples to the same database using local media fixtures and preserves existing records and administrator credentials.
 
 ## Commands and production
 

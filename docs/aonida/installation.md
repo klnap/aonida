@@ -35,7 +35,7 @@ bun run aonida migrate
 bun dev
 ```
 
-Open the Dashboard at the address printed by the CLI. Use the setup token to create the first administrator and choose the project’s default locale. Content queries can return HTTP 503 until the locale is initialized. Check `bun run aonida doctor --json` for local readiness and use the authenticated Dashboard diagnostics for provisioning status.
+Complete initial setup on a trusted development host before running production. Production disables both setup routes and the setup form, even when a token is configured. Open the Dashboard at the address printed by the CLI. Use the setup token to create the first administrator and choose the project’s default locale. Content queries can return HTTP 503 until the locale is initialized. Check `bun run aonida doctor --json` for local readiness and use the authenticated Dashboard diagnostics for provisioning status.
 
 Anonymous reads are limited to explicitly public content. Set `contentAPI: { anonymous: false }` in `defineConfig` to require an API key. Use a boolean value. A string such as `'false'` fails configuration validation.
 
