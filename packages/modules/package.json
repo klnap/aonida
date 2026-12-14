@@ -193,7 +193,6 @@
     "@tiptap/react": "3.35.1",
     "@tiptap/suggestion": "3.35.1",
     "acorn": "^8.19.0",
-    "cn": "0.5.2",
     "codemirror": "^6.0.2",
     "i18next": "26.7.2",
     "react-aria-components": "^1.23.0",
