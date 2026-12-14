@@ -300,7 +300,7 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <Icon icon={expanded ? icons.control.collapseSidebar : icons.control.expandSidebar} />
+      <Icon icon={icons.control.sidebar} />
       <span className="sr-only">{label}</span>
     </IconButton>
   )
