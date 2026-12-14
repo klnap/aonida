@@ -915,7 +915,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   const branding = useDashboardBranding()
   const [layoutOpen, setLayoutOpen] = useState(false)
   const layoutOpener = useRef<HTMLButtonElement | null>(null)
-  const dividerClass = `mx-0 data-horizontal:w-auto ${dottedDivider}`
+  const dividerClass = `mx-0 h-px data-horizontal:w-auto ${dottedDivider}`
   const navLayoutId = (id: string) => `nav.x${Array.from(id, char => char.codePointAt(0)!.toString(16)).join('-')}`
   const customizableRows = rows.slice(0,198)
   const layoutDefinition: LayoutDefinition = {
