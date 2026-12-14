@@ -1,5 +1,14 @@
 # Feature Completion Ledger
 
+
+## Enterprise test quality and coverage · 2026-12-14
+
+**VERIFIED** for the offline checkpoint. 391 tests passed across 70 files. A frozen install, 14/14 build tasks, workspace and installed consumer TypeScript, both architecture graphs, localization and build tooling passed. The root unit command now excludes infrastructure-backed authentication suites and includes CLI and Local MCP validation. Uncovered source is included in the coverage inventory. Baseline to final coverage moved from 11.03% to 11.67% statements, 10.18% to 10.92% branches, 8.29% to 8.70% functions and 12.41% to 13.05% lines.
+
+Corrected safe-integer pagination and fractional decimal rounding at their shared validators after deterministic reproductions. Bounded StrykerJS campaigns exposed assertion gaps in errors, authorization, schedule validation, identity, registration and pagination. All five survivors from the supplement were killed on exact focused replay. The 100% gates cover deterministic Media framing and Dashboard URL canonicalization.
+
+**PARTIAL** across broader deterministic logic. **NOT VERIFIED** for infrastructure-dependent scenarios in this checkpoint. Earlier B1, Rich Text, authentication and Remote MCP dispositions stand. [The test-quality report](test-quality.md) records package and module coverage, evidence hashes, remaining scope and mutation outcomes. Raw evidence is private under `~/aonida-test-quality/`. Implementation manifest SHA-256 `bed5de0f86d4c4ecb77644610cb6dec6a1bed4b3ac8e54b77c61a7bd4ebe918d`. Release remains postponed.
+
 ## Authentication policy unit regressions · 2026-12-14
 
 All 39 tests in six authentication unit suites passed, including five new cases in packages/modules/auth/authentication-policy.test.ts. Focused strict TypeScript and lint checks passed. The tests exercise createAuthentication and authorizeAccess in memory with synthetic provider verdicts and database results. They cover Remote MCP configuration, exact single-resource matching at consent, malformed API key rejection before provider lookup, current administrator authority, actor provenance, scoped reads and denial of unclassified or human-only operations to machine and delegated actors. Positive controls include a matching consent resource, an authorized session actor and permitted scoped reads.
