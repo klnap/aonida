@@ -1,6 +1,17 @@
 # Feature Completion Ledger
 
 
+
+## Static code quality and dependency hygiene · 2026-12-14
+
+Removed unused internal imports, locals and wrappers, plus three unreferenced DDL modules for editor presence, the reference index and publication schedules. Starter and Playground migration history is intact. The Popover close handler now derives its interaction type without `any`. Root TypeScript checks include native modules and consumer declarations against rebuilt exports. Framework and module projects enforce `noUnusedLocals`. The runtime architecture graph starts from the public browser, UI, icons and Dashboard contract entries. A synthetic browser import of `node:fs` was rejected by the existing rule.
+
+Removed the unused `shadcn` and `cn` development dependencies and Playground's duplicate dev declaration of `aonida` and redundant direct link to `@aonida/email-smtp`. Playground SMTP resolves through the retained `aonida/email/smtp` export. The frozen lockfile pruned 163 unique resolutions and introduced no new package versions. Public export maps, binaries, compatibility code, migrations and licensing material remain intact. Knip candidates reachable through staging, lazy imports, fixtures or public exports were retained. The committed web schema is imported by the web client and remains in scope.
+
+**VERIFIED** with a frozen install and 14/14 build tasks in a disposable source copy. TypeScript, consumer declarations, 391 unit tests, both 100% focused coverage gates, both architecture graphs, localization and tooling checks passed. Type-aware lint on the changed production files reported zero errors and 214 advisory warnings, down from 315 for the same paths. Infrastructure-backed suites were outside this checkpoint. Historical qualification and release dispositions stand.
+
+Implementation manifest SHA-256 `0f364ef050ba5ea1dab9fa4e805485982ec0d8229af0f14a52954b9aa881203f` over `git ls-tree -r HEAD -- AGENTS.md package.json bun.lock vite.config.ts tsconfig.architecture.json packages apps examples scripts`. Evidence is private under `~/aonida-static-quality/`. Final coverage summary SHA-256 `48b74fb439e6311b42c9961cca5afe56f104961fc1db4ab724b46b2f60411f98`.
+
 ## Enterprise test quality and coverage · 2026-12-14
 
 **VERIFIED** for the offline checkpoint. 391 tests passed across 70 files. A frozen install, 14/14 build tasks, workspace and installed consumer TypeScript, both architecture graphs, localization and build tooling passed. The root unit command now excludes infrastructure-backed authentication suites and includes CLI and Local MCP validation. Uncovered source is included in the coverage inventory. Baseline to final coverage moved from 11.03% to 11.67% statements, 10.18% to 10.92% branches, 8.29% to 8.70% functions and 12.41% to 13.05% lines.
