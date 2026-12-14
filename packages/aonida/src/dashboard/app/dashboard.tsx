@@ -913,7 +913,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   const branding = useDashboardBranding()
   const [layoutOpen, setLayoutOpen] = useState(false)
   const layoutOpener = useRef<HTMLButtonElement | null>(null)
-  const dividerClass = 'mx-0 data-horizontal:w-auto border-t border-dashed border-ui-border-base bg-transparent'
+  const dividerClass = 'mx-0 data-horizontal:w-auto border-t border-dotted border-ui-border-base bg-transparent'
   const navLayoutId = (id: string) => `nav.x${Array.from(id, char => char.codePointAt(0)!.toString(16)).join('-')}`
   const customizableRows = rows.slice(0,198)
   const layoutDefinition: LayoutDefinition = {
