@@ -80,7 +80,7 @@ export function createDataTableColumnHelper<T extends RowData>(): DataTableColum
 }
 function SelectionBox({ page, checked, mixed, disabled, onChange }: { page?: boolean; checked: boolean; mixed?: boolean; disabled: boolean; onChange(value: boolean): void }) {
   const { t } = useTranslation('dashboard')
-  return <Checkbox className={disabled ? "cursor-not-allowed" : "cursor-pointer hover:border-ui-border-interactive hover:ring-3 hover:ring-ui-border-interactive/15"}
+  return <Checkbox data-table-selection="" className={disabled ? "cursor-not-allowed" : "cursor-pointer hover:border-ui-border-interactive hover:ring-3 hover:ring-ui-border-interactive/15"}
     aria-label={t(page ? 'collections.table.selectPage' : 'collections.table.selectRow')}
     checked={checked} indeterminate={mixed ?? false} disabled={disabled} onCheckedChange={value => onChange(value === true)} />
 }
@@ -475,7 +475,70 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
   const columnCount = Math.max(1,table.getVisibleLeafColumns().length)
   const grid = appearance === 'grid'
   const selectionSpacing = '[&_[role=checkbox]]:align-middle [&:has([role=checkbox])]:pe-2'
-  return <SemanticTable appearance={appearance} containerProps={{ className: rows.length ? undefined : '@container' }}>
+  const anchor = useRef<{ id: string; base?: DataTableRowSelectionState } | null>(null)
+  const selection = options.rowSelection
+  const selectable = selection ? rows.filter(row => row.getCanSelect()) : []
+  const pageIds = JSON.stringify(rows.map(row => row.id))
+  useEffect(() => { anchor.current = null }, [pageIds])
+  const selectRange = (from: string, to: string) => {
+    if (!selection) return
+    const previous = anchor.current
+    const start = previous && selection.state[previous.id] && selectable.some(row => row.id === previous.id)
+      ? previous : { id: from }
+    const first = selectable.findIndex(row => row.id === start.id)
+    const last = selectable.findIndex(row => row.id === to)
+    if (first < 0 || last < 0) return
+    const base = start.base ?? selection.state
+    anchor.current = { id: start.id, base }
+    const next = { ...base }
+    for (const row of selectable.slice(Math.min(first, last), Math.max(first, last) + 1)) next[row.id] = true
+    selection.onRowSelectionChange(next)
+  }
+  const selectionKeys: ComponentProps<'table'>['onKeyDown'] = event => {
+    const target = event.target
+    if (!selection || !selectable.length || event.defaultPrevented || event.altKey || !(target instanceof HTMLElement)
+      || !target.matches('tr[data-table-row-id], [data-table-selection]') || target.closest('table') !== event.currentTarget) return
+    const modified = event.ctrlKey || event.metaKey
+    if (modified && event.key.toLowerCase() === 'a') {
+      event.preventDefault()
+      anchor.current = null
+      table.toggleAllPageRowsSelected(true)
+      return
+    }
+    const id = target.closest('tr')?.dataset.tableRowId
+    const index = selectable.findIndex(row => row.id === id)
+    if (index < 0 || id === undefined) return
+    if (event.key === ' ') {
+      event.preventDefault()
+      if (event.repeat) return
+      if (event.shiftKey) selectRange(id, id)
+      else {
+        anchor.current = { id }
+        selectable[index]?.toggleSelected()
+      }
+      return
+    }
+    if (modified || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+    event.preventDefault()
+    const next = selectable[index + (event.key === 'ArrowDown' ? 1 : -1)]
+    if (!next) return
+    const row = event.currentTarget.tBodies[0]?.rows[rows.indexOf(next)]
+    const focus = target.matches('tr') ? row : row?.querySelector<HTMLElement>('[data-table-selection]')
+    focus?.focus()
+    if (event.shiftKey) selectRange(id, next.id)
+    else anchor.current = null
+  }
+  return <SemanticTable onKeyDown={selectionKeys} onClickCapture={event => {
+    if (!selection || !(event.target instanceof Element)) return
+    const box = event.target.closest('[data-table-selection]')
+    if (!box || box.closest('table') !== event.currentTarget) return
+    const id = box.closest('tr')?.dataset.tableRowId
+    if (id && event.shiftKey && selectable.some(row => row.id === id)) {
+      event.preventDefault()
+      event.stopPropagation()
+      selectRange(id, id)
+    } else anchor.current = id ? { id } : null
+  }} appearance={appearance} containerProps={{ className: rows.length ? undefined : '@container' }}>
     <TableHeader className="sticky z-10">
       {table.getHeaderGroups().map(group => <TableRow key={group.id} className="border-ui-border-base">
         {group.headers.map(header => {
@@ -516,13 +579,22 @@ function Table({ emptyState, appearance = 'table', contextRowId }: {
       data-context-active={row.id === contextRowId ? '' : undefined}
       tabIndex={options.onRowClick ? 0 : undefined}
       onKeyDown={options.onRowClick ? event => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && (event.key !== ' ' || selection))) return
         event.preventDefault()
         event.currentTarget.click()
       } : undefined}
       onClick={options.onRowClick ? event => {
         if (event.defaultPrevented || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         if (event.target instanceof Element && event.target.closest('button, a, input, select, [role="checkbox"], [data-table-row-control]')) return
+        if (selection && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+          if (!row.getCanSelect()) return
+          if (event.shiftKey) selectRange(row.id, row.id)
+          else {
+            anchor.current = { id: row.id }
+            row.toggleSelected()
+          }
+          return
+        }
         options.onRowClick?.(event,row.original)
       } : undefined}>
       {row.getVisibleCells().map(cell => <TableCell key={cell.id} style={options.perspectives ? { width: cell.column.getSize() } : undefined} className={grid ? 'px-4 [&:has([role=checkbox])]:pr-4 [&_[role=checkbox]]:align-middle' : selectionSpacing}>{flexRender(cell.column.columnDef.cell,cell.getContext())}</TableCell>)}
