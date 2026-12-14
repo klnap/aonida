@@ -84,7 +84,7 @@ export function compileSort(model: CompiledModel, sort?: readonly string[]): rea
 export function validatePage(page: number | undefined, limit: number | undefined): { page: number; limit: number; offset: number } {
   const resolvedPage = page ?? 1
   const resolvedLimit = limit ?? 20
-  if (!Number.isInteger(resolvedPage) || resolvedPage < 1) throw queryError('page must be a positive integer')
+  if (!Number.isSafeInteger(resolvedPage) || resolvedPage < 1) throw queryError('page must be a positive integer')
   if (!Number.isInteger(resolvedLimit) || resolvedLimit < 1 || resolvedLimit > 100) throw queryError('limit must be an integer between 1 and 100')
   const offset = (resolvedPage - 1) * resolvedLimit
   if (!Number.isSafeInteger(offset)) throw queryError('pagination offset exceeds the supported range')

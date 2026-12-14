@@ -23,7 +23,7 @@ export function normalizeDecimal(value: string, precision: number, scale: number
       const digits = magnitude.toString().padStart(scale + 1, '0')
       const whole = (scale ? digits.slice(0, -scale) : digits).replace(/^0+(?=\d)/, '')
       fraction = scale ? digits.slice(-scale) : ''
-      if (whole.length > precision - scale) return
+      if (whole !== '0' && whole.length > precision - scale) return
       const sign = negative && magnitude !== 0n ? '-' : ''
       return `${sign}${whole}${scale ? `.${fraction}` : ''}`
     }
