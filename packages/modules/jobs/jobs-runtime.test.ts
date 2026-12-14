@@ -50,6 +50,13 @@ test('calculates schedule dates from a fixed clock and validates before storing'
     await expect(jobs.createSchedule({ ...schedule, everyMs: 1000, timeZone: 'Not/A_Timezone' })).rejects.toThrow('Unknown schedule time zone')
     await expect(jobs.createSchedule({ ...schedule, everyMs: 1000, cron: '0 9 * * *' })).rejects.toThrow('exactly one')
     await expect(jobs.createSchedule({ ...schedule, input: null, everyMs: 1000 })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
-    expect(createSchedule).toHaveBeenCalledTimes(2)
+    const maxLengthCron = '0' + ' '.repeat(112) + '9 * * *'
+    expect(maxLengthCron).toHaveLength(120)
+    await expect(jobs.createSchedule({ ...schedule, cron: maxLengthCron })).resolves.toMatchObject({
+      nextRunAt: '2026-01-15T09:00:00.000Z',
+    })
+    await expect(jobs.createSchedule({ ...schedule, cron: maxLengthCron.replace('  ', '   ') })).rejects.toThrow('at most 120 characters')
+    await expect(jobs.createSchedule({ ...schedule, cron: '   ' })).rejects.toThrow('non-empty cron expression')
+    expect(createSchedule).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
 })

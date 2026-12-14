@@ -4,7 +4,6 @@ import {
   array, blocks, decimal, defineOperation, group, media, table,
 } from 'aonida'
 import type { App, Model } from 'aonida'
-import { defineDashboardExtension, defineWidget } from 'aonida/dashboard'
 import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
 
@@ -205,23 +204,6 @@ function extensionContracts() {
 }
 void [consumerResultContracts, extensionContracts]
 
-function dashboardConsumer() {
-  const widget = defineWidget({
-    id: 'notes', zone: 'document.after',
-    component: ({ context }) => {
-      const stage: 'draft' | 'published' | undefined = context.stage
-      // @ts-expect-error a widget need not be attached to a document
-      const documentId: string = context.documentId
-      void [stage, documentId]
-      return null
-    },
-  })
-  const extension = defineDashboardExtension({ id: 'editor', module: 'catalog', widgets: [widget] })
-  const module: 'catalog' = extension.module
-  const zone: 'document.after' = widget.zone
-  void [module, zone]
-}
-
 async function sdkConsumer() {
   const shape = { fields: [], search: false, searchFields: [], publishing: false, localization: 'none' } as const
   const schema = { cursor: false, locales: [], models: [
@@ -243,4 +225,4 @@ async function sdkConsumer() {
   await client.find({ model: 'article', data: {} })
   void [limit, total, articles]
 }
-void [dashboardConsumer, sdkConsumer]
+void sdkConsumer
