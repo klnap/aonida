@@ -887,6 +887,8 @@ type SidebarSettings = {
   groups: readonly { id: string; label: string; rows: readonly NavigationRow[] }[]
 }
 
+const dottedDivider = 'bg-transparent bg-[linear-gradient(to_right,var(--border-base)_2px,transparent_2px)] bg-[length:4px_1px] bg-repeat-x bg-bottom'
+
 function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, recents, rows, utilities, settings, expanded, onToggle, rail, mobileRail, search, shortcuts, launch, onMobileOpenChangeComplete, mobileTriggerRef, workspaceIdentity, actorIdentity }: {
   favorites: readonly CommandEntry[]
   recents: readonly CommandEntry[]
@@ -913,7 +915,7 @@ function Sidebar({ developerUI, openQueries, theme, onThemeChange, favorites, re
   const branding = useDashboardBranding()
   const [layoutOpen, setLayoutOpen] = useState(false)
   const layoutOpener = useRef<HTMLButtonElement | null>(null)
-  const dividerClass = 'mx-0 data-horizontal:w-auto border-t border-dotted border-ui-border-base bg-transparent'
+  const dividerClass = `mx-0 data-horizontal:w-auto ${dottedDivider}`
   const navLayoutId = (id: string) => `nav.x${Array.from(id, char => char.codePointAt(0)!.toString(16)).join('-')}`
   const customizableRows = rows.slice(0,198)
   const layoutDefinition: LayoutDefinition = {
@@ -1293,7 +1295,7 @@ function LocaleSwitcher({ bootstrap, selection, document, onPick }: { bootstrap:
       <Select.Item value={allLocaleOption} textValue={allLanguages} className={itemClass}>
         {label(allLanguages, undefined, true)}
       </Select.Item>
-      <Select.Separator className="mx-1 bg-transparent bg-[linear-gradient(to_right,var(--border-base)_2px,transparent_2px)] bg-[length:4px_1px] bg-repeat-x bg-bottom" />
+      <Select.Separator className={`mx-1 ${dottedDivider}`} />
       {locales.map(code => {
         const name = localeName(code, metadata, i18n.language)
         const status = document?.workspace?.locales.find(item => item.locale === code)?.status
