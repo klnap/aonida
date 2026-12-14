@@ -80,7 +80,7 @@ export function createDataTableColumnHelper<T extends RowData>(): DataTableColum
 }
 function SelectionBox({ page, checked, mixed, disabled, onChange }: { page?: boolean; checked: boolean; mixed?: boolean; disabled: boolean; onChange(value: boolean): void }) {
   const { t } = useTranslation('dashboard')
-  return <Checkbox aria-label={t(page ? 'collections.table.selectPage' : 'collections.table.selectRow')}
+  return <Checkbox className={disabled ? "cursor-not-allowed" : "cursor-pointer"} aria-label={t(page ? 'collections.table.selectPage' : 'collections.table.selectRow')}
     checked={checked} indeterminate={mixed ?? false} disabled={disabled} onCheckedChange={value => onChange(value === true)} />
 }
 
