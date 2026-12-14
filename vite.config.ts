@@ -12,6 +12,27 @@ export default defineConfig({
     include: ['**/*.test.{ts,tsx,js,mjs,cjs}', '**/*.spec.{ts,tsx,js,mjs,cjs}'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/.aonida/**'],
     maxWorkers: 2,
+    coverage: {
+      include: ['{packages,apps,examples,scripts}/**/*.{ts,tsx,js,mjs,cjs}'],
+      exclude: [
+        '**/{node_modules,dist,.aonida,.next,postgres-test,test,tests}/**',
+        '**/*.{test,spec,type-test,config,d}.{ts,tsx,js,mjs,cjs}',
+      ],
+      thresholds: {
+        'packages/aonida/src/application/dashboard-redirect.ts': {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
+        'packages/modules/media/framing.ts': {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
+      },
+    },
   },
   run: {
     cache: { scripts: false, tasks: true },

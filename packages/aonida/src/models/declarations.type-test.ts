@@ -4,6 +4,8 @@ import {
   array, blocks, decimal, defineOperation, group, media, table,
 } from 'aonida'
 import type { App, Model } from 'aonida'
+import { defineDashboardExtension, defineWidget } from 'aonida/dashboard'
+import { createClient, pagination } from '@aonida/sdk'
 import { z } from 'zod'
 
 const article = defineModel({
@@ -176,3 +178,69 @@ async function registeredExtensions() {
   // @ts-expect-error extensions participate in filter checking
   await app.api.find({ model: 'item', where: { featured: { eq: 'yes' } } })
 }
+
+async function consumerResultContracts(app: Awaited<ReturnType<typeof createApp<typeof config>>>) {
+  const result = await app.api.find({ model: 'article', select: { title: true } })
+  const title: string | null | undefined = result.docs[0]?.title
+  // @ts-expect-error a collection can be empty, and a field may be absent from an existing document
+  const requiredTitle: string = result.docs[0]?.title
+  // @ts-expect-error selection does not return the unselected rank field
+  result.docs[0]?.rank
+  void [title, requiredTitle]
+}
+
+function extensionContracts() {
+  const operationOutput = z.object({ id: z.string() })
+  const operation = defineOperation({
+    name: 'catalog.lookup', input, output: operationOutput, access: { permission: 'human' },
+    async run({ input }) { return { id: input.id } },
+  })
+  const name: 'catalog.lookup' = operation.name
+  void name
+  defineOperation({
+    name: 'catalog.invalidLookup', input, output: operationOutput, access: { permission: 'human' },
+    // @ts-expect-error a declared string result cannot be replaced by a number
+    async run() { return { id: 1 } },
+  })
+}
+void [consumerResultContracts, extensionContracts]
+
+function dashboardConsumer() {
+  const widget = defineWidget({
+    id: 'notes', zone: 'document.after',
+    component: ({ context }) => {
+      const stage: 'draft' | 'published' | undefined = context.stage
+      // @ts-expect-error a widget need not be attached to a document
+      const documentId: string = context.documentId
+      void [stage, documentId]
+      return null
+    },
+  })
+  const extension = defineDashboardExtension({ id: 'editor', module: 'catalog', widgets: [widget] })
+  const module: 'catalog' = extension.module
+  const zone: 'document.after' = widget.zone
+  void [module, zone]
+}
+
+async function sdkConsumer() {
+  const shape = { fields: [], search: false, searchFields: [], publishing: false, localization: 'none' } as const
+  const schema = { cursor: false, locales: [], models: [
+    { ...shape, id: 'article', single: false }, { ...shape, id: 'homepage', single: true },
+  ] } as const
+  const client = createClient<typeof schema>({ url: 'https://example.test' })
+  const page = pagination.pages({ limit: 5 })
+  const limit: 5 = page.limit
+  const result = await client.query({ queries: {
+    articles: { model: 'article', pagination: page },
+    total: { model: 'article', operation: 'count' },
+  } })
+  const total: number = result.total
+  // @ts-expect-error a count is a number, while a list has items and page metadata
+  const articles: number = result.articles
+  // @ts-expect-error a singleton cannot be queried with the collection method
+  await client.find({ model: 'homepage' })
+  // @ts-expect-error request options do not accept write-only fields
+  await client.find({ model: 'article', data: {} })
+  void [limit, total, articles]
+}
+void [dashboardConsumer, sdkConsumer]

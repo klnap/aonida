@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/models/schema'
-import { createContentQueryPlan } from './plan.js'
+import { createContentQueryPlan, isDraftResourceGranted } from './plan.js'
 import { ContentError } from './types.js'
 
 const text = (
@@ -116,4 +116,18 @@ test('single queries require matching model cardinality and reject obsolete targ
   expect(() => createContentQueryPlan(current, { operation: 'single', model: 'articles' })).toThrow()
   expect(() => createContentQueryPlan(current, { model: 'homepage' })).toThrow()
   expect(() => createContentQueryPlan(current, { collection: 'articles' } as never)).toThrow()
+})
+
+test('draft grants expire at the deadline and remain constrained to their resources', () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+  try {
+    const grant = { expiresAt: 1001, resources: [{ model: 'articles', ids: ['first'], locales: ['pl'] }] }
+    expect(isDraftResourceGranted(grant, 'articles', 'first', 'pl')).toBe(true)
+    expect(isDraftResourceGranted(grant, 'articles', 'other', 'pl')).toBe(false)
+    expect(isDraftResourceGranted(grant, 'articles', 'first', 'en')).toBe(false)
+    expect(isDraftResourceGranted(grant, 'authors', 'first', 'pl')).toBe(false)
+    expect(isDraftResourceGranted(undefined, 'articles', 'first', 'pl')).toBe(false)
+    expect(isDraftResourceGranted({ ...grant, expiresAt: 1000 }, 'articles', 'first', 'pl')).toBe(false)
+    expect(isDraftResourceGranted({ ...grant, resources: [{ model: 'articles', ids: 'all', locales: 'all' }] }, 'articles', 'other', 'en')).toBe(true)
+  } finally { clock.mockRestore() }
 })

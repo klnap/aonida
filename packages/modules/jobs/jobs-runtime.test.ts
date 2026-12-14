@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'vite-plus/test'
+import { describe, expect, test, vi } from 'vite-plus/test'
 import { defineJob } from './jobs.js'
 import { createJobsAPI } from './jobs-runtime.js'
 import type { Logger } from 'aonida/logging'
+import type { DatabaseAdapter } from "aonida/database"
 
 const logger: Logger = () => undefined
 
@@ -16,4 +17,39 @@ describe('Jobs API without a durable store', () => {
 
     await expect(jobs.enqueue('test.noStore', { value: 'ok' })).rejects.toMatchObject({ code: 'QUEUE_NOT_CONFIGURED' })
   })
+})
+
+test('calculates schedule dates from a fixed clock and validates before storing', async () => {
+  const createSchedule = vi.fn(async (input: { id: string; nextRunAt: string }) => ({
+    id: input.id, nextRunAt: input.nextRunAt,
+  }))
+  const job = defineJob({
+    name: 'test.schedule',
+    input: { parse(value: unknown) {
+      if (typeof value !== 'string') throw new TypeError('Expected a string')
+      return value.trim()
+    } },
+    async run() { return null },
+  })
+  // Only the persistence port is simulated. Recurrence, clock and parser handling use the runtime.
+  const database = { jobs: { createSchedule } } as unknown as DatabaseAdapter
+  const jobs = createJobsAPI([job], database, new AbortController().signal, logger, async (_record, _actor, run) => run())
+  const schedule = { name: job.name, input: ' report ' }
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-01-15T07:30:00Z'))
+    await expect(jobs.createSchedule({ ...schedule, everyMs: 1000 })).resolves.toMatchObject({
+      active: true, everyMs: 1000, nextRunAt: '2026-01-15T07:30:01.000Z',
+    })
+    await expect(jobs.createSchedule({ ...schedule, cron: '0 9 * * *', timeZone: 'Europe/Warsaw' })).resolves.toMatchObject({
+      nextRunAt: '2026-01-15T08:00:00.000Z', cron: '0 9 * * *',
+    })
+    expect(createSchedule).toHaveBeenNthCalledWith(1, expect.objectContaining({ input: 'report', overlap: 'skip', timeZone: 'UTC' }))
+    await expect(jobs.createSchedule({ ...schedule, everyMs: 999 })).rejects.toThrow('1 second to 365 days')
+    await expect(jobs.createSchedule({ ...schedule, cron: 'not cron' })).rejects.toThrow('Invalid calendar recurrence')
+    await expect(jobs.createSchedule({ ...schedule, everyMs: 1000, timeZone: 'Not/A_Timezone' })).rejects.toThrow('Unknown schedule time zone')
+    await expect(jobs.createSchedule({ ...schedule, everyMs: 1000, cron: '0 9 * * *' })).rejects.toThrow('exactly one')
+    await expect(jobs.createSchedule({ ...schedule, input: null, everyMs: 1000 })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(createSchedule).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
 })
