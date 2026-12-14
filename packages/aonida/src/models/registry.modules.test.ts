@@ -22,7 +22,7 @@ describe('module composition', () => {
     expect(() => new ModuleRegistry(resolveModules([
       { name: 'catalog', operations: [operation] },
       { name: 'search', operations: [duplicate] },
-    ]))).toThrow(expect.objectContaining({ code: 'DUPLICATE_OPERATION' }))
+    ]))).toThrow(expect.objectContaining({ code: 'DUPLICATE_OPERATION', message: expect.stringContaining('catalog.lookup') }))
   })
 
   test('snapshots authorization rules for contributed operations', () => {

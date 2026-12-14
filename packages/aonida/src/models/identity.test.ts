@@ -34,3 +34,13 @@ describe('document TypeIDs', () => {
     }
   })
 })
+
+it('checks the complete unboxed identifier without coercing an object', () => {
+  const suffix = '0'.repeat(26)
+  const id = `a_${suffix}`
+  expect(isDocumentId(id)).toBe(true)
+  expect(isDocumentId(`${'a'.repeat(63)}_${suffix}`)).toBe(true)
+  expect(isDocumentId(`${'a'.repeat(64)}_${suffix}`)).toBe(false)
+  expect(isDocumentId(`${id}tail`)).toBe(false)
+  expect(isDocumentId({ toString: () => id })).toBe(false)
+})
