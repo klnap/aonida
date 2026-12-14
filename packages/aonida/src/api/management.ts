@@ -1,11 +1,10 @@
-import type { ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementModelLocalePolicyResponse, ManagementTranslationResponse } from 'aonida/contracts/management'
 export type { ManagementConfigurationApplyResponse, ManagementConfigurationPlanResponse, ManagementConfigurationResponse, ManagementModelLocalePolicyResponse, ManagementTranslationResponse } from 'aonida/contracts/management'
 import { effectiveModelLocales, modelLocalePolicy } from "@aonida/modules/localization"
 import type { LocalizedDashboardText } from "aonida/internal"
 import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
 import type { ContentLocale, ModelLocalePolicy, ProjectLocalizationState } from "aonida/database"
 import type { DashboardField } from "aonida/contracts/dashboard"
-import type { ContentLocaleInput, TranslationStatus, TranslationSuggestion, AppConfiguration, ConfigurationApplyResult, ConfigurationPlan } from "@aonida/modules/localization"
+import type { ContentLocaleInput, TranslationStatus } from "@aonida/modules/localization"
 import type { LifecycleMetadata, LocalDocument, LocalizationWorkspace, PublishAllResult, Where } from "../../../modules/content/types.js"
 import type { RevisionDocument, RevisionFindResult } from "../../../modules/content/types.js"
 import type { Dependency } from "../../../modules/content/integrity.js"
@@ -16,11 +15,10 @@ import type { MediaMetadata } from "../../../modules/media/api.js"
 import type { MediaRendition } from "../../../modules/media/rendition.js"
 import { OperationError } from "aonida/errors"
 import type { AppDiagnostics } from "aonida/internal"
-import type { Permission } from "../../../modules/auth/authorization.js"
 import type { OutboxFailurePage, OutboxStatus } from "aonida/database"
 import type { JobExecution, JobSchedule } from "../../../modules/jobs/jobs.js"
 import { managementInputSchemas } from "aonida/contracts/management"
-import type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/modules/auth'
+import type { ManagementApplicationRegisterInput, ManagementCredentialCreateInput, ManagementCredentialUpdateInput } from '@aonida/modules/auth'
 export type { ManagementApplication, ManagementApplicationGrant, ManagementApplicationListResponse, ManagementApplicationRegisterInput, ManagementApplicationRegisterResponse, ManagementApplicationRemoveResponse, ManagementCredential, ManagementCredentialCreateInput, ManagementCredentialCreateResponse, ManagementCredentialListResponse, ManagementCredentialRevokeResponse, ManagementCredentialRotateResponse, ManagementCredentialUpdateInput, ManagementCredentialUpdateResponse } from '@aonida/modules/auth'
 export { managementInputSchemas }
 import type { ContentFieldAccess, ContentFilterOperator, ContentMediaField } from "aonida/internal"

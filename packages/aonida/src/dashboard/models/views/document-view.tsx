@@ -39,7 +39,7 @@ import { documentOptions, refreshEditorialFeed, refreshMediaQueries, refreshWork
 import type { CollectionNavigation } from '../../api/dashboard-queries.js'
 import type { ReactNode } from 'react'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
-import type { DashboardBootstrap, DashboardDocument, DashboardField, DashboardModel, DashboardPublicationSchedule } from 'aonida/contracts/dashboard'
+import type { DashboardBootstrap, DashboardDocument, DashboardModel, DashboardPublicationSchedule } from 'aonida/contracts/dashboard'
 import { allLocaleOption, readLocaleSearch, resolveLocaleScope } from '../../workspace/locale-scope.js'
 import { formatDate, formatFileSize } from '../../components/dashboard-format.js'
 import { ErrorPanel, InlineError, NotFound } from '../../components/dashboard-states.js'

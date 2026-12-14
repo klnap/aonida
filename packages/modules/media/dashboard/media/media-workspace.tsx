@@ -54,7 +54,7 @@ const sorts = [
 ] as const
 
 export function MediaWorkspace(props: Props) {
-  const { t, i18n } = useTranslation('dashboard')
+  const { t } = useTranslation('dashboard')
   const { client, bootstrap, mode, allowedModels, allowedKinds, state, onStateChange, selection, onSelectionChange } = props
   const library = mode === 'library'
   const registry = useContext(WorkspaceMenuActions)

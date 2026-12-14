@@ -133,7 +133,6 @@ export function postgresSearch(schema: PostgresSchema, transaction: Transaction)
         const technicalId = input.exactId
         if ([...normalized].length > 256) throw new OperationError('QUERY_VALIDATION_ERROR', 'The normalized search term is too long.')
         if (!hasText && !technicalId) return { results: [], truncated: false }
-        const locales = sql`${JSON.stringify(input.locales)}::jsonb`
         const eligible = sql`FROM tbd_search.entries e JOIN grants g USING (model)
           WHERE e.stage = ${input.stage}
             AND (g.ids = '"all"'::jsonb OR g.ids ? e.document_id)

@@ -18,7 +18,6 @@ const route = getRouteApi(dashboardRoutes.organize)
 const PAGE_SIZE = 50
 
 export function OrderableOrganizeRoute() {
-  const { t } = useTranslation('dashboard')
   const router = useRouter()
   const navigate = useNavigate()
   const client = useDashboardClient()
@@ -174,7 +173,6 @@ function OrderableEditor({ modelId, model, snapshot, offset, onPage, source, con
     }
     finally { setSaving(false) }
   }
-  const page = snapshot?.items.length ?? 0
   const toggleSource = (key: string, checked: boolean) => setSourceDraft(current => checked ? [...new Set([...current, key])] : current.filter(item => item !== key))
   const saveSources = async () => {
     setSourceSaving(true); setErrorMessage(undefined)

@@ -1,5 +1,5 @@
 import type { JsonValue } from 'aonida/models'
-import { OperationError, ValidationError, validationIssuesFrom } from "aonida/errors"
+import { ValidationError, validationIssuesFrom } from "aonida/errors"
 
 /** Defines a trusted background handler. Definitions contain server code and must never be supplied by an editor. */
 export function defineJob<Input, Result = JsonValue, const Name extends string = string>(

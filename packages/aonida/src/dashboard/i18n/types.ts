@@ -1,5 +1,4 @@
 import type { en } from './translations/en.js'
-import type { TranslationMessages } from 'aonida/models/i18n'
 
 export type { TranslationMessages, DashboardI18nConfig, DashboardI18nResources, LocalizedDashboardText } from 'aonida/models/i18n'
 

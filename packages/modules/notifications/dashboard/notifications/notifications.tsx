@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Page, Section } from 'aonida/dashboard/layouts/page.js'
 import { icons } from 'aonida/dashboard/components/icons.js'
 import { useDashboardClient } from 'aonida/dashboard/api/dashboard-queries.js'
-import type { NotificationPage, NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
+import type { NotificationPreference, NotificationRecord, NotificationTypeInfo } from '@aonida/modules/browser'
 import { dashboardBasePath, dashboardDocumentPath } from 'aonida/dashboard/navigation/dashboard-routes.js'
 
 export const notificationQueryRoot = ['dashboard', 'notifications'] as const

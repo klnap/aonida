@@ -1,6 +1,5 @@
 // Pure data: the transport request schemas shared by the HTTP validator, OpenAPI and the local MCP server.
 // Its only import is the dependency-free permission vocabulary, so clients load it without the application services.
-import { permissions } from "../../../../modules/auth/authorization.js"
 
 export const localeCodeSchema = { type: 'string', minLength: 2, maxLength: 128 } as const
 const policySchema = {

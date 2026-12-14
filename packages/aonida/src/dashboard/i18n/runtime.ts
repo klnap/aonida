@@ -3,7 +3,7 @@ import type { i18n } from 'i18next'
 import { en } from './translations/en.js'
 import { builtInDashboardTranslations, validateDashboardOverrides } from './config.js'
 import { parseMessages, resolveConfiguredLanguage, resolveDashboardI18n } from 'aonida/models/i18n'
-import type { DashboardI18nResources, TranslationMessages } from './types.js'
+import type { DashboardI18nResources } from './types.js'
 
 export const dashboardNamespace = 'dashboard'
 const preferenceKey = (installation: string) => `tbd-dashboard:language:${encodeURIComponent(installation)}`

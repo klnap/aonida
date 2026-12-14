@@ -3,6 +3,7 @@
   "compilerOptions": {
     "rootDir": "../..",
     "outDir": "dist",
+    "noUnusedLocals": true,
     "paths": {
       "aonida/ui": ["./src/ui.ts"],
       "aonida/icons": ["./src/icons.ts"],

@@ -4,7 +4,6 @@ import { OperationError } from "aonida/errors"
 import { hierarchySegment } from '../hierarchy.js'
 import type { CompiledModel, HierarchyDatabaseOperations, HierarchyMode, HierarchyNode, HierarchyPlacement, HierarchySnapshot } from 'aonida/database'
 import type { Executor } from 'aonida/database/postgres/types'
-import type { SQL } from 'aonida/database/postgres/orm/sql'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { PostgresModelSchema, PhysicalTable } from 'aonida/database/postgres'
 

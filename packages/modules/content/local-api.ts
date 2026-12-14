@@ -28,7 +28,7 @@ import { evaluateComputedFields, expressionFieldPaths } from './computation.js'
 import { fieldPermissionId } from "../auth/permissions.js"
 import { assertInputScope, splitAndValidateDocument } from './validation.js'
 import { validateRules } from 'aonida/models/validation'
-import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, UpdateInput, Where } from './types.js'
+import type { ActivityRecord, CreateInput, CreateLocaleInput, DeleteLocaleInput, FindByIdInput, FindInput, FindResult, LifecycleInput, LifecycleLocaleMetadata, LifecycleMetadata, LocalizationWorkspace, TranslationReviewInput, TranslationReviewState, LocalAPI, LocalDocument, LocalTransactionAPI, OperationContext, PublishAllInput, PublishAllResult, RecordActivityInput, RestoreRevisionInput, RevisionCheckpoint, RevisionReference, RevisionDocument, RevisionFindResult, RevisionQueryInput, TranslationCounts, TranslationDetails, UpdateInput } from './types.js'
 
 const purgeAction = 'content.purge'
 
@@ -2501,10 +2501,6 @@ function getPath(source: Readonly<Record<string, import("../../aonida/src/models
 function validateHookData(value: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, model: string, phase: string): Record<string, import("../../aonida/src/models/types.js").JsonValue> {
   if (!isRecord(value)) throw new OperationError('INVALID_OPERATION', `${phase} hook for model "${model}" must return a data object.`)
   return { ...value }
-}
-
-function assertNoValues(value: Readonly<Record<string, import("../../aonida/src/models/types.js").JsonValue>>, message: string): void {
-  if (Object.keys(value).length) throw new OperationError('INVALID_OPERATION', message)
 }
 
 function assertTypeId(value: string, prefix: 'doc'): void {

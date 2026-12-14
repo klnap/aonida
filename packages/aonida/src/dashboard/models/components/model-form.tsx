@@ -27,7 +27,6 @@ import { Badge } from '../../components/ui/badge.js'
 import { StatusBadge } from '../../components/status-badge.js'
 import { Button } from '../../components/ui/button.js'
 import { IconButton } from '../../components/ui/button.js'
-import { CurrencyInput } from '../../components/ui/currency-input.js'
 import { Input } from '../../components/ui/input.js'
 import { SearchInput } from '../../components/ui/search-input.js'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../../components/ui/input-group.js'
@@ -46,7 +45,6 @@ import { Heading } from '../../components/ui/typography.js'
 import { Text } from '../../components/ui/typography.js'
 import { Textarea } from '../../components/ui/textarea.js'
 import { FocusModal } from '../../components/ui/focus-modal.js'
-import { Drawer } from '../../components/ui/drawer.js'
 import type { AssetChoice } from '@aonida/modules/media/dashboard/media/media-picker.js'
 import type { AssetUsage } from '@aonida/modules/browser'
 import { ListMoveItems, moveListItem, moveListSelection, ReferenceGalleries, useListHistory, useListSelection } from '../../components/list-item-actions.js'
@@ -71,11 +69,11 @@ import { useDashboardToast } from '../../components/dashboard-toast.js'
 import { EditorialClipboardError, copyEditorialValue, duplicateDocumentValues, duplicateEditorialItems, pasteEditorialValue, prepareEditorialValue } from './editorial-clipboard.js'
 import { useRichTextFeatureLoader, useRichTextFeatures } from '../../extensions/dashboard-views.js'
 import { FieldError, FieldOptionalText } from '../../components/ui/field.js'
-import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText, SharedFieldIndicator } from './editorial-components.js'
+import { DocumentToolbar, DocumentStatus, PublicationAction, FieldActions, FieldLayout, editorialMenuDensity, getDocumentTitle, RequiredFieldText } from './editorial-components.js'
 import { useTranslationGridPreference, useWorkspacePreferences, workspacePreferenceScope } from '../../workspace/workspace-preferences.js'
 import { useDashboardLayout } from '../../layouts/use-dashboard-layout.js'
 import type { JsonEditorSession } from '../fields/json-field-editor.js'
-import type { LayoutDefinition, LayoutEntry } from '../../layouts/types.js'
+import type { LayoutDefinition } from '../../layouts/types.js'
 import { TableEditor, validateTableInput } from '../fields/table-editor.js'
 
 import { RelationshipPicker } from '../fields/relationship-picker.js'
@@ -1554,7 +1552,7 @@ function ReviewChanges({ model, title, control, baseline, savedValues, storedVal
   canRevert(change: RevisionChange): boolean; actionError: string | undefined; footer: ReactNode; renderValue: Parameters<import('../../extensions/model-contributions.js').DashboardModelContributions['content']['RevisionChangeList']>[0]['renderValue']
 }) {
   const { RevisionChangeList, revisionChanges, revisionValue } = useModelContributions('content')
-  const { t, i18n } = useTranslation('dashboard')
+  const { t } = useTranslation('dashboard')
   const values = useWatch({ control }) as EditorData
   const changes = useMemo(() => pending || error ? [] : revisionChanges(model, baseline, values, scopes), [baseline, error, model, pending, scopes, values])
   const unsaved = useMemo(() => new Set(revisionChanges(model, savedValues, values, scopes, true).map(change => change.key)), [model, savedValues, scopes, values])
@@ -1899,7 +1897,6 @@ function SharedWorkspaceField({ field, path, conditions, contained, anchor, disa
 }) {
   const { t } = useTranslation('dashboard')
   const name = `shared.${path}`
-  const { control } = useFormContext<FieldValues>()
   const unavailable = useUnavailableCondition(conditions, 'shared', anchor)
   const { admin, ...controlField } = field
   const Surface = contained ? Container : 'div'
@@ -1997,7 +1994,6 @@ function LocalizedField({ field, path, name, workspace, variant, conditions, hid
       toast.info(uiMessage('localization.translateSaveFirst'))
       return
     }
-    const sourceSnapshot = stable(form.getValues(sourceName))
     onTranslateRequest(field.name, sourceLocale, variant.locale)
   }
   const translateFromLocales = translationAvailable && !readOnly && !disabled && field.localized && !path.includes('.') && variant.values !== null
@@ -2472,7 +2468,6 @@ function editorialPath(name: string, workspace: boolean, getValues: (path: strin
 
 function EditorialField(props: FieldRendererProps & { editorial: NonNullable<ContextType<typeof EditorialFields>> }) {
   const { diffContent } = useModelContributions('content')
-  const { t } = useTranslation('dashboard')
   const dashboardToast = useDashboardToast()
   const activeTab = useContext(ActiveEditorTab)
   const { field, editorial } = props
@@ -3531,8 +3526,6 @@ function ArrayEditor({ field, disabled, modelId, client, locale, localeMetadata,
     </FieldLayout>
   </section>, Boolean(attachment))
 }
-
-function registerPath(name: string) { return { name: name as Path<FieldValues> } }
 
 function NativeUserReferenceEditor({ field, client, modelId, disabled, describedBy, invalid, renderSurface }: {
   field: DashboardField; client: DashboardClient; modelId: string; disabled: boolean

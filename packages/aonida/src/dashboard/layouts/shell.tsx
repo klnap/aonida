@@ -2,7 +2,6 @@ import { InjectionZone } from '../extensions/injection-zone.js'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useId, useRef } from 'react'
 import type { CSSProperties, PropsWithChildren, ReactNode, Ref, RefObject } from 'react'
-import { icons } from '../components/icons.js'
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '../components/ui/sidebar.js'
 import { ScrollArea } from '../components/ui/scroll-area.js'
@@ -20,13 +19,12 @@ export function Shell({ sidebar, rail, sidebarOpen, onSidebarOpenChange, breadcr
   return <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange}
     className="h-dvh min-h-0 overflow-hidden"
     style={rail ? { '--sidebar-width': '19.75rem' } as CSSProperties : undefined}>
-    <ShellFrame sidebar={sidebar} rail={rail} breadcrumbs={breadcrumbs} published={published}>{children}</ShellFrame>
+    <ShellFrame sidebar={sidebar} breadcrumbs={breadcrumbs} published={published}>{children}</ShellFrame>
   </SidebarProvider>
 }
 
-function ShellFrame({ sidebar, rail, breadcrumbs, published, children }: PropsWithChildren<{
+function ShellFrame({ sidebar, breadcrumbs, published, children }: PropsWithChildren<{
   sidebar(launch: (open: () => void) => void, onMobileOpenChangeComplete: (open: boolean) => void, mobileTriggerRef: RefObject<HTMLButtonElement | null>): ReactNode
-  rail?: ReactNode
   breadcrumbs: ReactNode
   published: boolean
 }>) {

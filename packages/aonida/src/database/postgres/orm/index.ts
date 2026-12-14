@@ -1,7 +1,6 @@
 import { IsolationLevel, MikroORM } from '@mikro-orm/postgresql'
 import type { EntityManager } from '@mikro-orm/postgresql'
-import type { SQL } from './sql.js'
-import type { Database, Executor } from '../types.js'
+import type { Database } from '../types.js'
 
 export type { Database, Executor, Row, TransactionOptions } from '../types.js'
 export { sql } from './sql.js'

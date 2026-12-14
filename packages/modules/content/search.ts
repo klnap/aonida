@@ -2,7 +2,7 @@ import { fail, OperationError } from "aonida/errors"
 import { isDocumentId } from 'aonida/models/identity'
 import { canonicalLocaleCode, effectiveModelLocales } from '../localization/localization.js'
 import type { LocalizationDatabaseOperations } from "aonida/database"
-import type { CompiledField, CompiledModel, CompiledSchema } from "aonida/models/schema"
+import type { CompiledField, CompiledSchema } from "aonida/models/schema"
 import type { Model } from 'aonida/models/types'
 
 export type SearchWeight = 'high' | 'medium' | 'low'

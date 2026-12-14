@@ -16,7 +16,6 @@ export interface RedirectsConfiguration {
 }
 
 export const MAX_REDIRECT_CHAIN_HOPS = 1000
-const graphLockKey = 'aonida:redirect-rule-graph'
 
 export class RedirectValidationError extends Error {
   constructor(message: string, readonly presentationKey: `modules.redirects.${string}` = 'modules.redirects.invalidPath') { super(message); this.name = 'RedirectValidationError' }

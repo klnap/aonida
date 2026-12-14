@@ -118,7 +118,7 @@ export function ModelTable({ model: id, routeOutlet = false, showHeading = false
   routeOutlet?: boolean
   showHeading?: boolean
 }): UI {
-  const { t, i18n } = useTranslation('dashboard')
+  const { t } = useTranslation('dashboard')
   const router = useRouter()
   const queryClient = useQueryClient()
   const location = useRouterState({ select: state => state.location })

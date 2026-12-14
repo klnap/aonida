@@ -1,5 +1,5 @@
 import { useId, type ComponentPropsWithoutRef } from 'react'
-import type { DynamicTableColumn, DynamicTableValue, JsonValue, PublicTableColumn } from '@aonida/sdk/contracts'
+import type { DynamicTableColumn, JsonValue, PublicTableColumn } from '@aonida/sdk/contracts'
 
 export interface StructuredTableValue {
   readonly columns?: readonly (DynamicTableColumn | PublicTableColumn)[]

@@ -12,7 +12,7 @@ export { revisionChanges, revisionScopes, revisionValue, workspaceValues } from 
 export type { RevisionScope, RevisionChange } from './revision-comparison.js'
 import { messageText } from 'aonida/dashboard/i18n/errors.js'
 import { LocaleLabel } from 'aonida/dashboard/components/locale-label.js'
-import type { DashboardBootstrap, DashboardField, DashboardModel } from 'aonida/contracts/dashboard'
+import type { DashboardBootstrap, DashboardField } from 'aonida/contracts/dashboard'
 
 type Data = Readonly<Record<string, unknown>>
 

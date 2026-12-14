@@ -1,4 +1,4 @@
-import type { Permission, PublishableModelGrant, SecretFieldGrant } from './authorization.js'
+import type { Permission } from './authorization.js'
 
 export interface ManagementCredentialCreateInput {
   readonly kind?: 'secret' | 'publishable'

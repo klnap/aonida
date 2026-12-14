@@ -1,4 +1,4 @@
-import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessInvitationStatus, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessTeamReference, AccessUserRecord, AccessUserRoleAssignment, AccessUserTeamAssignment } from 'aonida/database'
+import type { AccessControlDatabaseOperations, AccessInvitationRecord, AccessRoleMember, AccessRoleRecord, AccessTeamMember, AccessTeamRecord, AccessTeamReference, AccessUserRecord, AccessUserRoleAssignment } from 'aonida/database'
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { Database } from 'aonida/database/postgres'
 

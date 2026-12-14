@@ -38,7 +38,6 @@ type DocumentQueue = { versions: Set<number>; version: number; tail: Promise<voi
 export function useSpreadsheet({ model, client, open, onClose, refresh }: {
   model: DashboardModel; client: DashboardClient; open: boolean; onClose(): void; refresh(ids: readonly string[]): void
 }) {
-  const { t } = useTranslation('dashboard')
   const prompt = useDashboardPrompt()
   const draft = useRef<Draft | undefined>(undefined)
   const [active, setActive] = useState<Draft>()

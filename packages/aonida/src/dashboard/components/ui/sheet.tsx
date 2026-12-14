@@ -6,7 +6,6 @@ import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "tailwind-variants/merge"
 
-import { Button } from "./button.js"
 import { Dialog, DialogOverlay } from "./dialog.js"
 import { icons } from '../icons.js'
 

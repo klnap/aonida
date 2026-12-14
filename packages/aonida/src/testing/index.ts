@@ -9,7 +9,6 @@ import type { TranslationProvider } from '../../../modules/localization/translat
 import { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
 import type { FakeEmail, FakeEvents, FakeNotifications, FakeQueue, FakeStorage, FakeTranslation } from './fakes.js'
 import type { JobsAPI } from '../../../modules/jobs/jobs.js'
-import { createTestDatabase } from './postgres.js'
 
 export { fakeEmail, fakeEvents, fakeNotifications, fakeQueue, fakeStorage, fakeTranslation } from './fakes.js'
 export { createTestDatabase } from './postgres.js'

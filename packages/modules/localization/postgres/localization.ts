@@ -1,6 +1,6 @@
 import { commentLocales, commentLocaleUsage, commentModelLocaleUsage } from '../../comments/public/locale-queries.js'
 import { mediaLocales, mediaLocaleUsage, mediaModelLocaleUsage } from '../../media/public/locale-queries.js'
-import { canonicalLocaleCode, effectiveModelLocales, prepareContentLocale } from '../localization.js'
+import { canonicalLocaleCode, prepareContentLocale } from '../localization.js'
 import { OperationError } from "aonida/errors"
 import { sql } from 'aonida/database/postgres/orm/sql'
 import type { SQL } from 'aonida/database/postgres/orm/sql'

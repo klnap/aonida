@@ -30,9 +30,6 @@
       "aonida": [
         "./packages/aonida/src/index.ts"
       ],
-      "aonida/postgres": [
-        "./packages/aonida/src/database/postgres/index.ts"
-      ],
       "aonida/internal": [
         "./packages/aonida/src/execution/internal.ts"
       ],
@@ -71,9 +68,6 @@
       ],
       "aonida/media/server-processing": [
         "./packages/aonida/src/providers/media-processing/index.ts"
-      ],
-      "aonida/dashboard-contract": [
-        "./packages/aonida/src/contracts/dashboard/index.ts"
       ],
       "aonida/rich-text": [
         "./packages/modules/content/rich-text/index.ts"

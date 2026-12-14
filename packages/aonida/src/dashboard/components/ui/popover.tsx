@@ -65,7 +65,7 @@ function PopoverTrigger({
 type PopoverCloseType = Parameters<
   Extract<
     React.ComponentProps<typeof PopoverPrimitive.Popup>["finalFocus"],
-    (...args: any[]) => unknown
+    (...args: never[]) => unknown
   >
 >[0];
 type FocusLifecycleHandler = (event: {

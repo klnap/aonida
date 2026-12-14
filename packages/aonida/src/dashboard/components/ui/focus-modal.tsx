@@ -6,7 +6,6 @@ import { cn } from "tailwind-variants/merge";
 import { isValidElement } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "./button.js";
 import { Kbd } from "./kbd.js";
 import { ScrollArea } from "./scroll-area.js";
 import { Dialog as ShadcnDialog, DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from "./dialog.js";

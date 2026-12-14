@@ -25,7 +25,7 @@ import type { ModelLocalePolicy } from '@aonida/modules/browser'
 import type { ContentLocaleInput, ModelLocalePolicyEntry, ModelLocalePolicyResult } from '@aonida/modules/browser'
 import type { DashboardSearchInput, DashboardSearchReferencesResponse, DashboardSearchResponse, DashboardSearchResult } from 'aonida/contracts/dashboard'
 import type { HierarchySnapshot } from 'aonida/contracts/dashboard'
-import type { OrderingContext, OrderingSnapshot, OrderingSource, OrderingSourcesSnapshot } from '@aonida/modules/browser'
+import type { OrderingContext, OrderingSnapshot, OrderingSourcesSnapshot } from '@aonida/modules/browser'
 import type { EditorialFeedEntry, EditorialFeedMode } from '@aonida/modules/browser'
 import { isDocumentId } from 'aonida/models/identity'
 import { DashboardRequestError } from 'aonida/contracts/dashboard'
@@ -1209,10 +1209,6 @@ export class DashboardClient {
   deleteRedirectScope(id: string): Promise<{ contractVersion: 1; deleted: true; id: string }> {
     return this.#mutation(`/management/v1/redirects/scopes/${encodeURIComponent(id)}`, 'DELETE', {}, (value): value is { contractVersion: 1; deleted: true; id: string } =>
       isRecord(value) && value.contractVersion === 1 && value.deleted === true && value.id === id)
-  }
-
-  async #redirectMutation(path: string, method: 'POST' | 'PUT' | 'DELETE', body: unknown) {
-    return this.#mutation(path, method, body, isRedirectResponse)
   }
 
   #mutation<T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: unknown, isResponse: (value: unknown) => value is T, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {

@@ -9,7 +9,6 @@ import { tv, type VariantProps } from "tailwind-variants"
 import { cn } from "tailwind-variants/merge"
 
 import { useIsMobile } from "../../hooks/use-mobile.js"
-import { Button } from "./button.js"
 import { Input } from "./input.js"
 import { Separator } from "./separator.js"
 import {

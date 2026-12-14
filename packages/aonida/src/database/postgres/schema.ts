@@ -1,5 +1,5 @@
 import { OperationError } from "../../errors.js"
-import type { CompiledBlock, CompiledField, CompiledModel, CompiledSchema } from 'aonida/database'
+import type { CompiledField, CompiledModel, CompiledSchema } from 'aonida/database'
 
 export type PhysicalDataType = 'text' | 'doublePrecision' | 'numeric' | 'boolean' | 'date' | 'timestamp' | 'jsonb' | 'smallint' | 'integer'
 

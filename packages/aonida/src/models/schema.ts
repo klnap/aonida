@@ -170,7 +170,6 @@ export function compileLogicalSchema(config: AppDefinition, models: ModelRegistr
     fail('INVALID_CONFIG', 'Set translationDrift at the project root or use its legacy localization compatibility field, not both.')
   }
   const translationDrift = config.translationDrift ?? localization?.translationDrift
-  const localizedModels = models.getAll().filter(model => (model.localization ?? 'document') !== 'none')
   if (localization) {
     const canonicalLocales = localization.locales.map(canonicalLocaleCode)
     if (new Set(canonicalLocales).size !== canonicalLocales.length) {

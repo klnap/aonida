@@ -1,5 +1,5 @@
 import { includesMissingLocale } from '../query.js'
-import { canonicalLocaleCode, effectiveModelLocales } from '../../localization/localization.js'
+import { effectiveModelLocales } from '../../localization/localization.js'
 import { ModelNotFoundError, OperationError } from "aonida/errors"
 import { createArrayItemId, createBlockInstanceId, isDocumentId } from 'aonida/models/identity'
 import { filterConditionSql } from 'aonida/database/postgres/filter-condition'
@@ -11,7 +11,7 @@ import { firstRow, isRecord, rowsOf, safeOperation, timestampValue } from 'aonid
 import { editorialFeedMaxLimit, editorialFeedModes } from "aonida/database"
 import type {
   CompiledField, DatabaseConnectionContext, DatabaseOperations, DatabasePredicate, DatabasePredicateCondition, DatabaseSort,
-  DatabaseValue, DocumentData, DocumentReference, EditorialFeedEntry, EditorialFeedQuery, JsonValue,
+  DocumentData, DocumentReference, EditorialFeedEntry, EditorialFeedQuery, JsonValue,
   ContentReferenceIndexRecord, LocalizationDatabaseOperations, OperationRecordQuery, StoredDocument,
   StoredDocumentResult, StoredLocalizedDocument, StoredOperationRecord, StoredTrashEntry,
 } from "aonida/database"
@@ -331,7 +331,7 @@ export function postgresDocuments(executor: Executor, models: ReadonlyMap<string
       return safeOperation('read localized document', async () => {
         assertTypeId(input.id, 'doc')
         const model = stageModel(getModel(models, input.model), input.stage)
-        const table = getLocalizedTable(model)
+        getLocalizedTable(model)
         assertModelLocaleAllowed(model.model, await localization.read(), input.locale)
         return readDocumentWithLocale(executor, model, input.id, input.locale)
       })

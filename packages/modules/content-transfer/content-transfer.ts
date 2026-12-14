@@ -7,7 +7,7 @@ import type { JsonValue } from 'aonida/models'
 import type { LocalAPI, LocalDocument } from '../content/types.js'
 import type { StorageAdapter } from 'aonida/storage'
 import { splitAndValidateDocument } from '../content/validation.js'
-import type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportExportOptions, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportFieldMapping, ImportExportFormat, ImportExportInspection, ImportExportIssue, TransferJobOptions, ImportExportLimits, ImportMode, ImportValidationResult } from './contracts.js'
+import type { ImportExportAPI, ImportExportBackgroundAPI, ImportExportDocument, ImportExportFile, ImportExportOptions, ImportItemResult, ImportOptions, ImportResult, ImportExportAuthorization, ExportInput, ImportFieldMapping, ImportExportIssue, TransferJobOptions, ImportExportLimits, ImportMode, ImportValidationResult } from './contracts.js'
 import { columnToIndex, detectSpreadsheetFormat, openXlsx, writeXlsx } from 'openjsxl'
 import type { CellValue, Worksheet } from 'openjsxl'
 
