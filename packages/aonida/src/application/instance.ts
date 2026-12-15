@@ -1,3 +1,4 @@
+import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { selectDocuments, type DocumentMethods } from './document-api.js'
 import { isDeepStrictEqual } from 'node:util'
 import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
@@ -151,6 +152,7 @@ export interface App {
     on<Input>(event: AppEvent<Input>, handler: (context: AppEventContext<Input>) => void | Promise<void>, options?: { readonly id: string }): () => void
   }
   /** Durable jobs and recurring schedules. Queue execution remains optional and uses the configured database capability. */
+  readonly workflows: Workflows
   readonly jobs: JobsAPI
   ready(): Promise<boolean>
   /** Process a bounded native job batch for a trusted worker or wakeup provider. */
@@ -202,7 +204,10 @@ type ConfiguredExecution<C, Call extends { name: string; input: unknown; output:
       input: string extends N ? unknown : Extract<Call, { name: NoInfer<N> }>['input'],
       options?: DocumentOptions & { locale?: string }): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>
   }
-type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs'> & {
+type ModuleWorkflow<M> = M extends { readonly workflows: readonly (infer W extends AnyWorkflow)[] } ? W : never
+type RegisteredWorkflow<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleWorkflow<M> : never
+type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs' | 'workflows'> & {
+  readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
   readonly api: ConfiguredExecution<C> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
@@ -506,6 +511,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return () => { handlers?.delete(listener); if (handlers?.size === 0) eventHandlers.delete(event.name) }
       },
     }),
+    workflows: services.workflowRuntime.api(actor => authentication.currentActor(actor),track),
     jobs: testHooks?.queue ?? queue,
     ready,
     close,
@@ -515,6 +521,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   })
   application = publicApp
   try {
+    services.workflowRuntime.subscribe(publicApp)
     closeModules = await initializeModules(services.modules.ordered, publicApp, moduleShutdown.signal)
     resources.startDelivery()
   } catch (error) {

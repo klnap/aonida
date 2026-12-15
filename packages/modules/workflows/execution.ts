@@ -14,7 +14,7 @@ export function store(db: DatabaseTransaction): asserts db is Transaction {
   if (!db.workflows || !db.jobs?.fence)
     throw new OperationError('UNSUPPORTED_DATABASE_CAPABILITY','Workflows require transactional PostgreSQL Jobs.')
 }
-export class Stale extends Error {}
+export class Stale extends Error { readonly stale = true }
 export function transaction<T>(services: Services, work: (db: Transaction) => Promise<T>) {
   return services.api.transaction((_,db) => { store(db); return work(db) })
 }

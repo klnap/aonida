@@ -46,7 +46,7 @@ export type WorkflowSnapshot<O> = { id: RunId<O>; name: string; version: number;
   | { status: 'queued' | 'running' | 'waiting' | 'compensating' | 'cancelled' | 'compensated' }
   | { status: 'succeeded'; output: O }
   | { status: 'failed' | 'compensationFailed'; code: string; outcome: 'notStarted' | 'rolledBack' | 'committed'; retryable: boolean }
-  | { status: 'reconcile'; code: string; outcome: 'unknown'; retryable: false }
+  | { status: 'reconcile'; pending: readonly string[]; code: string; outcome: 'unknown'; retryable: false }
 )
 type Request = { actor: TrustedActor }
 export interface Workflows<W extends AnyWorkflow = AnyWorkflow> {

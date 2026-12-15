@@ -6,7 +6,7 @@ type Execute = (query: SQL) => PromiseLike<Record<string,unknown>[]>
 export type WorkflowStore = ReturnType<typeof postgresWorkflows>
 
 // Each mutation holds the run lock until commit. A unique request binds retries to the first admission.
-export function postgresWorkflows(execute: Execute) {
+export function postgresWorkflows(execute: Execute, terminal: (id: SQL) => SQL) {
   return {
     async insert(run: Run, key: string | null, fingerprint: string) {
       const [row] = await execute(sql`INSERT INTO aonida_workflows.workflow_run
@@ -45,6 +45,12 @@ export function postgresWorkflows(execute: Execute) {
     async closeSignals(id: string) {
       await execute(sql`UPDATE aonida_workflows.workflow_signal SET closed=true,payload=NULL,updated_at=clock_timestamp()
         WHERE run_id=${id} AND NOT closed`)
+    },
+    async stranded() {
+      const rows = await execute(sql`SELECT body FROM aonida_workflows.workflow_run r
+        WHERE delivery IS NOT NULL AND ${terminal(sql`r.delivery`)}
+        ORDER BY updated_at LIMIT 10 FOR UPDATE SKIP LOCKED`)
+      return rows.map(row => row.body as Run)
     },
     async prune() {
       await execute(sql`DELETE FROM aonida_workflows.workflow_signal WHERE token IN

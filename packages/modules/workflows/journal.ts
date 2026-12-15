@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { WorkflowSnapshot } from './contracts.js'
 
-export class Incompatible extends Error {}
-export class Blocked extends Error {}
+export class Incompatible extends Error { readonly incompatible = true }
+export class Blocked extends Error { readonly blocked = true }
 
 export function encode(value: unknown, limit = 65536): string {
   const json = JSON.stringify(value)

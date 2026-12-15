@@ -1,3 +1,4 @@
+import { createWorkflows } from '../../../modules/workflows/runtime.js'
 import { createExecutionScope } from '../execution/scope.js'
 import type { TrustedActor } from '../contracts/actor.js'
 import type { OperationContext } from "../../../modules/content/types.js"
@@ -168,6 +169,7 @@ export interface AppServices {
   }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
+  readonly workflowRuntime: ReturnType<typeof createWorkflows>
   readonly jobs: import("../../../modules/jobs/jobs.js").JobsAPI
   readonly publicationSchedules: PublicationScheduleAPI
   readonly contentReleases: ContentReleaseAPI
@@ -359,7 +361,10 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
   const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
   const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
   const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
-  const reservedJobs = [publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
+  const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
+    getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
+  },logger)
+  const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
   const importExportJobs = importExportBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
   jobs = createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
@@ -372,7 +377,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
     await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
       idempotencyKey: `job:${job.id}:${job.attempts}:${status}` })
-  }, async () => { await importExportBackground?.api.cleanupExpired() }, getApp)
+  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp)
   let closing: Promise<void> | undefined
   const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
   const health = { database, referenceIndexes: async () => {
@@ -404,7 +409,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     api,
     project,
     translation: createTranslationAPI({ provider: config.providers?.translation, config: config.translation, schema, project, api, richText, validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }),
-    jobs,
+    jobs, workflowRuntime,
     publicationSchedules: publicationScheduling.api,
     contentReleases: contentReleases.api,
     ...(importExport ? { importExport: importExport.api } : {}),
