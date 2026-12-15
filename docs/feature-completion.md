@@ -1,6 +1,8 @@
 # Feature Completion Ledger
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
+**VERIFIED** a return wait survived App shutdown and resumed through a native Job. The fixture handled early events, interrupted delivery, cancellation, timeout competition, durable sleep, event starts and recurring starts using PostgreSQL, Outbox and Jobs.
+
 **VERIFIED** disposable article and product imports, nested provisioning, parallel branch failure and order compensation passed PostgreSQL replay tests. A fresh App reused committed results. Changed inputs, version, dependency manifest and execution paths failed closed. An uncertain external call required reconciliation.
 
 **VERIFIED** on disposable PostgreSQL 18.7. Nested document writes and checkpoint receipts recorded the same top-level transaction ID. Two controlled worker kills, a thrown pre-commit error, invalid output, stale lease and duplicate writers tested recovery. The separate-commit control left an orphan. Lost acknowledgement was simulated at the caller boundary.
