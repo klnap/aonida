@@ -214,7 +214,7 @@ test('explicit system profiles start from a durable subscription and a recurring
     await app.events.emit(event,'event')
     expect(await app.processOutbox()).toMatchObject({ accepted: 1 })
     const schedule = await app.jobs.createSchedule({ name: 'workflows.start.catalog.import',input: {},everyMs: 60000 })
-    await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() WHERE id=${schedule.id}`
+    await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
     await processReady(app)
     expect(await sql`SELECT body->>'output' AS value FROM aonida_workflows.workflow_run ORDER BY value`)
       .toEqual([{ value: 'EVENT' },{ value: 'SCHEDULE' }])

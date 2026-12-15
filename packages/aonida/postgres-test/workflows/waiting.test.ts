@@ -155,7 +155,7 @@ test('returns survive early Outbox delivery, restart, duplicate, cancellation an
       await second.app.events.emit(requested, { id: 'start' })
       await second.app.processOutbox()
       const schedule = await second.app.jobs.createSchedule({ name: start.name, input: { cause: 'schedule' }, everyMs: 60000 })
-      await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() WHERE id=${schedule.id}`
+      await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() - interval '1 second' WHERE id=${schedule.id}`
       expect(await second.app.processJobs()).toMatchObject({ schedules: 1, completed: 2 })
       expect(await sql`SELECT cause FROM probe_start ORDER BY cause`).toEqual([{ cause: 'event' }, { cause: 'schedule' }])
     } finally { await second.close() }
