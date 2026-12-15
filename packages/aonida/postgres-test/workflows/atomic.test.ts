@@ -11,12 +11,19 @@ test('nested Operations, receipt, compensation and wakeup commit together across
     const history = () => sql`SELECT r.key, output, compensation, j.input, r.xmin = j.xmin AND r.xid = d.xid AS same_write
       FROM probe_receipt r JOIN aonida_jobs.cms_job_execution j ON j.id=r.wake
       JOIN probe_write d ON d.id = r.output->>'id' ORDER BY r.key`
+    const checkTotals = async (effects: number, receipts = effects) => {
+      expect(await count()).toBe(effects)
+      expect(await sql`SELECT
+        (SELECT count(*)::int FROM probe_receipt) AS receipts,
+        (SELECT count(*)::int FROM aonida_jobs.cms_job_execution WHERE job_name='probe.resume') AS wakes`)
+        .toEqual([{ receipts, wakes: receipts }])
+    }
     const execute = (key: string) => checkpoint(host, actor, key, reserve, { title: key }, { prepare: result => result })
     await expect(execute('invalid')).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
     await expect(checkpoint(host, actor, 'abort', reserve, { title: 'abort' }, {
       beforeCommit: async () => { throw new Error('abort') },
     })).rejects.toThrow('abort')
-    expect(await count()).toBe(0)
+    await checkTotals(0)
     expect(await history()).toEqual([])
 
     for (const phase of ['before', 'after']) {
@@ -33,7 +40,7 @@ test('nested Operations, receipt, compensation and wakeup commit together across
         child.kill('SIGKILL')
         expect((await exited)[1]).toBe('SIGKILL')
       }
-      expect(await count()).toBe(phase === 'before' ? 0 : 1)
+      await checkTotals(phase === 'before' ? 0 : 1)
       expect(await history()).toHaveLength(phase === 'before' ? 0 : 1)
     }
     const [saved] = await history()
@@ -43,10 +50,10 @@ test('nested Operations, receipt, compensation and wakeup commit together across
     const recover = async (key: string) => (await sql`SELECT output FROM probe_receipt WHERE key=${key}`)[0]?.output ?? execute(key)
     await expect(execute('lost').then(() => { throw new Error('lost response') })).rejects.toThrow('lost response')
     expect(await recover('lost')).toEqual((await history())[1]!.output)
-    expect(await count()).toBe(2)
+    await checkTotals(2)
     const race = await Promise.allSettled([execute('race'), execute('race')])
     expect(race.filter(item => item.status === 'fulfilled')).toHaveLength(1)
-    expect(await count()).toBe(3)
+    await checkTotals(3)
     expect(await history()).toHaveLength(3)
 
     // Negative control. A top-level Operation has committed before a separate checkpoint fails.
@@ -55,7 +62,7 @@ test('nested Operations, receipt, compensation and wakeup commit together across
       await tx`INSERT INTO probe_receipt (key, output, compensation, wake) VALUES ('orphan', '{}', NULL, gen_random_uuid())`
       throw new Error('second transaction failed')
     })).rejects.toThrow('second transaction failed')
-    expect(await count()).toBe(4)
+    await checkTotals(4, 3)
     expect(await history()).toHaveLength(3)
   })
 }, 60000)
