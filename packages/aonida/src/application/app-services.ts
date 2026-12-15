@@ -223,6 +223,14 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
   const models = new ModelRegistry(config.models, orderedModules, fields)
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
+  const events = new Set(orderedModules.flatMap(module => module.events ?? []))
+  for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
+    if (workflow.signals?.some(signal => !events.has(signal.event)) ||
+      workflow.system?.event && !events.has(workflow.system.event))
+      throw new OperationError('INVALID_CONFIG', 'Register every durable workflow event in this App.')
+    if (workflow.system?.access.permissions.some(permission => !permissions.has(permission) || permissions.get(permission)?.protected))
+      throw new OperationError('INVALID_CONFIG', 'Workflow system grants require registered, unprotected permissions.')
+  }
   for (const operation of orderedModules.flatMap(module => [...module.operations ?? [], ...module.workflows ?? []])) {
     const required = [operation.access.permission, ...(operation.access.additionalPermissions ?? [])].filter(permission => permission !== 'human')
     for (const permission of required) if (!permissions.has(permission)) {

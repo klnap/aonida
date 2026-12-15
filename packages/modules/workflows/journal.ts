@@ -17,6 +17,11 @@ export function digest(value: unknown): string {
     child && typeof child === 'object' && !Array.isArray(child)
       ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]])) : child)).digest('hex')
 }
+export function schemaIdentity(parser: unknown, io: 'input'|'output') {
+  if (!parser || typeof parser !== 'object' || !('toJSONSchema' in parser) || typeof parser.toJSONSchema !== 'function') return null
+  try { return digest(JSON.parse(JSON.stringify(parser.toJSONSchema({ io, unrepresentable: 'any' })))) }
+  catch { return 'opaque' }
+}
 export interface Command {
   key: string
   position: number

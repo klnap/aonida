@@ -76,21 +76,36 @@ export function defineStep<I,O>(step: Step<I,O>): Step<I,O> {
     throw new TypeError('Declare a bounded external or idempotent Step with an output schema.')
   return Object.freeze({ ...step })
 }
+function frozenData<T>(value: T): T {
+  const freeze = (data: unknown): void => {
+    if (!data || typeof data !== 'object' || Object.isFrozen(data)) return
+    Object.freeze(data)
+    for (const item of Object.values(data)) freeze(item)
+  }
+  const copy = structuredClone(value)
+  freeze(copy)
+  return copy
+}
 export function defineWorkflow<const N extends string,I,O>(workflow: Workflow<N,I,O>): Workflow<N,I,O> {
   validate(workflow)
-  if (!Number.isSafeInteger(workflow.version) || workflow.version < 1 || !workflow.access?.permission ||
-      workflow.system && (!workflow.system.access || !Array.isArray(workflow.system.access.permissions) ||
-        workflow.system.event && !workflow.system.event.durable))
-    throw new TypeError('Declare a positive workflow version and explicit access.')
+  const system = workflow.system
+  const scopes = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string' && item.length)
+  if (!Number.isSafeInteger(workflow.version) || workflow.version < 1 || typeof workflow.access?.permission !== 'string' ||
+      !workflow.access.permission || workflow.access.permission === 'human' || workflow.access.humanOnly ||
+      workflow.access.additionalPermissions && !scopes(workflow.access.additionalPermissions) ||
+      system && (!scopes(system.access?.permissions) ||
+        system.access.models !== '*' && !scopes(system.access.models) ||
+        system.access.locales !== '*' && !scopes(system.access.locales) ||
+        system.event && !system.event.durable || !system.event && system.scheduleInput === undefined))
+    throw new TypeError('Declare a positive workflow version and explicit durable access.')
+  if (system?.scheduleInput !== undefined && !workflow.input.safeParse(system.scheduleInput).success)
+    throw new TypeError('Invalid scheduled workflow input.')
   if (workflow.signals?.some(entry => !entry.event?.durable || !/^[a-zA-Z][a-zA-Z0-9_]{0,80}$/.test(entry.field)))
     throw new TypeError('Workflow signals require durable events and stable fields.')
   return Object.freeze({ ...workflow,
     ...(workflow.signals && { signals: Object.freeze(workflow.signals.map(entry => Object.freeze({ ...entry }))) }),
-    ...(workflow.system && { system: Object.freeze({ ...workflow.system, access: Object.freeze({
-      ...workflow.system.access, permissions: Object.freeze([...workflow.system.access.permissions]),
-      models: workflow.system.access.models === '*' ? '*' : Object.freeze([...workflow.system.access.models]),
-      locales: workflow.system.access.locales === '*' ? '*' : Object.freeze([...workflow.system.access.locales]),
-    }) }) }),
+    ...(system && { system: Object.freeze({ ...system, access: frozenData(system.access),
+      ...(system.scheduleInput !== undefined && { scheduleInput: frozenData(system.scheduleInput) }) }) }),
     access: Object.freeze({ ...workflow.access,
     ...(workflow.access.additionalPermissions && { additionalPermissions: Object.freeze([...workflow.access.additionalPermissions]) }) }) })
 }

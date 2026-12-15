@@ -1,7 +1,7 @@
 import type { Operation, AppEvent } from 'aonida/internal'
 import type { Steps, Step, AnyWorkflow } from './contracts.js'
 import { defineStep } from './contracts.js'
-import { commandKey, digest, encode, Incompatible, type Command, type Run } from './journal.js'
+import { commandKey, digest, encode, schemaIdentity, Incompatible, type Command, type Run } from './journal.js'
 
 type Action = Operation<any,any>
 export interface Catalog {
@@ -35,9 +35,9 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
 
   async function frame<T>(path: string[], body: (steps: Steps) => Promise<T>): Promise<T> {
     let position = 0, closed = false, busy = false
-    function record(label: string, mode: Command['mode'], details: unknown) {
+    function record(label: string, mode: Command['mode'], details: unknown, end = false) {
       signal.throwIfAborted()
-      const key = label === '$return' && mode === 'frame' ? JSON.stringify([...path,label]) : commandKey(path,label)
+      const key = end ? JSON.stringify([...path,label]) : commandKey(path,label)
       const spec = digest([mode,details])
       const previous = existing.get(key)
       if (seen.has(key) || seen.size >= 256 || previous && (previous.spec !== spec || previous.position !== position))
@@ -71,7 +71,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
           if ('mode' in action) {
             if (options) throw new Incompatible()
             const remote = defineStep(action)
-            const command = record(label, remote.mode, [remote.name, remote.revision ?? '', String(remote.run), input])
+            const command = record(label, remote.mode, [remote.name, remote.revision ?? '', String(remote.run), schemaIdentity(remote.input,'input'), schemaIdentity(remote.output,'output'), input])
             return dispatch({ command, remote, input })
           }
           const local = catalog.operation(action)
@@ -120,7 +120,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
     try {
       const result = await body(steps)
       if (closed || busy) throw new Incompatible()
-      record('$return', 'frame', ['end', result])
+      record('$return', 'frame', ['end', result],true)
       return result
     } finally { closed = true }
   }

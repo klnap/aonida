@@ -267,7 +267,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
     const operation = services.modules.getOperation(operationOrName)
-    if (active?.workflow && (!operation || operation.workflow !== 'transactional' || services.modules.getOperation(operation.name) !== operation))
+    if (active?.workflow && (!operation || operation.workflow !== 'transactional' || operation.access.humanOnly || operation.access.permission === 'human' || services.modules.getOperation(operation.name) !== operation))
       return Promise.reject(new OperationError('INVALID_OPERATION', 'Workflow Operations must be registered and transactional.'))
     if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
     let input: unknown

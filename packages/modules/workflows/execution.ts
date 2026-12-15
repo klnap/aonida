@@ -4,7 +4,7 @@ import type { JobHandlerContext } from '../jobs/jobs.js'
 import { authorizeAccess } from '../auth/authorization.js'
 import { actorOperationContext } from '../auth/operation-context.js'
 import { OperationError } from 'aonida/errors'
-import { Blocked, digest, encode, Incompatible, type Run } from './journal.js'
+import { Blocked, digest, encode, schemaIdentity, Incompatible, type Run } from './journal.js'
 import type { AnyWorkflow } from './contracts.js'
 import type { Catalog, Task } from './plan.js'
 
@@ -48,9 +48,9 @@ export function catalog(services: Services, root: AnyWorkflow, actor: TrustedAct
 export function manifest(services: Services) {
   return digest(services.modules.ordered.map(module => [
     module.name,
-    (module.workflows ?? []).map(w => [w.name,w.version,w.revision ?? '',String(w.run),w.access,w.system?.access ?? null,
-      (w.signals ?? []).map(s => [s.event.name,s.field])]),
-    (module.operations ?? []).map(a => [a.name,a.workflow ?? '',a.revision ?? '',a.access,String(a.run)]),
+    (module.workflows ?? []).map(w => [w.name,w.version,w.revision ?? '',String(w.run),schemaIdentity(w.input,'input'),schemaIdentity(w.output,'output'),w.access,w.system?.access ?? null,
+      (w.signals ?? []).map(s => [s.event.name,s.field,schemaIdentity(s.event.schema,'output')])]),
+    (module.operations ?? []).map(a => [a.name,a.workflow ?? '',a.revision ?? '',a.access,String(a.run),schemaIdentity(a.input,'input'),schemaIdentity(a.output,'output')]),
     (module.hooks ?? []).map(hook => Object.entries(hook).map(([key,value]) => [key,String(value)])),
   ]))
 }

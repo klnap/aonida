@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { schemaIdentity } from './journal.js'
 import { test, expect } from 'vite-plus/test'
 import { commandKey, digest, encode, mayRetry, Incompatible } from './journal.js'
 
@@ -20,4 +22,8 @@ test('journal identities preserve structure and reject invalid keys or lossy sna
   expect(encode('é',4)).toBe('"é"')
   expect(() => encode('é',3)).toThrow()
   for (const bad of [NaN, Infinity, undefined, [undefined], { bad: undefined }, new Date(), -0]) expect(() => encode(bad)).toThrow()
+})
+
+test('replay compares parser constraints as well as action names', () => {
+  expect(schemaIdentity(z.string().min(2),'input')).not.toBe(schemaIdentity(z.string().min(3),'input'))
 })

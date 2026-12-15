@@ -15,3 +15,15 @@ test('workflow registration is validated, ordered, unique and instance local', (
   expect(() => defineStep({ name: 'bad', mode: 'external', input: z.string(), output: z.string(),
     async run({ input }) { return input } })).toThrow()
 })
+
+test('system grants have immutable scopes and reject human-only authority', () => {
+  const permissions = ['documents:read']
+  const profile = { permissions,models: [],locales: [] }
+  const definition = defineWorkflow({ name: 'items.refresh',version: 1,input: z.string(),
+    access: { permission: 'documents:read' },system: { access: profile,scheduleInput: 'input' },
+    async run({ input }) { return input } })
+  permissions.push('documents:write')
+  expect(definition.system?.access.permissions).toEqual(['documents:read'])
+  expect(() => defineWorkflow({ ...definition,access: { permission: 'human' } })).toThrow()
+  expect(() => defineWorkflow({ ...definition,system: { access: profile } })).toThrow()
+})
