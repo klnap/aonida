@@ -26,6 +26,10 @@ user start / durable subscriber / scheduled Job
 
 ### Failure evidence
 
+Each failed action records its classification on its append-only attempt. Under the run lock, settlement selects one error from the same Job and delivery attempt, using admission order to break ties. A local denial outranks a terminal local rollback, then a non-retryable provider failure, then a transient failure. A terminal local sibling vetoes forward retry even when denial wins. A denial alone can allow explicit retry under current authority. Only the transient class can schedule automatic business retry.
+
+The selected error references the one-based attempt position. There is no separate recovery cause. Pending provider entries independently require reconciliation before a stopped group can proceed. After the last decision, cancellation takes precedence, then the selected terminal local failure. Cleanup retains the forward history and reports its own failure. A successful release remains complete on retry.
+
 Settlement checks for a committed receipt under lock before recording a local rollback or provider uncertainty. Failure preserves the selected attempt's outcome independently of earlier commands. An exhausted delivery without entry has no new business outcome. A superseded transactional writer cannot commit. Only confirmed forward action receipts count toward committed effects and only released undo records count toward compensation. A wait, timer or frame never establishes a business commit. This changes new settlements. Historical terminal errors are retained as recorded, so verify pre-upgrade summaries against the journal before recovery.
 
 ### Local revocation ordering

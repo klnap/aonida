@@ -25,7 +25,7 @@ function snapshot(run: Run): WorkflowSnapshot<any> {
   const status = run.status
   if (status === 'failed' || status === 'compensationFailed') {
     if (!run.error || run.error.outcome === 'unknown') invalid()
-    return { ...base, status, ...run.error, outcome: run.error.outcome }
+    return { ...base, status, code: run.error.code, retryable: run.error.retryable, outcome: run.error.outcome }
   }
   if (status === 'reconcile') {
     const pending = run.commands.filter(c => c.entered && !c.done).map(c => c.key)
@@ -128,7 +128,6 @@ export function createWorkflows(services: Services, logger: Logger) {
           await authority(services,db,run)
           if (action === 'retry') {
             if (!['failed','compensationFailed'].includes(run.status) || !run.error?.retryable) invalid()
-            if (run.status === 'failed') delete run.cause
             run.status = run.status === 'compensationFailed' ? 'compensating' : 'queued'
           } else {
             if (!resolution || !request || invocation(run,resolution.key) !== resolution.invocation) invalid()
@@ -151,8 +150,8 @@ export function createWorkflows(services: Services, logger: Logger) {
               await stop(db,run,'CANCELLED')
               return snapshot(run)
             }
-            if (run.cause) {
-              await stop(db,run,run.cause)
+            if (run.error?.outcome === 'rolledBack' && run.error.code !== 'RETRY') {
+              await stop(db,run,run.error.code)
               return snapshot(run)
             }
             run.status = 'queued'
