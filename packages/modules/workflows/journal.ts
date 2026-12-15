@@ -61,8 +61,13 @@ export interface Run {
 export function pendingUndo(run: Run) {
   return run.commands.slice().reverse().find(item => item.undo && !item.undo.released)
 }
+const businessAttempts = 3
+export function exhaustedInterruptions(run: Run) {
+  return run.attempts.filter(attempt => attempt.outcome === 'entered' &&
+    run.attempts.filter(other => other.key === attempt.key).length >= businessAttempts)
+}
 export function mayRetry(mode: Command['mode'], transient: boolean, attempts: number) {
-  return transient && (mode === 'local' || mode === 'idempotent') && attempts < 3
+  return transient && (mode === 'local' || mode === 'idempotent') && attempts < businessAttempts
 }
 export function commandKey(path: readonly string[], label: string) {
   if (typeof label !== 'string' || !label || label.length > 180 || label.startsWith('$') || path.length > 16)

@@ -8,7 +8,7 @@ import { authorizeAccess } from '../auth/authorization.js'
 import { digest, encode, type Run } from './journal.js'
 import type { AnyWorkflow, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
 import { authority, catalog, manifest, queue, transaction, type Services } from './execution.js'
-import { bounded, resume, stop } from './runner.js'
+import { bounded, resume, stop, stopInterrupted } from './runner.js'
 import { plan } from './plan.js'
 
 function deny(): never { throw new OperationError('RECORD_ACCESS_DENIED','Workflow access denied.') }
@@ -214,6 +214,7 @@ export function createWorkflows(services: Services, logger: Logger) {
     await transaction(services,async db => {
       await db.workflows.prune()
       for (const run of await db.workflows.stranded()) {
+        if (await stopInterrupted(db,run)) continue
         if (run.commands.some(c => c.entered && !c.done)) await stop(db,run,'UNKNOWN')
         else if (run.error && run.error.code !== 'RETRY') await stop(db,run,run.error.code,run.status === 'compensating')
         else {

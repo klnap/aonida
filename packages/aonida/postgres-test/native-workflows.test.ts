@@ -356,3 +356,51 @@ test('worker shutdown reaches the transactional Operation and leaves its occurre
     expect(calls).toBe(2)
   })
 },60000)
+
+test('cancellation during an idempotent retry delay preserves the uncertain provider receipt', async () => {
+  const accepted = new Set<string>()
+  const charge = defineStep({ name: 'billing.charge',mode: 'idempotent',input: z.string(),output: z.string(),
+    async run({ key }) {
+      accepted.add(key)
+      throw new WorkflowRetry()
+    } })
+  const flow = defineWorkflow({ name: 'billing.collect',version: 1,input: z.string(),access,
+    async run({ step,input }) { return step.run('charge',charge,input) } })
+  await fixture({ name: 'billing',workflows: [flow] },async ({ app,actor }) => {
+    const id = await app.workflows.start(flow,'invoice',{ actor })
+    await app.processJobs()
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'queued',attempts: 1 })
+    const state = await app.workflows.cancel(id,{ actor })
+    expect(state).toMatchObject({ status: 'reconcile',pending: ['["charge"]'] })
+    expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',outcome: 'committed',
+      output: 'charged',evidence: 'receipt-1' })).toMatchObject({ status: 'compensationFailed',code: 'IRREVERSIBLE' })
+    expect(accepted.size).toBe(1)
+  })
+},60000)
+
+test('interrupted deliveries cannot invoke a transactional occurrence a fourth time', async () => {
+  let controller = new AbortController()
+  let calls = 0
+  const write = defineOperation({ name: 'sync.write',input: z.string(),access,workflow: 'transactional',
+    async run({ ctx,input }) {
+      calls++
+      controller.abort()
+      ctx.signal!.throwIfAborted()
+      return input
+    } })
+  const flow = defineWorkflow({ name: 'sync.import',version: 1,input: z.string(),access,
+    async run({ step,input }) { return step.run('write',write,input) } })
+  await fixture({ name: 'sync',operations: [write],workflows: [flow] },async ({ app,actor,sql }) => {
+    const id = await app.workflows.start(flow,'text',{ actor })
+    for (let i=0; i<4; i++) {
+      controller = new AbortController()
+      await app.processJobs({ signal: controller.signal })
+      await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    }
+    expect(calls).toBe(3)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({
+      status: 'failed',code: 'ACTION_FAILED',attempts: 3,completed: 0,retryable: false,
+    })
+    expect(await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`).toEqual([{ delivery: null }])
+  })
+},60000)

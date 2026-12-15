@@ -2,7 +2,7 @@ import type { JobHandlerContext } from '../jobs/jobs.js'
 import { JobError } from '../jobs/jobs.js'
 import { isOperationError } from 'aonida/errors'
 import { WorkflowRetry } from './contracts.js'
-import { Blocked, digest, encode, Incompatible, mayRetry, pendingUndo, type Run } from './journal.js'
+import { Blocked, digest, encode, exhaustedInterruptions, Incompatible, mayRetry, pendingUndo, type Run } from './journal.js'
 import { authority, catalog, local, locked, queue, Stale, transaction, type Services, type Transaction } from './execution.js'
 import { plan, type Task } from './plan.js'
 
@@ -41,6 +41,16 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
   await db.workflows.save(run)
 }
 
+// A new Job lease cannot reset the business budget or resolve an uncertain provider call.
+export async function stopInterrupted(db: Transaction, run: Run) {
+  const exhausted = exhaustedInterruptions(run)
+  if (exhausted.some(a => run.commands.some(c => c.key === a.key && c.mode === 'local')))
+    run.cause = 'ACTION_FAILED'
+  if (!exhausted.length && !run.commands.some(c => c.mode === 'external' && c.entered && !c.done)) return false
+  await stop(db,run,'ACTION_FAILED',run.status === 'compensating')
+  return true
+}
+
 function attemptKey(task: Task, undo: boolean) {
   return (undo ? 'undo:' : '') + task.command.key
 }
@@ -63,10 +73,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
   async function turn() {
     const initial = await change(async (db,run) => {
       undo = run.status === 'compensating'
-      if (run.commands.some(c => c.mode === 'external' && c.entered && !c.done)) {
-        await stop(db,run,'UNKNOWN')
-        return
-      }
+      if (await stopInterrupted(db,run)) return
       for (const attempt of run.attempts) if (attempt.outcome === 'entered') attempt.outcome = 'interrupted'
       // A sibling may have durably failed before the previous worker died at the join.
       // Never redispatch that effect merely because a different branch was interrupted.
@@ -156,13 +163,11 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
       if (!attempt || attempt.job !== ctx.executionId || attempt.deliveryAttempt !== ctx.attempt) throw new Stale()
       if (error) {
         const mode = task.command.mode
-        attempt.outcome = mode === 'external' ? 'unknown' : mode === 'local' ? 'rolledBack' : 'rejected'
         const count = state.attempts.filter(a => a.key === key).length
         const denied = error.value instanceof Blocked || isOperationError(error.value) && error.value.code === 'RECORD_ACCESS_DENIED'
         const retry = !denied && mayRetry(mode,transient(error.value),count)
-        if (mode === 'idempotent' && retry) {
-          state.commands.find(c => c.key === key)!.entered = false
-        } else if (task.remote) attempt.outcome = 'unknown'
+        // Safe redelivery with the same key does not prove that the provider rejected the request.
+        attempt.outcome = task.remote ? 'unknown' : 'rolledBack'
         const code = denied ? 'ACCESS_DENIED' : retry ? 'RETRY' : 'ACTION_FAILED'
         if (!task.remote && !retry) state.cause = code
         if (!state.error || state.error.code === 'RETRY' || denied)

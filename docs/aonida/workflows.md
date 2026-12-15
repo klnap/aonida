@@ -59,7 +59,7 @@ Every turn can execute `run` again. Use ordinary conditions and loops over immut
 
 For a reusable provider action use `defineStep({ name, mode, input, output, async run({ input, key, signal }) { … } })`. Pass the supplied key to a provider with a durable deduplication contract before choosing `mode: 'idempotent'`. Pass the signal to the transport. Use `mode: 'external'` when the provider cannot guarantee safe repeats. A deadline or interruption can leave an external effect committed despite an absent response.
 
-A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. External ambiguity enters `reconcile`. Verify provider records before resolving a `pending` occurrence. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
+A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. An interrupted invocation counts toward the three business attempts. Cancelling during an idempotent retry delay requires reconciliation because the provider may already have accepted the request. External ambiguity enters `reconcile`. Verify provider records before resolving a `pending` occurrence. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
 
 ```ts
 await app.workflows.reconcile(id, {
