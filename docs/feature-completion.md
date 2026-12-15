@@ -1,5 +1,8 @@
 # Feature Completion Ledger
+
 ## Stage 06 · Unified execution architecture · 2026-12-15
+
+[Architecture report and evidence](architecture/unified-execution.md). **VERIFIED** locally with frozen dependencies, audit, offline CI (392 tests), PostgreSQL (101 tests) and both BullMQ backends. **PARTIAL** for future workflow integration. Checkpoints, durable wait correlation and bounded delegated authority remain design work.
 
 **VERIFIED** an authenticated PostgreSQL scenario caught invalid nested output and still rolled back the document and Outbox writes. Subscriber redelivery enqueued one Job, a removed subscriber stayed internal, and a user Job that ran with a grant failed after revocation. A separate disposable Node worker killed with SIGKILL recovered on the same execution after its five-second lease expired.
 
