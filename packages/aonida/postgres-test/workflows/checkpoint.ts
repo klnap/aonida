@@ -1,10 +1,11 @@
+import { catalog, actions } from './catalog.ts'
 // Test-only adapter over the built host. No changes to the production transaction surface.
 import { randomUUID } from 'node:crypto'
 import { defineJob, defineModel, defineOperation, text, type Actor, type Operation } from 'aonida'
 import { z } from 'zod'
 import { createAppHost } from '../../dist/packages/aonida/src/application/instance.js'
 
-export const models = [defineModel({
+export const models = [...catalog, defineModel({
   name: 'reservation', localization: 'none', publishing: true, fields: { title: text() },
 })]
 const access = { permission: 'documents:read' } as const
@@ -37,7 +38,7 @@ const baseURL = 'http://127.0.0.1:4178'
 export type Config = { url: string; migrations: string; secret: string }
 export function open(config: Config): ReturnType<typeof createAppHost> {
   return createAppHost({
-    models, modules: [{ name: 'stock', operations: [insert, reserve, release], jobs: [wake] }],
+    models, modules: [{ name: 'stock', operations: [insert, reserve, release, ...actions], jobs: [wake] }],
     database: { url: config.url, migrations: config.migrations },
     authentication: { baseURL, secret: config.secret },
   }, { production: false })

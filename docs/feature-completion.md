@@ -1,6 +1,8 @@
 # Feature Completion Ledger
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
+**VERIFIED** disposable article and product imports, nested provisioning, parallel branch failure and order compensation passed PostgreSQL replay tests. A fresh App reused committed results. Changed inputs, version, dependency manifest and execution paths failed closed. An uncertain external call required reconciliation.
+
 **VERIFIED** on disposable PostgreSQL 18.7. Nested document writes and checkpoint receipts recorded the same top-level transaction ID. Two controlled worker kills, a thrown pre-commit error, invalid output, stale lease and duplicate writers tested recovery. The separate-commit control left an orphan. Lost acknowledgement was simulated at the caller boundary.
 
 **VERIFIED** experimental TypeScript contracts compile against rebuilt exports, including mixed module contributions, named starts, typed branches, compensation, correlation and ten negative checks. The experiment lives only in `packages/aonida/postgres-test/workflows`. No production API is registered.
