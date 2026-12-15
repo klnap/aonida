@@ -88,7 +88,7 @@ export class FieldRegistry {
 
 export class ModuleRegistry {
   readonly #modules = new Map<string, Module>()
-  readonly #operations = new Map<string, Operation<any, any>>()
+  readonly #operations = new Map<string, { declaration: Operation<any, any>; snapshot: Operation<any, any> }>()
   readonly ordered: readonly Module[]
   constructor(ordered: readonly Module[]) {
     const events = new Set<string>()
@@ -126,7 +126,7 @@ export class ModuleRegistry {
         const access = Object.freeze({ ...operation.access,
           ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),
         })
-        this.#operations.set(operation.name, Object.freeze({ ...operation, access }))
+        this.#operations.set(operation.name, { declaration: operation, snapshot: Object.freeze({ ...operation, access }) })
       }
       this.#modules.set(module.name, module)
     }
@@ -135,7 +135,13 @@ export class ModuleRegistry {
     const module = this.#modules.get(id)
     return module ? cloneModule(module) : undefined
   }
-  getOperation(name: string): Operation<any, any> | undefined { return this.#operations.get(name) }
+  getOperation(request: string | Operation<any, any>): Operation<any, any> | undefined {
+    if (typeof request === 'string') return this.#operations.get(request)?.snapshot
+    const registered = this.#operations.get(request.name)
+    // Standalone operations remain valid, but cannot shadow a module contract.
+    if (!registered) return request
+    return request === registered.declaration || request === registered.snapshot ? registered.snapshot : undefined
+  }
 }
 
 export class BlockRegistry {

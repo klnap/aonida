@@ -1,5 +1,21 @@
 # Feature Completion Ledger
 
+## Stage 06 · Unified execution architecture · 2026-12-15
+
+[Architecture report and evidence](architecture/unified-execution.md). **VERIFIED** locally with frozen dependencies, audit, offline CI (392 tests), PostgreSQL (101 tests) and both BullMQ backends. **PARTIAL** for future workflow integration. Checkpoints, durable wait correlation and bounded delegated authority remain design work.
+
+**VERIFIED** an authenticated PostgreSQL scenario caught invalid nested output and still rolled back the document and Outbox writes. Subscriber redelivery enqueued one Job, a removed subscriber stayed internal, and a user Job that ran with a grant failed after revocation. A separate disposable Node worker killed with SIGKILL recovered on the same execution after its five-second lease expired.
+
+**VERIFIED** a duplicate schedule tick previously counted as a new invocation even when the uniqueness constraint suppressed it. Three PostgreSQL schedule tests passed with insert-based accounting, including rollback, concurrent scans, pause, reactivation and overlap.
+
+**VERIFIED** on isolated PostgreSQL 18.7. A second Operation object with a registered name previously executed a different handler. Both forms now use the registered snapshot and reject collisions. Standalone declarations retain their own names. The authenticated regression failed before the fix and passed afterward alongside registry and output tests (12 tests).
+
+**VERIFIED** PostgreSQL group summaries now refresh after each transition, including mixed concurrent outcomes. Retention skips active, locked and partial groups. All 19 Jobs tests passed, with four focused reruns including the additional locked-member check. Expired chain recovery uses four statements per batch including a group lock.
+
+**VERIFIED** shutdown no longer overrides independent handler failures with automatic retries. The regression observed an unsafe retry before the change. All three Jobs runtime tests and 26 PostgreSQL Jobs and application lifecycle tests passed after rebuilding, including cooperative interruption and recovery.
+
+
+
 
 
 

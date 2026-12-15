@@ -253,6 +253,42 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('keeps mixed batch outcomes coherent across concurrent settlements, retry and retention', async () => {
+    await withJobs(async (jobs, sql) => {
+      const id = randomUUID()
+      const members = [0, 1, 2].map(() => ({
+        id: randomUUID(), name: 'test.rebuild', input: {}, scheduledAt: new Date().toISOString(), maxAttempts: 1,
+      }))
+      const persisted = async () => (await sql`SELECT status, queued, running, failed, succeeded, cancelled,
+        completed_at IS NOT NULL AS finished FROM cms_job_group WHERE id = ${id}`)[0]
+      await jobs.createGroup({ id, kind: 'batch', jobs: members })
+      const owner = 'batch-worker'
+      const [a, b, c] = await jobs.claim({ owner, limit: 3, leaseMs: 30000 })
+      expect(await persisted()).toMatchObject({ status: 'running', running: 3, queued: 0 })
+      await Promise.all([
+        jobs.fail({ id: a!.id, owner, code: 'FAILED', message: 'failed' }),
+        jobs.complete({ id: b!.id, owner, result: null }),
+      ])
+      expect(await persisted()).toMatchObject({ status: 'failed', failed: 1, succeeded: 1, running: 1, finished: false })
+      const prune = (limit: number) => jobs.pruneExecutions({ before: '2099-01-01T00:00:00Z', limit })
+      expect(await prune(100)).toBe(0)
+      await jobs.complete({ id: c!.id, owner, result: null })
+      expect(await persisted()).toMatchObject({ status: 'failed', failed: 1, succeeded: 2, finished: true })
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM cms_job_execution WHERE id = ${a!.id} FOR UPDATE`
+        expect(await prune(100)).toBe(0)
+      })
+      await jobs.retry(a!.id)
+      expect(await persisted()).toMatchObject({ status: 'queued', failed: 0, queued: 1, finished: false })
+      await jobs.requestCancel(a!.id)
+      expect(await persisted()).toMatchObject({ status: 'cancelled', cancelled: 1, finished: true })
+      expect(await prune(2)).toBe(0)
+      expect(await jobs.getGroup(id)).toMatchObject({ status: 'cancelled', cancelled: 1, succeeded: 2 })
+      expect(await prune(3)).toBe(3)
+      expect(await jobs.getGroup(id)).toBeNull()
+    })
+  })
+
   test('recovers expired chains in bounded set-based queries', async () => {
     await withJobs(async (jobs, sql, queryCount) => {
       const groups = Array.from({ length: 20 }, () => randomUUID())
@@ -263,7 +299,8 @@ describe('PostgreSQL jobs', () => {
       await sql.unsafe("UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() - interval '1 second' WHERE status = 'running'")
       const before = queryCount()
       expect(await jobs.claim({ owner: 'second', limit: 20, leaseMs: 5000 })).toHaveLength(0)
-      expect(queryCount() - before).toBe(3)
+      // Reap, claim, lock affected groups, then count from a fresh snapshot.
+      expect(queryCount() - before).toBe(4)
       expect(await sql`SELECT count(*)::int AS total FROM aonida_jobs.cms_job_group WHERE status='failed' AND failed=1 AND cancelled=1`).toEqual([{ total: 20 }])
     })
   })
@@ -321,6 +358,28 @@ describe('PostgreSQL jobs', () => {
       expect(executions).toHaveLength(1)
       const [stored] = await sql.unsafe('SELECT next_run_at FROM aonida_jobs.cms_job_schedule WHERE id = $1', [schedule.id]) as { next_run_at: Date }[]
       expect(new Date(stored!.next_run_at).getTime()).toBeGreaterThan(Date.now() - 1000)
+    })
+  })
+
+  test('recovers interrupted ticks and reports only inserts across competing and repeated scans', async () => {
+    await withJobs(async (jobs, sql) => {
+      const now = '2026-02-01T10:00:00.000Z'
+      const next = '2026-02-01T10:01:00.000Z'
+      const { id } = await jobs.createSchedule({ id: randomUUID(), name: 'test.rebuild', input: {},
+        recurrence: { kind: 'interval', everyMs: 60000 }, nextRunAt: now, timeZone: 'UTC', overlap: 'allow', maxAttempts: 2 })
+      const scan = () => jobs.processSchedules({ now, limit: 1, nextRun: () => next })
+      await jobs.setScheduleActive(id, false)
+      expect(await scan()).toBe(0)
+      await jobs.setScheduleActive(id, true)
+      await expect(jobs.processSchedules({ now, limit: 1, nextRun() { throw new Error('interrupted') } })).rejects.toThrow('interrupted')
+      expect(await jobs.list({ limit: 10 })).toHaveLength(0)
+      expect((await Promise.all([scan(), scan()])).sort()).toEqual([0, 1])
+      await sql`UPDATE cms_job_schedule SET next_run_at = ${now} WHERE id = ${id}`
+      expect(await scan()).toBe(0)
+      expect(await jobs.list({ limit: 10 })).toHaveLength(1)
+      expect(await jobs.listSchedules()).toMatchObject([{ nextRunAt: next }])
+      await jobs.updateSchedule(id, { overlap: 'skip', nextRunAt: next })
+      expect(await jobs.processSchedules({ now: next, limit: 1, nextRun: () => '2026-02-01T10:02:00.000Z' })).toBe(0)
     })
   })
 

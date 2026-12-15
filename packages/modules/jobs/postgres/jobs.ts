@@ -8,6 +8,30 @@ type Execute = (query: SQL) => PromiseLike<Record<string, unknown>[]>
 const boundedMessage = (value: string) => value.slice(0, 1000)
 const boundedCode = (value: string) => value.slice(0, 64) || 'JOB_FAILED'
 
+// Take group locks in a stable order, then read members in a fresh READ COMMITTED
+// statement so a concurrent settlement that just released its lock is visible.
+async function refreshGroups(tx: Execute, members: readonly Record<string, unknown>[], advance = false) {
+  const ids = [...new Set(members.flatMap(row => typeof row.group_id === 'string' ? [row.group_id] : []))]
+  if (!ids.length) return
+  await tx(sql`SELECT id FROM aonida_jobs.cms_job_group WHERE id IN (${sql.join(ids)}) ORDER BY id FOR UPDATE`)
+  await tx(sql`WITH totals AS (
+      SELECT group_id, count(*) FILTER (WHERE status='queued')::integer AS queued,
+        count(*) FILTER (WHERE status='running')::integer AS running,
+        count(*) FILTER (WHERE status='succeeded')::integer AS succeeded,
+        count(*) FILTER (WHERE status='failed')::integer AS failed,
+        count(*) FILTER (WHERE status='cancelled')::integer AS cancelled
+      FROM aonida_jobs.cms_job_execution WHERE group_id IN (${sql.join(ids)}) GROUP BY group_id
+    ) UPDATE aonida_jobs.cms_job_group g SET
+      queued = t.queued, running = t.running, succeeded = t.succeeded, failed = t.failed, cancelled = t.cancelled,
+      completed_steps = CASE WHEN g.kind = 'chain' THEN t.succeeded ELSE 0 END,
+      current_step = g.current_step + CASE WHEN g.kind = 'chain' AND ${advance} THEN 1 ELSE 0 END,
+      status = CASE WHEN t.failed > 0 THEN 'failed' WHEN t.cancelled > 0 THEN 'cancelled'
+        WHEN t.queued + t.running = 0 THEN 'succeeded'
+        WHEN t.running > 0 OR g.current_step > 0 OR (g.kind = 'chain' AND ${advance}) THEN 'running' ELSE 'queued' END,
+      completed_at = CASE WHEN t.queued + t.running = 0 THEN clock_timestamp() ELSE NULL END
+    FROM totals t WHERE g.id = t.group_id`)
+}
+
 export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: Execute) => Promise<T>) => Promise<T>): JobsDatabaseOperations {
   const operational = <T>(run: (tx: Execute) => Promise<T>): Promise<T> => transaction(async tx => {
     await tx(sql`SET LOCAL statement_timeout = '2s'`)
@@ -96,11 +120,12 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         cancel_requested = CASE WHEN status = 'running' THEN true ELSE cancel_requested END,
         completed_at = CASE WHEN status = 'queued' THEN clock_timestamp() ELSE completed_at END,
         updated_at = clock_timestamp()
-        WHERE id = ${id}::uuid AND status IN ('queued','running') RETURNING id`)
+        WHERE id = ${id}::uuid AND status IN ('queued','running') RETURNING id, group_id`)
       if (!rows.length) return false
       await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp(), updated_at = clock_timestamp()
         WHERE group_id = (SELECT group_id FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid) AND group_kind = 'chain'
           AND group_step > (SELECT group_step FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid) AND status = 'queued'`)
+      await refreshGroups(tx, rows)
       return true
       })
     },
@@ -114,7 +139,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         await tx(sql`UPDATE aonida_jobs.cms_job_attempt SET status = 'retrying', finished_at = COALESCE(finished_at, clock_timestamp()) WHERE execution_id = ${id}::uuid AND status = 'failed'`)
         await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'queued', completed_at = NULL WHERE group_id = (SELECT group_id FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid)
           AND group_kind = 'chain' AND group_step > (SELECT group_step FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid) AND status = 'cancelled'`)
-        await tx(sql`UPDATE aonida_jobs.cms_job_group g SET status = 'queued', completed_at = NULL WHERE EXISTS (SELECT 1 FROM aonida_jobs.cms_job_execution j WHERE j.id = ${id}::uuid AND j.group_id = g.id)`)
+        await refreshGroups(tx, rows)
         return mapExecution(rows[0])
       })
     },
@@ -143,14 +168,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
             UPDATE aonida_jobs.cms_job_execution j SET status = 'cancelled', completed_at = clock_timestamp(), updated_at = clock_timestamp()
             FROM finished f WHERE f.group_kind = 'chain' AND j.group_id = f.group_id
               AND j.group_step > f.group_step AND j.status = 'queued'
-          ) SELECT DISTINCT group_id FROM finished WHERE group_kind = 'chain' AND group_id IS NOT NULL`)
-        if (terminal.length) await tx(sql`UPDATE aonida_jobs.cms_job_group g SET
-            status = CASE WHEN totals.failed > 0 THEN 'failed' ELSE 'cancelled' END,
-            failed = totals.failed, cancelled = totals.cancelled, queued = 0, running = 0, completed_at = clock_timestamp()
-          FROM (SELECT group_id, count(*) FILTER (WHERE status='failed')::integer AS failed,
-              count(*) FILTER (WHERE status='cancelled')::integer AS cancelled
-            FROM aonida_jobs.cms_job_execution WHERE group_id IN (${sql.join(terminal.map(row => row.group_id))}) GROUP BY group_id
-          ) totals WHERE g.id = totals.group_id`)
+          ) SELECT DISTINCT group_id FROM finished WHERE group_id IS NOT NULL`)
         const rows = await tx(sql`WITH picked AS (
             SELECT id FROM aonida_jobs.cms_job_execution WHERE NOT cancel_requested AND scheduled_at <= statement_timestamp() AND attempts_in_budget < max_attempts AND attempts < 100 AND
               (COALESCE(group_kind, '') <> 'chain' OR group_step = (SELECT current_step FROM aonida_jobs.cms_job_group g WHERE g.id = cms_job_execution.group_id)) AND
@@ -170,6 +188,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
             SELECT id, attempts, clock_timestamp(), 'running' FROM claimed
             ON CONFLICT (execution_id, attempt) DO UPDATE SET started_at = EXCLUDED.started_at, finished_at = NULL, status = 'running'
           ) SELECT * FROM claimed`)
+        await refreshGroups(tx, [...terminal, ...rows])
         return rows.map(row => ({ ...mapExecution(row), leaseOwner: owner }))
       })
     },
@@ -187,19 +206,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
       return transaction(async tx => {
         const rows = await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'succeeded', result = ${result === null ? null : JSON.stringify(result)}::jsonb,
           completed_at = clock_timestamp(), lease_owner = NULL, lease_until = NULL, updated_at = clock_timestamp()
-          WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING attempts`)
+          WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING attempts, group_id`)
         if (!rows[0]) return false
         await tx(sql`UPDATE aonida_jobs.cms_job_attempt SET status = 'succeeded', finished_at = clock_timestamp()
           WHERE execution_id = ${id}::uuid AND attempt = ${Number(rows[0].attempts)}`)
-        await tx(sql`UPDATE aonida_jobs.cms_job_group g SET succeeded = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'succeeded'),
-          failed = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'failed'),
-          cancelled = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'cancelled'),
-          queued = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'queued'),
-          running = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'running'),
-          current_step = CASE WHEN g.kind = 'chain' THEN g.current_step + 1 ELSE g.current_step END,
-          status = CASE WHEN (SELECT count(*) FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status IN ('queued','running')) = 0 THEN 'succeeded' ELSE 'running' END,
-          completed_at = CASE WHEN (SELECT count(*) FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status IN ('queued','running')) = 0 THEN clock_timestamp() ELSE NULL END
-          FROM aonida_jobs.cms_job_execution e WHERE e.id = ${id}::uuid AND e.group_id = g.id`)
+        await refreshGroups(tx, rows, true)
         return true
       })
     },
@@ -211,7 +222,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
           completed_at = CASE WHEN attempts_in_budget < max_attempts AND attempts < 100 AND ${retryAt ?? null}::timestamptz IS NOT NULL AND NOT cancel_requested THEN NULL ELSE clock_timestamp() END,
           error_code = ${boundedCode(code)}, error_message = ${boundedMessage(message)}, lease_owner = NULL, lease_until = NULL,
           result = ${result === undefined ? sql`result` : sql`${JSON.stringify(result)}::jsonb`},
-          updated_at = clock_timestamp() WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING attempts, status, cancel_requested`)
+          updated_at = clock_timestamp() WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING attempts, status, cancel_requested, group_id`)
         if (!rows[0]) return false
         const state = rows[0].cancel_requested ? 'cancelled' : rows[0].status === 'queued' ? 'retrying' : 'failed'
         await tx(sql`UPDATE aonida_jobs.cms_job_attempt SET status = ${state}, error_code = ${boundedCode(code)}, error_message = ${boundedMessage(message)}, finished_at = clock_timestamp()
@@ -219,12 +230,7 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         if (rows[0].cancel_requested) await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp() WHERE id = ${id}::uuid`)
         if (rows[0].status === 'failed' || rows[0].cancel_requested) await tx(sql`UPDATE aonida_jobs.cms_job_execution SET status = 'cancelled', completed_at = clock_timestamp()
           WHERE group_id = (SELECT group_id FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid) AND group_kind = 'chain' AND group_step > (SELECT group_step FROM aonida_jobs.cms_job_execution WHERE id = ${id}::uuid) AND status = 'queued'`)
-        if (rows[0].status === 'failed' || rows[0].cancel_requested) await tx(sql`UPDATE aonida_jobs.cms_job_group g SET status = CASE WHEN ${rows[0].cancel_requested} THEN 'cancelled' ELSE 'failed' END,
-          failed = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'failed'),
-          cancelled = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'cancelled'),
-          queued = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'queued'),
-          running = (SELECT count(*)::integer FROM aonida_jobs.cms_job_execution j WHERE j.group_id = g.id AND j.status = 'running'),
-          completed_at = clock_timestamp() FROM aonida_jobs.cms_job_execution j WHERE j.id = ${id}::uuid AND j.group_id = g.id`)
+        await refreshGroups(tx, rows)
         return true
       })
     },
@@ -278,11 +284,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
             : { kind: 'interval' as const, everyMs: Number(schedule.every_ms) }
           const overlap = schedule.overlap === 'skip' ? await tx(sql`SELECT 1 FROM aonida_jobs.cms_job_execution WHERE schedule_id = ${schedule.id}::uuid AND status IN ('queued','running') LIMIT 1`) : []
           if (!overlap.length) {
-            await tx(sql`INSERT INTO aonida_jobs.cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, schedule_id, scheduled_tick)
+            const inserted = await tx(sql`INSERT INTO aonida_jobs.cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, schedule_id, scheduled_tick)
               VALUES (${randomUUID()}::uuid, ${schedule.job_name}, ${JSON.stringify(schedule.input)}::jsonb, 'queued', ${tick}::timestamptz,
               ${Number(schedule.max_attempts)}, ${schedule.id}::uuid, ${tick}::timestamptz)
-              ON CONFLICT (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL DO NOTHING`)
-            created++
+              ON CONFLICT (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL DO NOTHING RETURNING id`)
+            created += inserted.length
           }
           // Coalesce missed ticks to one invocation. Interval schedules retain their elapsed-time cadence;
           // calendar schedules advance to the next wall-clock match in their IANA zone.
@@ -295,10 +301,23 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
     },
     async pruneExecutions({ before, limit }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new RangeError('Job history cleanup limit must be between 1 and 1000.')
+      // A group's executions are its history. Lock every expired member before
+      // cascading, skipping the whole group if a retry or the limit splits it.
       const rows = await execute(sql`WITH expired AS (
-        SELECT id FROM aonida_jobs.cms_job_execution WHERE status IN ('succeeded','failed','cancelled') AND completed_at < ${before}::timestamptz
-        ORDER BY completed_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
-      ) DELETE FROM aonida_jobs.cms_job_execution j USING expired WHERE j.id = expired.id RETURNING j.id`)
+        SELECT id, group_id FROM aonida_jobs.cms_job_execution j
+        WHERE status IN ('succeeded','failed','cancelled') AND completed_at < ${before}::timestamptz
+          AND (group_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM aonida_jobs.cms_job_execution peer WHERE peer.group_id = j.group_id
+              AND (peer.completed_at IS NULL OR peer.completed_at >= ${before}::timestamptz)))
+        ORDER BY group_id NULLS FIRST, completed_at, id FOR UPDATE SKIP LOCKED LIMIT ${limit}
+      ), groups AS (
+        DELETE FROM aonida_jobs.cms_job_group g WHERE g.id IN (
+          SELECT group_id FROM expired WHERE group_id IS NOT NULL GROUP BY group_id
+          HAVING count(*) = (SELECT count(*) FROM aonida_jobs.cms_job_execution j WHERE j.group_id = expired.group_id)
+        ) RETURNING id
+      ), singles AS (
+        DELETE FROM aonida_jobs.cms_job_execution j USING expired e WHERE j.id = e.id AND e.group_id IS NULL RETURNING j.id
+      ) SELECT id FROM singles UNION ALL SELECT id FROM expired WHERE group_id IN (SELECT id FROM groups)`)
       return rows.length
     },
   }

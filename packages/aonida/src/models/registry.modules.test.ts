@@ -26,13 +26,15 @@ describe('module composition', () => {
   })
 
   test('snapshots authorization rules for contributed operations', () => {
-    const additionalPermissions = ['media:read']
+    const additionalPermissions: `${string}:${string}`[] = ['media:read']
     const mutable = {
       name: 'catalog.mutable', input: z.object({}), access: { permission: 'documents:read' as const, additionalPermissions },
       run: () => null,
     }
-    const registry = new ModuleRegistry(resolveModules([{ name: 'catalog', operations: [mutable as never] }]))
+    const registry = new ModuleRegistry(resolveModules([{ name: 'catalog', operations: [mutable] }]))
     additionalPermissions.push('documents:delete')
+    expect(registry.getOperation(mutable)).toBe(registry.getOperation('catalog.mutable'))
+    expect(registry.getOperation({ ...mutable })).toBeUndefined()
     expect(registry.getOperation('catalog.mutable')?.access.additionalPermissions).toEqual(['media:read'])
   })
 
