@@ -1,4 +1,8 @@
 # Feature Completion Ledger
+## Stage 06 · Unified execution architecture · 2026-12-15
+
+**VERIFIED** on isolated PostgreSQL 18.7. A second Operation object with a registered name previously executed a different handler. Both forms now use the registered snapshot and reject collisions. Standalone declarations retain their own names. The authenticated regression failed before the fix and passed afterward alongside registry and output tests (12 tests).
+
 
 
 

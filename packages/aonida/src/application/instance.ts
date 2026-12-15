@@ -256,8 +256,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const active = services.execution.current()
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
-    const operation = typeof operationOrName === 'string' ? services.modules.getOperation(operationOrName) : operationOrName
-    if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : 'unknown'}" is not registered.`))
+    const operation = services.modules.getOperation(operationOrName)
+    if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
     let input: unknown
     try { input = operation.input.parse(rawInput) }
     catch (error) {

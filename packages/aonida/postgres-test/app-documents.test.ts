@@ -115,6 +115,11 @@ test('App document calls share a verified session and roll back with their opera
       const access = { actor: reader.actor }
       await expect(host.app.api.execute(checkCatalog, {}, access)).resolves.toBe(true)
       await expect(host.app.api.execute('catalog.checkAccess', {}, access)).resolves.toBe(true)
+      const collision = defineOperation({
+        name: checkCatalog.name, input: z.object({}), access: { permission: 'documents:read' },
+        run: () => 'different contract',
+      })
+      await expect(host.app.api.execute(collision, {}, access)).rejects.toMatchObject({ code: 'OPERATION_NOT_FOUND' })
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.list({ models: ['asset'] }, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.media.reconcile({}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
