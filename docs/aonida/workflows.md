@@ -59,16 +59,22 @@ Every turn can execute `run` again. Use ordinary conditions and loops over immut
 
 For a reusable provider action use `defineStep({ name, mode, input, output, async run({ input, key, signal }) { … } })`. Pass the supplied key to a provider with a durable deduplication contract before choosing `mode: 'idempotent'`. Pass the signal to the transport. Use `mode: 'external'` when the provider cannot guarantee safe repeats. A deadline or interruption can leave an external effect committed despite an absent response.
 
-A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. An interrupted invocation counts toward the three business attempts. Cancelling during an idempotent retry delay requires reconciliation because the provider may already have accepted the request. External ambiguity enters `reconcile`. Verify provider records before resolving a `pending` occurrence. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
+A safe transient failure can throw `new WorkflowRetry()`. Local rollback and explicit idempotency permit up to three business attempts with delayed backoff. Job delivery and lease recovery have separate budgets. An interrupted invocation counts toward the three business attempts. Cancelling during an idempotent retry delay requires reconciliation because the provider may already have accepted the request. External ambiguity enters `reconcile`. Verify provider records against the specific entry in `pendingInvocations`. The `pending` list contains labels for inspection only. Only a current Super Admin can record the evidence reference, and the original execution grant must still be valid.
 
 ```ts
-await app.workflows.reconcile(id, {
-  actor, key: occurrence, evidence: receiptReference,
-  outcome: 'committed', output: verifiedResult,
-})
+const state = await app.workflows.get(id, { actor })
+if (state?.status === 'reconcile') {
+  const occurrence = state.pendingInvocations.find(item => item.key === verifiedKey)
+  if (occurrence && occurrence.invocation === verifiedInvocation) {
+    await app.workflows.reconcile(id, {
+      actor, ...occurrence, evidence: receiptReference,
+      outcome: 'committed', output: verifiedResult,
+    })
+  }
+}
 ```
 
-Use `outcome: 'noEffect'` only with positive evidence that another invocation is safe. Resolution is audited. Never use a secret or full provider response as evidence. There is no exactly-once guarantee for arbitrary external effects.
+Use `outcome: 'noEffect'` only with positive evidence that another invocation is safe. Both decisions require the inspected key and invocation number. After a lost response, repeat the same decision with the same actor, evidence and output. It returns the current snapshot without scheduling more work. A conflicting decision or a newer invocation of that key requires fresh inspection. Resolution is audited. Never use a secret or full provider response as evidence. There is no exactly-once guarantee for arbitrary external effects.
 
 Attach a compensating Operation to a transactional call with `step.run('reserve', reserve, input, { compensate: release, prepare: reservation => ({ id: reservation.id, version: reservation.version }) })`. Keep `prepare` deterministic. Validate the resource ID and use `expectedVersion` in the release Operation. Successful actions unwind in reverse dependency order after branches settle. A failed undo stops cleanup. Resolve concurrent changes before an authorized retry. Successful releases retain their receipts. Irreversible effects can require manual intervention. An idempotency key protects against duplication and does not provide an undo action.
 

@@ -24,6 +24,10 @@ user start / durable subscriber / scheduled Job
 
 [Runtime](../../packages/modules/workflows/runtime.ts) registers subscriptions and Jobs per App. A matching arrival replaces the delayed Job in the inbox transaction. A timeout and delivery compete for the same signal row. A closed token cannot accept duplicates. Terminal or missing delivery with outstanding work surfaces during Jobs maintenance. Expired authority and incompatible builds require intervention. Restoring a compatible definition does not restore expired authority.
 
+### Invocation evidence
+
+The command key is stable across retries. The one-based position in the append-only run attempt list identifies a specific invocation. Inspection exposes both values. Under the run lock, both resolution paths compare the latest invocation for that key and record a digest of the actor, outcome, evidence and submitted output. Duplicate requests return the current snapshot without another write. Conflicts and superseded invocations fail closed. Existing evidence remains intact. Legacy resolutions have no request digest and cannot be replayed as verified duplicates. Upgrade all control processes together so older writers cannot accept key-only decisions.
+
 ## Reproduction
 
 Use the repository's isolated PostgreSQL harness with `AONIDA_TEST_POSTGRES_ADMIN_URL` set to a disposable local cluster. Run the workspace build before tests that import the distribution. Do not rebuild dist during those tests.

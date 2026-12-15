@@ -6,27 +6,33 @@ import type { Logger } from 'aonida/logging'
 import { defineJob } from '../jobs/jobs.js'
 import { authorizeAccess } from '../auth/authorization.js'
 import { digest, encode, type Run } from './journal.js'
-import type { AnyWorkflow, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
+import type { AnyWorkflow, Resolution, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
 import { authority, catalog, manifest, queue, transaction, type Services } from './execution.js'
 import { bounded, resume, stop, stopInterrupted } from './runner.js'
 import { plan } from './plan.js'
 
 function deny(): never { throw new OperationError('RECORD_ACCESS_DENIED','Workflow access denied.') }
 function invalid(): never { throw new OperationError('INVALID_OPERATION','Invalid workflow request or state transition.') }
+// The append-only attempt position identifies one invocation, including pre-upgrade journals.
+function invocation(run: Run, key: string) {
+  return run.attempts.map(attempt => attempt.key).lastIndexOf(key) + 1
+}
 function snapshot(run: Run): WorkflowSnapshot<any> {
   const base = { id: run.id as RunId<any>, name: run.name, version: run.version,
     attempts: run.attempts.length, completed: run.commands.filter(command => command.done).length }
   const status = run.status
   if (status === 'failed' || status === 'compensationFailed') return { ...base, status, ...run.error! }
-  if (status === 'reconcile') return { ...base, status, code: 'OUTCOME_UNKNOWN', outcome: 'unknown', retryable: false,
-    pending: run.commands.filter(c => c.entered && !c.done).map(c => c.key) }
+  if (status === 'reconcile') {
+    const pending = run.commands.filter(c => c.entered && !c.done).map(c => c.key)
+    return { ...base, status, code: 'OUTCOME_UNKNOWN', outcome: 'unknown', retryable: false,
+      pending, pendingInvocations: pending.map(key => ({ key, invocation: invocation(run,key) })) }
+  }
   if (status === 'succeeded') return { ...base, status, output: run.output }
   return { ...base, status }
 }
 
 type Check = (value: unknown) => Promise<TrustedActor | undefined>
 type Track = <T>(work: () => Promise<T>) => Promise<T>
-type Resolution = Parameters<Workflows['reconcile']>[1]
 
 export function createWorkflows(services: Services, logger: Logger) {
   const definitions = services.modules.ordered.flatMap(module => module.workflows ?? [])
@@ -69,20 +75,33 @@ export function createWorkflows(services: Services, logger: Logger) {
     const inspect = async (id: string, raw: unknown, action: 'get'|'retry'|'cancel'|'reconcile', resolution?: Resolution) => {
       const actor = await caller(raw)
       if (!z.uuid().safeParse(id).success) invalid()
-      let resolved: { result: unknown; generation: number } | undefined
-      if (action === 'reconcile' && resolution?.outcome === 'committed') {
-        if (!actor.superAdmin) deny()
-        const initial = await transaction(services,async db => {
-          const run = await db.workflows.read(id)
-          if (run?.status !== 'reconcile') invalid()
-          return { run, ...await authority(services,db,run) }
-        })
-        const signal = AbortSignal.timeout(5000)
-        const { tasks } = await bounded(signal,() => plan(initial.run,initial.definition,
-          catalog(services,initial.definition,initial.actor),signal))
-        const remote = tasks.find(t => t.command.key === resolution.key)?.remote
-        if (!remote) invalid()
-        resolved = { result: JSON.parse(encode(remote.output.parse(resolution.output))), generation: initial.run.attempts.length }
+      let resolved: { result: unknown } | undefined
+      let request: string | undefined
+      if (action === 'reconcile') {
+        if (!actor.superAdmin || !resolution || typeof resolution.key !== 'string' ||
+          !Number.isSafeInteger(resolution.invocation) || resolution.invocation < 1 ||
+          typeof resolution.evidence !== 'string' || !resolution.evidence.trim() || resolution.evidence.length > 256 ||
+          !['committed','noEffect'].includes(resolution.outcome)) deny()
+        request = digest([actor.id,resolution.outcome,resolution.evidence,
+          resolution.outcome === 'committed' ? resolution.output : null])
+        if (resolution.outcome === 'committed') {
+          const decision = resolution
+          const initial = await transaction(services,async db => {
+            const run = await db.workflows.read(id)
+            if (!run || invocation(run,decision.key) !== decision.invocation) invalid()
+            if (run.resolutions?.some(r => r.invocation === decision.invocation)) return
+            if (run.status !== 'reconcile') invalid()
+            return { run, ...await authority(services,db,run) }
+          })
+          if (initial) {
+            const signal = AbortSignal.timeout(5000)
+            const { tasks } = await bounded(signal,() => plan(initial.run,initial.definition,
+              catalog(services,initial.definition,initial.actor),signal))
+            const remote = tasks.find(t => t.command.key === decision.key)?.remote
+            if (!remote) invalid()
+            resolved = { result: JSON.parse(encode(remote.output.parse(decision.output))) }
+          }
+        }
         if (!(await caller(raw)).superAdmin) deny()
       }
       return transaction(services,async db => {
@@ -107,18 +126,22 @@ export function createWorkflows(services: Services, logger: Logger) {
             if (run.status === 'failed') delete run.cause
             run.status = run.status === 'compensationFailed' ? 'compensating' : 'queued'
           } else {
-            if (!actor.superAdmin || run.status !== 'reconcile' || !resolution ||
-              typeof resolution.evidence !== 'string' || !resolution.evidence.trim() || resolution.evidence.length > 256 ||
-              !['committed','noEffect'].includes(resolution.outcome)) deny()
+            if (!resolution || !request || invocation(run,resolution.key) !== resolution.invocation) invalid()
+            const prior = run.resolutions?.find(r => r.invocation === resolution.invocation)
+            if (prior) {
+              if (prior.request !== request || prior.key !== resolution.key) invalid()
+              return snapshot(run)
+            }
+            if (run.status !== 'reconcile') invalid()
             const command = run.commands.find(c => c.key === resolution.key && c.entered && !c.done)
             if (!command) invalid()
             if (resolution.outcome === 'committed') {
-              if (!resolved || resolved.generation !== run.attempts.length) invalid()
+              if (!resolved) invalid()
               command.result = resolved.result
               command.done = true
             }
             command.entered = false
-            ;(run.resolutions ??= []).push({ key: command.key, by: actor.id, at: Date.now(), evidence: resolution.evidence, outcome: resolution.outcome })
+            ;(run.resolutions ??= []).push({ key: command.key, invocation: resolution.invocation, request, by: actor.id, at: Date.now(), evidence: resolution.evidence, outcome: resolution.outcome })
             if (run.commands.some(c => c.entered && !c.done) || run.cancelled) {
               await stop(db,run,'CANCELLED')
               return snapshot(run)
@@ -147,7 +170,7 @@ export function createWorkflows(services: Services, logger: Logger) {
       get: (id,options) => track(() => inspect(id,options.actor,'get')),
       cancel: (id,options) => track(async () => (await inspect(id,options.actor,'cancel'))!),
       retry: (id,options) => track(async () => (await inspect(id,options.actor,'retry'))!),
-      reconcile: (id,options) => track(async () => (await inspect(id,options.actor,'reconcile',options))!),
+      reconcile: (id,{ actor,...decision }) => track(async () => (await inspect(id,actor,'reconcile',structuredClone(decision)))!),
       wait: (id,{ actor,signal,timeoutMs }) => track(async () => {
         if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 30000) invalid()
         const end = Date.now() + timeoutMs

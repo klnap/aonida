@@ -105,7 +105,7 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     const state = await app.workflows.get(id,{ actor })
     if (state?.status !== 'reconcile') throw Error(JSON.stringify(state))
     await expect(app.workflows.retry(id,{ actor })).rejects.toThrow()
-    await app.workflows.reconcile(id,{ actor,key: state.pending[0]!,outcome: 'committed',output: 1,evidence: 'receipt-1' })
+    await app.workflows.reconcile(id,{ actor,...state.pendingInvocations[0]!,outcome: 'committed',output: 1,evidence: 'receipt-1' })
     await processReady(app)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded', output: 1 })
     const second = await app.workflows.start(safe,'b',{ actor })
@@ -324,7 +324,7 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
     await processReady(app)
     const result = await app.workflows.get(id,{ actor })
     if (result?.status !== 'reconcile') throw Error(JSON.stringify(result))
-    await expect(app.workflows.reconcile(id,{ actor,key: result.pending[0]!,outcome: 'committed',output: 1,evidence: 'receipt' })).rejects.toThrow()
+    await expect(app.workflows.reconcile(id,{ actor,...result.pendingInvocations[0]!,outcome: 'committed',output: 1,evidence: 'receipt' })).rejects.toThrow()
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'reconcile' })
     expect((await host.services.diagnostics()).checks).toContainEqual(expect.objectContaining({ capability: 'workflows',status: 'degraded' }))
     expect(calls).toBe(1)
@@ -372,7 +372,7 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'queued',attempts: 1 })
     const state = await app.workflows.cancel(id,{ actor })
     expect(state).toMatchObject({ status: 'reconcile',pending: ['["charge"]'] })
-    expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',outcome: 'committed',
+    expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',invocation: 1,outcome: 'committed',
       output: 'charged',evidence: 'receipt-1' })).toMatchObject({ status: 'compensationFailed',code: 'IRREVERSIBLE' })
     expect(accepted.size).toBe(1)
   })
@@ -402,5 +402,41 @@ test('interrupted deliveries cannot invoke a transactional occurrence a fourth t
       status: 'failed',code: 'ACTION_FAILED',attempts: 3,completed: 0,retryable: false,
     })
     expect(await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`).toEqual([{ delivery: null }])
+  })
+},60000)
+
+test('reconciliation binds both decisions to the inspected provider invocation', async () => {
+  let calls = 0
+  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string(),output: z.string(),
+    async run() { calls++; throw Error('response lost') } })
+  const flow = defineWorkflow({ name: 'supplier.order',version: 1,access,input: z.string(),
+    async run({ step,input }) { return step.run('send',send,input) } })
+  await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql }) => {
+    const id = await app.workflows.start(flow,'order',{ actor })
+    await processReady(app)
+    const first = { actor,key: '["send"]',invocation: 1,outcome: 'noEffect' as const,evidence: 'audit-1' }
+    const resolve = app.workflows.reconcile
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ pendingInvocations: [{ key: first.key,invocation: 1 }] })
+    await Promise.all([resolve(id,first),resolve(id,first)])
+    expect(await resolve(id,first)).toMatchObject({ status: 'queued' })
+    await expect(resolve(id,{ ...first,evidence: 'other' })).rejects.toThrow()
+    await processReady(app)
+    await expect(resolve(id,first)).rejects.toThrow()
+    await expect(resolve(id,{ ...first,outcome: 'committed',output: 'old' })).rejects.toThrow()
+    const second = await app.workflows.get(id,{ actor })
+    if (second?.status !== 'reconcile') throw Error('Expected another uncertainty')
+    expect(second.pendingInvocations).toEqual([{ key: first.key,invocation: 2 }])
+    const receipt = { actor,...second.pendingInvocations[0]!,outcome: 'committed' as const,output: 'ok',evidence: 'audit-2' }
+    await Promise.all([resolve(id,receipt),resolve(id,receipt)])
+    await processReady(app)
+    expect(await resolve(id,receipt)).toMatchObject({ status: 'succeeded',output: 'ok' })
+    await expect(resolve(id,{ ...receipt,output: 'changed' })).rejects.toThrow()
+    await expect(resolve(id,{ ...first,invocation: 2 })).rejects.toThrow()
+    const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
+    expect(row!.body.resolutions).toMatchObject([
+      { invocation: 1,evidence: 'audit-1',outcome: 'noEffect' },
+      { invocation: 2,evidence: 'audit-2',outcome: 'committed' },
+    ])
+    expect(calls).toBe(2)
   })
 },60000)

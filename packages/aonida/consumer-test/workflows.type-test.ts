@@ -71,6 +71,10 @@ if (state.status === 'succeeded') state.output.revision.toFixed()
 if (state.status === 'reconcile') {
   const cannotRetry: false = state.retryable
   void cannotRetry
+  const invocation = state.pendingInvocations[0]!
+  await app.workflows.reconcile(run,{ actor,...invocation,evidence: 'audit',outcome: 'noEffect' })
+  // @ts-expect-error a stable command key cannot identify an invocation
+  await app.workflows.reconcile(run,{ actor,key: invocation.key,evidence: 'audit',outcome: 'noEffect' })
 }
 // @ts-expect-error no output before a successful terminal outcome
 state.output.id

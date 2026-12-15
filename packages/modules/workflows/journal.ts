@@ -56,7 +56,7 @@ export interface Run {
   error?: { code: string; retryable: boolean; outcome: 'committed' | 'rolledBack' | 'notStarted' }
   cancelled?: boolean
   cause?: string
-  resolutions?: { key: string; by: string; at: number; evidence: string; outcome: string }[]
+  resolutions?: { key: string; invocation?: number; request?: string; by: string; at: number; evidence: string; outcome: string }[]
 }
 export function pendingUndo(run: Run) {
   return run.commands.slice().reverse().find(item => item.undo && !item.undo.released)

@@ -46,8 +46,10 @@ export type WorkflowSnapshot<O> = { id: RunId<O>; name: string; version: number;
   | { status: 'queued' | 'running' | 'waiting' | 'compensating' | 'cancelled' | 'compensated' }
   | { status: 'succeeded'; output: O }
   | { status: 'failed' | 'compensationFailed'; code: string; outcome: 'notStarted' | 'rolledBack' | 'committed'; retryable: boolean }
-  | { status: 'reconcile'; pending: readonly string[]; code: string; outcome: 'unknown'; retryable: false }
+  | { status: 'reconcile'; pending: readonly string[]; pendingInvocations: readonly { key: string; invocation: number }[]; code: string; outcome: 'unknown'; retryable: false }
 )
+export type Resolution = { key: string; invocation: number; evidence: string } &
+    ({ outcome: 'committed'; output: unknown } | { outcome: 'noEffect' })
 type Request = { actor: TrustedActor }
 export interface Workflows<W extends AnyWorkflow = AnyWorkflow> {
   start<N extends W['name']>(name: N, input: Input<string extends W['name'] ? W : Extract<W,{ name: NoInfer<N> }>>,
@@ -57,8 +59,7 @@ export interface Workflows<W extends AnyWorkflow = AnyWorkflow> {
   wait<O>(id: RunId<O>, options: Request & { timeoutMs: number; signal?: AbortSignal }): Promise<WorkflowSnapshot<O>>
   cancel<O>(id: RunId<O>, options: Request): Promise<WorkflowSnapshot<O>>
   retry<O>(id: RunId<O>, options: Request): Promise<WorkflowSnapshot<O>>
-  reconcile<O>(id: RunId<O>, options: Request & { key: string; evidence: string } &
-    ({ outcome: 'committed'; output: unknown } | { outcome: 'noEffect' })): Promise<WorkflowSnapshot<O>>
+  reconcile<O>(id: RunId<O>, options: Request & Resolution): Promise<WorkflowSnapshot<O>>
 }
 
 const identifier = /^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)+$/
