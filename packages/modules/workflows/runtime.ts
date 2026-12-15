@@ -5,7 +5,7 @@ import { OperationError } from 'aonida/errors'
 import type { Logger } from 'aonida/logging'
 import { defineJob } from '../jobs/jobs.js'
 import { authorizeAccess } from '../auth/authorization.js'
-import { digest, encode, type Run } from './journal.js'
+import { committedEffect, digest, encode, type Run } from './journal.js'
 import type { AnyWorkflow, Resolution, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
 import { authority, catalog, manifest, queue, transaction, type Services } from './execution.js'
 import { bounded, resume, stop, stopInterrupted } from './runner.js'
@@ -19,9 +19,14 @@ function invocation(run: Run, key: string) {
 }
 function snapshot(run: Run): WorkflowSnapshot<any> {
   const base = { id: run.id as RunId<any>, name: run.name, version: run.version,
-    attempts: run.attempts.length, completed: run.commands.filter(command => command.done).length }
+    attempts: run.attempts.length, completed: run.commands.filter(command => command.done).length,
+    committedEffects: run.commands.filter(committedEffect).length,
+    compensatedEffects: run.commands.filter(command => command.undo?.released).length }
   const status = run.status
-  if (status === 'failed' || status === 'compensationFailed') return { ...base, status, ...run.error! }
+  if (status === 'failed' || status === 'compensationFailed') {
+    if (!run.error || run.error.outcome === 'unknown') invalid()
+    return { ...base, status, ...run.error, outcome: run.error.outcome }
+  }
   if (status === 'reconcile') {
     const pending = run.commands.filter(c => c.entered && !c.done).map(c => c.key)
     return { ...base, status, code: 'OUTCOME_UNKNOWN', outcome: 'unknown', retryable: false,
@@ -241,8 +246,10 @@ export function createWorkflows(services: Services, logger: Logger) {
         if (run.commands.some(c => c.entered && !c.done)) await stop(db,run,'UNKNOWN')
         else if (run.error && run.error.code !== 'RETRY') await stop(db,run,run.error.code,run.status === 'compensating')
         else {
-          for (const attempt of run.attempts) if (attempt.outcome === 'entered') attempt.outcome = 'interrupted'
-          run.error = { code: 'DELIVERY_EXHAUSTED', outcome: run.commands.some(c => c.done) ? 'committed' : 'notStarted', retryable: true }
+          // Outstanding provider calls were handled above. A fenced local writer cannot commit.
+          const interrupted = run.attempts.filter(a => a.outcome === 'entered')
+          for (const attempt of interrupted) attempt.outcome = 'interrupted'
+          run.error = { code: 'DELIVERY_EXHAUSTED', outcome: interrupted.length ? 'rolledBack' : 'notStarted', retryable: true }
           run.status = run.status === 'compensating' ? 'compensationFailed' : 'failed'
           run.job = null
           await db.workflows.save(run)

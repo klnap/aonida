@@ -2,7 +2,7 @@ import type { JobHandlerContext } from '../jobs/jobs.js'
 import { JobError } from '../jobs/jobs.js'
 import { isOperationError } from 'aonida/errors'
 import { WorkflowRetry } from './contracts.js'
-import { Blocked, digest, encode, exhaustedInterruptions, Incompatible, mayRetry, pendingUndo, type Run } from './journal.js'
+import { Blocked, committedEffect, digest, encode, exhaustedInterruptions, Incompatible, mayRetry, pendingUndo, type Run } from './journal.js'
 import { authority, catalog, local, locked, queue, Stale, transaction, type Services, type Transaction } from './execution.js'
 import { plan, type Task } from './plan.js'
 
@@ -12,7 +12,10 @@ function transient(error: unknown): boolean {
   return false
 }
 function failed(run: Run, code: string, retryable: boolean, undo: boolean) {
-  run.error = { code, retryable, outcome: run.commands.some(c => c.done) ? 'committed' : run.attempts.length ? 'rolledBack' : 'notStarted' }
+  // Settlement already classified the failed occurrence. Earlier receipts are independent.
+  const outcome = code === 'IRREVERSIBLE' ? 'committed'
+    : run.error?.code === code && run.error.outcome === 'rolledBack' ? 'rolledBack' : 'notStarted'
+  run.error = { code, retryable, outcome }
   run.status = undo ? 'compensationFailed' : 'failed'
   run.job = null
 }
@@ -32,7 +35,7 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
     delete run.error
     run.status = 'compensating'
     await queue(db,run)
-  } else if (run.cancelled && run.commands.some(c => c.done && ['local','external','idempotent'].includes(c.mode)))
+  } else if (run.cancelled && run.commands.some(committedEffect))
     failed(run,'IRREVERSIBLE',false,true)
   else if (run.cancelled) run.status = 'cancelled'
   else failed(run,code,false,false)
@@ -44,8 +47,10 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
 // A new Job lease cannot reset the business budget or resolve an uncertain provider call.
 export async function stopInterrupted(db: Transaction, run: Run) {
   const exhausted = exhaustedInterruptions(run)
-  if (exhausted.some(a => run.commands.some(c => c.key === a.key && c.mode === 'local')))
-    run.cause = 'ACTION_FAILED'
+  if (exhausted.some(a => a.key.startsWith('undo:') || run.commands.some(c => c.key === a.key && c.mode === 'local'))) {
+    run.error = { code: 'ACTION_FAILED',retryable: false,outcome: 'rolledBack' }
+    if (run.status !== 'compensating') run.cause = 'ACTION_FAILED'
+  }
   if (!exhausted.length && !run.commands.some(c => c.mode === 'external' && c.entered && !c.done)) return false
   await stop(db,run,'ACTION_FAILED',run.status === 'compensating')
   return true
@@ -170,8 +175,9 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
         attempt.outcome = task.remote ? 'unknown' : 'rolledBack'
         const code = denied ? 'ACCESS_DENIED' : retry ? 'RETRY' : 'ACTION_FAILED'
         if (!task.remote && !retry) state.cause = code
-        if (!state.error || state.error.code === 'RETRY' || denied)
-          state.error = { code, retryable: retry, outcome: mode === 'local' ? 'rolledBack' : 'notStarted' }
+        if (!state.error || state.error.code === 'RETRY' || denied ||
+          !task.remote && !retry && state.error.outcome === 'unknown')
+          state.error = { code, retryable: retry, outcome: attempt.outcome }
       } else attempt.outcome = 'completed'
 
       if (state.attempts.some(a => a.outcome === 'entered')) return db.workflows.save(state)
@@ -179,7 +185,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
       const retry = state.error?.code === 'RETRY'
       delete state.error
       if (undo && !pendingUndo(state)) {
-        if (state.commands.some(c => c.done && ['local','external','idempotent'].includes(c.mode) && !c.undo)) {
+        if (state.commands.some(c => committedEffect(c) && !c.undo)) {
           failed(state,'IRREVERSIBLE',false,true)
         } else {
           state.status = 'compensated'

@@ -24,6 +24,10 @@ user start / durable subscriber / scheduled Job
 
 [Runtime](../../packages/modules/workflows/runtime.ts) registers subscriptions and Jobs per App. A matching arrival replaces the delayed Job in the inbox transaction. A timeout and delivery compete for the same signal row. A closed token cannot accept duplicates. Terminal or missing delivery with outstanding work surfaces during Jobs maintenance. Expired authority and incompatible builds require intervention. Restoring a compatible definition does not restore expired authority.
 
+### Failure evidence
+
+Settlement checks for a committed receipt under lock before recording a local rollback or provider uncertainty. Failure preserves the selected attempt's outcome independently of earlier commands. An exhausted delivery without entry has no new business outcome. A superseded transactional writer cannot commit. Only confirmed forward action receipts count toward committed effects and only released undo records count toward compensation. A wait, timer or frame never establishes a business commit. This changes new settlements. Historical terminal errors are retained as recorded, so verify pre-upgrade summaries against the journal before recovery.
+
 ### Local revocation ordering
 
 Stage 07 requires a consistent revocation boundary at local commit. The final forward or undo check runs on the Operation transaction after the run and delivery locks. It takes PostgreSQL shared row locks on the identity, account and any administrator grant, then the direct assignments, contributing team memberships and team assignments, and their role definitions. The assignment queries lock their own source rows before combining results. The permission intersection and original grant ceiling still apply. Read-only inspection and planning do not acquire these locks.

@@ -118,7 +118,7 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     const paid = await app.workflows.start(safe,'c',{ actor })
     await app.processJobs()
     expect(await app.workflows.cancel(paid,{ actor })).toMatchObject({
-      status: 'compensationFailed',code: 'IRREVERSIBLE',retryable: false,
+      status: 'compensationFailed',code: 'IRREVERSIBLE',outcome: 'committed',committedEffects: 1,retryable: false,
     })
   })
 },60000)
@@ -161,12 +161,13 @@ test('nested provisioning joins parallel effects and resumes reverse compensatio
     expect(await app.workflows.get(success,{ actor })).toMatchObject({ status: 'succeeded',output: ['tenant','storage','seat'] })
     const id = await app.workflows.start(order,true,{ actor })
     await processReady(app)
-    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensationFailed',retryable: true })
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensationFailed',retryable: true,
+      outcome: 'rolledBack',committedEffects: 4,compensatedEffects: 2 })
     expect(calls.slice(-2)).toEqual(['release:seat','release:storage'])
     conflict = false
     await app.workflows.retry(id,{ actor })
     await processReady(app)
-    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensated',attempts: 9 })
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensated',attempts: 9,committedEffects: 4,compensatedEffects: 4 })
     expect(calls.filter(s => s.startsWith('release'))).toEqual(['release:seat','release:storage','release:tenant','release:stock'])
   })
 },60000)
@@ -371,7 +372,7 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
     await app.processJobs()
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'queued',attempts: 1 })
     const state = await app.workflows.cancel(id,{ actor })
-    expect(state).toMatchObject({ status: 'reconcile',pending: ['["charge"]'] })
+    expect(state).toMatchObject({ status: 'reconcile',outcome: 'unknown',committedEffects: 0,pending: ['["charge"]'] })
     expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',invocation: 1,outcome: 'committed',
       output: 'charged',evidence: 'receipt-1' })).toMatchObject({ status: 'compensationFailed',code: 'IRREVERSIBLE' })
     expect(accepted.size).toBe(1)
@@ -399,7 +400,7 @@ test('interrupted deliveries cannot invoke a transactional occurrence a fourth t
     }
     expect(calls).toBe(3)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({
-      status: 'failed',code: 'ACTION_FAILED',attempts: 3,completed: 0,retryable: false,
+      status: 'failed',code: 'ACTION_FAILED',outcome: 'rolledBack',attempts: 3,completed: 0,retryable: false,
     })
     expect(await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`).toEqual([{ delivery: null }])
   })
@@ -415,6 +416,8 @@ test('reconciliation binds both decisions to the inspected provider invocation',
     const id = await app.workflows.start(flow,'order',{ actor })
     await processReady(app)
     const first = { actor,key: '["send"]',invocation: 1,outcome: 'noEffect' as const,evidence: 'audit-1' }
+    const [uncertain] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
+    expect(uncertain!.body.error.outcome).toBe('unknown')
     const resolve = app.workflows.reconcile
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ pendingInvocations: [{ key: first.key,invocation: 1 }] })
     await Promise.all([resolve(id,first),resolve(id,first)])
@@ -572,7 +575,45 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
     await commitFirst(() => iam.setUserStatus({ actorId,userId,expectedVersion: profile!.version,status: 'inactive' }))
     expect(await inspect(disabled)).toMatchObject({ completed: 1 })
     await processReady(app)
-    expect(await inspect(disabled)).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
+    expect(await inspect(disabled)).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED',outcome: 'notStarted',committedEffects: 1 })
     expect(await effects()).toHaveLength(6)
+  })
+},60000)
+
+test('completed waits and prior receipts stay separate from the failed action outcome', async () => {
+  const ready = defineEvent({ name: 'audit.ready',durable: true,schema: z.object({ token: z.string() }) })
+  const write = defineOperation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+    run({ input }) { if (input === 'fail') throw Error('rollback'); return input } })
+  const flow = defineWorkflow({ name: 'audit.check',version: 1,input: z.string(),access,
+    signals: [{ event: ready,field: 'token' }],
+    async run({ input,step }) {
+      if (input === 'timer') await step.sleep('timer',1)
+      else if (input === 'event') await step.waitForEvent('event',ready,{ field: 'token',equals: input,timeoutMs: 60000 })
+      else await step.run('write',write,input)
+      return step.run('fail',write,'fail')
+    } })
+  await fixture({ name: 'audit',events: [ready],operations: [write],workflows: [flow] },async ({ app,actor,sql }) => {
+    await app.events.emit(ready,{ token: 'event' })
+    await app.processOutbox()
+    for (const input of ['timer','event','receipt']) {
+      const id = await app.workflows.start(flow,input,{ actor })
+      await app.processJobs()
+      await processReady(app)
+      const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
+      expect(row!.body.commands[0].done).toBe(true)
+      if (input === 'event') expect(row!.body.commands[0].result.kind).toBe('event')
+      expect(row!.body.attempts.at(-1)).toMatchObject({ key: '["fail"]',outcome: 'rolledBack' })
+      expect(row!.body.error.outcome).toBe('rolledBack')
+      expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'failed',completed: 1,
+        outcome: 'rolledBack',committedEffects: input === 'receipt' ? 1 : 0,compensatedEffects: 0 })
+    }
+    const stranded = await app.workflows.start(flow,'receipt',{ actor })
+    await app.processJobs()
+    const [row] = await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${stranded}`
+    await app.jobs.cancel(row!.delivery)
+    await processReady(app)
+    expect(await app.workflows.get(stranded,{ actor })).toMatchObject({
+      status: 'failed',code: 'DELIVERY_EXHAUSTED',outcome: 'notStarted',committedEffects: 1,
+    })
   })
 },60000)

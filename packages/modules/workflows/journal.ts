@@ -53,10 +53,13 @@ export interface Run {
   commands: Command[]
   attempts: Attempt[]
   output?: unknown
-  error?: { code: string; retryable: boolean; outcome: 'committed' | 'rolledBack' | 'notStarted' }
+  error?: { code: string; retryable: boolean; outcome: 'committed' | 'rolledBack' | 'notStarted' | 'unknown' }
   cancelled?: boolean
   cause?: string
   resolutions?: { key: string; invocation?: number; request?: string; by: string; at: number; evidence: string; outcome: string }[]
+}
+export function committedEffect(command: Command) {
+  return command.done && (command.mode === 'local' || command.mode === 'external' || command.mode === 'idempotent')
 }
 export function pendingUndo(run: Run) {
   return run.commands.slice().reverse().find(item => item.undo && !item.undo.released)

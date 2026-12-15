@@ -238,7 +238,7 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
         return tx.workflows.needsAttention()
       }))
       workflowChecks.push(check('workflows', blocked ? 'degraded' : 'healthy', blocked
-        ? 'Workflow runs need attention. Inspect failures and reconcile uncertain effects before retrying.'
+        ? 'Workflow runs need attention. Inspect action outcomes and compensation progress. Reconcile uncertain invocations before retrying.'
         : 'Workflow storage is readable. Worker availability is reported separately.'))
     } catch { workflowChecks.push(check('workflows','unavailable','Workflow storage is unreadable. Check native migrations.')) }
   }

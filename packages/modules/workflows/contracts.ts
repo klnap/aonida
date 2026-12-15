@@ -42,7 +42,7 @@ type Result<W> = W extends Workflow<string,any,infer O> ? O : never
 type Input<W> = W extends Workflow<string,infer I,any> ? I : never
 declare const result: unique symbol
 export type RunId<O> = string & { readonly [result]: O }
-export type WorkflowSnapshot<O> = { id: RunId<O>; name: string; version: number; attempts: number; completed: number } & (
+export type WorkflowSnapshot<O> = { id: RunId<O>; name: string; version: number; attempts: number; completed: number; committedEffects: number; compensatedEffects: number } & (
   | { status: 'queued' | 'running' | 'waiting' | 'compensating' | 'cancelled' | 'compensated' }
   | { status: 'succeeded'; output: O }
   | { status: 'failed' | 'compensationFailed'; code: string; outcome: 'notStarted' | 'rolledBack' | 'committed'; retryable: boolean }
