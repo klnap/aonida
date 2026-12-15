@@ -1,5 +1,26 @@
 # Feature Completion Ledger
 
+## Stage 08 · Parallel failure recovery · 2026-12-16
+
+**PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) awaits independent review. The [consumer guide](aonida/workflows.md) and [settlement contract](architecture/native-workflows.md) describe recovery.
+
+**F04 · VERIFIED** · On `06aff9d` the last local failure overwrote the recovery cause while the selected error still represented denial. With either provider decision, denial first reported a business failure before dispatch and denial last allowed retry. Both local attempts had rolled back. In `b6b3890` the journal selects by failure class and admission order under the run lock. Local denial stays primary and a terminal local sibling prevents forward retry. Provider entries remain pending independently. Cleanup keeps forward attempts and reports the failed release.
+
+The [PostgreSQL regressions](../packages/aonida/postgres-test/native-workflows.test.ts) use a persisted rollback as the barrier. Twelve runs cover both orders and both decisions for denial plus terminal failure, denial plus transient failure and terminal plus transient failure. The original four all report `ACCESS_DENIED`, `rolledBack` and `retryable: false` after restart and reconciliation. Two further runs exercise partial reconciliation, with and without cancellation, then failed cleanup and successful retry after restart. Commit `fa1f77c` checks premature and misdirected decisions and types the journal assertions.
+
+### Focused mutation evidence
+
+StrykerJS 10.1.1 used the Vite+ command runner, one worker and coverage analysis off in disposable source copies. Both campaigns repeated the same ranges after adding assertions.
+
+| Source in packages/modules/workflows | First run | Final run | Evidence |
+| --- | --- | --- | --- |
+| `journal.ts` lines 72–74 and 83–104 | 94/100 killed | 100/100 killed in 116 s | `journal.test.ts` checks retry budget, precedence, ties, attempt selection, provider-first ambiguity, pre-dispatch failure and cleanup eligibility. |
+| `runtime.ts` lines 17–19, 90–91 and 133–141 | 40/52 killed | 49/52 killed in 386 s | PostgreSQL tests for invocation identity, replayed and conflicting decisions, premature decisions and partial reconciliation with two providers. |
+
+**PARTIAL** · 149/152 killed across these ranges. No timeouts or infrastructure errors counted. Two survivors at line 133 weaken presence checks after mandatory validation and digest creation. One at line 136 omits the prior key comparison after the invocation position has identified the same key. These checks are redundant for valid journals through the public API. The guards remain in place. Corrupted history and whole-engine mutation coverage remain unverified.
+
+**VERIFIED** · Frozen build passed 14 tasks. The changed tests passed strict TypeScript checking. Disposable PostgreSQL 18.6 passed 128 tests across 35 files and 14 migration tests. An earlier run passed 127/128 when the cleanup fixture observed a concurrent mutation fixture change in the cluster database list. The full rerun used a dedicated cluster. The installed package matched all 1,310 archive files. Public contracts, installed guide compilation, runtime exports and external Orders acceptance including browser checks passed. Hosted checks are tracked on the PR.
+
 ## Stage 08 · Independent review remediation · 2026-12-16
 
 **PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) remains subject to independent re-review. The previous verification record below predates these fixes. See the [execution and recovery contract](architecture/native-workflows.md) and [consumer guide](aonida/workflows.md).
