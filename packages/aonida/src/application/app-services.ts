@@ -125,6 +125,7 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly workflow?: true
   readonly context: OperationContext
   readonly actor?: TrustedActor
   readonly transaction?: LocalTransactionAPI

@@ -18,6 +18,7 @@ export interface Workflow<N extends string, I, O> {
   readonly input: InputParser<I>
   readonly output?: InputParser<O>
   readonly access: Operation<I,O>['access']
+  readonly signals?: readonly { readonly event: AppEvent<any>; readonly field: string }[]
   readonly system?: { readonly access: MachineAccess; readonly event?: AppEvent<I>; readonly scheduleInput?: I }
   run(args: { input: I; step: Steps }): Promise<O>
 }
@@ -81,7 +82,16 @@ export function defineWorkflow<const N extends string,I,O>(workflow: Workflow<N,
       workflow.system && (!workflow.system.access || !Array.isArray(workflow.system.access.permissions) ||
         workflow.system.event && !workflow.system.event.durable))
     throw new TypeError('Declare a positive workflow version and explicit access.')
-  return Object.freeze({ ...workflow, access: Object.freeze({ ...workflow.access,
+  if (workflow.signals?.some(entry => !entry.event?.durable || !/^[a-zA-Z][a-zA-Z0-9_]{0,80}$/.test(entry.field)))
+    throw new TypeError('Workflow signals require durable events and stable fields.')
+  return Object.freeze({ ...workflow,
+    ...(workflow.signals && { signals: Object.freeze(workflow.signals.map(entry => Object.freeze({ ...entry }))) }),
+    ...(workflow.system && { system: Object.freeze({ ...workflow.system, access: Object.freeze({
+      ...workflow.system.access, permissions: Object.freeze([...workflow.system.access.permissions]),
+      models: workflow.system.access.models === '*' ? '*' : Object.freeze([...workflow.system.access.models]),
+      locales: workflow.system.access.locales === '*' ? '*' : Object.freeze([...workflow.system.access.locales]),
+    }) }) }),
+    access: Object.freeze({ ...workflow.access,
     ...(workflow.access.additionalPermissions && { additionalPermissions: Object.freeze([...workflow.access.additionalPermissions]) }) }) })
 }
 /** Only explicitly classified, safe failures can request a business retry. */

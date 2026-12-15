@@ -130,7 +130,10 @@ export class ModuleRegistry {
           typeof operation.run !== 'function') {
           fail('INVALID_CONFIG', `Module "${module.name}" contributes an invalid application operation.`)
         }
-        checkKeys(operation, operation.name, { name: true, input: true, output: true, access: true, run: true })
+        if (operation.workflow !== undefined && operation.workflow !== 'transactional' ||
+          operation.revision !== undefined && (typeof operation.revision !== 'string' || !operation.revision || operation.revision.length > 120))
+          fail('INVALID_CONFIG', 'Invalid Operation workflow classification or revision.')
+        checkKeys(operation, operation.name, { workflow: true, revision: true, name: true, input: true, output: true, access: true, run: true })
         if (this.#operations.has(operation.name)) fail('DUPLICATE_OPERATION', `Application operation "${operation.name}" is registered more than once.`)
         const access = Object.freeze({ ...operation.access,
           ...(operation.access.additionalPermissions ? { additionalPermissions: Object.freeze([...operation.access.additionalPermissions]) } : {}),

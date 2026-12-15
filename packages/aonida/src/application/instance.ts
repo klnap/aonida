@@ -52,6 +52,9 @@ export function defineEvent<const Name extends string, Parser extends InputParse
 }
 
 export interface Operation<Input, Output> {
+  /** All effects, including hooks and nested Operations, participate in the local transaction. */
+  readonly workflow?: 'transactional'
+  readonly revision?: string
   readonly name: string
   readonly input: InputParser<Input>
   /** Optional runtime contract for the value returned by the handler. Invalid output fails the operation transaction. */
@@ -62,6 +65,8 @@ export interface Operation<Input, Output> {
 
 export function defineOperation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
   readonly name: Name
+  readonly workflow?: 'transactional'
+  readonly revision?: string
   readonly input: Parser
   readonly output?: InputParser<Output>
   readonly access: OperationAccess
@@ -257,6 +262,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
     const operation = services.modules.getOperation(operationOrName)
+    if (active?.workflow && (!operation || operation.workflow !== 'transactional' || services.modules.getOperation(operation.name) !== operation))
+      return Promise.reject(new OperationError('INVALID_OPERATION', 'Workflow Operations must be registered and transactional.'))
     if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
     let input: unknown
     try { input = operation.input.parse(rawInput) }
