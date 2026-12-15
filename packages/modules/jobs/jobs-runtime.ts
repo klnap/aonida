@@ -202,7 +202,9 @@ export function createJobsAPI(definitions: readonly JobDefinition[], database: D
           try { partial.result = JSON.parse(encodeJson(error.options.result, maxResultBytes, 'Job result')) as JsonValue }
           catch { logger({ level: 'warn', component: 'jobs', event: 'result.invalid' }) }
         }
-        if (controller.signal.aborted && (signal.aborted || options?.signal?.aborted)) {
+        // A concurrent shutdown must not reclassify a handler error or deadline as an interruption.
+        if (controller.signal.aborted && error === controller.signal.reason &&
+            ((signal.aborted && error === signal.reason) || (options?.signal?.aborted && error === options.signal.reason))) {
           const retryAt = record.attemptsInBudget < record.maxAttempts && record.attempts < 100 ? new Date(Date.now() + 1000).toISOString() : undefined
           if (!await databaseJobs.fail({ id: record.id, owner, code: 'SHUTDOWN', message: 'Execution stopped during runner shutdown.', ...(retryAt ? { retryAt } : partial) })) return 'leaseLost' as const
           return 'failed' as const

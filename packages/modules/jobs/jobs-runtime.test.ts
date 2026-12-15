@@ -60,3 +60,23 @@ test('calculates schedule dates from a fixed clock and validates before storing'
     expect(createSchedule).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
 })
+
+test('shutdown cannot turn an independent handler failure into permission to retry', async () => {
+  const shutdown = new AbortController()
+  const fail = vi.fn(async (_failure: unknown) => true)
+  const job = defineJob({
+    name: 'test.provider', input: { parse: () => null },
+    async run() {
+      shutdown.abort()
+      throw new Error('Uncertain provider response')
+    },
+  })
+  const database = { jobs: {
+    processSchedules: async () => 0, pruneExecutions: async () => 0, fail,
+    claim: async () => [{ id: 'execution', name: job.name, input: null, attempts: 1, attemptsInBudget: 1, maxAttempts: 3 }],
+  } } as unknown as DatabaseAdapter
+  const jobs = createJobsAPI([job], database, shutdown.signal, logger, async (_record, _actor, run) => run())
+  expect(await jobs.processBatch()).toMatchObject({ failed: 1 })
+  expect(fail).toHaveBeenCalledWith(expect.objectContaining({ code: 'JOB_FAILED' }))
+  expect(fail.mock.calls[0]?.[0]).not.toHaveProperty('retryAt')
+})
