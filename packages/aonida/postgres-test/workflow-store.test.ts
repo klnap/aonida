@@ -36,6 +36,24 @@ test('workflow journal, signal winner and delivery fence share the database tran
         expect(await store.deliver('token',crypto.randomUUID(),{ n: 2 })).toBeUndefined()
         expect(await store.arm('late',id,'wait2',0)).toEqual({ kind: 'timeout' })
       })
+      await db.transaction(tx => tx.workflows!.arm('race',id,'return',Date.now()+60000))
+      const [winner,matched] = await Promise.all([
+        db.transaction(tx => tx.workflows!.arm('race',id,'return',0)),
+        db.transaction(tx => tx.workflows!.deliver('race',crypto.randomUUID(),{ n: 1 })),
+      ])
+      expect(winner?.kind).toBe(matched ? 'event' : 'timeout')
+      expect(await db.transaction(tx => tx.workflows!.deliver('race',crypto.randomUUID(),{ n: 2 }))).toBeUndefined()
+      await db.transaction(async tx => {
+        await tx.workflows!.insert({ ...run,id: crypto.randomUUID(),job: null,status: 'succeeded' },null,'finished')
+        await tx.workflows!.insert({ ...run,id: crypto.randomUUID(),job: null,status: 'reconcile' },null,'uncertain')
+      })
+      await sql`UPDATE aonida_workflows.workflow_run SET updated_at=now() - interval '91 days'`
+      await sql`UPDATE aonida_workflows.workflow_signal SET updated_at=now() - interval '91 days'`
+      await db.transaction(tx => tx.workflows!.prune())
+      expect(await sql`SELECT status FROM aonida_workflows.workflow_run ORDER BY status`).toEqual([
+        { status: 'queued' },{ status: 'reconcile' },
+      ])
+      expect(await sql`SELECT token FROM aonida_workflows.workflow_signal`).toEqual([])
     } finally { await db.close() }
   })
 },30000)
