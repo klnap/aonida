@@ -55,16 +55,19 @@ export function manifest(services: Services) {
   ]))
 }
 
-export async function authority(services: Services, db: Transaction, run: Run) {
+export async function authority(services: Services, db: Transaction, run: Run, lock?: 'share') {
   const definition = services.modules.getWorkflow(run.name)
   if (!definition || run.version !== definition.version || run.manifest !== manifest(services)) throw new Incompatible()
   const grant = run.grant
   if (grant.expires <= Date.now()) throw new Blocked()
   let actor: TrustedActor
   if (grant.principal.startsWith('user:')) {
-    if (!db.accessControl) throw new Blocked()
-    const user = await services.accessManagement.resolveUser(grant.principal.slice(5),db.accessControl)
-    if (!user || user.status !== 'active') throw new Blocked()
+    const reader = db.accessControl
+    if (!reader) throw new Blocked()
+    const user = await services.accessManagement.resolveUser(grant.principal.slice(5),{
+      getUserAuthorization: id => reader.getUserAuthorization(id,lock),
+    })
+    if (grant.expires <= Date.now() || !user || user.status !== 'active') throw new Blocked()
     actor = Object.freeze({ type: 'user', id: grant.principal, name: grant.principal, email: '', superAdmin: false,
       permissions: Object.freeze(user.permissions.filter(p => grant.permissions.includes(p))),
       roles: Object.freeze(user.roles.map(role => role.id).filter(role => grant.roles.includes(role))) })
@@ -100,7 +103,7 @@ export async function local(services: Services, id: string, ctx: JobHandlerConte
       const run = await locked(db,id,ctx)
       const command = run.commands.find(c => c.key === task.command.key)
       if (!command || (undo ? !command.undo || command.undo.released : command.done || run.cancelled)) throw new Stale()
-      const current = await authority(services,db,run)
+      const current = await authority(services,db,run,'share')
       if (digest(current.actor) !== digest(actor)) throw new Blocked()
       ctx.signal.throwIfAborted()
       if (undo) command.undo!.released = true

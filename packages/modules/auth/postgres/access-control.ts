@@ -46,21 +46,25 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
     if (query.userId) conditions.push(sql`EXISTS (SELECT 1 FROM auth.cms_team_members tm WHERE tm.team_id = t.id AND tm.user_id = ${query.userId})`)
     return sql.join(conditions, sql` AND `)
   }
-  const rolesFor = async (tx: Database, userIds: readonly string[]) => {
+  const rolesFor = async (tx: Database, userIds: readonly string[], lock = false) => {
     if (!userIds.length) return new Map<string, AccessUserRoleAssignment[]>()
-    const rows = await tx.execute(sql`WITH assignments AS (
+    const rows = await tx.execute(sql`WITH direct_roles AS (
         SELECT ur.user_id, ur.role_id, true AS direct, NULL::text AS team_id, NULL::text AS team_name
         FROM auth.cms_user_roles ur WHERE ur.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
-        UNION ALL
+        ${lock ? sql`ORDER BY ur.role_id FOR SHARE OF ur` : sql``}
+      ), inherited_roles AS (
         SELECT tm.user_id, tr.role_id, false AS direct, t.id AS team_id, t.name AS team_name
         FROM auth.cms_team_members tm JOIN auth.cms_team_roles tr ON tr.team_id = tm.team_id
         JOIN auth.cms_teams t ON t.id = tm.team_id
         WHERE tm.user_id IN (${sql.join(userIds.map(id => sql`${id}`))})
+        ${lock ? sql`ORDER BY tm.team_id, tr.role_id FOR SHARE OF tm, tr` : sql``}
+      ), assignments AS (
+        SELECT * FROM direct_roles UNION ALL SELECT * FROM inherited_roles
       )
       SELECT a.user_id, a.direct, a.team_id, a.team_name,
         r.id, r.name, r.description, r.permissions, r.version, r.created_at, r.updated_at
       FROM assignments a JOIN auth.cms_roles r ON r.id = a.role_id
-      ORDER BY a.user_id, lower(r.name), r.id, lower(a.team_name), a.team_id`)
+      ORDER BY a.user_id, lower(r.name), r.id, lower(a.team_name), a.team_id ${lock ? sql`FOR SHARE OF r` : sql``}`)
     const grouped = new Map<string, Map<string, { role: AccessRoleRecord; direct: boolean; teams: { id: string; name: string }[] }>>()
     for (const row of rows) {
       const userId = String(row.user_id)
@@ -163,19 +167,22 @@ export function postgresAccessControl(db: Database): AccessControlDatabaseOperat
         JOIN auth."user" u ON u.id = ur.user_id WHERE ur.role_id = ${id} ORDER BY lower(u.name), u.id LIMIT 1000`)
       return rows.map(row => ({ id: String(row.id), name: String(row.name), email: String(row.email) }))
     },
-    async getUserAuthorization(userId) {
+    async getUserAuthorization(userId, lock) {
       return db.transaction(async tx => {
+        // Only the final workflow check locks. Read and protect the same grant paths,
+        // including shared role definitions, until the surrounding transaction commits.
         const [row] = await tx.execute(sql`SELECT u.id, coalesce(c.status, 'inactive') AS status,
-          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id) AS "superAdmin"
-          FROM auth."user" u LEFT JOIN auth.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}`)
+          EXISTS (SELECT 1 FROM auth.cms_administrators a WHERE a.user_id = u.id ${lock ? sql`FOR SHARE` : sql``}) AS "superAdmin"
+          FROM auth."user" u ${lock ? sql`JOIN` : sql`LEFT JOIN`} auth.cms_users c ON c.user_id = u.id WHERE u.id = ${userId}
+          ${lock ? sql`FOR SHARE OF u, c` : sql``}`)
         if (!row) return null
-        const assignments = await rolesFor(tx, [userId])
+        const assignments = await rolesFor(tx, [userId], lock === 'share')
         const teamMemberships = await teamsFor(tx, [userId])
         const effectiveRoleAssignments = assignments.get(userId) ?? []
         return { userId: String(row.id), status: row.status === 'active' ? 'active' : 'inactive', superAdmin: row.superAdmin === true,
           roles: effectiveRoleAssignments.filter(assignment => assignment.direct).map(assignment => assignment.role), effectiveRoleAssignments,
           teamMemberships: teamMemberships.get(userId) ?? [] }
-      }, { isolationLevel: 'repeatable read', readOnly: true })
+      }, lock ? {} : { isolationLevel: 'repeatable read', readOnly: true })
     },
     async getUserProfile(userId) {
       return db.transaction(async tx => {

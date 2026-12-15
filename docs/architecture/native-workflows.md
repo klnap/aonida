@@ -24,6 +24,12 @@ user start / durable subscriber / scheduled Job
 
 [Runtime](../../packages/modules/workflows/runtime.ts) registers subscriptions and Jobs per App. A matching arrival replaces the delayed Job in the inbox transaction. A timeout and delivery compete for the same signal row. A closed token cannot accept duplicates. Terminal or missing delivery with outstanding work surfaces during Jobs maintenance. Expired authority and incompatible builds require intervention. Restoring a compatible definition does not restore expired authority.
 
+### Local revocation ordering
+
+Stage 07 requires a consistent revocation boundary at local commit. The final forward or undo check runs on the Operation transaction after the run and delivery locks. It takes PostgreSQL shared row locks on the identity, account and any administrator grant, then the direct assignments, contributing team memberships and team assignments, and their role definitions. The assignment queries lock their own source rows before combining results. The permission intersection and original grant ceiling still apply. Read-only inspection and planning do not acquire these locks.
+
+An earlier committed removal or permission update is reflected by the locking read at read committed isolation. A later conflicting write waits until the checkpoint transaction ends. Grants added after the read cannot broaden the decision already made. Existing rows suffice without a migration or a global lock. Readers share locks, including on common roles. Changes to a shared role can wait for all affected checkpoints. Keep this final section short. IAM writers never need the workflow run lock. Application code that introduces other lock orders can still deadlock and PostgreSQL can abort a transaction. These guarantees exclude provider calls.
+
 ### Invocation evidence
 
 The command key is stable across retries. The one-based position in the append-only run attempt list identifies a specific invocation. Inspection exposes both values. Under the run lock, both resolution paths compare the latest invocation for that key and record a digest of the actor, outcome, evidence and submitted output. Duplicate requests return the current snapshot without another write. Conflicts and superseded invocations fail closed. Existing evidence remains intact. Legacy resolutions have no request digest and cannot be replayed as verified duplicates. Upgrade all control processes together so older writers cannot accept key-only decisions.

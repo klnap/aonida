@@ -440,3 +440,139 @@ test('reconciliation binds both decisions to the inspected provider invocation',
     expect(calls).toBe(2)
   })
 },60000)
+
+test('checkpoint locks serialize IAM revocation with local effects', async () => {
+  const event = defineEvent({ name: 'audit.saved',durable: true,schema: z.string() })
+  let beforeCheckpoint: (() => Promise<void>) | undefined
+  const write = defineOperation({ name: 'audit.write',workflow: 'transactional',access,input: z.string(),
+    async run({ input,app }) {
+      await app.events.emit(event,input)
+      await beforeCheckpoint?.()
+      return input
+    } })
+  const flow = defineWorkflow({ name: 'audit.record',version: 1,input: z.string(),access,
+    async run({ input,step }) {
+      const result = await step.run('save',write,input,{ compensate: write,prepare: () => 'release' })
+      if (input === 'undo') throw Error('release required')
+      return result
+    } })
+  await fixture({ name: 'audit',events: [event],operations: [write],workflows: [flow],
+    subscriptions: [host => host.events.on(event,async () => {},{ id: 'audit.observe' })] },
+  async ({ host,actor: owner,app,sql }) => {
+    const iam = host.services.accessManagement
+    const actorId = owner.id.slice(5)
+    const role = await iam.createRole({ name: 'Reader',actorId,permissions: [access.permission] })
+    async function invite(email: string) {
+      const password = crypto.randomUUID()
+      const invitation = await iam.createInvitation({ email,actorId,roleIds: [role.id],expiresInDays: 1 })
+      const person = { firstName: 'Read', lastName: 'Only' }
+      const userId = await host.authentication.establishInvitedAccount({ ...person,email,password })
+      await iam.acceptInvitation({ ...person,token: invitation.token,userId })
+      return { userId,actor: await login(host,email,password) }
+    }
+    const { userId,actor } = await invite('reader@example.test')
+    const other = await invite('other@example.test')
+    await sql.unsafe(`CREATE FUNCTION checkpoint_barrier() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.body->'attempts'->-1->>'outcome' = 'completed' THEN PERFORM pg_advisory_xact_lock(931); END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER checkpoint BEFORE UPDATE ON aonida_workflows.workflow_run
+        FOR EACH ROW EXECUTE FUNCTION checkpoint_barrier()`)
+    // Observe the actual lock chain, without assuming an elapsed delay means a writer blocked.
+    async function commitFirst(mutate: () => Promise<unknown>) {
+      await sql`SELECT pg_advisory_lock(931)`
+      const worker = app.processJobs()
+      let revoked = false
+      let revoke: Promise<void> | undefined
+      try {
+        const deadline = AbortSignal.timeout(10000)
+        let blocker
+        do {
+          deadline.throwIfAborted()
+          ;[blocker] = await sql`SELECT pid FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`
+        } while (!blocker)
+        revoke = mutate().then(() => { revoked = true })
+        while (!revoked) {
+          deadline.throwIfAborted()
+          if ((await sql`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}::int = ANY(pg_blocking_pids(pid))`).length) break
+        }
+        expect(revoked).toBe(false)
+        // Another principal can change assignments even while sharing this role.
+        await iam.assignRoles({ actorId,userId: other.userId,roleIds: [] })
+      } finally {
+        await sql`SELECT pg_advisory_unlock(931)`
+        await Promise.all([worker,revoke])
+      }
+      expect(revoked).toBe(true)
+    }
+    const effects = () => sql`SELECT * FROM aonida_outbox.content_outbox_event`
+    const inspect = (id: typeof forward) => app.workflows.get(id,{ actor: owner })
+    const forward = await app.workflows.start(flow,'save',{ actor })
+    await commitFirst(() => iam.assignRoles({ actorId,userId,roleIds: [] }))
+    expect(await inspect(forward)).toMatchObject({ completed: 1 })
+    expect(await effects()).toHaveLength(1)
+    await processReady(app)
+
+    const teamId = (await iam.createTeam({ name: 'Editorial' })).id
+    const membership = (add: boolean) => iam.changeTeamMembers({ actorId,teamId,
+      addUserIds: add ? [userId] : [],removeUserIds: add ? [] : [userId] })
+    await iam.changeTeamRoles({ actorId,teamId,addRoleIds: [role.id],removeRoleIds: [] })
+    await membership(true)
+    const inherited = await app.workflows.start(flow,'save',{ actor })
+    await commitFirst(() => membership(false))
+    expect(await inspect(inherited)).toMatchObject({ completed: 1 })
+    await processReady(app)
+    await membership(true)
+    const cleanup = await app.workflows.start(flow,'undo',{ actor })
+    await app.processJobs()
+    await app.processJobs()
+    expect(await inspect(cleanup)).toMatchObject({ status: 'compensating' })
+    await commitFirst(() => iam.updateRole({ actorId,id: role.id,expectedVersion: role.version,
+      name: role.name,permissions: [] }))
+    expect(await inspect(cleanup)).toMatchObject({ status: 'compensated' })
+    expect(await effects()).toHaveLength(4)
+
+    // Mutate from the controller outside the Operation's transaction context.
+    async function revokeFirst(mutate: () => Promise<void>) {
+      let entered!: () => void, resume!: () => void
+      const started = new Promise<void>(resolve => { entered = resolve })
+      const release = new Promise<void>(resolve => { resume = resolve })
+      beforeCheckpoint = () => { entered(); return release }
+      const worker = app.processJobs()
+      try {
+        await Promise.race([started,worker.then(() => { throw Error('Operation did not start') })])
+        await mutate()
+      } finally {
+        resume()
+        await worker
+        beforeCheckpoint = undefined
+      }
+    }
+    await iam.updateRole({ actorId,id: role.id,expectedVersion: role.version+1,name: role.name,permissions: [access.permission] })
+    const blocked = await app.workflows.start(flow,'save',{ actor })
+    await revokeFirst(() => iam.changeTeamRoles({ actorId,teamId,addRoleIds: [],removeRoleIds: [role.id] }))
+    expect(await inspect(blocked)).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED',completed: 0 })
+    expect(await effects()).toHaveLength(4)
+    await iam.assignRoles({ actorId,userId,roleIds: [role.id] })
+    const partial = await app.workflows.start(flow,'undo',{ actor })
+    await app.processJobs()
+    await app.processJobs()
+    await revokeFirst(() => iam.assignRoles({ actorId,userId,roleIds: [] }))
+    expect(await inspect(partial)).toMatchObject({ status: 'compensationFailed',code: 'ACCESS_DENIED' })
+    expect(await effects()).toHaveLength(5)
+    const [row] = await sql`SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=${partial}`
+    expect(row!.delivery).toBeNull()
+    expect(row!.body.commands[0].undo.released).toBeUndefined()
+    expect(row!.body.attempts.at(-1).outcome).toBe('rolledBack')
+
+    await iam.assignRoles({ actorId,userId,roleIds: [role.id] })
+    const disabled = await app.workflows.start(flow,'save',{ actor })
+    const profile = await iam.getOwnProfile(userId)
+    await commitFirst(() => iam.setUserStatus({ actorId,userId,expectedVersion: profile!.version,status: 'inactive' }))
+    expect(await inspect(disabled)).toMatchObject({ completed: 1 })
+    await processReady(app)
+    expect(await inspect(disabled)).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
+    expect(await effects()).toHaveLength(6)
+  })
+},60000)
