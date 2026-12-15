@@ -41,7 +41,7 @@ const schedule = await app.jobs.createSchedule({
 
 The PostgreSQL adapter stores executions, individual attempts, recurring schedules, and grouped execution metadata using the same ORM-owned connection pool used by application persistence. Existing projects need the generated job-groups migration applied before using batch or chain methods. App startup never applies migrations.
 
-Completed, failed and cancelled execution history is pruned in bounded batches after 30 days when a runner processes work. Input and result payloads are only returned through the trusted server code; the administrative list view omits inputs. Do not put credentials or unnecessary personal data in payloads. Generic exception messages are redacted; `JobError` messages are retained, so only include safe operational text in them.
+Completed, failed and cancelled execution history is pruned in bounded batches after 30 days when a runner processes work. A batch or chain stays intact until all members qualify for removal and fit in the cleanup batch. Its group record and member histories expire together. Input and result payloads are only returned through the trusted server code; the administrative list view omits inputs. Do not put credentials or unnecessary personal data in payloads. Generic exception messages are redacted; `JobError` messages are retained, so only include safe operational text in them.
 
 ## Scheduling policy
 

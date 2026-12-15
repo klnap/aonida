@@ -2,6 +2,9 @@
 ## Stage 06 · Unified execution architecture · 2026-12-15
 
 **VERIFIED** on isolated PostgreSQL 18.7. A second Operation object with a registered name previously executed a different handler. Both forms now use the registered snapshot and reject collisions. Standalone declarations retain their own names. The authenticated regression failed before the fix and passed afterward alongside registry and output tests (12 tests).
+
+**VERIFIED** PostgreSQL group summaries now refresh after each transition, including mixed concurrent outcomes. Retention skips active, locked and partial groups. All 19 Jobs tests passed, with four focused reruns including the additional locked-member check. Expired chain recovery uses four statements per batch including a group lock.
+
 **VERIFIED** shutdown no longer overrides independent handler failures with automatic retries. The regression observed an unsafe retry before the change. All three Jobs runtime tests and 26 PostgreSQL Jobs and application lifecycle tests passed after rebuilding, including cooperative interruption and recovery.
 
 
