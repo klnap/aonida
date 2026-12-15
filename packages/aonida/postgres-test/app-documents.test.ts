@@ -1,5 +1,6 @@
 import { MikroORM } from '@mikro-orm/postgresql'
 import { expect, test } from 'vite-plus/test'
+import { defineJob } from '../../modules/jobs/jobs.js'
 import { z } from 'zod'
 import { compileAppSchema } from '../src/application/app-services.js'
 import { createAppHost, defineOperation, defineEvent } from '../src/application/instance.js'
@@ -31,10 +32,23 @@ test('App document calls share a verified session and roll back with their opera
       name: 'catalog.checkAccess', input: z.object({}), access: { permission: 'catalog:checkAccess' },
       run: () => true,
     })
+    const reactions: string[] = []
+    const ran: string[] = []
+    const audit = defineJob({
+      name: 'catalog.audit', input: z.object({ id: z.string() }),
+      async authorize({ actor }): Promise<boolean> {
+        return host.services.accessManagement.canUser(actor.id, 'catalog:checkAccess')
+      },
+      async run({ input }) { ran.push(input.id) },
+    })
     const host = await createAppHost({
-      modules: [{ name: 'catalog', operations: [checkCatalog],
+      modules: [{ name: 'catalog', operations: [checkCatalog], jobs: [audit],
         permissions: [{ id: 'catalog:checkAccess', resource: 'catalog', action: 'checkAccess', label: 'Check catalog', group: 'catalog' }],
-        events: [updated], subscriptions: [app => app.events.on(updated, ({ payload, eventId }) => {
+        events: [updated], subscriptions: [app => app.events.on(updated, async ({ payload, eventId, actor }) => {
+        expect(actor).toBeUndefined()
+        await expect(app.api.execute(checkCatalog, {})).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
+        const reaction = await app.jobs.enqueue(audit.name, payload, { idempotencyKey: 'catalog.audit:' + eventId })
+        reactions.push(reaction.id)
         expect(eventId).toBeTruthy()
         attempts.push(eventId!)
         if (attempts.length === 1) throw new Error('transient handler failure')
@@ -84,18 +98,39 @@ test('App document calls share a verified session and roll back with their opera
         },
       })
       await expect(host.app.api.execute(rollback, {}, options)).rejects.toMatchObject({ code: 'OPERATION_FAILED', operation: 'catalog.rollback', cause: expect.objectContaining({ message: 'rollback probe' }) })
+      const invalid = defineOperation({
+        name: 'catalog.invalid', access: { permission: 'documents:read' }, input: z.object({}), output: z.string().min(1),
+        async run({ app }) {
+          const nested = await app.api.create({ model, data })
+          await app.events.emit(updated, { id: nested.id })
+          return ''
+        },
+      })
+      const outer = defineOperation({
+        name: 'catalog.outer', access: { permission: 'documents:read' }, input: z.object({}),
+        async run({ app }) {
+          await expect(app.api.execute(invalid, {})).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
+          return true
+        },
+      })
+      await expect(host.app.api.execute(outer, {}, options)).rejects.toMatchObject({ code: 'INVALID_OPERATION_OUTPUT' })
       const commit = defineOperation({
         name: 'catalog.commit', access: { permission: 'documents:read' }, input: z.object({}),
         run: ({ app }) => app.events.emit(updated, { id: created.id }),
       })
+      const unsubscribe = host.app.events.on(updated, () => {}, { id: 'catalog.removed' })
       await host.app.api.execute(commit, {}, options)
+      unsubscribe()
       expect(delivered).toEqual([])
-      expect(await host.app.processOutbox()).toMatchObject({ retrying: 1, accepted: 0 })
+      expect(await host.app.processOutbox()).toMatchObject({ retrying: 2, accepted: 0 })
       await sql`UPDATE aonida_outbox.content_outbox_delivery SET available_at=now() WHERE target='@catalog.audit'`
       expect(await host.app.processOutbox()).toMatchObject({ accepted: 1 })
       expect(attempts).toEqual([attempts[0], attempts[0]])
       expect(delivered).toEqual([created.id])
       expect(external).toEqual([])
+      expect(reactions).toEqual([reactions[0], reactions[0]])
+      expect(await host.app.processJobs()).toMatchObject({ completed: 1 })
+      expect(ran).toEqual([created.id])
       expect((await host.app.api.find({ model }, options)).docs.map(doc => doc.id)).toEqual([created.id])
 
       const [owner] = await host.services.accessManagement.lookupActiveUsers({ query: credentials.email, limit: 1 })
@@ -220,9 +255,16 @@ test('App document calls share a verified session and roll back with their opera
       await expect(host.app.api.execute(history, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await expect(host.app.api.execute(publishNotice, {}, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       expect(await host.services.api.findById({ ...target, stage: 'published' })).toBeNull()
+      await host.app.jobs.enqueue(audit.name, { id: 'authorized' }, { actor: { type: 'user', id: userId } })
+      expect(await host.app.processJobs()).toMatchObject({ completed: 1 })
+      expect(ran).toEqual([created.id, 'authorized'])
+      const deferred = await host.app.jobs.enqueue(audit.name, { id: 'revoked' }, { actor: { type: 'user', id: userId } })
       const mediaReader = await host.services.accessManagement.createRole({ name: 'Media reader', actorId: owner!.id,
         permissions: ['media:read', 'model.asset:read', 'field.asset.title:read'] })
       await host.services.accessManagement.assignRoles({ userId, roleIds: [mediaReader.id], actorId: owner!.id })
+      expect(await host.app.processJobs()).toMatchObject({ failed: 1 })
+      expect(await host.app.jobs.get(deferred.id)).toMatchObject({ status: 'failed', error: { code: 'INVALID_OPERATION' } })
+      expect(ran).toEqual([created.id, 'authorized'])
       await expect(host.app.media.stat(asset, access)).resolves.toMatchObject({ contentType: 'application/pdf' })
       await expect(host.app.media.delete(asset, access)).rejects.toMatchObject({ code: 'RECORD_ACCESS_DENIED' })
       await host.services.accessManagement.assignRoles({ userId, roleIds: [], actorId: owner!.id })

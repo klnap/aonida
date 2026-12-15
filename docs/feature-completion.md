@@ -1,6 +1,8 @@
 # Feature Completion Ledger
 ## Stage 06 · Unified execution architecture · 2026-12-15
 
+**VERIFIED** an authenticated PostgreSQL scenario caught invalid nested output and still rolled back the document and Outbox writes. Subscriber redelivery enqueued one Job, a removed subscriber stayed internal, and a user Job that ran with a grant failed after revocation. A separate disposable Node worker killed with SIGKILL recovered on the same execution after its five-second lease expired.
+
 **VERIFIED** a duplicate schedule tick previously counted as a new invocation even when the uniqueness constraint suppressed it. Three PostgreSQL schedule tests passed with insert-based accounting, including rollback, concurrent scans, pause, reactivation and overlap.
 
 **VERIFIED** on isolated PostgreSQL 18.7. A second Operation object with a registered name previously executed a different handler. Both forms now use the registered snapshot and reject collisions. Standalone declarations retain their own names. The authenticated regression failed before the fix and passed afterward alongside registry and output tests (12 tests).
