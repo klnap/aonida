@@ -78,21 +78,25 @@ export async function authority(services: Services, db: Transaction, run: Run) {
 
 // Check ownership again after the domain write. A replaced lease rolls back the entire Operation.
 export async function local(services: Services, id: string, ctx: JobHandlerContext, task: Task, undo: boolean,
-  settle: (db: Transaction, run: Run) => Promise<void>) {
+  settle: (db: Transaction, run: Run) => Promise<void>, plannedActor?: TrustedActor) {
   return services.api.transaction(async (transaction,db) => {
     store(db)
     const initial = await db.workflows.read(id)
     if (!initial || initial.job !== ctx.executionId || initial.cancelled && !undo) throw new Stale()
     const { actor } = await authority(services,db,initial)
+    if (plannedActor && digest(plannedActor) !== digest(actor)) throw new Blocked()
+    ctx.signal.throwIfAborted()
     let active = true
     try {
       const context = { ...actorOperationContext(actor,'system'), correlationId: id }
-      const result = await services.execution.run({ transaction, actor, context, workflow: true,
+      const result = await services.execution.run({ transaction, actor, context, workflow: true, signal: ctx.signal,
         ...(db.outbox && { outbox: db.outbox }), isActive: () => active }, () =>
         services.getApp().api.execute(task.local!,task.input))
       const value = JSON.parse(encode(result))
       const release = task.undo && { name: task.undo.compensate.name,
-        input: JSON.parse(encode(task.undo.compensate.input.parse(task.undo.prepare(result, task.input)))) }
+        input: JSON.parse(encode(task.undo.prepare(result, task.input))) }
+      // Validate now, but preserve the request for normal Operation parsing during compensation.
+      if (release && task.undo) task.undo.compensate.input.parse(structuredClone(release.input))
       const run = await locked(db,id,ctx)
       const command = run.commands.find(c => c.key === task.command.key)
       if (!command || (undo ? !command.undo || command.undo.released : command.done || run.cancelled)) throw new Stale()

@@ -32,7 +32,7 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
     delete run.error
     run.status = 'compensating'
     await queue(db,run)
-  } else if (run.cancelled && run.commands.some(c => c.done && ['local','external'].includes(c.mode)))
+  } else if (run.cancelled && run.commands.some(c => c.done && ['local','external','idempotent'].includes(c.mode)))
     failed(run,'IRREVERSIBLE',false,true)
   else if (run.cancelled) run.status = 'cancelled'
   else failed(run,code,false,false)
@@ -104,7 +104,9 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
 
     // Admit the frontier before dispatch. One delivery owns all branches until their join.
     const ready = await change(async (db,state) => {
-      await authority(services,db,state)
+      // A child access decision made during planning cannot survive a grant change.
+      if (digest((await authority(services,db,state)).actor) !== digest(actor)) throw new Blocked()
+      ctx.signal.throwIfAborted()
       state.commands = run.commands
       state.attempts = run.attempts
       if (!tasks.length) {
@@ -172,7 +174,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
       const retry = state.error?.code === 'RETRY'
       delete state.error
       if (undo && !pendingUndo(state)) {
-        if (state.commands.some(c => c.done && ['external','local'].includes(c.mode) && !c.undo)) {
+        if (state.commands.some(c => c.done && ['local','external','idempotent'].includes(c.mode) && !c.undo)) {
           failed(state,'IRREVERSIBLE',false,true)
         } else {
           state.status = 'compensated'
@@ -190,7 +192,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
       try {
         ctx.signal.throwIfAborted()
         if (task.local) {
-          await local(services,id,ctx,task,undo,(db,state) => settle(db,state,task))
+          await local(services,id,ctx,task,undo,(db,state) => settle(db,state,task),actor)
         } else {
           const remote = task.remote!
           const signal = AbortSignal.any([ctx.signal,AbortSignal.timeout(remote.timeoutMs ?? 30000)])
@@ -220,6 +222,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
   try { await turn() }
   catch (error) {
     if (error instanceof Stale) return
+    if (ctx.signal.aborted) throw ctx.signal.reason
     if (error instanceof Blocked || error instanceof Incompatible || error instanceof RangeError || error instanceof TypeError) {
       const code = error instanceof Blocked ? 'ACCESS_DENIED' : error instanceof Incompatible ? 'INCOMPATIBLE' : 'LIMIT'
       try { await change((db,run) => stop(db,run,code,undo)) }

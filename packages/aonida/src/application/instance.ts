@@ -33,6 +33,8 @@ type BoundService<T> = {
 }
 
 export interface AppContext {
+  /** Cooperative cancellation for an Operation participating in a workflow turn. */
+  readonly signal?: AbortSignal
   readonly correlationId?: string
   /** The application instance for this execution. Its identity is framework-owned, never caller supplied. */
   readonly app: App
@@ -326,8 +328,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     ]))) as AppContext['documents']
     let ctx!: AppContext
     const user = actor.type === 'user' ? Object.freeze({ id: actor.id, name: actor.name, email: actor.email }) : undefined
+    const signal = services.execution.current()?.signal
     ctx = Object.freeze({
       app: application,
+      ...(signal && { signal }),
       ...(operationContext.correlationId ? { correlationId: operationContext.correlationId } : {}),
       ...(user ? { user } : {}), actor,
       ...(locale ? { locale } : {}),

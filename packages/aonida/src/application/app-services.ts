@@ -127,6 +127,7 @@ export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/
 
 interface AppExecution {
   readonly workflow?: true
+  readonly signal?: AbortSignal
   readonly context: OperationContext
   readonly actor?: TrustedActor
   readonly transaction?: LocalTransactionAPI

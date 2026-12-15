@@ -115,6 +115,11 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     expect(await app.workflows.get(second,{ actor })).toMatchObject({ status: 'succeeded',output: 2,attempts: 2 })
     expect(calls).toHaveLength(3)
     expect(calls[1]).toBe(calls[2])
+    const paid = await app.workflows.start(safe,'c',{ actor })
+    await app.processJobs()
+    expect(await app.workflows.cancel(paid,{ actor })).toMatchObject({
+      status: 'compensationFailed',code: 'IRREVERSIBLE',retryable: false,
+    })
   })
 },60000)
 
@@ -124,8 +129,9 @@ test('nested provisioning joins parallel effects and resumes reverse compensatio
   const reserve = defineOperation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
     run({ input }) { calls.push('reserve:' + input); return { id: input, version: 1 } } })
   const release = defineOperation({ name: 'order.release', workflow: 'transactional',
-    input: z.object({ id: z.string(), version: z.number() }),access,
+    input: z.object({ id: z.string(), version: z.number().transform(n => n + 1) }),access,
     run({ input }) {
+      if (input.version !== 2) throw Error('Release input was transformed twice')
       if (conflict && input.id === 'tenant') throw new Error('conflicting writer')
       calls.push('release:' + input.id)
       return input.version
@@ -322,5 +328,31 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'reconcile' })
     expect((await host.services.diagnostics()).checks).toContainEqual(expect.objectContaining({ capability: 'workflows',status: 'degraded' }))
     expect(calls).toBe(1)
+  })
+},60000)
+
+test('worker shutdown reaches the transactional Operation and leaves its occurrence recoverable', async () => {
+  const controller = new AbortController()
+  let calls = 0
+  const write = defineOperation({ name: 'sync.write', input: z.string(), access, workflow: 'transactional',
+    async run({ ctx,input }) {
+      if (++calls === 1) {
+        expect(ctx.signal).toBeInstanceOf(AbortSignal)
+        controller.abort()
+        ctx.signal!.throwIfAborted()
+      }
+      return input
+    } })
+  const flow = defineWorkflow({ name: 'sync.import', input: z.string(), version: 1, access,
+    async run({ step,input }) { return step.run('write',write,input) } })
+  await fixture({ name: 'sync', operations: [write], workflows: [flow] }, async ({ app,actor,sql }) => {
+    const id = await app.workflows.start(flow,'text',{ actor })
+    await app.processJobs({ signal: controller.signal })
+    expect(controller.signal.aborted).toBe(true)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ completed: 0 })
+    await sql`UPDATE aonida_jobs.cms_job_execution SET scheduled_at=now() WHERE status='queued'`
+    await processReady(app)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'succeeded',output: 'text' })
+    expect(calls).toBe(2)
   })
 },60000)

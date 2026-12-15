@@ -164,7 +164,7 @@ export function createWorkflows(services: Services, logger: Logger) {
   }
 
   const jobs = installed ? [defineJob({
-    name: 'workflows.resume', input: z.object({ id: z.uuid() }), maxAttempts: 5, manualRetry: false,
+    name: 'workflows.resume', input: z.object({ id: z.uuid() }), maxAttempts: 5, timeoutMs: 120000, manualRetry: false,
     async run({ input,ctx }) {
       await resume(services,input.id,ctx)
       report('turn',input.id)
