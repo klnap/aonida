@@ -205,3 +205,44 @@ test('explicit system profiles start from a durable subscription and a recurring
       .toEqual([{ value: 'EVENT' },{ value: 'SCHEDULE' }])
   })
 },60000)
+
+test('current IAM intersects the start ceiling across nested calls, control requests and revocation', async () => {
+  const calls: string[] = []
+  const readAccess = { permission: 'teams:read' } as const
+  const restricted = defineOperation({ name: 'team.extra', workflow: 'transactional', input: z.string(),access,
+    run() { calls.push('escaped'); return 'unexpected' } })
+  const read = defineOperation({ name: 'team.read', workflow: 'transactional', input: z.string(),access: readAccess,
+    async run({ input,app,ctx }) {
+      if (input === 'nested') return app.api.execute(restricted,input)
+      calls.push(ctx.actor.id)
+      return input
+    } })
+  const flow = defineWorkflow({ name: 'team.process', version: 1,input: z.string(),access: readAccess,
+    async run({ input,step }) { return step.run('read',read,input) } })
+  await fixture({ name: 'team', operations: [restricted,read],workflows: [flow] }, async ({ host,actor: owner,app }) => {
+    const iam = host.services.accessManagement
+    const actorId = owner.id.replace(/^user:/,'')
+    const reader = await iam.createRole({ name: 'Reader',actorId,permissions: ['teams:read'] })
+    const broader = await iam.createRole({ name: 'Both',actorId,permissions: ['teams:read','documents:read'] })
+    const email = 'reader@example.test', password = crypto.randomUUID()
+    const invitation = await iam.createInvitation({ email,actorId,roleIds: [reader.id],expiresInDays: 1 })
+    const person = { firstName: 'Read', lastName: 'Only' }
+    const userId = await host.authentication.establishInvitedAccount({ ...person,email,password })
+    await iam.acceptInvitation({ ...person,token: invitation.token,userId })
+    const actor = await login(host,email,password)
+    const nested = await app.workflows.start(flow,'nested',{ actor })
+    const allowed = await app.workflows.start(flow,'read',{ actor })
+    await iam.assignRoles({ actorId,userId,roleIds: [broader.id] })
+    await processReady(app)
+    expect(await app.workflows.get(nested,{ actor })).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
+    expect(await app.workflows.get(allowed,{ actor })).toMatchObject({ status: 'succeeded' })
+    const revoked = await app.workflows.start(flow,'blocked',{ actor })
+    await iam.assignRoles({ actorId,userId,roleIds: [] })
+    await processReady(app)
+    expect(await app.workflows.get(revoked,{ actor: owner })).toMatchObject({ status: 'failed',code: 'ACCESS_DENIED' })
+    await expect(app.workflows.retry(revoked,{ actor: owner })).rejects.toThrow()
+    await expect(app.workflows.cancel(revoked,{ actor })).rejects.toThrow()
+    await expect(app.workflows.start(flow,'blocked',{ actor })).rejects.toThrow()
+    expect(calls).toEqual([actor.id])
+  })
+},60000)
