@@ -1,3 +1,4 @@
+import { authorizeAccess } from 'aonida'
 import type { Actor, Operation } from 'aonida'
 import type { TestSQL } from '../../../../tooling/testing/postgres/support.js'
 import { checkpoint, type Host } from './checkpoint.js'
@@ -78,6 +79,9 @@ export async function replay<I, O>(context: Context, run: string, workflow: Work
   }
   async function invoke<A, B>(path: string[], definition: Workflow<string, A, B>, raw: A): Promise<B> {
     const input = definition.input.parse(raw)
+    await host.runRequest(actor, 'local-api', current => {
+      if (!current || !authorizeAccess(current, definition.access, {}).allowed) throw new Error('workflow denied')
+    })
     return frame(path, async step => {
       const result = await definition.run({ input, step })
       return definition.output ? definition.output.parse(result) : result

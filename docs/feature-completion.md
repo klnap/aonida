@@ -1,6 +1,8 @@
 # Feature Completion Ledger
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
+**PARTIAL** a test-only grant resolver intersected the initiating permission ceiling with current IAM. Seven PostgreSQL tests and strict compilation passed, including denial of a nested Operation after permission expansion, revocation, inactive or missing users and cancelled execution. No production delegation path exists.
+
 **VERIFIED** a return wait survived App shutdown and resumed through a native Job. The fixture handled early events, interrupted delivery, cancellation, timeout competition, durable sleep, event starts and recurring starts using PostgreSQL, Outbox and Jobs.
 
 **VERIFIED** disposable article and product imports, nested provisioning, parallel branch failure and order compensation passed PostgreSQL replay tests. A fresh App reused committed results. Changed inputs, version, dependency manifest and execution paths failed closed. An uncertain external call required reconciliation.

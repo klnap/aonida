@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { MikroORM } from '@mikro-orm/postgresql'
-import { compileAppSchema, type Actor } from 'aonida'
+import { compileAppSchema, type Actor, type Module } from 'aonida'
 import { migrate } from 'aonida/database/postgres'
 import { compilePostgresSchema } from '../../dist/packages/aonida/src/database/postgres/schema.js'
 import { buildEntitySchemas } from '../../dist/packages/aonida/src/database/postgres/entities.js'
 import { withDatabase, playgroundMigrations, type TestSQL } from '../../../../tooling/testing/postgres/support.js'
 import { login, models, open, type Config, type Host } from './checkpoint.js'
 
-export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL; config: Config; email: string; password: string }) => Promise<void>) {
+export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL; config: Config; email: string; password: string }) => Promise<void>, extra: Module[] = []) {
   return withDatabase(async (url, sql) => {
     await migrate({ url, folder: playgroundMigrations })
     const schema = compilePostgresSchema(compileAppSchema({ models }))
@@ -42,7 +42,7 @@ export function fixture(run: (context: { host: Host; actor: Actor; sql: TestSQL;
       CREATE TRIGGER probe_checkpoint BEFORE INSERT ON aonida_jobs.cms_job_execution
         FOR EACH ROW EXECUTE FUNCTION probe_checkpoint();`)
     const config = { url, migrations: playgroundMigrations, secret: randomUUID() }
-    const host = await open(config)
+    const host = await open(config, extra)
     try {
       const email = 'owner@example.test', password = randomUUID()
       await host.authentication.provisionSuperAdmin({ name: 'Owner', email, password })
