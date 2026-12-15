@@ -1,5 +1,21 @@
 # Feature Completion Ledger
 
+## Stage 07 · Workflow architecture and DX · 2026-12-15
+
+[Architecture and Stage 08 implementation order](architecture/workflows.md) · [Pinned engine comparison](architecture/workflow-research.md) · [Reproduction and limitations](architecture/workflow-experiments.md)
+
+**VERIFIED** for the experimental scope on the Stage 06 base `fae1818`. Dependency audit and `bun run check:ci` passed with 392 offline tests across 70 files. The PostgreSQL suite passed 109 tests across 31 files, including eight workflow experiments. Focused compilation and all eight tests also passed with independent counts of receipts and wakeups. Module ordering, duplicate active names, missing dependencies and instance isolation were exercised. No production workflow service, migration or package export was added.
+
+**PARTIAL** a test-only grant resolver intersected the initiating permission ceiling with current IAM. It covered nested denial after permission expansion, revocation, inactive or missing users and cancelled execution. Durable workflow grant issuance and transactional inbox-to-wakeup integration remain Stage 08 work.
+
+**VERIFIED** a return wait survived App shutdown and resumed through a native Job. The fixture handled early events, interrupted delivery, cancellation, timeout competition, durable sleep, event starts and recurring starts using PostgreSQL, Outbox and Jobs.
+
+**VERIFIED** disposable article and product imports, nested provisioning, parallel branch failure and order compensation passed PostgreSQL replay tests. A fresh App reused committed results. Changed inputs, version, dependency manifest and execution paths failed closed. An uncertain external call required reconciliation.
+
+**VERIFIED** on disposable PostgreSQL 18.7. Nested document writes and checkpoint receipts recorded the same top-level transaction ID. Two controlled worker kills, a thrown pre-commit error, invalid output, stale lease and duplicate writers tested recovery. The separate-commit control left an orphan. Lost acknowledgement was simulated at the caller boundary.
+
+**VERIFIED** experimental TypeScript contracts compile against rebuilt exports, including mixed module contributions, named starts, typed branches, compensation, correlation and ten negative checks. The experiment lives only in `packages/aonida/postgres-test/workflows`. No production API is registered.
+
 ## Stage 06 · Unified execution architecture · 2026-12-15
 
 [Architecture report and evidence](architecture/unified-execution.md). **VERIFIED** locally with frozen dependencies, audit, offline CI (392 tests), PostgreSQL (101 tests) and both BullMQ backends. **PARTIAL** for future workflow integration. Checkpoints, durable wait correlation and bounded delegated authority remain design work.
