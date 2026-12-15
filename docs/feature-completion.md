@@ -1,4 +1,8 @@
 # Feature Completion Ledger
+## Stage 07 · Workflow architecture and DX · 2026-12-15
+
+**VERIFIED** experimental TypeScript contracts compile against rebuilt exports, including mixed module contributions, named starts, typed branches, compensation, correlation and ten negative checks. The experiment lives only in `packages/aonida/postgres-test/workflows`. No production API is registered.
+
 
 ## Stage 06 · Unified execution architecture · 2026-12-15
 
