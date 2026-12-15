@@ -606,6 +606,7 @@ export interface Module {
   readonly notifications?: readonly NotificationDefinition[]
   readonly hooks?: readonly OperationHookRegistration[]
   /** Trusted server-side background handlers contributed by this module. */
+  readonly workflows?: readonly import('../../../modules/workflows/contracts.js').AnyWorkflow[]
   readonly jobs?: readonly JobDefinition<any>[]
   /** Named application operations executed only through `app.api.execute()`. */
   readonly operations?: readonly import('../application/instance.js').Operation<any, any>[]

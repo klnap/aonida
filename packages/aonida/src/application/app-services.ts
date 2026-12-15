@@ -220,7 +220,7 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
   const models = new ModelRegistry(config.models, orderedModules, fields)
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
-  for (const operation of orderedModules.flatMap(module => module.operations ?? [])) {
+  for (const operation of orderedModules.flatMap(module => [...module.operations ?? [], ...module.workflows ?? []])) {
     const required = [operation.access.permission, ...(operation.access.additionalPermissions ?? [])].filter(permission => permission !== 'human')
     for (const permission of required) if (!permissions.has(permission)) {
       const key = permission === operation.access.permission ? 'permission' : 'additionalPermissions'
@@ -456,6 +456,7 @@ function copyModule(module: Module): Module {
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
     ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+    ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),

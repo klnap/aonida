@@ -1,3 +1,4 @@
+import { workflowSchemaStatements } from '../../../../modules/workflows/postgres/schema.js'
 import { Migration, type Migrator } from '@mikro-orm/migrations'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { MigrationStatus } from 'aonida/database'
@@ -78,6 +79,10 @@ const owners: NativeOwner[] = [
     cms_ordering_scope_versions: 'model source context_id locale version',
     cms_ordering_sources: 'model source context_model field_path direction enabled',
   } },
+  { id: 'workflows', schema: 'aonida_workflows', tables: {
+    workflow_run: 'id name principal request_key fingerprint status delivery body updated_at',
+    workflow_signal: 'token event_id payload run_id occurrence closed updated_at',
+  } },
   { id: 'hierarchy', schema: 'aonida_hierarchy', tables: {
     cms_hierarchy_nodes: 'model locale stage document_id parent_id mpath sibling_rank icon',
     cms_hierarchy_settings: 'model mode version updated_at',
@@ -96,7 +101,7 @@ export const nativeMigrations: { name: string; class: new (...args: ConstructorP
   name: 'Native0001_' + id,
   class: class extends Migration {
     override async up() {
-      const create = id === 'ordering' ? orderableSchemaStatements : id === 'hierarchy' ? hierarchySchemaStatements : undefined
+      const create = id === 'workflows' ? workflowSchemaStatements : id === 'ordering' ? orderableSchemaStatements : id === 'hierarchy' ? hierarchySchemaStatements : undefined
       if (create && !(await this.execute(`SELECT to_regclass('public.${Object.keys(tables)[0]}') AS source`))[0]?.source) {
         this.addSql(`SET LOCAL search_path TO "${schema}", public`)
         for (const statement of create) this.addSql(statement)
@@ -158,8 +163,8 @@ export async function nativeStatuses(db: Database, hierarchy: boolean) {
     const status = compareHistory(['Native0001_' + id], history?.names ?? [])
     const expected = status.applied ? schema : 'public'
     const missing = installed.length !== Object.keys(tables).length
-    const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering')
-    const conflict = missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
+    const canCreate = !status.applied && !installed.length && (id === 'hierarchy' || id === 'ordering' || id === 'workflows')
+    const conflict = id === 'workflows' && !status.applied && installed.length > 0 || missing && !canCreate || installed.some(r => r.nspname !== expected || r.relkind !== 'r' ||
       tables[r.relname]!.split(' ').some(column => !r.columns.includes(column)) || status.applied && r.foreign_edge)
       || id === 'auth' && authTables.some(name => !rows.some(r => r.nspname === 'auth' && r.relname === name &&
         r.relkind === 'r' && (!status.applied || !r.foreign_edge)))

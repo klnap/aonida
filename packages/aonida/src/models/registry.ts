@@ -1,3 +1,4 @@
+import { defineWorkflow, type AnyWorkflow } from '../../../modules/workflows/contracts.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { normalizeDashboardText } from "./i18n.js"
 import { compareDecimals, normalizeBigInteger, normalizeDecimal } from './exact-number.js'
@@ -88,6 +89,8 @@ export class FieldRegistry {
 
 export class ModuleRegistry {
   readonly #modules = new Map<string, Module>()
+  readonly #workflows = new Map<string, AnyWorkflow>()
+  getWorkflow(name: string) { return this.#workflows.get(name) }
   readonly #operations = new Map<string, { declaration: Operation<any, any>; snapshot: Operation<any, any> }>()
   readonly ordered: readonly Module[]
   constructor(ordered: readonly Module[]) {
@@ -105,6 +108,12 @@ export class ModuleRegistry {
       }
       if (module.subscriptions !== undefined && (!Array.isArray(module.subscriptions) || module.subscriptions.some(handler => typeof handler !== 'function'))) {
         fail('INVALID_CONFIG', `Module "${module.name}" subscriptions must be an array of per-app setup functions.`)
+      }
+      for (const workflow of module.workflows ?? []) {
+        try { defineWorkflow(workflow) } catch { fail('INVALID_CONFIG', 'Invalid workflow declaration.') }
+        if (this.#workflows.has(workflow.name) || !Object.isFrozen(workflow))
+          fail('INVALID_CONFIG', 'Register each workflow once with defineWorkflow().')
+        this.#workflows.set(workflow.name, workflow)
       }
       if (module.operations !== undefined && !Array.isArray(module.operations)) {
         fail('INVALID_CONFIG', `Module "${module.name}" operations must be an array.`)
@@ -220,7 +229,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
           Object.keys(module.modules).some(key => key !== 'required' && key !== 'optional'))) {
       fail('INVALID_CONFIG', `Module "${module.name}" must use modules.required and modules.optional.`)
     }
-    checkKeys<Module>(module, 'module.' + module.name, { migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, operations: true, redirects: true, initializeImportExport: true })
+    checkKeys<Module>(module, 'module.' + module.name, { migrations: true, name: true, modules: true, setup: true, events: true, subscriptions: true, models: true, fields: true, blocks: true, richTextFeatures: true, extensions: true, dashboardTranslations: true, searchableFields: true, qualityRules: true, permissions: true, notifications: true, hooks: true, jobs: true, workflows: true, operations: true, redirects: true, initializeImportExport: true })
     for (const [label, dependencies] of [['modules.required', module.modules?.required], ['modules.optional', module.modules?.optional]] as const) {
       if (dependencies !== undefined && (!Array.isArray(dependencies) || dependencies.some((dependency: unknown) => typeof dependency !== 'string' || (dependency !== 'content-transfer' && !/^[a-z][a-zA-Z0-9]*$/.test(dependency))))) {
         fail('INVALID_CONFIG', `Module "${module.name}" ${label} must contain camelCase module names.`)
@@ -229,7 +238,7 @@ export function resolveModules(input: readonly Module[] = []): readonly Module[]
     if (new Set([...(module.modules?.required ?? []), ...(module.modules?.optional ?? [])]).size !== (module.modules?.required?.length ?? 0) + (module.modules?.optional?.length ?? 0)) {
       fail('INVALID_CONFIG', `Module "${module.name}" requirements must be unique and cannot be both required and optional.`)
     }
-    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'models', 'permissions'] as const) {
+    for (const key of ['events', 'subscriptions', 'operations', 'jobs', 'workflows', 'models', 'permissions'] as const) {
       if (module[key] !== undefined && !Array.isArray(module[key])) fail('INVALID_CONFIG', `Module "${module.name}" ${key} must be an array.`)
     }
     if (modules.has(module.name)) fail('DUPLICATE_MODULE', `Module name "${module.name}" is registered more than once.`)
@@ -795,6 +804,7 @@ function cloneModule(module: Module): Module {
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+    ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.subscriptions ? { subscriptions: [...module.subscriptions] } : {}),
     ...(module.events ? { events: [...module.events] } : {}),
