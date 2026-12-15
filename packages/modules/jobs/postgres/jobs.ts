@@ -192,6 +192,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         return rows.map(row => ({ ...mapExecution(row), leaseOwner: owner }))
       })
     },
+    async fence(id, attempt) {
+      return (await execute(sql`SELECT id FROM aonida_jobs.cms_job_execution
+        WHERE id=${id}::uuid AND attempts=${attempt} AND status='running'
+          AND NOT cancel_requested AND lease_until > clock_timestamp() FOR UPDATE`)).length === 1
+    },
     async heartbeat({ id, owner, leaseMs }) {
       const rows = await execute(sql`UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() + (${leaseMs} * interval '1 millisecond'), updated_at = clock_timestamp()
         WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING cancel_requested`)

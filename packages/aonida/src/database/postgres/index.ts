@@ -1,3 +1,4 @@
+import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
 import { migrationOwnerSchema } from './owner-migrations.js'
 import { registeredStatus, routeOwnedModels } from './registered-owners.js'
 import { postgresOutbox } from "../../../../modules/content/postgres/outbox.js"
@@ -189,6 +190,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              workflows: postgresWorkflows(query => executor.execute(query)),
               accessControl: postgresAccessControl(tx),
               redirects: postgresRedirects(executor, redirectNamespace),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),
