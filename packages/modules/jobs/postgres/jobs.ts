@@ -347,3 +347,8 @@ function mapExecution(row: Record<string, unknown>): StoredJobExecution {
 export function terminalExecution(id: SQL): SQL {
   return sql`EXISTS (SELECT 1 FROM aonida_jobs.cms_job_execution WHERE id = ${id} AND status IN ('succeeded','failed','cancelled'))`
 }
+
+/** Missing deliveries also require repair when a worker was offline beyond Jobs retention. */
+export function inactiveDelivery(id: SQL): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM aonida_jobs.cms_job_execution WHERE id = ${id} AND status IN ('queued','running'))`
+}

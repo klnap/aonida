@@ -303,7 +303,8 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
     } })
   const flow = defineWorkflow({ name: 'supplier.post',version: 1,access,input: z.string(),
     async run({ step,input }) { return step.run('send',send,input) } })
-  await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql }) => {
+  await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql,host }) => {
+    expect((await host.services.diagnostics()).checks).toContainEqual(expect.objectContaining({ capability: 'workflows',status: 'healthy' }))
     const bad = await app.workflows.start(flow,'',{ actor })
     await processReady(app)
     expect(await app.workflows.get(bad,{ actor })).toMatchObject({ status: 'failed' })
@@ -319,6 +320,7 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
     if (result?.status !== 'reconcile') throw Error(JSON.stringify(result))
     await expect(app.workflows.reconcile(id,{ actor,key: result.pending[0]!,outcome: 'committed',output: 1,evidence: 'receipt' })).rejects.toThrow()
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'reconcile' })
+    expect((await host.services.diagnostics()).checks).toContainEqual(expect.objectContaining({ capability: 'workflows',status: 'degraded' }))
     expect(calls).toBe(1)
   })
 },60000)

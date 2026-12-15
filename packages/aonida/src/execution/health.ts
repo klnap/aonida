@@ -129,6 +129,7 @@ export interface HealthDependencies {
   readonly mediaProcessingConfigured?: boolean
   readonly uploadTransportConfigured?: boolean
   readonly registeredModules?: number
+  readonly registeredWorkflows?: number
   readonly importExportConfigured?: boolean
   readonly backgroundImportExportConfigured?: boolean
 }
@@ -229,7 +230,20 @@ export async function collectDiagnostics(dependencies: HealthDependencies): Prom
     const state = dependencies.referenceIndexes ? await bounded(dependencies.referenceIndexes()) : 'disabled'
     referenceState = state === 'healthy' ? 'healthy' : state === 'incomplete' ? 'degraded' : 'disabled'
   } catch { referenceState = 'unavailable' }
+  const workflowChecks: DiagnosticCheck[] = []
+  if (dependencies.registeredWorkflows) {
+    try {
+      const blocked = await bounded(database.transaction(async tx => {
+        if (!tx.workflows) throw new Error('Workflow storage unavailable.')
+        return tx.workflows.needsAttention()
+      }))
+      workflowChecks.push(check('workflows', blocked ? 'degraded' : 'healthy', blocked
+        ? 'Workflow runs need attention. Inspect failures and reconcile uncertain effects before retrying.'
+        : 'Workflow storage is readable. Worker availability is reported separately.'))
+    } catch { workflowChecks.push(check('workflows','unavailable','Workflow storage is unreadable. Check native migrations.')) }
+  }
   const checks = [
+    ...workflowChecks,
     check('modules', 'healthy', `${dependencies.registeredModules ?? 0} application modules were registered and validated.`),
     check('database', reachable === true ? 'healthy' : 'unknown', reachable === true ? 'PostgreSQL accepted a bounded readiness query.' : 'The database adapter does not provide a bounded connectivity probe.'),
     check('schema', schema === 'available' ? 'healthy' : schema === 'incompatible' ? 'misconfigured' : schema === 'unavailable' ? 'unavailable' : 'unknown', schema === 'available' ? 'The application schema is readable.' : schema === 'incompatible' ? 'The application schema is incompatible with the installed models.' : 'Schema health could not be established.', schema === 'incompatible' ? 'Review and apply the generated forward-only migrations.' : undefined),

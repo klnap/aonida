@@ -398,6 +398,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
       return 'healthy' as const
     }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
   const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.media?.serverProcessor, config.providers?.upload)

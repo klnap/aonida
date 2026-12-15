@@ -46,6 +46,11 @@ export function postgresWorkflows(execute: Execute, terminal: (id: SQL) => SQL) 
       await execute(sql`UPDATE aonida_workflows.workflow_signal SET closed=true,payload=NULL,updated_at=clock_timestamp()
         WHERE run_id=${id} AND NOT closed`)
     },
+    async needsAttention() {
+      const rows = await execute(sql`SELECT 1 FROM aonida_workflows.workflow_run WHERE delivery IS NULL AND
+        status IN ('failed','compensationFailed','reconcile') LIMIT 1`)
+      return rows.length > 0
+    },
     async stranded() {
       const rows = await execute(sql`SELECT body FROM aonida_workflows.workflow_run r
         WHERE delivery IS NOT NULL AND ${terminal(sql`r.delivery`)}
