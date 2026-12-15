@@ -17,8 +17,12 @@ function failed(run: Run, code: string, retryable: boolean, undo: boolean) {
   run.job = null
 }
 export async function stop(db: Transaction, run: Run, code: string, undo = false) {
-  await db.workflows.closeSignals(run.id)
   run.job = null
+  for (const attempt of run.attempts) {
+    if (attempt.outcome !== 'entered') continue
+    const command = run.commands.find(c => c.key === attempt.key)
+    attempt.outcome = command?.entered && !command.done ? 'unknown' : 'interrupted'
+  }
   if (run.commands.some(c => c.entered && !c.done)) {
     run.status = 'reconcile'
   } else if (undo || ['ACCESS_DENIED','INCOMPATIBLE','LIMIT'].includes(code)) {
@@ -28,15 +32,19 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
     delete run.error
     run.status = 'compensating'
     await queue(db,run)
-  } else if (run.cancelled) run.status = 'cancelled'
+  } else if (run.cancelled && run.commands.some(c => c.done && ['local','external'].includes(c.mode)))
+    failed(run,'IRREVERSIBLE',false,true)
+  else if (run.cancelled) run.status = 'cancelled'
   else failed(run,code,false,false)
+  if (run.cancelled || run.status === 'compensating' || run.status === 'failed' && !run.error?.retryable)
+    await db.workflows.closeSignals(run.id)
   await db.workflows.save(run)
 }
 
 function attemptKey(task: Task, undo: boolean) {
   return (undo ? 'undo:' : '') + task.command.key
 }
-async function bounded<T>(signal: AbortSignal, work: () => Promise<T>) {
+export async function bounded<T>(signal: AbortSignal, work: () => Promise<T>) {
   signal.throwIfAborted()
   let abort!: () => void
   const interrupted = new Promise<never>((_,reject) => {
@@ -55,11 +63,23 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
   async function turn() {
     const initial = await change(async (db,run) => {
       undo = run.status === 'compensating'
-      if (run.commands.some(c => c.entered && !c.done)) {
+      if (run.commands.some(c => c.mode === 'external' && c.entered && !c.done)) {
         await stop(db,run,'UNKNOWN')
         return
       }
       for (const attempt of run.attempts) if (attempt.outcome === 'entered') attempt.outcome = 'interrupted'
+      // A sibling may have durably failed before the previous worker died at the join.
+      // Never redispatch that effect merely because a different branch was interrupted.
+      if (run.error) {
+        if (run.error.code !== 'RETRY') {
+          await stop(db,run,run.error.code,undo)
+          return
+        }
+        delete run.error
+        await queue(db,run,Date.now() + 1000)
+        await db.workflows.save(run)
+        return
+      }
       return { run, ...await authority(services,db,run) }
     })
     if (!initial) return
@@ -115,11 +135,14 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
         for (const task of actions) {
           state.attempts.push({ key: attemptKey(task,undo), job: ctx.executionId, deliveryAttempt: ctx.attempt,
             started: Date.now(), outcome: 'entered' })
-          if (task.command.mode === 'external') task.command.entered = true
+          if (task.remote) task.command.entered = true
         }
       }
       if (state.attempts.length > 1024) throw new RangeError('Workflow attempts exhausted.')
-      encode(state, 786432)
+      // Preserve room for all results and prepared undo data before invoking new effects.
+      const bytes = Buffer.byteLength(encode(state,2097152))
+      if (bytes + actions.length * 65536 + actions.filter(task => task.undo).length * 65536 > 2000000)
+        throw new RangeError('Workflow history exhausted.')
       await db.workflows.save(state)
       return actions
     })
@@ -135,7 +158,11 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
         const count = state.attempts.filter(a => a.key === key).length
         const denied = error.value instanceof Blocked || isOperationError(error.value) && error.value.code === 'RECORD_ACCESS_DENIED'
         const retry = !denied && mayRetry(mode,transient(error.value),count)
+        if (mode === 'idempotent' && retry) {
+          state.commands.find(c => c.key === key)!.entered = false
+        } else if (task.remote) attempt.outcome = 'unknown'
         const code = denied ? 'ACCESS_DENIED' : retry ? 'RETRY' : 'ACTION_FAILED'
+        if (!task.remote && !retry) state.cause = code
         if (!state.error || state.error.code === 'RETRY' || denied)
           state.error = { code, retryable: retry, outcome: mode === 'local' ? 'rolledBack' : 'notStarted' }
       } else attempt.outcome = 'completed'
@@ -167,7 +194,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
         } else {
           const remote = task.remote!
           const signal = AbortSignal.any([ctx.signal,AbortSignal.timeout(remote.timeoutMs ?? 30000)])
-          const input = remote.input.parse(task.input)
+          const input = task.input
           const value = await bounded(signal,() => remote.run({ input, key: digest([id,task.command.key]),signal }))
           const result = JSON.parse(encode(remote.output.parse(value)))
           await change(async (db,state) => {
@@ -193,7 +220,7 @@ export async function resume(services: Services, id: string, ctx: JobHandlerCont
   try { await turn() }
   catch (error) {
     if (error instanceof Stale) return
-    if (error instanceof Blocked || error instanceof Incompatible || error instanceof RangeError) {
+    if (error instanceof Blocked || error instanceof Incompatible || error instanceof RangeError || error instanceof TypeError) {
       const code = error instanceof Blocked ? 'ACCESS_DENIED' : error instanceof Incompatible ? 'INCOMPATIBLE' : 'LIMIT'
       try { await change((db,run) => stop(db,run,code,undo)) }
       catch (reason) { if (!(reason instanceof Stale)) throw reason }

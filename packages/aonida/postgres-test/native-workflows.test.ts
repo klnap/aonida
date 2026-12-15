@@ -292,3 +292,33 @@ test('CMS draft import and conditional product publication use real managed docu
     expect(await app.api.find({ model: 'product',stage: 'published' },{ actor })).toMatchObject({ totalDocs: 1,docs: [{ title: 'HAT' }] })
   })
 },60000)
+
+test('timeouts require reconciliation, validation precedes entry, and terminal delivery can be repaired', async () => {
+  let calls = 0
+  const send = defineStep({ name: 'supplier.send',mode: 'external',input: z.string().min(1),output: z.string(),timeoutMs: 20,
+    async run({ signal }) {
+      calls++
+      await new Promise<void>(resolve => signal.addEventListener('abort',() => resolve(),{ once: true }))
+      return 'late'
+    } })
+  const flow = defineWorkflow({ name: 'supplier.post',version: 1,access,input: z.string(),
+    async run({ step,input }) { return step.run('send',send,input) } })
+  await fixture({ name: 'supplier',workflows: [flow] },async ({ app,actor,sql }) => {
+    const bad = await app.workflows.start(flow,'',{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(bad,{ actor })).toMatchObject({ status: 'failed' })
+    expect(calls).toBe(0)
+    const id = await app.workflows.start(flow,'value',{ actor })
+    const [row] = await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`
+    await app.jobs.cancel(row!.delivery)
+    await processReady(app)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ code: 'DELIVERY_EXHAUSTED', retryable: true })
+    await app.workflows.retry(id,{ actor })
+    await processReady(app)
+    const result = await app.workflows.get(id,{ actor })
+    if (result?.status !== 'reconcile') throw Error(JSON.stringify(result))
+    await expect(app.workflows.reconcile(id,{ actor,key: result.pending[0]!,outcome: 'committed',output: 1,evidence: 'receipt' })).rejects.toThrow()
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'reconcile' })
+    expect(calls).toBe(1)
+  })
+},60000)

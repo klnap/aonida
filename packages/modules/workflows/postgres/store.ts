@@ -11,7 +11,7 @@ export function postgresWorkflows(execute: Execute, terminal: (id: SQL) => SQL) 
     async insert(run: Run, key: string | null, fingerprint: string) {
       const [row] = await execute(sql`INSERT INTO aonida_workflows.workflow_run
         (id,name,principal,request_key,fingerprint,status,delivery,body)
-        VALUES (${run.id},${run.name},${run.grant.principal},${key},${fingerprint},${run.status},${run.job},${encode(run,1048576)}::jsonb)
+        VALUES (${run.id},${run.name},${run.grant.principal},${key},${fingerprint},${run.status},${run.job},${encode(run,2097152)}::jsonb)
         ON CONFLICT (name,principal,request_key) DO UPDATE SET fingerprint=excluded.fingerprint
         WHERE workflow_run.fingerprint=excluded.fingerprint RETURNING id`)
       return row?.id as string | undefined
@@ -21,7 +21,7 @@ export function postgresWorkflows(execute: Execute, terminal: (id: SQL) => SQL) 
       return row?.body as Run | undefined
     },
     async save(run: Run) {
-      await execute(sql`UPDATE aonida_workflows.workflow_run SET body=${encode(run,1048576)}::jsonb,
+      await execute(sql`UPDATE aonida_workflows.workflow_run SET body=${encode(run,2097152)}::jsonb,
         status=${run.status}, delivery=${run.job}, updated_at=clock_timestamp() WHERE id=${run.id}`)
     },
     async arm(token: string, id: string, occurrence: string, due: number) {

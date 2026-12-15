@@ -8,7 +8,7 @@ import { authorizeAccess } from '../auth/authorization.js'
 import { digest, encode, type Run } from './journal.js'
 import type { AnyWorkflow, Workflows, WorkflowSnapshot, RunId } from './contracts.js'
 import { authority, catalog, manifest, queue, transaction, type Services } from './execution.js'
-import { resume, stop } from './runner.js'
+import { bounded, resume, stop } from './runner.js'
 import { plan } from './plan.js'
 
 function deny(): never { throw new OperationError('RECORD_ACCESS_DENIED','Workflow access denied.') }
@@ -69,6 +69,22 @@ export function createWorkflows(services: Services, logger: Logger) {
     const inspect = async (id: string, raw: unknown, action: 'get'|'retry'|'cancel'|'reconcile', resolution?: Resolution) => {
       const actor = await caller(raw)
       if (!z.uuid().safeParse(id).success) invalid()
+      let resolved: { result: unknown; generation: number } | undefined
+      if (action === 'reconcile' && resolution?.outcome === 'committed') {
+        if (!actor.superAdmin) deny()
+        const initial = await transaction(services,async db => {
+          const run = await db.workflows.read(id)
+          if (run?.status !== 'reconcile') invalid()
+          return { run, ...await authority(services,db,run) }
+        })
+        const signal = AbortSignal.timeout(5000)
+        const { tasks } = await bounded(signal,() => plan(initial.run,initial.definition,
+          catalog(services,initial.definition,initial.actor),signal))
+        const remote = tasks.find(t => t.command.key === resolution.key)?.remote
+        if (!remote) invalid()
+        resolved = { result: JSON.parse(encode(remote.output.parse(resolution.output))), generation: initial.run.attempts.length }
+        if (!(await caller(raw)).superAdmin) deny()
+      }
       return transaction(services,async db => {
         const run = await db.workflows.read(id,action !== 'get')
         const definition = run && services.modules.getWorkflow(run.name)
@@ -85,9 +101,10 @@ export function createWorkflows(services: Services, logger: Logger) {
           if (run.job) await db.jobs.requestCancel(run.job)
           await stop(db,run,'CANCELLED')
         } else {
-          const { actor: executionActor } = await authority(services,db,run)
+          await authority(services,db,run)
           if (action === 'retry') {
             if (!['failed','compensationFailed'].includes(run.status) || !run.error?.retryable) invalid()
+            if (run.status === 'failed') delete run.cause
             run.status = run.status === 'compensationFailed' ? 'compensating' : 'queued'
           } else {
             if (!actor.superAdmin || run.status !== 'reconcile' || !resolution ||
@@ -96,16 +113,18 @@ export function createWorkflows(services: Services, logger: Logger) {
             const command = run.commands.find(c => c.key === resolution.key && c.entered && !c.done)
             if (!command) invalid()
             if (resolution.outcome === 'committed') {
-              const { tasks } = await plan(run,definition,catalog(services,definition,executionActor),AbortSignal.timeout(5000))
-              const remote = tasks.find(t => t.command.key === command.key)?.remote
-              if (!remote) invalid()
-              command.result = JSON.parse(encode(remote.output.parse(resolution.output)))
+              if (!resolved || resolved.generation !== run.attempts.length) invalid()
+              command.result = resolved.result
               command.done = true
             }
             command.entered = false
             ;(run.resolutions ??= []).push({ key: command.key, by: actor.id, at: Date.now(), evidence: resolution.evidence, outcome: resolution.outcome })
             if (run.commands.some(c => c.entered && !c.done) || run.cancelled) {
               await stop(db,run,'CANCELLED')
+              return snapshot(run)
+            }
+            if (run.cause) {
+              await stop(db,run,run.cause)
               return snapshot(run)
             }
             run.status = 'queued'
@@ -196,8 +215,10 @@ export function createWorkflows(services: Services, logger: Logger) {
       await db.workflows.prune()
       for (const run of await db.workflows.stranded()) {
         if (run.commands.some(c => c.entered && !c.done)) await stop(db,run,'UNKNOWN')
+        else if (run.error && run.error.code !== 'RETRY') await stop(db,run,run.error.code,run.status === 'compensating')
         else {
-          run.error = { code: 'DELIVERY_EXHAUSTED', outcome: 'notStarted', retryable: true }
+          for (const attempt of run.attempts) if (attempt.outcome === 'entered') attempt.outcome = 'interrupted'
+          run.error = { code: 'DELIVERY_EXHAUSTED', outcome: run.commands.some(c => c.done) ? 'committed' : 'notStarted', retryable: true }
           run.status = run.status === 'compensating' ? 'compensationFailed' : 'failed'
           run.job = null
           await db.workflows.save(run)

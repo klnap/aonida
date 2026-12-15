@@ -72,7 +72,7 @@ export async function plan(run: Run, workflow: AnyWorkflow, catalog: Catalog, si
             if (options) throw new Incompatible()
             const remote = defineStep(action)
             const command = record(label, remote.mode, [remote.name, remote.revision ?? '', String(remote.run), schemaIdentity(remote.input,'input'), schemaIdentity(remote.output,'output'), input])
-            return dispatch({ command, remote, input })
+            return dispatch({ command, remote, input: command.done ? undefined : copy(remote.input.parse(input)) })
           }
           const local = catalog.operation(action)
           const compensate = options && catalog.operation(options.compensate)
