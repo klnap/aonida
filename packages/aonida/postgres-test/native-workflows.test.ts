@@ -1,6 +1,6 @@
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry, type App, type Actor, type Module } from '../src/index.js'
+import { defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry, type App, type Actor, type Module } from '../src/index.js'
 import { createAppHost } from '../src/application/instance.js'
 import { migrate } from '../src/database/postgres/index.js'
 import { withDatabase, playgroundMigrations as migrations, type TestSQL } from '../../../tooling/testing/postgres/support.js'
@@ -106,5 +106,102 @@ test('ambiguous effects stop until audited resolution and idempotent retries reu
     expect(await app.workflows.get(second,{ actor })).toMatchObject({ status: 'succeeded',output: 2,attempts: 2 })
     expect(calls).toHaveLength(3)
     expect(calls[1]).toBe(calls[2])
+  })
+},60000)
+
+test('nested provisioning joins parallel effects and resumes reverse compensation after a conflict', async () => {
+  const calls: string[] = []
+  let conflict = true
+  const reserve = defineOperation({ name: 'order.reserve', workflow: 'transactional', input: z.string(),access,
+    run({ input }) { calls.push('reserve:' + input); return { id: input, version: 1 } } })
+  const release = defineOperation({ name: 'order.release', workflow: 'transactional',
+    input: z.object({ id: z.string(), version: z.number() }),access,
+    run({ input }) {
+      if (conflict && input.id === 'tenant') throw new Error('conflicting writer')
+      calls.push('release:' + input.id)
+      return input.version
+    } })
+  const undo = { compensate: release, prepare: (result: { id: string; version: number }) => result }
+  const provision = defineWorkflow({ name: 'tenant.provision',version: 1,input: z.boolean(),access,
+    async run({ input,step }) {
+      const tenant = await step.run('tenant',reserve,'tenant',undo)
+      const [storage,seat] = await step.parallel('resources',[
+        b => b.run('storage',reserve,'storage',undo),
+        async b => {
+          const seat = await b.run('seat',reserve,'seat',undo)
+          if (input) throw Error('rejected after reservation')
+          return seat.id
+        },
+      ])
+      return [tenant.id,storage.id,seat]
+    } })
+  const order = defineWorkflow({ name: 'order.fulfil', version: 1, input: z.boolean(),access,
+    async run({ step,input }) {
+      await step.run('stock',reserve,'stock',undo)
+      return step.workflow('child',provision,input)
+    } })
+  await fixture({ name: 'order', operations: [reserve,release], workflows: [order,provision] }, async ({ app,actor }) => {
+    const success = await app.workflows.start(provision,false,{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(success,{ actor })).toMatchObject({ status: 'succeeded',output: ['tenant','storage','seat'] })
+    const id = await app.workflows.start(order,true,{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensationFailed',retryable: true })
+    expect(calls.slice(-2)).toEqual(['release:seat','release:storage'])
+    conflict = false
+    await app.workflows.retry(id,{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'compensated',attempts: 9 })
+    expect(calls.filter(s => s.startsWith('release'))).toEqual(['release:seat','release:storage','release:tenant','release:stock'])
+  })
+},60000)
+
+test('returns correlate early and late events, release the worker, sleep, time out and cancel', async () => {
+  const received = defineEvent({ name: 'returns.received',durable: true,schema: z.object({ token: z.string() }) })
+  const flow = defineWorkflow({ name: 'returns.process',version: 1,access,input: z.string(),
+    signals: [{ event: received,field: 'token' }],
+    async run({ input,step }) {
+      const outcome = await step.waitForEvent('receipt',received,{ field: 'token',equals: input,timeoutMs: input === 'expire' ? 10 : 60000 })
+      if (outcome.kind === 'timeout') return 'expired'
+      await step.sleep('backoff',5)
+      return outcome.payload.token
+    } })
+  const feature = defineModule({ name: 'returns',events: [received],workflows: [flow] })
+  await fixture(feature,async ({ app,actor,reopen,sql }) => {
+    await app.events.emit(received,{ token: 'early' })
+    expect(await app.processOutbox()).toMatchObject({ accepted: 1 })
+    const early = await app.workflows.start(flow,'early',{ actor })
+    const late = await app.workflows.start(flow,'late',{ actor })
+    const expire = await app.workflows.start(flow,'expire',{ actor })
+    const cancelled = await app.workflows.start(flow,'cancel',{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(late,{ actor })).toMatchObject({ status: 'waiting' })
+    expect(await app.workflows.cancel(cancelled,{ actor })).toMatchObject({ status: 'cancelled' })
+    const fresh = await reopen(feature)
+    for (const token of ['late','late','cancel','expire']) await fresh.app.events.emit(received,{ token })
+    expect(await fresh.app.processOutbox()).toMatchObject({ accepted: 4 })
+    await processReady(fresh.app)
+    await new Promise(resolve => setTimeout(resolve,30))
+    await processReady(fresh.app)
+    for (const [id,output] of [[early,'early'],[late,'late'],[expire,'expired']] as const)
+      expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'succeeded',output })
+    expect(await fresh.app.workflows.get(cancelled,fresh)).toMatchObject({ status: 'cancelled' })
+    expect(await sql`SELECT * FROM aonida_workflows.workflow_signal WHERE NOT closed`).toHaveLength(0)
+  })
+},60000)
+
+test('explicit system profiles start from a durable subscription and a recurring Job', async () => {
+  const event = defineEvent({ name: 'catalog.sync', durable: true, schema: z.string() })
+  const sync = defineWorkflow({ name: 'catalog.import',version: 1,input: z.string(),access,
+    system: { access: { permissions: [access.permission],models: [],locales: [] }, event,scheduleInput: 'schedule' },
+    async run({ input }) { return input.toUpperCase() } })
+  await fixture({ name: 'catalog',events: [event],workflows: [sync] },async ({ app,sql }) => {
+    await app.events.emit(event,'event')
+    expect(await app.processOutbox()).toMatchObject({ accepted: 1 })
+    const schedule = await app.jobs.createSchedule({ name: 'workflows.start.catalog.import',input: {},everyMs: 60000 })
+    await sql`UPDATE aonida_jobs.cms_job_schedule SET next_run_at=now() WHERE id=${schedule.id}`
+    await processReady(app)
+    expect(await sql`SELECT body->>'output' AS value FROM aonida_workflows.workflow_run ORDER BY value`)
+      .toEqual([{ value: 'EVENT' },{ value: 'SCHEDULE' }])
   })
 },60000)

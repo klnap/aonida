@@ -22,7 +22,7 @@ export async function stop(db: Transaction, run: Run, code: string, undo = false
   if (run.commands.some(c => c.entered && !c.done)) {
     run.status = 'reconcile'
   } else if (undo || ['ACCESS_DENIED','INCOMPATIBLE','LIMIT'].includes(code)) {
-    failed(run,code,code !== 'LIMIT',undo)
+    failed(run,code,code !== 'LIMIT' && run.attempts.length < 1024,undo)
   } else if (pendingUndo(run)) {
     run.cause = code
     delete run.error
