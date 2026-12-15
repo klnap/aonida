@@ -1,3 +1,4 @@
+import type { Run } from '../../modules/workflows/journal.js'
 import { MikroORM } from '@mikro-orm/postgresql'
 import { buildEntitySchemas } from '../src/database/postgres/entities.js'
 import { compilePostgresSchema } from '../src/database/postgres/schema.js'
@@ -47,6 +48,12 @@ async function fixture(feature: Module, work: (context: {
     } finally { await host.close() }
   })
 }
+async function persisted(sql: TestSQL, id: string) {
+  const [row] = await sql.unsafe<{ body: Run; delivery: string | null }>(
+    'SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=$1',[id])
+  if (!row) throw Error('Expected persisted workflow')
+  return row
+}
 async function processReady(app: App) {
   for (let i=0; i<20; i++) {
     const batch = await app.processJobs()
@@ -72,8 +79,8 @@ test('idempotent admission, fenced Job continuations, validated replay and defin
     expect(await app.workflows.wait(id,{ actor,timeoutMs: 0 })).toMatchObject({ status: 'queued' })
     expect(await app.processJobs()).toMatchObject({ completed: 1 })
     expect(calls).toEqual([actor.id])
-    const [row] = await sql`SELECT delivery,body FROM aonida_workflows.workflow_run WHERE id=${id}`
-    expect(row!.body.commands[0].result).toBe('news')
+    const row = await persisted(sql,id)
+    expect(row.body.commands[0]!.result).toBe('news')
     await app.jobs.enqueue('workflows.resume',{ id })
     const fresh = await reopen(feature)
     await processReady(fresh.app)
@@ -317,8 +324,8 @@ test('timeouts require reconciliation, validation precedes entry, and terminal d
     expect(await app.workflows.get(bad,{ actor })).toMatchObject({ status: 'failed' })
     expect(calls).toBe(0)
     const id = await app.workflows.start(flow,'value',{ actor })
-    const [row] = await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${id}`
-    await app.jobs.cancel(row!.delivery)
+    const row = await persisted(sql,id)
+    await app.jobs.cancel(row.delivery!)
     await processReady(app)
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ code: 'DELIVERY_EXHAUSTED', retryable: true })
     await app.workflows.retry(id,{ actor })
@@ -371,6 +378,8 @@ test('cancellation during an idempotent retry delay preserves the uncertain prov
     const id = await app.workflows.start(flow,'invoice',{ actor })
     await app.processJobs()
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'queued',attempts: 1 })
+    await expect(app.workflows.reconcile(id,{ actor,key: '["charge"]',invocation: 1,outcome: 'noEffect',
+      evidence: 'premature' })).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
     const state = await app.workflows.cancel(id,{ actor })
     expect(state).toMatchObject({ status: 'reconcile',outcome: 'unknown',committedEffects: 0,pending: ['["charge"]'] })
     expect(await app.workflows.reconcile(id,{ actor,key: '["charge"]',invocation: 1,outcome: 'committed',
@@ -416,8 +425,8 @@ test('reconciliation binds both decisions to the inspected provider invocation',
     const id = await app.workflows.start(flow,'order',{ actor })
     await processReady(app)
     const first = { actor,key: '["send"]',invocation: 1,outcome: 'noEffect' as const,evidence: 'audit-1' }
-    const [uncertain] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-    expect(uncertain!.body.error.outcome).toBe('unknown')
+    const uncertain = await persisted(sql,id)
+    expect(uncertain.body.error!.outcome).toBe('unknown')
     const resolve = app.workflows.reconcile
     expect(await app.workflows.get(id,{ actor })).toMatchObject({ pendingInvocations: [{ key: first.key,invocation: 1 }] })
     await Promise.all([resolve(id,first),resolve(id,first)])
@@ -435,8 +444,8 @@ test('reconciliation binds both decisions to the inspected provider invocation',
     expect(await resolve(id,receipt)).toMatchObject({ status: 'succeeded',output: 'ok' })
     await expect(resolve(id,{ ...receipt,output: 'changed' })).rejects.toThrow()
     await expect(resolve(id,{ ...first,invocation: 2 })).rejects.toThrow()
-    const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-    expect(row!.body.resolutions).toMatchObject([
+    const row = await persisted(sql,id)
+    expect(row.body.resolutions).toMatchObject([
       { invocation: 1,evidence: 'audit-1',outcome: 'noEffect' },
       { invocation: 2,evidence: 'audit-2',outcome: 'committed' },
     ])
@@ -564,10 +573,10 @@ test('checkpoint locks serialize IAM revocation with local effects', async () =>
     await revokeFirst(() => iam.assignRoles({ actorId,userId,roleIds: [] }))
     expect(await inspect(partial)).toMatchObject({ status: 'compensationFailed',code: 'ACCESS_DENIED' })
     expect(await effects()).toHaveLength(5)
-    const [row] = await sql`SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=${partial}`
-    expect(row!.delivery).toBeNull()
-    expect(row!.body.commands[0].undo.released).toBeUndefined()
-    expect(row!.body.attempts.at(-1).outcome).toBe('rolledBack')
+    const row = await persisted(sql,partial)
+    expect(row.delivery).toBeNull()
+    expect(row.body.commands[0]!.undo!.released).toBeUndefined()
+    expect(row.body.attempts.at(-1)!.outcome).toBe('rolledBack')
 
     await iam.assignRoles({ actorId,userId,roleIds: [role.id] })
     const disabled = await app.workflows.start(flow,'save',{ actor })
@@ -599,18 +608,18 @@ test('completed waits and prior receipts stay separate from the failed action ou
       const id = await app.workflows.start(flow,input,{ actor })
       await app.processJobs()
       await processReady(app)
-      const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-      expect(row!.body.commands[0].done).toBe(true)
-      if (input === 'event') expect(row!.body.commands[0].result.kind).toBe('event')
-      expect(row!.body.attempts.at(-1)).toMatchObject({ key: '["fail"]',outcome: 'rolledBack' })
-      expect(row!.body.error.outcome).toBe('rolledBack')
+      const row = await persisted(sql,id)
+      expect(row.body.commands[0]!.done).toBe(true)
+      if (input === 'event') expect(row.body.commands[0]!.result).toMatchObject({ kind: 'event' })
+      expect(row.body.attempts.at(-1)).toMatchObject({ key: '["fail"]',outcome: 'rolledBack' })
+      expect(row.body.error!.outcome).toBe('rolledBack')
       expect(await app.workflows.get(id,{ actor })).toMatchObject({ status: 'failed',completed: 1,
         outcome: 'rolledBack',committedEffects: input === 'receipt' ? 1 : 0,compensatedEffects: 0 })
     }
     const stranded = await app.workflows.start(flow,'receipt',{ actor })
     await app.processJobs()
-    const [row] = await sql`SELECT delivery FROM aonida_workflows.workflow_run WHERE id=${stranded}`
-    await app.jobs.cancel(row!.delivery)
+    const row = await persisted(sql,stranded)
+    await app.jobs.cancel(row.delivery!)
     await processReady(app)
     expect(await app.workflows.get(stranded,{ actor })).toMatchObject({
       status: 'failed',code: 'DELIVERY_EXHAUSTED',outcome: 'notStarted',committedEffects: 1,
@@ -660,16 +669,16 @@ test('parallel failure selection survives restart, reconciliation and reversed l
           const deadline = AbortSignal.timeout(6000)
           for (;;) {
             deadline.throwIfAborted()
-            const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-            if (row!.body.attempts[index]?.outcome === 'rolledBack') break
+            const row = await persisted(sql,id)
+            if (row.body.attempts[index]?.outcome === 'rolledBack') break
             await new Promise(resolve => setTimeout(resolve,5))
           }
         } finally { release(); await processing }
         const state = await app.workflows.get(id,{ actor: owner })
         if (state?.status !== 'reconcile') throw Error('Expected unresolved provider')
         expect(state).toMatchObject({ outcome: 'unknown',retryable: false,attempts: 3 })
-        const [joined] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-        expect(joined!.body.error).toEqual({ attempt: 1,code: left === 'deny' ? 'ACCESS_DENIED' : 'ACTION_FAILED',
+        const joined = await persisted(sql,id)
+        expect(joined.body.error).toEqual({ attempt: 1,code: left === 'deny' ? 'ACCESS_DENIED' : 'ACTION_FAILED',
           outcome: 'rolledBack',retryable: left === 'deny' && right === 'retry' })
         cases.push({ id,left,right,outcome,pending: state.pendingInvocations[0]! })
       }
@@ -681,11 +690,11 @@ test('parallel failure selection survives restart, reconciliation and reversed l
       const result = await fresh.app.workflows.reconcile(id,{ actor: fresh.actor,...pending,
         ...(outcome === 'committed' ? { outcome,output: 'verified' } : { outcome }),evidence: 'audit' })
       expect(result).toMatchObject({ ...expected,status: 'failed',committedEffects: outcome === 'committed' ? 1 : 0 })
-      const [row] = await sql`SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=${id}`
-      expect(row!.delivery).toBeNull()
-      expect(row!.body.cause).toBeUndefined()
-      expect(row!.body.error).toMatchObject({ ...expected,attempt: 1 })
-      expect(row!.body.attempts).toMatchObject([
+      const row = await persisted(sql,id)
+      expect(row.delivery).toBeNull()
+      expect(row.body).not.toHaveProperty('cause')
+      expect(row.body.error).toMatchObject({ ...expected,attempt: 1 })
+      expect(row.body.attempts).toMatchObject([
         { outcome: 'rolledBack',failure: expected.code },
         { outcome: 'rolledBack',failure: right === 'retry' ? 'RETRY' : 'ACTION_FAILED' },
         { outcome: 'unknown',failure: 'ACTION_FAILED' },
@@ -730,20 +739,22 @@ test('partial reconciliation preserves the forward failure through cancellation 
       if (pending?.status !== 'reconcile') throw Error('Expected two unresolved calls')
       const [a,b] = pending.pendingInvocations
       const decision = { actor,outcome: 'noEffect' as const,evidence: 'verified' }
+      await expect(app.workflows.reconcile(id,{ ...decision,key: '["hold"]',invocation: 1 }))
+        .rejects.toMatchObject({ code: 'INVALID_OPERATION' })
       await expect(app.workflows.reconcile(id,{ ...decision,key: a!.key,invocation: b!.invocation })).rejects.toThrow()
       expect(await app.workflows.reconcile(id,{ ...decision,...b! })).toMatchObject({
         status: 'reconcile',pendingInvocations: [a],retryable: false,outcome: 'unknown',
       })
-      const [partial] = await sql`SELECT body,delivery FROM aonida_workflows.workflow_run WHERE id=${id}`
-      expect(partial!.delivery).toBeNull()
-      expect(partial!.body.error).toEqual({ attempt: 2,code: 'ACTION_FAILED',outcome: 'rolledBack',retryable: false })
+      const partial = await persisted(sql,id)
+      expect(partial.delivery).toBeNull()
+      expect(partial.body.error).toEqual({ attempt: 2,code: 'ACTION_FAILED',outcome: 'rolledBack',retryable: false })
       expect(await app.workflows.reconcile(id,{ ...decision,...a! })).toMatchObject({ status: 'compensating' })
       await processReady(app)
       const error = { code: 'ACTION_FAILED',outcome: 'rolledBack',retryable: true }
       expect(await app.workflows.get(id,{ actor })).toMatchObject({ ...error,status: 'compensationFailed',compensatedEffects: 0 })
-      const [failed] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-      expect(failed!.body.error).toEqual({ ...error,attempt: 5 })
-      expect(failed!.body.attempts[4].key).toBe('undo:["hold"]')
+      const failed = await persisted(sql,id)
+      expect(failed.body.error).toEqual({ ...error,attempt: 5 })
+      expect(failed.body.attempts[4]!.key).toBe('undo:["hold"]')
     }
     conflict = false
     const fresh = await reopen(feature)
@@ -751,10 +762,10 @@ test('partial reconciliation preserves the forward failure through cancellation 
       await fresh.app.workflows.retry(id,fresh)
       await processReady(fresh.app)
       expect(await fresh.app.workflows.get(id,fresh)).toMatchObject({ status: 'compensated',attempts: 6,compensatedEffects: 1 })
-      const [row] = await sql`SELECT body FROM aonida_workflows.workflow_run WHERE id=${id}`
-      expect(row!.body.error).toBeUndefined()
-      expect(row!.body.attempts.filter((a: { failure?: string }) => a.failure)).toHaveLength(4)
-      expect(row!.body.resolutions).toHaveLength(2)
+      const row = await persisted(sql,id)
+      expect(row.body.error).toBeUndefined()
+      expect(row.body.attempts.filter(a => a.failure)).toHaveLength(4)
+      expect(row.body.resolutions).toHaveLength(2)
     }
     expect(calls).toBe(4)
   })
