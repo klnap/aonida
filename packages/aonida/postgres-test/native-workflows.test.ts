@@ -1,6 +1,10 @@
+import { MikroORM } from '@mikro-orm/postgresql'
+import { buildEntitySchemas } from '../src/database/postgres/entities.js'
+import { compilePostgresSchema } from '../src/database/postgres/schema.js'
+import { compileAppSchema } from '../src/application/app-services.js'
 import { test, expect } from 'vite-plus/test'
 import { z } from 'zod'
-import { defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry, type App, type Actor, type Module } from '../src/index.js'
+import { defineModel, text, defineEvent, defineModule, defineOperation, defineWorkflow, defineStep, WorkflowRetry, type App, type Actor, type Module } from '../src/index.js'
 import { createAppHost } from '../src/application/instance.js'
 import { migrate } from '../src/database/postgres/index.js'
 import { withDatabase, playgroundMigrations as migrations, type TestSQL } from '../../../tooling/testing/postgres/support.js'
@@ -23,6 +27,11 @@ async function fixture(feature: Module, work: (context: {
 }) => Promise<void>) {
   await withDatabase(async (url,sql) => {
     await migrate({ url, folder: migrations })
+    if (feature.models) {
+      const schema = compilePostgresSchema(compileAppSchema({ models: [],modules: [feature] }))
+      const orm = await MikroORM.init({ clientUrl: url,entities: buildEntitySchemas(schema),pool: { min: 0,max: 2 } })
+      try { await orm.schema.create() } finally { await orm.close() }
+    }
     const secret = crypto.randomUUID(), email = 'owner@example.test', password = crypto.randomUUID()
     const open = (module: Module) => createAppHost({ models: [], modules: [module], database: { url,migrations },
       delivery: { outbox: { source: 'https://example.test/', targets: [] } }, authentication: { baseURL,secret } },{ production: false })
@@ -244,5 +253,42 @@ test('current IAM intersects the start ceiling across nested calls, control requ
     await expect(app.workflows.cancel(revoked,{ actor })).rejects.toThrow()
     await expect(app.workflows.start(flow,'blocked',{ actor })).rejects.toThrow()
     expect(calls).toEqual([actor.id])
+  })
+},60000)
+
+test('CMS draft import and conditional product publication use real managed document Operations', async () => {
+  const models = ['article','product'].map(name => defineModel({ name, localization: 'none',publishing: true,fields: { title: text() } }))
+  const data = z.object({ title: z.string() })
+  const saved = z.object({ id: z.string(),version: z.number() })
+  const draft = (model: string) => defineOperation({ name: model + '.draft',workflow: 'transactional',access,input: data,output: saved,
+    async run({ ctx,input }) {
+      const row = await ctx.documents.create({ model,data: input })
+      return { id: row.id,version: row.version! }
+    } })
+  const article = draft('article'), product = draft('product')
+  const publish = defineOperation({ name: 'product.publish',workflow: 'transactional',access,input: saved,
+    async run({ ctx,input }) {
+      return (await ctx.documents.publish({ model: 'product',id: input.id,expectedVersion: input.version })).id
+    } })
+  const articles = defineWorkflow({ name: 'article.import',version: 1,access,input: data,
+    async run({ input,step }) { return step.run('draft',article,input) } })
+  const products = defineWorkflow({ name: 'product.sync',version: 1,access,
+    input: z.array(z.object({ sku: z.string(),title: z.string(),publish: z.boolean() })),
+    async run({ input,step }) {
+      const ids = []
+      for (const item of input) {
+        const row = await step.run('draft/' + item.sku,product,{ title: item.title.toUpperCase() })
+        if (item.publish) ids.push(await step.run('publish/' + item.sku,publish,row))
+      }
+      return ids
+    } })
+  await fixture({ name: 'catalog', models, operations: [article,product,publish],workflows: [articles,products] },async ({ app,actor }) => {
+    const news = await app.workflows.start(articles,{ title: 'News' },{ actor })
+    const sync = await app.workflows.start(products,[{ sku: 'A',title: 'hat',publish: true },{ sku: 'B',title: 'bag',publish: false }],{ actor })
+    await processReady(app)
+    expect(await app.workflows.get(news,{ actor })).toMatchObject({ status: 'succeeded' })
+    expect(await app.workflows.get(sync,{ actor })).toMatchObject({ status: 'succeeded' })
+    expect(await app.api.find({ model: 'article' },{ actor })).toMatchObject({ totalDocs: 1,docs: [{ title: 'News' }] })
+    expect(await app.api.find({ model: 'product',stage: 'published' },{ actor })).toMatchObject({ totalDocs: 1,docs: [{ title: 'HAT' }] })
   })
 },60000)
