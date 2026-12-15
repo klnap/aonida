@@ -7,6 +7,7 @@ This documentation ships with the installed `aonida` version at `node_modules/ao
 - [Install and configure an application](installation.md)
 - [Models, modules, and providers](models-modules-providers.md)
 - [Application execution and Context](application.md)
+- [Native Workflows](workflows.md)
 - [Authorization and publication](authorization-publication.md)
 - [Offline password screening](password-screening.md)
 - [Migrations and PostgreSQL](migrations.md)

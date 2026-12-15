@@ -1,6 +1,6 @@
 # Native Workflows · ADR 07.2
 
-**Recommended for Stage 08, experimental.** [Engine selection and primary sources](workflow-research.md) · [Failure experiments](workflow-experiments.md) · [Existing execution boundaries](unified-execution.md)
+**Stage 07 design record.** Consult the [implemented Stage 08 contract](../aonida/workflows.md) for current behavior. [Engine selection and primary sources](workflow-research.md) · [Failure experiments](workflow-experiments.md) · [Existing execution boundaries](unified-execution.md)
 
 A workflow is a versioned TypeScript function that can be run again from the beginning. Its durable commands return recorded results or perform one newly admitted action. PostgreSQL owns history. A Job delivers a bounded turn. An Operation owns each local business action. Keep ordinary CRUD, independent subscribers, fixed Chains and independent Batches on their existing paths. Applications without workflows need no worker for this feature, provider, configuration or registration.
 

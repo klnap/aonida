@@ -1,0 +1,42 @@
+# Stage 08 · Native Workflows implementation
+
+[Public contract and operational limits](../aonida/workflows.md) · [Stage 07 decisions](workflows.md) · [Execution foundation](unified-execution.md)
+
+## Ownership
+
+```text
+user start / durable subscriber / scheduled Job
+  → validate definition, input and authority
+  → commit unique run + first resume Job
+  → claim delivery → lock run and verify Job attempt → replay recorded prefix
+      → admit bounded set of independent actions or suspend on signal / timer
+      → local Operation → fenced checkpoint + prepared undo + domain writes
+      → provider Step → separate receipt or unresolved outcome
+      → last settlement queues next delivery in the same transaction
+  → replay → validated success / failure / compensation / reconciliation
+```
+
+[Composition](../../packages/aonida/src/models/registry.ts) resolves one active definition per name. [Planning](../../packages/modules/workflows/plan.ts) uses paths, positions, call signatures and end markers to detect incompatible histories. Joined children share a grant and a journal. Only structured branches can run concurrently. Independent subscribers cannot modify the plan. There is no workflow graph extension API.
+
+[Native0001_workflows](../../packages/modules/workflows/postgres/schema.ts) installs two tables. A bounded JSONB aggregate keeps the history, grant, checkpoints, prepared releases, attempt records and resolution evidence under one run lock. Indexed columns support request deduplication, delivery recovery and retention. The second table stores signal arrivals and wait ownership across transactions. This choice trades row rewrite cost for atomic state transitions. Large or indefinitely growing processes exceed this design.
+
+[Execution](../../packages/modules/workflows/execution.ts) uses the App transaction and registered Operation boundary. It rechecks current authority and locks the active Job attempt before checkpointing. The worker's system delivery identity grants no business permissions. A superseded or cancelled writer cannot commit the receipt or its local effects. Independent provider calls have no such transaction. [Settlement](../../packages/modules/workflows/runner.ts) tracks the delivery attempt separately from each business invocation. The last branch observes durable sibling failures. A failed undo stops at the current occurrence. Retry resumes outstanding releases, with prepared requests validated again at the Operation boundary.
+
+[Runtime](../../packages/modules/workflows/runtime.ts) registers subscriptions and Jobs per App. A matching arrival replaces the delayed Job in the inbox transaction. A timeout and delivery compete for the same signal row. A closed token cannot accept duplicates. Terminal or missing delivery with outstanding work surfaces during Jobs maintenance. Expired authority and incompatible builds require intervention. Restoring a compatible definition does not restore expired authority.
+
+## Reproduction
+
+Use the repository's isolated PostgreSQL harness with `AONIDA_TEST_POSTGRES_ADMIN_URL` set to a disposable local cluster. Run the workspace build before tests that import the distribution. Do not rebuild dist during those tests.
+
+| Gate | Evidence |
+| --- | --- |
+| `bun run check:dependencies` and `bun run check:ci` | Tooling, types including [consumer contracts](../../packages/aonida/consumer-test/workflows.type-test.ts), architecture, translations, exports, offline tests and coverage |
+| `bun run test:migrations` and `bun run --filter aonida test:postgres` | Migration replay, native owners, installed worker interruption, atomic rollback, competing claims, waits, recovery and IAM |
+| [Public consumer scenarios](../../packages/aonida/postgres-test/native-workflows.test.ts) | Article draft and catalog publication, order reservation and release, returns and nested parallel provisioning. Domain conflicts in the reservation fixture are injected. Document writes use PostgreSQL. |
+| [Worker interruption](../../packages/aonida/postgres-test/workflow-interruption.test.ts) | Kill before and after commit, expire the abandoned lease, recover in another process. Assert zero then one Outbox effect and a single recorded result. |
+| StrykerJS 10.1.1 | Copy `journal.ts` and `journal.test.ts` into an isolated folder with workspace Vite+ and Zod available. Mutate the return line of `mayRetry` only. Use command runner `vp test journal.test.ts`, coverage analysis off, concurrency one. |
+| Distribution | Pack the built framework, extract and compare installed files, compile the consumer type fixture against the archive and run `bun packages/aonida/scripts/verify-orders.ts <installed-orders-directory>`. |
+
+## Limits of the evidence
+
+Process kills exercise real PostgreSQL transactions. They do not prove behavior under arbitrary network partitions, sustained load or hosted serverless time limits. Wall-clock deadlines require cooperative application code. Function source and schema descriptions cannot identify all closure or dependency changes. Provider deduplication, tenant-safe correlation and version checks in compensation depend on domain contracts. No automatic history migration, unbounded replay, exactly-once external effects or replacement grant is provided.

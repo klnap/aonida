@@ -2,7 +2,17 @@
 
 ## Stage 08 · Native Workflows · 2026-12-15
 
-**PARTIAL** Workflow declarations, module identity, native owner migration and replay planner. PostgreSQL adoption and repeat migration passed. StrykerJS 10.1.1 killed all 16 selected mutations of the business retry predicate. This measurement excludes the persistence and execution paths.
+[Consumer guide](aonida/workflows.md) · [Implementation, evidence and limits](architecture/native-workflows.md)
+
+**VERIFIED** on the Stage 07 base `834d695`. Typed module declarations and the local management API ship in `aonida`. PostgreSQL owns a bounded run journal and signal inbox. Native Jobs deliver fenced turns. Registered transactional Operations commit effects, validated results and prepared compensation together. Durable subscriptions and recurring Jobs support scoped system starts.
+
+**VERIFIED** on isolated PostgreSQL 18.7. The clean build passed 121 PostgreSQL tests across 35 files, including 12 focused production workflow tests across four files. Evidence includes worker termination before and after commit, restart, duplicate admission, lease fencing, invalid output, live grant revocation, provider ambiguity, reverse compensation, event and timer competition, cooperative shutdown and all five consumer scenarios. The migration suite passed 14 tests. A repeat run caught a clock precision race in the schedule fixture. Both fixtures now make the occurrence explicitly overdue and retain the original assertions.
+
+**VERIFIED** dependency audit at the high threshold, `bun run check:ci` with 398 offline tests in 73 files, both architecture graphs, exports and consumer compilation. The clean frozen build passed all 14 tasks. The installed archive matched all 1,310 files excluding installation metadata. The guide declaration and consumer type fixture compiled against the archive. External Orders passed migration, rollback, access, duplicate rejection, durable delivery, revocation and disposal checks.
+
+**PARTIAL** StrykerJS 10.1.1 killed all 16 selected mutations of the business retry predicate. This measurement excludes persistence and execution paths. Reconciliation requires provider evidence. Trusted application code must preserve deterministic control flow and safe correlation.
+
+**NOT VERIFIED** hosted deployment, production load and arbitrary network partitions. **UNSUPPORTED** exactly-once arbitrary external effects and automatic history migration.
 
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
