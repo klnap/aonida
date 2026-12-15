@@ -1,5 +1,19 @@
 # Feature Completion Ledger
 
+## Stage 08 · Independent review remediation · 2026-12-16
+
+**PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) remains subject to independent re-review. The previous verification record below predates these fixes. See the [execution and recovery contract](architecture/native-workflows.md) and [consumer guide](aonida/workflows.md).
+
+All three findings reproduced on `8e9c18b` using synthetic identities and disposable PostgreSQL 18.6. The [regression scenarios](../packages/aonida/postgres-test/native-workflows.test.ts) exercise the production runtime.
+
+| Finding | Correction and focused evidence |
+| --- | --- |
+| F01 · VERIFIED · `9623ad1` | A reused command key accepted stale evidence. Both decisions now require the inspected invocation. Concurrent repeats produce one resolution, changed evidence or output conflicts, and old decisions cannot authorize a newer attempt. Key-only clients must upgrade. |
+| F02 · VERIFIED · `002944d` | An unlocked final read allowed revocation to commit ahead of the checkpoint. PostgreSQL shared row locks order local effects and undo against applicable IAM writes. The lock chain, unrelated user progress, direct and inherited changes, account status, shared role permissions and rollback of Outbox writes were checked. No migration or external provider atomicity. |
+| F03 · VERIFIED · `30adaeb` | Any completed command could mask a rollback. The failed attempt now determines its outcome. Timer, event, prior receipt, missing delivery, provider uncertainty and partial compensation regressions check the distinction. Historical terminal summaries are unchanged. |
+
+**VERIFIED** · 28 focused tests in four files, including cancellation during idempotent retry and interrupted delivery budgets. Framework typecheck passed. Full revision checks are tracked on the PR. The earlier mutation sample does not qualify these changes.
+
 ## Stage 08 · Native Workflows · 2026-12-15
 
 [Consumer guide](aonida/workflows.md) · [Implementation, evidence and limits](architecture/native-workflows.md)
