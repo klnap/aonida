@@ -1,5 +1,9 @@
 # Feature Completion Ledger
 
+## Stage 08 · Native Workflows · 2026-12-15
+
+**PARTIAL** Workflow declarations, module identity, native owner migration and replay planner. PostgreSQL adoption and repeat migration passed. StrykerJS 10.1.1 killed all 16 selected mutations of the business retry predicate. This measurement excludes the persistence and execution paths.
+
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
 [Architecture and Stage 08 implementation order](architecture/workflows.md) · [Pinned engine comparison](architecture/workflow-research.md) · [Reproduction and limitations](architecture/workflow-experiments.md)

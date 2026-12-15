@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import type { WorkflowSnapshot } from './contracts.js'
+
+export class Incompatible extends Error {}
+export class Blocked extends Error {}
+
+export function encode(value: unknown, limit = 65536): string {
+  const json = JSON.stringify(value)
+  if (!json || Buffer.byteLength(json) > limit || !isDeepStrictEqual(JSON.parse(json), value))
+    throw new TypeError('Expected bounded, lossless JSON.')
+  return json
+}
+export function digest(value: unknown): string {
+  const json = JSON.parse(encode(value, 1048576))
+  return createHash('sha256').update(JSON.stringify(json, (_, child) =>
+    child && typeof child === 'object' && !Array.isArray(child)
+      ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]])) : child)).digest('hex')
+}
+export interface Command {
+  key: string
+  position: number
+  spec: string
+  mode: 'local' | 'external' | 'idempotent' | 'sleep' | 'event' | 'frame'
+  done?: boolean
+  result?: unknown
+  undo?: { name: string; input: unknown; released?: boolean }
+  due?: number
+  token?: string
+  entered?: boolean
+}
+export interface Attempt {
+  key: string
+  job: string
+  deliveryAttempt: number
+  started: number
+  outcome: 'entered' | 'completed' | 'rolledBack' | 'unknown' | 'interrupted' | 'rejected'
+}
+export interface Run {
+  id: string
+  name: string
+  version: number
+  manifest: string
+  input: unknown
+  grant: { principal: string; permissions: string[]; roles: string[]; expires: number }
+  status: WorkflowSnapshot<unknown>['status']
+  job: string | null
+  commands: Command[]
+  attempts: Attempt[]
+  output?: unknown
+  error?: { code: string; retryable: boolean; outcome: 'committed' | 'rolledBack' | 'notStarted' }
+  cancelled?: boolean
+  cause?: string
+  resolutions?: { key: string; by: string; at: number; evidence: string; outcome: string }[]
+}
+export function pendingUndo(run: Run) {
+  return run.commands.slice().reverse().find(item => item.undo && !item.undo.released)
+}
+export function mayRetry(mode: Command['mode'], transient: boolean, attempts: number) {
+  return transient && (mode === 'local' || mode === 'idempotent') && attempts < 3
+}
+export function commandKey(path: readonly string[], label: string) {
+  if (typeof label !== 'string' || !label || label.length > 180 || label.startsWith('$') || path.length > 16)
+    throw new Incompatible('Invalid occurrence label or depth.')
+  return JSON.stringify([...path, label])
+}
