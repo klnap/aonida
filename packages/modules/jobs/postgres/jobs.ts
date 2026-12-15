@@ -284,11 +284,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
             : { kind: 'interval' as const, everyMs: Number(schedule.every_ms) }
           const overlap = schedule.overlap === 'skip' ? await tx(sql`SELECT 1 FROM aonida_jobs.cms_job_execution WHERE schedule_id = ${schedule.id}::uuid AND status IN ('queued','running') LIMIT 1`) : []
           if (!overlap.length) {
-            await tx(sql`INSERT INTO aonida_jobs.cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, schedule_id, scheduled_tick)
+            const inserted = await tx(sql`INSERT INTO aonida_jobs.cms_job_execution (id, job_name, input, status, scheduled_at, max_attempts, schedule_id, scheduled_tick)
               VALUES (${randomUUID()}::uuid, ${schedule.job_name}, ${JSON.stringify(schedule.input)}::jsonb, 'queued', ${tick}::timestamptz,
               ${Number(schedule.max_attempts)}, ${schedule.id}::uuid, ${tick}::timestamptz)
-              ON CONFLICT (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL DO NOTHING`)
-            created++
+              ON CONFLICT (schedule_id, scheduled_tick) WHERE schedule_id IS NOT NULL DO NOTHING RETURNING id`)
+            created += inserted.length
           }
           // Coalesce missed ticks to one invocation. Interval schedules retain their elapsed-time cadence;
           // calendar schedules advance to the next wall-clock match in their IANA zone.

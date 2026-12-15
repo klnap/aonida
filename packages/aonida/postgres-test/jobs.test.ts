@@ -361,6 +361,28 @@ describe('PostgreSQL jobs', () => {
     })
   })
 
+  test('recovers interrupted ticks and reports only inserts across competing and repeated scans', async () => {
+    await withJobs(async (jobs, sql) => {
+      const now = '2026-02-01T10:00:00.000Z'
+      const next = '2026-02-01T10:01:00.000Z'
+      const { id } = await jobs.createSchedule({ id: randomUUID(), name: 'test.rebuild', input: {},
+        recurrence: { kind: 'interval', everyMs: 60000 }, nextRunAt: now, timeZone: 'UTC', overlap: 'allow', maxAttempts: 2 })
+      const scan = () => jobs.processSchedules({ now, limit: 1, nextRun: () => next })
+      await jobs.setScheduleActive(id, false)
+      expect(await scan()).toBe(0)
+      await jobs.setScheduleActive(id, true)
+      await expect(jobs.processSchedules({ now, limit: 1, nextRun() { throw new Error('interrupted') } })).rejects.toThrow('interrupted')
+      expect(await jobs.list({ limit: 10 })).toHaveLength(0)
+      expect((await Promise.all([scan(), scan()])).sort()).toEqual([0, 1])
+      await sql`UPDATE cms_job_schedule SET next_run_at = ${now} WHERE id = ${id}`
+      expect(await scan()).toBe(0)
+      expect(await jobs.list({ limit: 10 })).toHaveLength(1)
+      expect(await jobs.listSchedules()).toMatchObject([{ nextRunAt: next }])
+      await jobs.updateSchedule(id, { overlap: 'skip', nextRunAt: next })
+      expect(await jobs.processSchedules({ now: next, limit: 1, nextRun: () => '2026-02-01T10:02:00.000Z' })).toBe(0)
+    })
+  })
+
   test('project scheduling time zone is validated, persisted, and only defaults new schedules', async () => {
     await withDatabase(async url => {
       await migrate({ url, folder: playgroundMigrations })

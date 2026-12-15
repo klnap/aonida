@@ -1,6 +1,8 @@
 # Feature Completion Ledger
 ## Stage 06 · Unified execution architecture · 2026-12-15
 
+**VERIFIED** a duplicate schedule tick previously counted as a new invocation even when the uniqueness constraint suppressed it. Three PostgreSQL schedule tests passed with insert-based accounting, including rollback, concurrent scans, pause, reactivation and overlap.
+
 **VERIFIED** on isolated PostgreSQL 18.7. A second Operation object with a registered name previously executed a different handler. Both forms now use the registered snapshot and reject collisions. Standalone declarations retain their own names. The authenticated regression failed before the fix and passed afterward alongside registry and output tests (12 tests).
 
 **VERIFIED** PostgreSQL group summaries now refresh after each transition, including mixed concurrent outcomes. Retention skips active, locked and partial groups. All 19 Jobs tests passed, with four focused reruns including the additional locked-member check. Expired chain recovery uses four statements per batch including a group lock.
