@@ -1,5 +1,15 @@
 # Feature Completion Ledger
 
+## Stage 13 · Developer experience and public API ergonomics · 2026-12-16
+
+**VERIFIED for the sampled tasks** · [External consumer matrix, methodology, comparative sources and decisions](architecture/developer-experience.md). Started from integrated [PR #8](https://github.com/klnap/tbd-cms/pull/8). Packed website, editorial, catalogue and modular Orders applications exercised ordinary setup and explicit migrations. Standalone SDK queries passed in Bun, Node and Chromium.
+
+**CORRECTED** · Missing localized Media at publication, generator help writing files, local workflow and storage recovery guidance, and installed examples. No applied migration, permission or transport changed.
+
+**Evidence** · Frozen install, 14 workspace build tasks, strict contracts, architecture, exports, i18n and coverage gates passed. Final offline run passed 421 tests. Integration passed 74 module, 147 framework PostgreSQL, six cross-package, four upload adapter and 17 migration tests. Both BullMQ cases passed with disposable Redis. Packed Orders and Chromium authorization checks passed. Both dependency audits were clean. Review combined single-maintainer diff inspection with automated tests, without independent security approval.
+
+**Limits** · Automated observations only. Public integer query capabilities, mixed locale defaults, complex inferred hovers and custom field role support remain constrained. Stage 10 security obligations, Stage 11 qualification limits and the deferred performance backlog remain open. FEATURE FREEZE continues. Stage 14 requires an approved executable specification. Hosted deployment belongs to Stage 15.
+
 ## Stage 12.1 · Performance and reliability closure · 2026-12-16
 
 [Four dispositions, measurements, reproduction and deferred backlog](architecture/performance-reliability-closure.md) on Stage 12 `a1e7f3199ee49b5e9011d9af4ea36bac15ab3657` ([PR #7](https://github.com/klnap/tbd-cms/pull/7)).
