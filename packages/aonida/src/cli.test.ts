@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vite-plus/test'
@@ -18,5 +18,27 @@ test('generator help and options are handled before opening a project or writing
     }
     expect(invoke('migrate', '-h').status).toBe(0)
     expect(readdirSync(cwd)).toEqual([])
+  } finally { rmSync(cwd, { force: true, recursive: true }) }
+}, 15000)
+
+test('agents:update matches the starter, preserves owner text and refuses ambiguous markers', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'aonida-rules-'))
+  const rules = join(cwd, 'AGENTS.md')
+  const starter = readFileSync(join(import.meta.dirname, '../../create-aonida/starter/AGENTS.md'), 'utf8')
+  const update = () => spawnSync('bun', [join(import.meta.dirname, 'cli.ts'), 'agents:update'], { cwd, encoding: 'utf8' })
+  try {
+    expect(update().status).toBe(0)
+    expect(readFileSync(rules, 'utf8')).toBe(starter)
+    const owned = 'Owner\r\n' + starter + 'After\r\n'
+    writeFileSync(rules, owned.replace('Version-matched documentation', 'Old version'))
+    expect(update().status).toBe(0)
+    expect(update().status).toBe(0)
+    expect(readFileSync(rules, 'utf8')).toBe(owned)
+    const duplicate = owned + starter
+    writeFileSync(rules, duplicate)
+    const result = update()
+    expect(result.status).toBe(1)
+    expect(result.stdout + result.stderr).toContain('repair the BEGIN and END markers')
+    expect(readFileSync(rules, 'utf8')).toBe(duplicate)
   } finally { rmSync(cwd, { force: true, recursive: true }) }
 }, 15000)
