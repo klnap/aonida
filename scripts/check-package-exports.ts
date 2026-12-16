@@ -35,6 +35,24 @@ for (const directory of packages) {
       failures.push(`${manifest.name} ${entry} is missing from the package: ${target}`)
   }
 
+  requireFile('license', 'LICENSE')
+  if (directory === 'packages/create-aonida')
+    requireFile('starter license', 'dist/starter/LICENSE.aonida')
+  if (directory === 'packages/aonida') {
+    requireFile('redirect attribution', 'dist/third-party/payload-redirect-MIT.txt')
+    for (const notice of [
+      'CHILLAX-ATTRIBUTION.txt',
+      'CIRCLE-FLAGS-LICENSE.txt',
+      'LOCALE-CATALOGUE-LICENSE.txt',
+      'MEDUSA-LICENSE.txt',
+      'SHADCN-LICENSE.txt',
+      'fonts/Inter-OFL.txt',
+      'fonts/NOTICE.txt',
+      'fonts/Roboto-Mono-OFL.txt',
+    ])
+      requireFile('dashboard attribution', 'dist/packages/aonida/src/dashboard/' + notice)
+  }
+
   for (const [entry, conditions] of Object.entries(manifest.exports ?? {})) {
     const targets = (typeof conditions === 'string' ? [conditions] : Object.values(conditions)).map(
       (target) => target.replace(/^\.\//, ''),
