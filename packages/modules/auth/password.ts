@@ -1,3 +1,4 @@
+import { legacyDeadline, validateExclusions } from './password-policy.js'
 import { isPasswordCompromised } from 'better-auth/plugins/haveibeenpwned'
 import { createHash } from 'node:crypto'
 import { hashPassword, verifyPassword } from 'better-auth/crypto'
@@ -8,11 +9,7 @@ const exact = 'exact-v1:'
 const encode = (password: string) => Buffer.from(password, 'utf16le').toString('base64')
 
 export function createPasswordCodec(until?: string) {
-  const cutoff = until === undefined ? 0 : Date.parse(until)
-  if (until !== undefined && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(until) ||
-    !Number.isFinite(cutoff) || cutoff > Date.now() + 30 * 86_400_000)) {
-    throw new TypeError('Use a fixed UTC legacy password deadline within 30 days.')
-  }
+  const cutoff = legacyDeadline(until)
   return {
     async hash(password: string) {
       return exact + await hashPassword(encode(password))
@@ -25,10 +22,8 @@ export function createPasswordCodec(until?: string) {
 }
 
 export function passwordScreen(hostname: string, digests: readonly string[] = [], checkBreaches = false) {
+  validateExclusions(digests)
   const blocked = new Set(digests)
-  for (const digest of blocked) {
-    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new TypeError('Expected lowercase SHA-256 password blocklist entries.')
-  }
   const words = ['aonida', ...hostname.split('.').filter(label => label.length >= 5 && /[a-z]/.test(label))]
   return async (password: string) => {
     const folded = password.normalize('NFKC').toLowerCase()

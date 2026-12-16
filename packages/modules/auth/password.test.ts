@@ -45,3 +45,21 @@ test('configured exclusions check every digest independently of online screening
   expect(await screen(crypto.randomUUID())).toBe(false)
   expect(() => passwordScreen('localhost', [...hashes, 'invalid'])).toThrow('SHA-256')
 })
+
+test('invalid configuration cannot silently disable local password checks', () => {
+  for (const invalid of [null, '', new Set(), ['x'.repeat(64)], ['0'.repeat(64), 1]]) {
+    expect(() => passwordScreen('localhost', invalid as never)).toThrow('SHA-256')
+  }
+  expect(() => createPasswordCodec('2024-02-31T00:00:00Z')).toThrow()
+})
+
+test('context terms are normalized for screening but exact exclusions are not folded or sent online', async () => {
+  const password = crypto.randomUUID().toLowerCase()
+  const digest = createHash('sha256').update(password).digest('hex')
+  const local = passwordScreen('editor.example.test', [digest])
+  expect(await local(password.toUpperCase())).toBe(false)
+  vi.mocked(isPasswordCompromised).mockClear()
+  const screen = passwordScreen('editor.example.test', [digest], true)
+  for (const value of [password, 'ＥｄＩｔｏＲ', 'ＡＯＮＩＤＡ']) expect(await screen(value)).toBe(true)
+  expect(isPasswordCompromised).not.toHaveBeenCalled()
+})

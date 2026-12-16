@@ -1,3 +1,4 @@
+import { legacyDeadline, validateExclusions } from '../../../modules/auth/password-policy.js'
 import { validateOutboxOptions } from '../../../modules/content/postgres/outbox.js'
 import { checkKeys, unknownDeclaration } from '../declaration-checks.js'
 import { resolve } from 'node:path'
@@ -102,6 +103,17 @@ export function defineConfig(input: ConfigInput): AppConfig {
   if (input.initialization !== undefined) checkKeys(input.initialization, 'initialization', { projectName: true, locale: true })
   if (input.translationDrift !== undefined) checkKeys(input.translationDrift, 'translationDrift', { sourceLocale: true })
   checkFlags(input.authentication, 'authentication', ['passwordRecovery', 'checkBreachedPasswords', 'emailOtp', 'requireEmailCode'])
+  try {
+    validateExclusions(input.authentication?.blockedPasswordSha256)
+    legacyDeadline(input.authentication?.legacyPasswordUntil)
+  } catch (error) {
+    if (error instanceof TypeError) throw new ConfigurationError(error.message)
+    throw error
+  }
+  const header = input.authentication?.trustedProxyHeader
+  if (header !== undefined && (typeof header !== 'string' || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header))) {
+    throw new ConfigurationError('authentication.trustedProxyHeader must be an HTTP header name.')
+  }
   checkFlags(input.administration, 'administration', ['readOnly'])
   checkFlags(input.dashboard?.developerTools, 'dashboard.developerTools', ['search', 'queryPlayground', 'editorialFeed'])
   const { providers, ...rest } = input
