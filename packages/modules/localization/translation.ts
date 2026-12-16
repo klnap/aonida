@@ -232,7 +232,7 @@ export function createTranslationAPI(options: {
   }
 
   return {
-    status: () => config ? { available: true, limits } : { available: false },
+    status: () => provider ? { available: true, limits } : { available: false },
     eligibleFields(modelId) {
       const model = models.get(modelId)
       if (!model || model.localization === 'none') return []
