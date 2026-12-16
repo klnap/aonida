@@ -6,6 +6,34 @@ import { summarize, workspacePath } from './coverage-data.mjs'
 // A change to any reviewed wrapper returns it to the measured set until reviewed again.
 const presentation = new Map([
   [
+    'packages/aonida/src/dashboard/components/ui/label.tsx',
+    [
+      'eeeeb250f84b65eedac3fc7e361c57e112ef55e08fe08c5dddef5e59be63258f',
+      'Label styling with caller-supplied attributes',
+    ],
+  ],
+  [
+    'packages/aonida/src/dashboard/components/ui/selection-dot.tsx',
+    [
+      '648319b736039492a7bfc001f11eeb7274beb19de5d56e28ca1721754ab1cf0a',
+      'Decorative marker without selection logic',
+    ],
+  ],
+  [
+    'packages/aonida/src/dashboard/components/ui/input.tsx',
+    [
+      '82c16da074f522bce24b9f517377a603c6621b5946ad39d62d6be198c7fc3877',
+      'Input primitive styling with caller-supplied props',
+    ],
+  ],
+  [
+    'packages/aonida/src/dashboard/components/ui/textarea.tsx',
+    [
+      'fec4d4a90f1ea865ba49d8080f4c4b3cbdd79e89498cb22f7acc5f9626a3a6b1',
+      'Native textarea styling with caller-supplied props',
+    ],
+  ],
+  [
     'packages/aonida/src/dashboard/components/ui/separator.tsx',
     [
       '0593a19e365f1538055ee111844e44dd98f31c8c49de3807ead748ea4a0a6977',
