@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { test, expect } from 'vite-plus/test'
-import { commandKey, digest, encode, failed, Incompatible, mayRetry, recordFailure, schemaIdentity, type Attempt, type Run } from './journal.js'
+import { commandKey, committedEffect, digest, encode, exhaustedInterruptions, pendingUndo, failed, Incompatible, mayRetry, recordFailure, schemaIdentity, type Attempt, type Run } from './journal.js'
 
 test('business retries require explicit classification and remaining budget', () => {
   for (const mode of ['local','external','idempotent','event','sleep','frame'] as const) {
@@ -87,4 +87,43 @@ test('provider ambiguity is independent of the selected rollback and manual clea
   expect(run.error).toEqual({ code: 'ACCESS_DENIED',outcome: 'notStarted',retryable: true })
   failed(run,'IRREVERSIBLE',false,true)
   expect(run.error).toEqual({ code: 'IRREVERSIBLE',outcome: 'committed',retryable: false })
+})
+
+test('snapshot and journal budgets count UTF-8 bytes including JSON delimiters', () => {
+  for (const limit of [65536,2097152]) {
+    const fit = 'é'.repeat(limit/2-1)
+    expect(Buffer.byteLength(encode(fit,limit))).toBe(limit)
+    expect(() => encode(fit+'x',limit)).toThrow(TypeError)
+  }
+  expect(() => encode('x'.repeat(65535))).toThrow(TypeError)
+  expect(() => commandKey([],1 as unknown as string)).toThrow(Incompatible)
+  expect(commandKey(['parent'],'item')).toBe('["parent","item"]')
+  expect(() => encode({ missing: undefined })).toThrow('Expected bounded, lossless JSON.')
+  expect(() => encode(undefined)).toThrow('Expected bounded, lossless JSON.')
+})
+
+test('receipts, reverse release ordering and interruption budgets follow occurrence identity', () => {
+  const run = journal()
+  for (const mode of ['frame','event','sleep','local','external','idempotent'] as const) {
+    for (const done of [false,true]) {
+      const command = { key: mode,mode,position: 0,spec: '',done }
+      expect(committedEffect(command)).toBe(done && ['local','external','idempotent'].includes(mode))
+    }
+  }
+  const action = { mode: 'local' as const,spec: '',position: 1 }
+  run.commands = ['reserve','allocate','send','release'].map(key => ({
+    ...action,key,...(key !== 'send' && { undo: { name: 'undo',input: key,released: key==='release' } }),
+  }))
+  const first = pendingUndo(run)!
+  expect(first.key).toBe('allocate')
+  first.undo!.released = true
+  expect(pendingUndo(run)?.key).toBe('reserve')
+  expect(run.commands.map(c => c.key)).toEqual(['reserve','allocate','send','release'])
+  const attempt = { job: 'a',deliveryAttempt: 1,started: 1,outcome: 'interrupted' as const }
+  for (const count of [1,2,3,4]) {
+    run.attempts = Array.from({ length: count-1 },() => ({ ...attempt,key: 'item' }))
+    const active: Attempt = { ...attempt,key: 'item',outcome: 'entered' }
+    run.attempts.push({ ...active,key: 'peer' },active)
+    expect(exhaustedInterruptions(run)).toEqual(count >= 3 ? [active] : [])
+  }
 })
