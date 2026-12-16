@@ -1,5 +1,54 @@
 # Feature Completion Ledger
 
+## Stage 08 · Parallel failure recovery · 2026-12-16
+
+**PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) awaits independent review. The [consumer guide](aonida/workflows.md) and [settlement contract](architecture/native-workflows.md) describe recovery.
+
+**F04 · VERIFIED** · On `06aff9d` the last local failure overwrote the recovery cause while the selected error still represented denial. With either provider decision, denial first reported a business failure before dispatch and denial last allowed retry. Both local attempts had rolled back. In `b6b3890` the journal selects by failure class and admission order under the run lock. Local denial stays primary and a terminal local sibling prevents forward retry. Provider entries remain pending independently. Cleanup keeps forward attempts and reports the failed release.
+
+The [PostgreSQL regressions](../packages/aonida/postgres-test/native-workflows.test.ts) use a persisted rollback as the barrier. Twelve runs cover both orders and both decisions for denial plus terminal failure, denial plus transient failure and terminal plus transient failure. The original four all report `ACCESS_DENIED`, `rolledBack` and `retryable: false` after restart and reconciliation. Two further runs exercise partial reconciliation, with and without cancellation, then failed cleanup and successful retry after restart. Commit `fa1f77c` checks premature and misdirected decisions and types the journal assertions.
+
+### Focused mutation evidence
+
+StrykerJS 10.1.1 used the Vite+ command runner, one worker and coverage analysis off in disposable source copies. Both campaigns repeated the same ranges after adding assertions.
+
+| Source in packages/modules/workflows | First run | Final run | Evidence |
+| --- | --- | --- | --- |
+| `journal.ts` lines 72–74 and 83–104 | 94/100 killed | 100/100 killed in 116 s | `journal.test.ts` checks retry budget, precedence, ties, attempt selection, provider-first ambiguity, pre-dispatch failure and cleanup eligibility. |
+| `runtime.ts` lines 17–19, 90–91 and 133–141 | 40/52 killed | 49/52 killed in 386 s | PostgreSQL tests for invocation identity, replayed and conflicting decisions, premature decisions and partial reconciliation with two providers. |
+
+**PARTIAL** · 149/152 killed across these ranges. No timeouts or infrastructure errors counted. Two survivors at line 133 weaken presence checks after mandatory validation and digest creation. One at line 136 omits the prior key comparison after the invocation position has identified the same key. These checks are redundant for valid journals through the public API. The guards remain in place. Corrupted history and whole-engine mutation coverage remain unverified.
+
+**VERIFIED** · Frozen build passed 14 tasks. The changed tests passed strict TypeScript checking. Disposable PostgreSQL 18.6 passed 128 tests across 35 files and 14 migration tests. An earlier run passed 127/128 when the cleanup fixture observed a concurrent mutation fixture change in the cluster database list. The full rerun used a dedicated cluster. The installed package matched all 1,310 archive files. Public contracts, installed guide compilation, runtime exports and external Orders acceptance including browser checks passed. Hosted checks are tracked on the PR.
+
+## Stage 08 · Independent review remediation · 2026-12-16
+
+**PARTIAL** · [PR #3](https://github.com/klnap/tbd-cms/pull/3) remains subject to independent re-review. The previous verification record below predates these fixes. See the [execution and recovery contract](architecture/native-workflows.md) and [consumer guide](aonida/workflows.md).
+
+All three findings reproduced on `8e9c18b` using synthetic identities and disposable PostgreSQL 18.6. The [regression scenarios](../packages/aonida/postgres-test/native-workflows.test.ts) exercise the production runtime.
+
+| Finding | Correction and focused evidence |
+| --- | --- |
+| F01 · VERIFIED · `9623ad1` | A reused command key accepted stale evidence. Both decisions now require the inspected invocation. Concurrent repeats produce one resolution, changed evidence or output conflicts, and old decisions cannot authorize a newer attempt. Key-only clients must upgrade. |
+| F02 · VERIFIED · `002944d` | An unlocked final read allowed revocation to commit ahead of the checkpoint. PostgreSQL shared row locks order local effects and undo against applicable IAM writes. The lock chain, unrelated user progress, direct and inherited changes, account status, shared role permissions and rollback of Outbox writes were checked. No migration or external provider atomicity. |
+| F03 · VERIFIED · `30adaeb` | Any completed command could mask a rollback. The failed attempt now determines its outcome. Timer, event, prior receipt, missing delivery, provider uncertainty and partial compensation regressions check the distinction. Historical terminal summaries are unchanged. |
+
+**VERIFIED** · 28 focused tests in four files, including cancellation during idempotent retry and interrupted delivery budgets. Framework typecheck passed. Full revision checks are tracked on the PR. The earlier mutation sample does not qualify these changes.
+
+## Stage 08 · Native Workflows · 2026-12-15
+
+[Consumer guide](aonida/workflows.md) · [Implementation, evidence and limits](architecture/native-workflows.md)
+
+**VERIFIED** on the Stage 07 base `834d695`. Typed module declarations and the local management API ship in `aonida`. PostgreSQL owns a bounded run journal and signal inbox. Native Jobs deliver fenced turns. Registered transactional Operations commit effects, validated results and prepared compensation together. Durable subscriptions and recurring Jobs support scoped system starts.
+
+**VERIFIED** on isolated PostgreSQL 18.7. The clean build passed 121 PostgreSQL tests across 35 files, including 12 focused production workflow tests across four files. Evidence includes worker termination before and after commit, restart, duplicate admission, lease fencing, invalid output, live grant revocation, provider ambiguity, reverse compensation, event and timer competition, cooperative shutdown and all five consumer scenarios. The migration suite passed 14 tests. A repeat run caught a clock precision race in the schedule fixture. Both fixtures now make the occurrence explicitly overdue and retain the original assertions.
+
+**VERIFIED** dependency audit at the high threshold, `bun run check:ci` with 398 offline tests in 73 files, both architecture graphs, exports and consumer compilation. The clean frozen build passed all 14 tasks. The installed archive matched all 1,310 files excluding installation metadata. The guide declaration and consumer type fixture compiled against the archive. External Orders passed migration, rollback, access, duplicate rejection, durable delivery, revocation and disposal checks.
+
+**PARTIAL** StrykerJS 10.1.1 killed all 16 selected mutations of the business retry predicate. This measurement excludes persistence and execution paths. Reconciliation requires provider evidence. Trusted application code must preserve deterministic control flow and safe correlation.
+
+**NOT VERIFIED** hosted deployment, production load and arbitrary network partitions. **UNSUPPORTED** exactly-once arbitrary external effects and automatic history migration.
+
 ## Stage 07 · Workflow architecture and DX · 2026-12-15
 
 [Architecture and Stage 08 implementation order](architecture/workflows.md) · [Pinned engine comparison](architecture/workflow-research.md) · [Reproduction and limitations](architecture/workflow-experiments.md)

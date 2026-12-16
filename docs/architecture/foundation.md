@@ -2,7 +2,7 @@
 
 This is the implementation map for the integrated aonida distribution. Consumer setup and supported contracts are documented under [docs/aonida](../aonida/index.md). Feature details remain in their focused guides; this file records shared ownership and integration boundaries.
 
-See the [Stage 06 execution review](unified-execution.md) for transaction paths, recovery evidence and workflow prerequisites. The [Stage 07 workflow design](workflows.md) covers experimental contracts and PostgreSQL proofs. It adds no runtime workflow API.
+See the [Stage 06 execution review](unified-execution.md) for transaction paths, recovery evidence and workflow prerequisites. The [Stage 07 workflow design](workflows.md) covers experimental contracts and PostgreSQL proofs. The [Stage 08 implementation](native-workflows.md) ships through the framework and reuses PostgreSQL Jobs and the Outbox.
 
 ## Composition and ownership
 

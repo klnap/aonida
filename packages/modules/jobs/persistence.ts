@@ -41,6 +41,8 @@ export interface JobsDatabaseOperations {
   requestCancel(id: string): Promise<boolean>
   retry(id: string): Promise<StoredJobExecution | null>
   claim(input: { owner: string; limit: number; leaseMs: number }): Promise<readonly (StoredJobExecution & { readonly leaseOwner: string })[]>
+  /** Lock the current delivery until its transaction commits. Attempts increase on every claim. */
+  fence?(id: string, attempt: number): Promise<boolean>
   heartbeat(input: { id: string; owner: string; leaseMs: number }): Promise<{ readonly owned: boolean; readonly cancelRequested: boolean }>
   progress(input: { id: string; owner: string; progress: JsonValue }): Promise<boolean>
   complete(input: { id: string; owner: string; result: JsonValue | null }): Promise<boolean>

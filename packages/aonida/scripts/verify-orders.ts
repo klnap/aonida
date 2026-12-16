@@ -46,7 +46,7 @@ await withDatabase(async (url, sql) => {
     assert.equal(await status.exited, 0)
     assert.equal(history.state, 'up-to-date')
     assert.equal(history.pending, 0)
-    const native = ['auth', 'localization', 'content', 'comments', 'notifications', 'publication', 'jobs', 'transfer', 'outbox', 'media', 'ordering']
+    const native = ['auth', 'localization', 'content', 'comments', 'notifications', 'publication', 'jobs', 'transfer', 'outbox', 'media', 'ordering', 'workflows']
     assert.deepEqual(history.owners.map((item: { owner: string }) => item.owner).sort(),
       [...native.map(id => 'native:' + id), 'module:orders'].sort())
     for (const item of history.owners) {

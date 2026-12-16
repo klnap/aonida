@@ -15,3 +15,6 @@ export { defineEvent, defineOperation } from './application/instance.js'
 export type { App, AppAPI, AppAuth, AppContext, AppEvent as Event, AppEventContext as EventContext, AppImportExport, AppLocale, InputParser, Operation } from './application/instance.js'
 
 export { defineModule } from './models/types.js'
+
+export { defineWorkflow, defineStep, WorkflowRetry } from '../../modules/workflows/contracts.js'
+export type { Workflow, Step, Steps, RunId, WorkflowSnapshot, Workflows } from '../../modules/workflows/contracts.js'

@@ -48,7 +48,8 @@ test('adopts populated native tables in place and rolls back a failed transition
         .toEqual([{ history: null, media: 'media_objects' }])
       await sql`DROP TABLE unexpected`
       const result = await migrate({ url, folder })
-      expect(result.native).toHaveLength(12)
+      expect(result.native).toHaveLength(13)
+      expect(await sql`SELECT name FROM aonida_workflows.mikro_orm_migrations`).toEqual([{ name: 'Native0001_workflows' }])
       expect(await migrate({ url, folder })).toEqual({ adopted: [], applied: [] })
       expect((await sql`SELECT id,name,executed_at FROM mikro_orm_migrations ORDER BY id`).slice(0, original.length)).toEqual(original)
       expect(await sql`SELECT 'aonida_jobs.cms_job_execution'::regclass::oid AS oid`).toEqual([job])
@@ -70,7 +71,7 @@ test('adopts populated native tables in place and rolls back a failed transition
         JOIN pg_class t ON t.oid=k.confrelid WHERE k.contype='f' AND s.relnamespace<>t.relnamespace`).toEqual([])
       const db = await postgres({ url, migrations: { folder } }).initialize(compileAppSchema({ models: [] }))
       try {
-        expect((await db.operations!.migrationStatus()).owners).toHaveLength(12)
+        expect((await db.operations!.migrationStatus()).owners).toHaveLength(13)
         await sql`CREATE TABLE public.cms_job_execution (id uuid)`
         await expect(migrate({ url, folder })).rejects.toThrow('native:jobs')
         await sql`DROP TABLE public.cms_job_execution`

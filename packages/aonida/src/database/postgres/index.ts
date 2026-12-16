@@ -1,3 +1,4 @@
+import { postgresWorkflows } from '../../../../modules/workflows/postgres/store.js'
 import { migrationOwnerSchema } from './owner-migrations.js'
 import { registeredStatus, routeOwnedModels } from './registered-owners.js'
 import { postgresOutbox } from "../../../../modules/content/postgres/outbox.js"
@@ -9,7 +10,7 @@ import { postgresNotifications } from "../../../../modules/notifications/postgre
 import { postgresImportExportArtifacts } from "../../../../modules/content-transfer/postgres/transfer-artifacts.js"
 import { postgresAccessControl, activeUser } from "../../../../modules/auth/postgres/access-control.js"
 import { postgresSearch } from "../../../../modules/content/postgres/search.js"
-import { postgresJobs, terminalExecution } from "../../../../modules/jobs/postgres/jobs.js"
+import { postgresJobs, terminalExecution, inactiveDelivery } from "../../../../modules/jobs/postgres/jobs.js"
 import { postgresPublicationSchedules } from "../../../../modules/content/publication/postgres/publication-schedules.js"
 import { postgresContentReleases } from "../../../../modules/content/publication/postgres/content-releases.js"
 import { postgresRedirects } from "../../../../modules/redirects/postgres/redirects.js"
@@ -189,6 +190,7 @@ function createAdapter(options: PostgresOptions, logical: CompiledSchema, physic
               ...makeOperations(executor, models, operation => operation(executor), events => outbox
                 ? outbox.append(query => executor.execute(query), events)
                 : Promise.resolve()),
+              workflows: postgresWorkflows(query => executor.execute(query), inactiveDelivery),
               accessControl: postgresAccessControl(tx),
               redirects: postgresRedirects(executor, redirectNamespace),
               ...(jobs ? { jobs: postgresJobs(query => executor.execute(query), callback => callback(query => executor.execute(query))) } : {}),

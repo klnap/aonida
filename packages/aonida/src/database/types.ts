@@ -47,7 +47,8 @@ export interface DatabaseConnectionContext extends DatabaseOperations {
 }
 
 export interface DatabaseTransaction extends DatabaseConnectionContext {
-  readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue' | 'requestCancel'>
+  readonly workflows?: import('../../../modules/workflows/postgres/store.js').WorkflowStore
+  readonly jobs?: Pick<JobsDatabaseOperations, 'enqueue' | 'requestCancel' | 'fence'>
   readonly importExportArtifacts?: ImportExportArtifactDatabaseOperations
   readonly contentReleases?: ContentReleaseDatabaseOperations
   /** Transaction-bound publication schedule writes used to atomically coordinate intent and job enqueueing. */

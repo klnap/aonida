@@ -42,7 +42,7 @@ export async function readArticle(request: Request, id: string) {
 
 Every Operation declares a Zod input schema and an access rule. For a registered name, pass the original declaration or its name. A different object with that name is rejected. Standalone declarations can use unregistered names. An optional output schema validates the result before commit. With a concrete module registry, a literal registered name infers its input and result just like the Operation object. A dynamic string returns `Promise<unknown>`. `app.api.execute()` requires an actor, parses input, resolves current authority, enters the transaction, checks access, and supplies `{ input, app, ctx }`. Nested calls use the active actor and transaction; they cannot switch identity. `ctx.documents` is transaction-bound and checks document permissions. Context services become invalid when execution ends. An output mismatch rejects the operation before commit and does not include the returned value in the error.
 
-The app exposes domain capabilities directly: `api`, `auth`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
+The app exposes domain capabilities directly: `api`, `auth`, `notifications`, `email`, `media`, `storage`, `locale`, `events`, `jobs`, `workflows`, and `logger`. Optional providers remain optional; the local storage adapter is selected by default where storage is needed. The public `App` contains no raw service container, authentication administrator methods, or transport host internals.
 
 Events run in process by default. Define an event with `defineEvent()`, register listeners from a module's per-App `subscriptions`, and dispose listeners when the app closes.
 
@@ -80,6 +80,10 @@ export const catalog = defineModule({
 ```
 
 Await `app.events.emit(indexed, { id })` inside the operation. Rollback removes the pending delivery. Outside an operation, emission opens a transaction. Use stable JSON payloads up to 256 KiB. Delivery revalidates the stored payload and supplies an event ID for deduplication. No user authority travels with the event. Run `aonida outbox:worker` with the same registrations. Internal handler targets stay separate from external webhooks. Missing handlers follow the Outbox retry and exhaustion policy.
+
+## Workflows
+
+Use [native Workflows](workflows.md) for conditional business processes, transactional Operation checkpoints, explicit compensation and durable waiting. Register definitions in a module's `workflows` array. The server-side entry point is `app.workflows`.
 
 ## Jobs
 

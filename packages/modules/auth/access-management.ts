@@ -38,7 +38,7 @@ export async function activeUserOperationContext(access: Pick<AccessManagementAP
 export interface AccessManagementAPI {
   readonly permissions: PermissionRegistry
   readonly userFields: readonly CompiledField[]
-  resolveUser(userId: string): Promise<EffectiveUserAccess | null>
+  resolveUser(userId: string, reader?: Pick<AccessControlDatabaseOperations, 'getUserAuthorization'>): Promise<EffectiveUserAccess | null>
   canUser(userId: string, permission: string): Promise<boolean>
   listRoles(): Promise<readonly AccessRoleRecord[]>
   createRole(input: { readonly name: string; readonly description?: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord>
@@ -115,8 +115,8 @@ export function createAccessManagementAPI(database: DatabaseAdapter | undefined,
     const grants = new Set(effectiveRoleAssignments.flatMap(assignment => assignment.role.permissions))
     return { ...state, roles, directRoles, effectiveRoleAssignments, permissions: [...grants].sort() }
   }
-  const resolveUser = async (userId: string): Promise<EffectiveUserAccess | null> => {
-    const state = await requireStore().getUserAuthorization(userId)
+  const resolveUser = async (userId: string, reader = requireStore() as Pick<AccessControlDatabaseOperations, 'getUserAuthorization'>): Promise<EffectiveUserAccess | null> => {
+    const state = await reader.getUserAuthorization(userId)
     return state ? effectiveAccess(state) : null
   }
 

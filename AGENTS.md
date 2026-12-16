@@ -6,7 +6,7 @@ Work directly on the existing canonical `main` checkout. Use one agent and one i
 
 ## Declaration and persistence conventions
 
-Use explicit `defineConfig`, `defineModel`, `defineModule`, `defineOperation`, `defineEvent`, `defineJob` and custom-type `defineField` registrations. Use singular camelCase names, keyed fields, `single: true`, `dashboard`, `modules.required`, `modules.optional`, `media()` and `reference({ to, many })`. Use kebab-case filenames ending in .many.ts, .single.ts, .module.ts, .operation.ts, .event.ts or .job.ts. File paths never trigger registration.
+Use explicit `defineConfig`, `defineModel`, `defineModule`, `defineOperation`, `defineEvent`, `defineJob`, `defineWorkflow`, optional `defineStep` and custom-type `defineField` registrations. Use singular camelCase names, keyed fields, `single: true`, `dashboard`, `modules.required`, `modules.optional`, `media()` and `reference({ to, many })`. Use kebab-case filenames ending in .many.ts, .single.ts, .module.ts, .operation.ts, .event.ts or .job.ts. File paths never trigger registration.
 
 Use `name` for declarations, `id` for instances and `label` for presentation. Use dotted camelCase for Operations, Events and Jobs. Operations and Jobs use `run({ input, app, ctx })` with separate execution guarantees. Declare Event contracts with `schema` in `events` and register listeners receiving `payload` in `subscriptions`. Use `setup` for module lifecycle. Registration never grants access. Keep raw Storage isolated from managed Media. Use `model` for Local API and SDK requests, and regenerate client types after changing exposed fields.
 
@@ -64,6 +64,10 @@ Install `aonida` for the integrated framework, Dashboard, SDK entry points, and 
 - Local Playground commands target the dedicated labeled PostgreSQL container. PostgreSQL suites may use `AONIDA_TEST_POSTGRES_ADMIN_URL` only for an explicitly disposable loopback cluster whose admin URL targets `postgres` or `template1`; the harness creates and drops only UUID-named test databases. Run checks against disposable fixtures and preserve existing running services and the working database. The production framework listener binds to loopback behind an HTTPS proxy with explicit origin and authentication configuration.
 - The dedicated `aonida/testing` subpath provides application testing helpers. Keep PostgreSQL checks on the existing disposable-database harness; do not add another test runner.
 - Consumer-facing test helpers must remain runner-independent. Use `createTestDatabase()` with an explicit disposable PostgreSQL admin URL for real database tests; always close test apps before disposing the generated database. Fakes capture provider-boundary calls and do not stand in for PostgreSQL or BullMQ guarantees.
+
+## Workflow execution
+
+Read [the workflow contract](docs/aonida/workflows.md) before changing durable execution. Keep replay deterministic and labels stable. Classify transactional Operations only after checking nested effects and hooks. Preserve Job lease fencing, original grant ceilings and atomic checkpoint writes. Never retry an uncertain provider effect without reconciliation. Test interruption using the packaged worker against disposable PostgreSQL.
 
 ## Testing
 

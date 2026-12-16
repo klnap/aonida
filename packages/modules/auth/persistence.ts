@@ -128,7 +128,7 @@ export interface AccessControlDatabaseOperations {
   updateRole(input: { readonly id: string; readonly expectedVersion: number; readonly name: string; readonly description: string; readonly permissions: readonly string[]; readonly actorId: string }): Promise<AccessRoleRecord | 'conflict' | 'not-found'>
   deleteRole(id: string): Promise<'deleted' | 'assigned' | 'not-found'>
   listRoleMembers(id: string): Promise<readonly AccessRoleMember[]>
-  getUserAuthorization(userId: string): Promise<AccessUserState | null>
+  getUserAuthorization(userId: string, lock?: 'share'): Promise<AccessUserState | null>
   /** Checks an active directory identity while holding a row lock until the enclosing transaction ends. */
   isActiveUser(userId: string): Promise<boolean>
   getUserProfile(userId: string): Promise<AccessUserRecord | null>

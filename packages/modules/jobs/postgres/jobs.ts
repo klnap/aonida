@@ -192,6 +192,11 @@ export function postgresJobs(execute: Execute, transaction: <T>(run: (execute: E
         return rows.map(row => ({ ...mapExecution(row), leaseOwner: owner }))
       })
     },
+    async fence(id, attempt) {
+      return (await execute(sql`SELECT id FROM aonida_jobs.cms_job_execution
+        WHERE id=${id}::uuid AND attempts=${attempt} AND status='running'
+          AND NOT cancel_requested AND lease_until > clock_timestamp() FOR UPDATE`)).length === 1
+    },
     async heartbeat({ id, owner, leaseMs }) {
       const rows = await execute(sql`UPDATE aonida_jobs.cms_job_execution SET lease_until = clock_timestamp() + (${leaseMs} * interval '1 millisecond'), updated_at = clock_timestamp()
         WHERE id = ${id}::uuid AND status = 'running' AND lease_owner = ${owner} AND lease_until > clock_timestamp() RETURNING cancel_requested`)
@@ -341,4 +346,9 @@ function mapExecution(row: Record<string, unknown>): StoredJobExecution {
 // Used as a correlated predicate on the caller's transaction, including during cleanup.
 export function terminalExecution(id: SQL): SQL {
   return sql`EXISTS (SELECT 1 FROM aonida_jobs.cms_job_execution WHERE id = ${id} AND status IN ('succeeded','failed','cancelled'))`
+}
+
+/** Missing deliveries also require repair when a worker was offline beyond Jobs retention. */
+export function inactiveDelivery(id: SQL): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM aonida_jobs.cms_job_execution WHERE id = ${id} AND status IN ('queued','running'))`
 }

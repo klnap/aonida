@@ -1,3 +1,4 @@
+import { createWorkflows } from '../../../modules/workflows/runtime.js'
 import { createExecutionScope } from '../execution/scope.js'
 import type { TrustedActor } from '../contracts/actor.js'
 import type { OperationContext } from "../../../modules/content/types.js"
@@ -125,6 +126,8 @@ export { mediaCropStyle, normalizeMediaFraming, resolveMediaCrop } from "../../.
 export type { MediaCrop, MediaFocalPoint, MediaFraming } from "../../../modules/media/framing.js"
 
 interface AppExecution {
+  readonly workflow?: true
+  readonly signal?: AbortSignal
   readonly context: OperationContext
   readonly actor?: TrustedActor
   readonly transaction?: LocalTransactionAPI
@@ -167,6 +170,7 @@ export interface AppServices {
   }
   readonly project: ProjectAPI & ConfigurationAPI
   readonly translation: TranslationAPI
+  readonly workflowRuntime: ReturnType<typeof createWorkflows>
   readonly jobs: import("../../../modules/jobs/jobs.js").JobsAPI
   readonly publicationSchedules: PublicationScheduleAPI
   readonly contentReleases: ContentReleaseAPI
@@ -220,7 +224,15 @@ function compileAppDefinition(config: Omit<AppDefinition, 'database'>) {
   const notifications = new NotificationRegistry([...nativeNotificationTypes, ...orderedModules.flatMap(module => module.notifications ?? [])])
   const models = new ModelRegistry(config.models, orderedModules, fields)
   const permissions = new PermissionRegistry(orderedModules, models.getAll())
-  for (const operation of orderedModules.flatMap(module => module.operations ?? [])) {
+  const events = new Set(orderedModules.flatMap(module => module.events ?? []))
+  for (const workflow of orderedModules.flatMap(module => module.workflows ?? [])) {
+    if (workflow.signals?.some(signal => !events.has(signal.event)) ||
+      workflow.system?.event && !events.has(workflow.system.event))
+      throw new OperationError('INVALID_CONFIG', 'Register every durable workflow event in this App.')
+    if (workflow.system?.access.permissions.some(permission => !permissions.has(permission) || permissions.get(permission)?.protected))
+      throw new OperationError('INVALID_CONFIG', 'Workflow system grants require registered, unprotected permissions.')
+  }
+  for (const operation of orderedModules.flatMap(module => [...module.operations ?? [], ...module.workflows ?? []])) {
     const required = [operation.access.permission, ...(operation.access.additionalPermissions ?? [])].filter(permission => permission !== 'human')
     for (const permission of required) if (!permissions.has(permission)) {
       const key = permission === operation.access.permission ? 'permission' : 'additionalPermissions'
@@ -358,7 +370,10 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
   const publicationScheduling = createPublicationScheduling({ api, database, accessManagement, models: schema.models, getJobs: () => jobs })
   const registeredJobs = orderedModules.flatMap(module => module.jobs ?? [])
   const contentReleases = createContentReleases({ api, database: database?.contentReleases, accessManagement, models: schema.models, getJobs: () => jobs })
-  const reservedJobs = [publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
+  const workflowRuntime = createWorkflows({ api, execution, accessManagement, permissions, modules: compiled.moduleRegistry,
+    getApp: () => { if (!getApp) throw new OperationError('INVALID_CONFIG', 'Workflow needs an application host.'); return getApp() },
+  },logger)
+  const reservedJobs = [...workflowRuntime.jobs,publicationScheduling.job, contentReleases.job, ...(notificationEmailJob ? [notificationEmailJob] : [])]
   const importExportJobs = importExportBackground?.jobs ?? []
   for (const reserved of [...reservedJobs, ...importExportJobs]) if (registeredJobs.some(job => job.name === reserved.name)) throw new OperationError('INVALID_CONFIG', `Job name "${reserved.name}" is reserved by a native feature.`)
   jobs = createJobsAPI([...registeredJobs, ...importExportJobs, ...reservedJobs] as import("../../../modules/jobs/jobs.js").JobDefinition[], database, lifecycle.signal, logger, async (record, actor, run) => {
@@ -371,7 +386,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     const recipient = job.actorId.startsWith('user:') ? job.actorId : `user:${job.actorId}`
     await notificationAPI.send({ type: `job.${status}`, recipients: [recipient], data: {},
       idempotencyKey: `job:${job.id}:${job.attempts}:${status}` })
-  }, async () => { await importExportBackground?.api.cleanupExpired() }, getApp)
+  }, async () => { await workflowRuntime.maintain(); await importExportBackground?.api.cleanupExpired() }, getApp)
   let closing: Promise<void> | undefined
   const referenceModels = schema.models.filter(source => schema.models.some(target => mayReference(source.fields, target.id)))
   const health = { database, referenceIndexes: async () => {
@@ -384,6 +399,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
       return 'healthy' as const
     }, storageConfigured: Object.keys(storage).length > 0, storagePurposes: Object.keys(storage), translationConfigured: config.providers?.translation !== undefined, emailDeliveryAvailable: email.deliveryAvailable,
     mediaProcessingConfigured: config.media?.serverProcessor !== undefined, uploadTransportConfigured: config.providers?.upload !== undefined, registeredModules: orderedModules.length,
+    registeredWorkflows: orderedModules.flatMap(module => module.workflows ?? []).length,
     importExportConfigured: importExport !== undefined, backgroundImportExportConfigured: importExportBackground !== undefined }
   logger({ level: 'info', component: 'runtime', event: 'started', models: schema.models.length, database: database ? database.id : 'none' })
   const { media, cleanup } = createMediaAPI(schema, api, storage, withTransaction, database, config.contentAPI, config.media?.serverProcessor, config.providers?.upload)
@@ -403,7 +419,7 @@ async function assembleAppServices(config: AppDefinition, compiled: ReturnType<t
     api,
     project,
     translation: createTranslationAPI({ provider: config.providers?.translation, config: config.translation, schema, project, api, richText, validateCustomField: (field, value, path) => fields.validateValue(field.type, value, { field, path }) }),
-    jobs,
+    jobs, workflowRuntime,
     publicationSchedules: publicationScheduling.api,
     contentReleases: contentReleases.api,
     ...(importExport ? { importExport: importExport.api } : {}),
@@ -456,6 +472,7 @@ function copyModule(module: Module): Module {
     ...(module.qualityRules ? { qualityRules: module.qualityRules.map(rule => ({ ...rule })) } : {}),
     ...(module.permissions ? { permissions: module.permissions.map(permission => ({ ...permission, label: typeof permission.label === 'string' ? permission.label : { ...permission.label } })) } : {}),
     ...(module.hooks ? { hooks: module.hooks.map(hook => ({ ...hook })) } : {}),
+    ...(module.workflows ? { workflows: [...module.workflows] } : {}),
     ...(module.jobs ? { jobs: [...module.jobs] } : {}),
     ...(module.operations ? { operations: [...module.operations] } : {}),
     ...(module.notifications ? { notifications: module.notifications.map(definition => ({ ...definition, channels: [...definition.channels] })) } : {}),

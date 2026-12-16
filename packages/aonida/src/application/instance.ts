@@ -1,3 +1,4 @@
+import type { AnyWorkflow, Workflows } from '../../../modules/workflows/contracts.js'
 import { selectDocuments, type DocumentMethods } from './document-api.js'
 import { isDeepStrictEqual } from 'node:util'
 import { isOperationError, OperationError, ValidationError, validationIssuesFrom } from '../errors.js'
@@ -32,6 +33,8 @@ type BoundService<T> = {
 }
 
 export interface AppContext {
+  /** Cooperative cancellation for an Operation participating in a workflow turn. */
+  readonly signal?: AbortSignal
   readonly correlationId?: string
   /** The application instance for this execution. Its identity is framework-owned, never caller supplied. */
   readonly app: App
@@ -52,6 +55,9 @@ export function defineEvent<const Name extends string, Parser extends InputParse
 }
 
 export interface Operation<Input, Output> {
+  /** All effects, including hooks and nested Operations, participate in the local transaction. */
+  readonly workflow?: 'transactional'
+  readonly revision?: string
   readonly name: string
   readonly input: InputParser<Input>
   /** Optional runtime contract for the value returned by the handler. Invalid output fails the operation transaction. */
@@ -62,6 +68,8 @@ export interface Operation<Input, Output> {
 
 export function defineOperation<Parser extends InputParser<unknown>, Output, const Name extends string = string>(operation: {
   readonly name: Name
+  readonly workflow?: 'transactional'
+  readonly revision?: string
   readonly input: Parser
   readonly output?: InputParser<Output>
   readonly access: OperationAccess
@@ -146,6 +154,7 @@ export interface App {
     on<Input>(event: AppEvent<Input>, handler: (context: AppEventContext<Input>) => void | Promise<void>, options?: { readonly id: string }): () => void
   }
   /** Durable jobs and recurring schedules. Queue execution remains optional and uses the configured database capability. */
+  readonly workflows: Workflows
   readonly jobs: JobsAPI
   ready(): Promise<boolean>
   /** Process a bounded native job batch for a trusted worker or wakeup provider. */
@@ -197,7 +206,10 @@ type ConfiguredExecution<C, Call extends { name: string; input: unknown; output:
       input: string extends N ? unknown : Extract<Call, { name: NoInfer<N> }>['input'],
       options?: DocumentOptions & { locale?: string }): Promise<string extends N ? unknown : Extract<Call, { name: N }>['output']>
   }
-type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs'> & {
+type ModuleWorkflow<M> = M extends { readonly workflows: readonly (infer W extends AnyWorkflow)[] } ? W : never
+type RegisteredWorkflow<C> = C extends { readonly modules: readonly (infer M)[] } ? ModuleWorkflow<M> : never
+type ConfiguredApp<C> = Omit<App, 'storage' | 'api' | 'jobs' | 'workflows'> & {
+  readonly workflows: Workflows<[RegisteredWorkflow<C>] extends [never] ? AnyWorkflow : RegisteredWorkflow<C>>
   readonly jobs: ConfiguredJobs<RegisteredCall<C>>
   readonly storage: StorageAPI<StoreNames<C>>
   readonly api: ConfiguredExecution<C> & DocumentMethods<C, Pick<AppAPI, 'find' | 'create'>>
@@ -257,6 +269,8 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     const actorInput = execution.actor ?? active?.actor
     if (!actorInput) return Promise.reject(new OperationError('RECORD_ACCESS_DENIED', 'An authenticated actor is required to execute this operation.'))
     const operation = services.modules.getOperation(operationOrName)
+    if (active?.workflow && (!operation || operation.workflow !== 'transactional' || operation.access.humanOnly || operation.access.permission === 'human' || services.modules.getOperation(operation.name) !== operation))
+      return Promise.reject(new OperationError('INVALID_OPERATION', 'Workflow Operations must be registered and transactional.'))
     if (!operation) return Promise.reject(new OperationError('OPERATION_NOT_FOUND', `Application operation "${typeof operationOrName === 'string' ? operationOrName : operationOrName.name}" is not registered.`))
     let input: unknown
     try { input = operation.input.parse(rawInput) }
@@ -314,8 +328,10 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     ]))) as AppContext['documents']
     let ctx!: AppContext
     const user = actor.type === 'user' ? Object.freeze({ id: actor.id, name: actor.name, email: actor.email }) : undefined
+    const signal = services.execution.current()?.signal
     ctx = Object.freeze({
       app: application,
+      ...(signal && { signal }),
       ...(operationContext.correlationId ? { correlationId: operationContext.correlationId } : {}),
       ...(user ? { user } : {}), actor,
       ...(locale ? { locale } : {}),
@@ -499,6 +515,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
         return () => { handlers?.delete(listener); if (handlers?.size === 0) eventHandlers.delete(event.name) }
       },
     }),
+    workflows: services.workflowRuntime.api(actor => authentication.currentActor(actor),track),
     jobs: testHooks?.queue ?? queue,
     ready,
     close,
@@ -508,6 +525,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   })
   application = publicApp
   try {
+    services.workflowRuntime.subscribe(publicApp)
     closeModules = await initializeModules(services.modules.ordered, publicApp, moduleShutdown.signal)
     resources.startDelivery()
   } catch (error) {

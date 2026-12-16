@@ -156,6 +156,11 @@ async function run(): Promise<number> {
       eventSchemas: (config.modules ?? []).flatMap(module => (module.events ?? []).map(event => ({
         module: module.name, name: event.name, durable: event.durable === true, payload: describeParser(event.schema, 'input'),
       }))),
+      workflows: (config.modules ?? []).flatMap(module => (module.workflows ?? []).map(workflow => ({
+        module: module.name, name: workflow.name, version: workflow.version,
+        input: describeParser(workflow.input, 'input'), output: describeParser(workflow.output, 'output'),
+        ...(workflow.system?.scheduleInput !== undefined && { startJob: 'workflows.start.' + workflow.name }),
+      }))),
       jobSchemas: (config.modules ?? []).flatMap(module => (module.jobs ?? []).map(job => ({
         module: module.name, name: job.name, input: describeParser(job.input, 'input'), result: describeParser(job.result, 'output'),
       }))),
@@ -209,6 +214,7 @@ async function run(): Promise<number> {
         mediaProcessingConfigured: config.media?.serverProcessor !== undefined,
         uploadTransportConfigured: config.providers?.upload !== undefined,
         registeredModules: config.modules?.length ?? 0,
+        registeredWorkflows: config.modules?.flatMap(module => module.workflows ?? []).length ?? 0,
         importExportConfigured: config.modules?.some(module => module.initializeImportExport !== undefined) ?? false,
         backgroundImportExportConfigured: Boolean(config.modules?.some(module => module.initializeImportExport !== undefined) && config.providers?.storage?.private?.durable),
       })
