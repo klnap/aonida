@@ -3,14 +3,12 @@ import type { Module } from '../models/types.js'
 
 type Dispose = () => void | Promise<void>
 
-/** Initialize module-owned resources in dependency order and release them in reverse order. */
-export async function initializeModules(
-  modules: readonly Module[],
-  app: App,
-  signal: AbortSignal,
-): Promise<() => Promise<void>> {
+/** The host owns cleanup even when setup only completed for a prefix of modules. */
+export function createModuleLifecycle() {
   const disposers: Dispose[] = []
-  try {
+  let closing: Promise<void> | undefined
+
+  async function initialize(modules: readonly Module[], app: App, signal: AbortSignal) {
     for (const module of modules) {
       const dispose = await module.setup?.({ app, signal })
       if (dispose !== undefined && typeof dispose !== 'function')
@@ -23,26 +21,16 @@ export async function initializeModules(
         if (unsubscribe) disposers.push(unsubscribe)
       }
     }
-  } catch (error) {
-    const cleanupFailures = await disposeModules(disposers)
-    if (cleanupFailures.length)
-      throw new AggregateError(
-        [error, ...cleanupFailures],
-        'Module initialization failed and one or more initialized modules failed to clean up.',
-      )
-    throw error
   }
 
-  let closing: Promise<void> | undefined
-  return () =>
-    (closing ??= (async () => {
-      const failures = await disposeModules(disposers)
-      if (failures.length)
-        throw new AggregateError(failures, 'One or more modules failed to shut down.')
-    })())
+  function close() {
+    return (closing ??= disposeModules(disposers))
+  }
+
+  return { initialize, close }
 }
 
-async function disposeModules(disposers: Dispose[]): Promise<unknown[]> {
+async function disposeModules(disposers: Dispose[]): Promise<void> {
   const failures: unknown[] = []
   for (const dispose of disposers.splice(0).reverse()) {
     try {
@@ -51,5 +39,6 @@ async function disposeModules(disposers: Dispose[]): Promise<unknown[]> {
       failures.push(error)
     }
   }
-  return failures
+  if (failures.length)
+    throw new AggregateError(failures, 'One or more modules failed to shut down.')
 }

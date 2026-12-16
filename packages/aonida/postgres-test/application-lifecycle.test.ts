@@ -315,3 +315,34 @@ describe('managed application lifecycle', () => {
     })
   }, 30_000)
 })
+
+test('failed setup cancels and drains admitted work before disposing dependencies', async () => {
+  await withDatabase(async url => {
+    await migrate({ url, folder: playgroundMigrations })
+    const calls: string[] = []
+    const event = defineEvent({ name: 'startup.check', schema: z.object({}) })
+    let started!: () => void
+    const admitted = new Promise<void>(resolve => { started = resolve })
+    await expect(createAppHost({
+      models: [],
+      database: { url, migrations: playgroundMigrations },
+      modules: [
+        { name: 'dependency', events: [event], setup({ app, signal }) {
+          app.events.on(event, async () => {
+            calls.push('started')
+            started()
+            await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+            calls.push('drained')
+          })
+          return () => { calls.push(signal.aborted ? 'disposed' : 'premature disposal') }
+        } },
+        { name: 'dependent', modules: { required: ['dependency'] }, async setup({ app }) {
+          void app.events.emit(event, {})
+          await admitted
+          throw new Error('dependent setup failed')
+        } },
+      ],
+    }, { root: aonidaRepositoryRoot, production: false })).rejects.toThrow('dependent setup failed')
+    expect(calls).toEqual(['started', 'drained', 'disposed'])
+  })
+}, 30_000)

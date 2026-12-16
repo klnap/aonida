@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vite-plus/test'
-import { initializeModules } from './module-lifecycle.js'
+import { createModuleLifecycle } from './module-lifecycle.js'
 import { resolveModules } from '../models/registry.js'
 import type { Module } from '../models/types.js'
 import type { App } from './instance.js'
@@ -40,7 +40,8 @@ describe('module lifecycle', () => {
         },
       },
     ] satisfies readonly Module[])
-    const close = await initializeModules(modules, app, controller.signal)
+    const { initialize, close } = createModuleLifecycle()
+    await initialize(modules, app, controller.signal)
 
     const first = close()
     expect(close()).toBe(first)
@@ -57,8 +58,9 @@ describe('module lifecycle', () => {
 
   test('cleans initialized modules when a later setup fails', async () => {
     const calls: string[] = []
+    const lifecycle = createModuleLifecycle()
     await expect(
-      initializeModules(
+      lifecycle.initialize(
         [
           {
             name: 'base',
@@ -78,13 +80,16 @@ describe('module lifecycle', () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow('failed to start')
+    expect(calls).toEqual([])
+    await lifecycle.close()
     expect(calls).toEqual(['close:base'])
   })
 
   test('reports setup contract violations and still releases earlier resources', async () => {
     const calls: string[] = []
+    const lifecycle = createModuleLifecycle()
     await expect(
-      initializeModules(
+      lifecycle.initialize(
         [
           {
             name: 'base',
@@ -98,6 +103,8 @@ describe('module lifecycle', () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow('must return a disposer')
+    expect(calls).toEqual([])
+    await lifecycle.close()
     expect(calls).toEqual(['close:base'])
   })
 })

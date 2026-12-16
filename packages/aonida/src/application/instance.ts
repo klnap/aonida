@@ -21,7 +21,7 @@ import type { OperationAccess } from '../../../modules/auth/authorization.js'
 import { authorizeAccess } from '../../../modules/auth/authorization.js'
 import { importExportAuthorization } from '@aonida/modules/content-transfer'
 import type { ImportExportAPI } from '../../../modules/content-transfer/contracts.js'
-import { initializeModules } from './module-lifecycle.js'
+import { createModuleLifecycle } from './module-lifecycle.js'
 import { authorizeMediaAccess } from '../../../modules/auth/management-policy.js'
 import { allSecretFieldPermissions } from '../../../modules/auth/field-access.js'
 import { authorizeApplicationDocument } from '../../../modules/auth/application-documents.js'
@@ -237,7 +237,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   const jobShutdown = new AbortController()
   const moduleShutdown = new AbortController()
   let closing: Promise<void> | undefined
-  let closeModules: (() => Promise<void>) | undefined
+  const modules = createModuleLifecycle()
   const track = <T>(work: () => T | Promise<T>): Promise<T> => {
     if (lifecycle !== 'active') return Promise.reject(new OperationError('INVALID_OPERATION', 'The application is closing or closed.'))
     const pending = Promise.resolve().then(work)
@@ -350,7 +350,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
     lifecycle = 'closed'
     eventHandlers.clear()
     durable.clear()
-    try { await closeModules?.() } catch (error) { failures.push(error) }
+    try { await modules.close() } catch (error) { failures.push(error) }
     try { await resources.close() } catch (error) { failures.push(error) }
     if (failures.length) throw new AggregateError(failures, 'Application resources failed to close.')
   })()
@@ -526,7 +526,7 @@ export async function createAppHost(config: AppConfig, options: { readonly root?
   application = publicApp
   try {
     services.workflowRuntime.subscribe(publicApp)
-    closeModules = await initializeModules(services.modules.ordered, publicApp, moduleShutdown.signal)
+    await modules.initialize(services.modules.ordered, publicApp, moduleShutdown.signal)
     resources.startDelivery()
   } catch (error) {
     try { await publicApp.close() }
