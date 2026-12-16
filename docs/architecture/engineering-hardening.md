@@ -79,3 +79,48 @@ node tooling/testing/coverage-report.mjs coverage/source/coverage-final.json
 ```
 
 Local gates ran as the root checks and individual integration commands. Build 14/14, public TypeScript contracts, tooling, two architecture checks, localization, exports, offline coverage, modules 85/85, PostgreSQL 147/147, BullMQ 2/2, cross-package 6/6, migrations 17/17 and Cloudflare adapter 4/4 passed. Module results include offline tests and must not be added to the integrated count. For expensive container qualification follow the [private examples](../../examples/production/README.md). CI retains the fast offline job, protected branch policy, full history, read-only contents, unpersisted credentials, pinned actions and digest-checked Gitleaks. JSON coverage, password-policy line/function budgets and archive checks run through existing gates. Stateful infrastructure remains opt-in.
+
+## Distribution and candidate reproduction
+
+The root lock SHA-256 is `7384ce8ff5612232456c09d5800badcb9b2cedc746fcd691f0e39407588261fa`. No dependency or license policy changes. Both revisions have 15 workspace references and 917 external entries with SHA-512 integrity values, including 219 OS/CPU-conditioned entries. Across workspace manifests the distinct dependency, development, peer and optional name counts are 84, 70, 4 and 2, respectively, with overlap. The installed Linux workspace contains lifecycle scripts from SWC, esbuild, msgpackr-extract and workerd. Only esbuild and msgpackr-extract hooks occur in the production fixture. Installation disabled lifecycle scripts. Build commands explicitly compile TypeScript, stage implementations and notices, compile Dashboard styles and bundle the configured application. No confirmed unused dependency justified changing the general package graph.
+
+Bun audit reported zero advisories across 846 checked workspace packages and 608 under the production filter, plus 550 checked for each packed Orders and Docker installation. Counts are audit-tool populations, not installed paths. No inferred coverage of OS, binary or future advisories. The installed [application inventory](stage-15-2/distribution.tsv) covers 497 build paths, including 74 direct framework dependencies, two optional, two consumer and 419 transitive. Runtime retains 285 (46, 2, 2 and 235). Dashboard attribution was regenerated in a network-isolated inspection build with identical assets and 203 name/version matches with license text. Tenants must still review platform package licenses, assets and downstream obligations. See [Stage 15.1 notices](outstanding-qualification.md#distribution-and-verification).
+
+`npm sbom` rejected the local Bun file dependency as invalid. The example instead derives an application CycloneDX 1.6 inventory directly from the installed paths and Dashboard matches. It includes 399 unique component references and validates against the [CycloneDX schema](https://cyclonedx.org/schema/bom-1.6.schema.json). Two runs were byte-identical (SHA-256 `a0031d8fbbf06be4ef1d1c53c9466f888059edfd6c8769e3e9c7f784d5656206`). See also [89 unchanged Debian packages](stage-15-2/debian.tsv). The SBOM is a component list, without a transitive edge graph or legal clearance.
+
+| Local archive | Files | SHA-256 |
+|---|---:|---|
+| aonida | 1311 | `a2716bd80196631468a9b1c2b8b438a7a325e4e38e8b0bdd0a73510076ff21b5` |
+| @aonida/sdk | 6 | `a7bf13d046f8e331e19e645239800b733de2204c248f7d0a945f1a85b4a2b559` |
+| create-aonida | 34 | `a402e37246c2298d19e86e47613200a0003b3e795fe2052c8c46b55802c7d3ed` |
+
+For each approved candidate, record Git tree, toolchain and lock hashes. Build in a fresh private directory and run `bun run check:exports`. The gate now compares actual Bun and npm preview manifests and checks operational filenames and redirect MIT content. Negative copies with an empty key file and incomplete notice failed. Pack each of the three packages with `bun pm pack --ignore-scripts --filename ABSOLUTE_PATH` from its package directory. Hash and list each tar, extract into separate clean directories, scan contents with redaction, install the exact local files in fresh consumers and compare installed files to the extracted trees excluding Bun metadata. The three comparisons passed. Gitleaks scanned the extracted framework. The installed SDK loaded without a framework dependency, the creator generated a new starter and the starter built against the local archive. Installed Orders passed type checking, HTTP, shipment, denial, rollback, duplicate rejection, durable delivery, revocation and disposal. Reproduce with the [Orders procedure](../../examples/orders/README.md).
+
+### Runtime composition
+
+Node 26.13.1 on bookworm-slim, Linux x64. Desktop image inspection includes storage accounting beyond uncompressed history, so do not sum the two columns. The clean build used the preserved consumer lock `8dfe2ee6195f65b5bdf8794c16adc8c58c2ac16aa9912e06d4d7256e2679f0f3`. Image ID under load `sha256:23c153cfd21e397bd85b7a36a985fb9cf0432f79ffa7692d8cb3fc53db9ea18b`. A separate uncached build matched the runtime inventory and SHA-256 of every one of 12,988 regular files under /app. This does not establish identical layer metadata or registry provenance.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Desktop image bytes | 867,597,769 | 548,848,539 |
+| Base image bytes | 348,674,858 | 348,674,858 |
+| Approx. uncompressed history MB | 711 | 433 |
+| Dependency layer MB | 440 | 162 including retained notices |
+| Compiled build / migration layers | 6.88 MB / 143 kB | unchanged sizes |
+| /app tar gzip -1 bytes | 91,024,011 | 37,418,891 |
+| Repeated file content bytes | 11,989,098 | 3,531,993 |
+| Native .node bytes | 35,449,160 | 64,696 |
+| Maps / declarations bytes | 57,507,598 / 31,191,954 | 1,179,741 / 0 |
+| Other TS-family source bytes | 11,904,326 | 9,493,666 |
+| Both targets with lock preparation | 65.736 s | 142.364 s |
+| Runtime target incl. prerequisites, uncached / cached | no equivalent isolated measurement | 49.823 / 7.481 s |
+
+Stage 15.1 originally recorded 867,593,673 bytes and 66.105 s, or 21.773 s cached with both targets. The local reconstruction differs by 4,096 bytes. The two-target wall time regressed under concurrent verification, including 53.4 s exporting the builder. Do not infer a clean-build speedup. The compressed application tar is a proxy, not a registry transfer size. The base layers include Debian (~85.3 MB) and Node tooling (~179 MB including a 146,828 KiB executable). The runtime keeps the supported ABI, certificates, migrations, notices and production closure. No separate dev installation, package cache, Bun executable or build workspace is copied. The project image retains full maintenance tooling. The remaining large paths include country flags used by schema validation, Media inspection, formatting and compilation dependencies reachable from the CLI, React rendering, rich text and database libraries. Retaining installed packages avoids hand-trimming dynamically selected assets. Optional Sharp and FFmpeg remain separately provisioned. The packed consumer completed 900 image conversions and 180 audio operations with failure, cancellation and admission checks. At idle there were zero temporary files, 22 descriptors and zero reported active handles.
+
+### Compatibility and timing controls
+
+On internal Docker networks, fresh A/B/C reached healthy listeners in 6.623/7.044/8.637 s measured around the complete serve helper. For C, container start to runtime started was 3.94/3.81 s for the listeners and 4.16/3.70 s for workers. All used UID/GID 1000, read-only roots, writable temporary storage and an initialized Media volume. The one-time builder owns migration and setup. A and B recreated PostgreSQL and HTTP, B also replaced its worker, then read the original data and wrote again. Chromium 159 loaded Dashboard, signed in via captured mail and reloaded the authenticated page successfully.
+
+A separate A fixture ran the previous and optimized images in old/new/new/old order, recreating the application and edge over one populated database and Media volume. From the client run two parallel HTTPS requests to the same content query as soak.mjs every 500 ms. Discard five warm-up pairs then keep 50 pairs per start. Require the exact published title. All 400 reads succeeded. Container start to runtime started was 3.445 and 1.992 s before versus 2.073 and 2.302 s after. Pooled p50/p95/p99 per image were 8.16/14.36/20.40 versus 8.58/15.90/20.83 ms. A 1.54 ms p95 difference on this shared host cannot isolate the effect of image composition. Do not equate these paired reads with the two-replica workload.
+
+In separate C drills, four Redis interruptions (lost, repeated, retained, replacement) each recovered a pending PostgreSQL result of 6084 in one attempt with one recurring schedule. The other listener served 80/80 reads through replacement. Read-only Media failed as a provider error and staged cleanup was reconciled. Logout invalidated both routes. During PostgreSQL interruption each listener returned readiness 503 and liveness 200, then readiness 200 with successful reads and a new write. The paused backup took 9.133 s, the isolated restore and comparison 9.803 s. All 46 populated table hashes and two filesystem entries matched before admission. The pending square returned 6241 in one attempt, 17 jobs and two workflows succeeded, one delivery was accepted. Login, localized published references, Media bytes, subsequent write, upload and removal passed. Preserve the prior uncoordinated 404 counterexample and the [write pause and key escrow procedure](../../examples/production/README.md#verified-recovery-drill-c). No hosted failover or recovery-time guarantee.
