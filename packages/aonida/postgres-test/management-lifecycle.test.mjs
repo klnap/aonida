@@ -1,3 +1,4 @@
+import { importExportModule } from '../../modules/content-transfer/module.js'
 import { DashboardClient } from '../src/dashboard/api/client.js'
 import { expect, test } from 'vite-plus/test'
 import { createAppHost } from '../src/application/instance.js'
@@ -11,12 +12,13 @@ import {
 } from '../../../tooling/testing/postgres/support.js'
 const origin = 'http://127.0.0.1:4178'
 const base = '/api/admin/management/v1/'
-async function scenario(exercise) {
+async function scenario(exercise, modules = []) {
   await withDatabase(async (url) => {
     await migrate({ url, folder: playgroundMigrations })
     const host = await createAppHost(
       {
         models: [Categories],
+        modules,
         database: { url, migrations: playgroundMigrations },
         authentication: { baseURL: origin, secret: crypto.randomUUID() },
       },
@@ -509,6 +511,150 @@ test(
         (await client.getDocument(model, id, 'en', undefined, 'published')).document.name,
       ).toBe('Weather')
       expect((await client.resetModelLocalePolicy(model, selected)).policy).toEqual({ mode: 'all' })
+    }),
+  120000,
+)
+
+test(
+  'Dashboard transfer validates before writing and limits export to reviewed records and fields',
+  () =>
+    scenario(
+      async ({ dashboard, services }) => {
+        const client = await dashboard()
+        const model = 'categories',
+          locale = 'en'
+        const file = new File(
+          ['Title,Code,Path\n"News, local",news,local\nWeather,weather,sunny\n'],
+          'news.csv',
+          { type: 'text/csv' },
+        )
+        const config = {
+          mode: 'create',
+          mapping: [
+            { column: 'Title', field: 'name' },
+            { column: 'Code', field: 'identifier' },
+            { column: 'Path', field: 'slug' },
+          ],
+        }
+        const all = () => services.api.find({ model, locale })
+        expect(await client.inspectContentTransfer(model, file, locale)).toMatchObject({
+          items: 2,
+          headers: ['Title', 'Code', 'Path'],
+        })
+        expect(await client.validateContentTransfer(model, file, config, locale)).toMatchObject({
+          valid: 2,
+          invalid: 0,
+          creates: 2,
+        })
+        expect((await all()).totalDocs).toBe(0)
+        await expect(client.queueContentImport(model, file, config, locale)).rejects.toMatchObject({
+          code: 'CAPABILITY_NOT_CONFIGURED',
+        })
+        const result = await client.importContentTransfer(model, file, config, locale)
+        expect(result).toMatchObject({ created: 2, failed: 0, unknown: 0 })
+        const rows = (await all()).docs
+        expect(rows).toHaveLength(2)
+        const news = rows.find((row) => row.identifier === 'news')
+        expect(news).toMatchObject({ name: 'News, local', slug: 'local' })
+        const selection = { format: 'csv', scope: 'selected', fields: ['name'], ids: [news.id] }
+        await expect(
+          client.exportContentTransfer(model, { ...selection, ids: [] }, locale),
+        ).rejects.toMatchObject({ code: 'INVALID_OPERATION' })
+        const download = await client.exportContentTransfer(model, selection, locale)
+        expect(download.count).toBe(1)
+        const csv = await download.blob.text()
+        expect(csv).toContain('"News, local"')
+        expect(csv).not.toContain('Weather')
+        expect(csv).not.toContain('slug')
+        const updated = new File(['id,Name\n' + news.id + ',Regional\n'], 'edit.csv', {
+          type: 'text/csv',
+        })
+        const patch = {
+          mode: 'update',
+          idColumn: 'id',
+          mapping: [{ field: 'name', column: 'Name' }],
+        }
+        expect(await client.importContentTransfer(model, updated, patch, locale)).toMatchObject({
+          updated: 1,
+          created: 0,
+          failed: 0,
+        })
+        expect(await services.api.findById({ model, locale, id: news.id })).toMatchObject({
+          name: 'Regional',
+          slug: 'local',
+          identifier: 'news',
+        })
+        expect((await all()).totalDocs).toBe(2)
+      },
+      [importExportModule],
+    ),
+  120000,
+)
+
+test(
+  'account administration distinguishes direct and inherited roles, revokes sessions and rejects stale profile writes',
+  () =>
+    scenario(async ({ dashboard, authentication, services, login, deliveries, password }) => {
+      const client = await dashboard()
+      const profile = await client.getOwnProfile()
+      const edit = {
+        firstName: 'Desk',
+        lastName: 'Owner',
+        profile: {},
+        expectedVersion: profile.version,
+      }
+      await client.updateOwnProfile(edit)
+      await expect(
+        client.updateOwnProfile({ ...edit, lastName: 'Outdated' }),
+      ).rejects.toMatchObject({ code: 'CONCURRENCY_CONFLICT' })
+      expect((await client.getOwnProfile()).lastName).toBe('Owner')
+      const email = 'writer@example.test'
+      const role = await client.createAccessRole({
+        name: 'Authors',
+        description: 'Editorial',
+        permissions: ['documents:read'],
+      })
+      const team = await client.createAccessTeam({ name: 'Editors', description: 'Main desk' })
+      await client.changeAccessTeamRoles(team.id, { addRoleIds: [role.id], removeRoleIds: [] })
+      await client.createAccessInvitation({ email, roleIds: [role.id], expiresInDays: 1 })
+      const name = { firstName: 'Local', lastName: 'Writer' }
+      const userId = await authentication.establishInvitedAccount({ ...name, email, password })
+      await services.accessManagement.acceptInvitation({
+        ...name,
+        token: deliveries[0].token,
+        userId,
+      })
+      const member = await login(email, true)
+      const page = { page: 1, limit: 10 }
+      const read = async () => (await client.listAccessUsers({ ...page, query: email })).users[0]
+      await client.changeUserMemberships({ add: [{ userId, teamId: team.id }], remove: [] })
+      expect((await client.listAccessTeamMembers(team.id, page)).members).toMatchObject([
+        { userId, email },
+      ])
+      await client.changeUsersDirectRoles({
+        userIds: [userId],
+        addRoleIds: [],
+        removeRoleIds: [role.id],
+      })
+      expect(await read()).toMatchObject({
+        roles: [],
+        permissions: expect.arrayContaining(['documents:read']),
+      })
+      await client.changeAccessUserTeams(userId, { removeTeamIds: [team.id], addTeamIds: [] })
+      expect((await read()).permissions).not.toContain('documents:read')
+      await client.replaceUserRoles(userId, [role.id])
+      expect((await read()).roles).toMatchObject([{ id: role.id }])
+      const sessions = await client.listAccessUserSessions(userId)
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0]).not.toHaveProperty('token')
+      expect(await client.revokeAccessUserSession(userId, sessions[0].id)).toBe(true)
+      expect(await client.listAccessUserSessions(userId)).toEqual([])
+      await expect(member.getOwnProfile()).rejects.toMatchObject({ status: 401 })
+      const active = await read()
+      await client.setUserStatus(userId, active.version, 'inactive')
+      expect((await read()).status).toBe('inactive')
+      await client.setUserStatus(userId, (await read()).version, 'active')
+      expect((await read()).status).toBe('active')
     }),
   120000,
 )
